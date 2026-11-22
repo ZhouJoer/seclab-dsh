@@ -127,7 +127,7 @@ JADX 接受 APK/DEX，并明确标记不完整反编译。adb 只操作指定设
 
 `security_ghidra_headless` 无需 GUI 或 GhidraMCP 即可提供[固定只读操作](src/tool-adapter-catalog.ts)。其 `ghidra-headless` 安装项选择绝对 Java 可执行路径和固定 Ghidra 启动前缀。检测读取发行版的真实版本，并按其要求检查所选 JDK；Java 版本单独报告。分析使用内置 Java 代码和字面参数，导入不可变样本，并在保存观察前检查 SHA-256 和 Ghidra 版本。
 
-`toolAdapters.ghidraHeadless` 控制 `cacheDirectory`、`maxHeapMb`、`maxCpu`、`analysisTimeoutSeconds`、`decompileTimeoutSeconds`、`sessionIdleTimeoutMs`、`maxSessions` 和 `protocolPollIntervalMs`。相对缓存目录位于环境工作区内；托管 Docker 使用绝对 Host 目录时必须已有对应挂载。Ghidra 项目路径不能包含名称以点开头的目录。常驻会话按样本、环境、所选发行版与 JDK、内置脚本及分析设置隔离。同一会话中的查询串行执行，并复用 Program 和反编译器。空闲到期、容量淘汰、安装变更和 provider 关闭都会关闭所拥有的会话并等待进程退出。取消正在执行的查询会关闭对应会话；取消排队查询不会中断其他查询。
+`toolAdapters.ghidraHeadless` 控制 `cacheDirectory`、`maxHeapMb`、`maxCpu`、`analysisTimeoutSeconds`、`decompileTimeoutSeconds`、`sessionIdleTimeoutMs`、`maxSessions` 和 `protocolPollIntervalMs`。本机的相对缓存目录位于工作区内。受管 Docker 将相对缓存按环境保存在可写交换挂载内，容器中对应 `/dsh-inputs`。绝对缓存目录须指向该挂载下的宿主路径。用同一不可变镜像启动的新容器可以重开已保存的项目。Ghidra 项目路径不能包含名称以点开头的目录。常驻会话按样本、环境、所选发行版与 JDK、内置脚本及分析设置隔离。同一会话中的查询串行执行，并复用 Program 和反编译器。空闲到期、容量淘汰、安装变更和 provider 关闭都会关闭所拥有的会话并等待进程退出。取消正在执行的查询会关闭对应会话；取消排队查询不会中断其他查询。
 
 接入已有本机安装时，在工具箱选择 Ghidra 发行目录和 JDK 目录。检测会用该 JDK 运行内置探针。采用已验证的组合后才保存启动路径。`pnpm security:doctor --json ghidra-headless` 输出选定安装的检测结果。
 
@@ -150,10 +150,12 @@ Playwright MCP 工具支持交互式 Web 工作流，包括表单登录、页面
 
 Host 与 CLI 的工具检查共用可执行文件发现、依赖排序和探测解析。仅在候选程序不存在时继续发现。选定程序的查询失败、超时、空响应或无效 JSON 会报告错误，不尝试其他安装；失败的检查不会保存配置。Python 身份包含解释器位置、环境前缀及 pip 可用性。
 
+要复验 Kali ELF 反编译，在受管 Docker 环境安装 `kali-reverse`，将 `DSH_KALI_REVERSE_ENV_FILE` 设为安装器更新的环境文件路径。文件中有多个受管逆向环境时，用 `DSH_KALI_REVERSE_ENV_ID` 指定其中一个。运行 `pnpm run test:e2e packages/experimental/security-analysis/tests/kali-ghidra.e2e.ts`。测试从已安装镜像先后创建两个隔离容器，核对保存项目重开前后同一函数的反编译结果。
+
 | 工具 | 操作及影响 | 执行与清理 | 已验证组合 |
 |---|---|---|---|
 | 内置二进制检查 | 实测身份、有界十六进制和 ASCII/UTF-16LE 字符串 | 读取不可变制品；限制输出，不执行目标 | PE/ELF 头与字节分页 fixture |
-| Ghidra headless 12.2 | 九项只读查询、显式导入配置和分析修正 | 所选 Java、常驻会话、独占项目缓存和有界证据 | Windows 与 Temurin 25.0.5 已验证同一会话的九项 PE 查询、缓存重开与清理、raw/COM/DOL 导入、重开后保留 no-return、MIPS O32 和 RV32 ilp32 修正，以及拒绝不兼容 JDK。Linux amd64 Docker 使用 Temurin 25.0.5.1 并只读挂载 Ghidra，已在同一会话中验证 ELF 身份、函数列表与反编译，随后成功重开已保存的缓存。 |
+| Ghidra headless | 九项只读查询、显式导入配置和分析修正 | 所选 Java、常驻会话、独占项目缓存和有界证据 | Windows 使用 Ghidra 12.2 和 Temurin 25.0.5 已验证同一会话的九项 PE 查询、缓存重开与清理、raw/COM/DOL 导入、重开后保留 no-return、MIPS O32 和 RV32 ilp32 修正，以及拒绝不兼容 JDK。linux/amd64 的 `kali-reverse` 配方从干净镜像安装 Ghidra 12.1.3 和 OpenJDK 25.0.4。ELF 身份、函数列表和反编译查询复用同一会话。新容器重开已保存的项目后，地址 `0x400078` 的函数仍返回 `0x2a`。 |
 | Frida 17.24.3 | 进程、模块、导出枚举，trace，经批准的自定义脚本及 spawn | Python helper；配置时限及输出限额；卸载、detach、停止本任务创建的进程 | Windows 自有 Python：正常结束、取消、含 NUL 的定长内存与 UTF-8 runner 路径 |
 | CDB / GDB | 单次断点、寄存器与定长内存 | 已批准的导入样本、有界子进程与自有目标终止 | Windows CDB x86 与托管 Kali GDB 18.1：无害样本、断点及超时；Windows x64 未验证 |
 | radare2 / r2ghidra / TShark | 固定静态查询与离线抓包 | 有界子进程输出及已保存的语义证据 | Windows 本机微型 ELF 的身份/反汇编/反编译及空 PCAP；容器组合未验证 |
@@ -394,7 +396,7 @@ skill 摘要占用目录上下文，入口正文在任务工作或新选专用�
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- Ghidra headless 要求所选发行版及兼容 JDK，不提供 GUI 控制、任意脚本或外部项目编辑。MIPS O32 修正覆盖已有的 float/double 签名；RISC-V 修正仅支持 RV32 ilp32。Kali 工具箱中的 Ghidra 安装仍需单独验证。
+- Ghidra headless 要求所选发行版及兼容 JDK，不提供 GUI 控制、任意脚本或外部项目编辑。MIPS O32 修正覆盖已有的 float/double 签名；RISC-V 修正仅支持 RV32 ilp32。
 - 已在本任务创建的 Windows 进程上实际验证 Frida 17.18.0 观察与清理。目前没有 Android 设备；现有 Kali 镜像缺少 Frida、JADX 和 Ghidra，镜像存在不等于分析环境受支持。
 - 真实 DeepSeek 教程分析已跑通静态证据和子 agent 报告回收，但出现错误的 ELF 解读。结构化格式解析尚未完成；新版简报仍需真实模型运行与 GUI GIF 验证。keyless 测试与外部响应模拟分别作为证据。
 - 不可变源码和二进制读取可独立运行。Provider 标识共享外部实例并使用独占租约；Ghidra headless 租约覆盖其自有项目缓存。GUI 集成、丰富的组件/JNI 关联、远程实验室、语义搜索、设备专属 IoT 验证、fastboot 写入和 John 密码审计仍不可用。

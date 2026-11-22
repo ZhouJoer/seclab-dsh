@@ -45,7 +45,8 @@ const artifacts: Record<string, ToolReleaseArtifact> = {
 /** Fixed Kali packages; repositories resolve their dependencies during the approved transaction. */
 export const kaliToolGroups: Record<string, { tools: Record<string, [string, ...string[]]>; packages: string[] }> = {
   'kali-reverse': { packages: ['python3', 'python3-pip', 'python3-venv', 'radare2', 'rizin', 'gdb', 'default-jdk', 'ghidra', 'jadx', 'apktool', 'adb', 'fastboot', 'r2ghidra'],
-    tools: { python: ['python3', '--version'], radare2: ['r2', '-v'], r2ghidra: ['r2', '-L'], rizin: ['rizin', '-v'], gdb: ['gdb', '--version'], java: ['java', '-version'], jadx: ['jadx', '--version'], apktool: ['apktool', '--version'], adb: ['adb', 'version'], fastboot: ['fastboot', '--version'] } },
+    tools: { python: ['python3', '--version'], radare2: ['r2', '-v'], r2ghidra: ['r2', '-q', '-c', 'Lcj', '--'], rizin: ['rizin', '-v'], gdb: ['gdb', '--version'], java: ['java', '-version'], jadx: ['jadx', '--version'], apktool: ['apktool', '--version'], adb: ['adb', 'version'], fastboot: ['fastboot', '--version'],
+      'ghidra-headless': ['sh', '-c', 'set -eu\nreadlink -f "$(command -v java)"\ndpkg-query -L ghidra | sed -n \'s#/Ghidra/Framework/Utility/lib/Utility\\.jar$##p\''] } },
   'kali-firmware': { packages: ['binwalk', 'unblob', 'ubi-reader', 'squashfs-tools'], tools: { binwalk: ['binwalk', '--help'], unblob: ['unblob', '--version'], 'ubi-reader': ['ubireader_display_info', '--help'], unsquashfs: ['unsquashfs', '-version'] } },
   'kali-web': { packages: ['nuclei', 'metasploit-framework', 'sqlmap', 'nikto', 'ffuf', 'gobuster', 'whatweb', 'john', 'curl'],
     tools: { nuclei: ['nuclei', '-version'], metasploit: ['msfconsole', '--version'], sqlmap: ['sqlmap', '--version'], nikto: ['nikto', '-Version'], ffuf: ['ffuf', '-V'], gobuster: ['gobuster', 'version'], whatweb: ['whatweb', '--version'], john: ['john', '--list=build-info'], curl: ['curl', '--version'] } },

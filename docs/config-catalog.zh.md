@@ -1489,9 +1489,9 @@ export interface ToolInstallationExecutorBounds {
   maxMetadataBytes: number
 }
 
-/** Deployment-owned resource budgets; a relative cacheDirectory resolves beneath the selected environment workspace. */
+/** Deployment-owned process and project cache settings. */
 export interface GhidraHeadlessOptions {
-  /** Host project-cache directory; relative paths resolve below the selected workspace and cannot contain hidden components. */
+  /** Relative to the local workspace or managed Docker exchange mount. Container project paths cannot contain hidden components. */
   cacheDirectory: string
   /** Maximum Java heap in mebibytes for each headless process. */
   maxHeapMb: number

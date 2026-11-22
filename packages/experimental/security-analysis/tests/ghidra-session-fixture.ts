@@ -35,7 +35,7 @@ export class GhidraFixtureSubprocess extends SubprocessRuntime {
     const position = spec.argv.findIndex(value => value.endsWith('DshHeadless.java'))
     const path = spec.argv[position + 1]
     if (position === -1 || !path) throw new Error('Expected resident Ghidra bridge arguments')
-    const directory = path.startsWith('/workspace/') ? join(spec.cwd, path.slice('/workspace/'.length)) : path
+    const directory = path.startsWith('/dsh-inputs/') ? join(spec.cwd, 'runs', path.slice('/dsh-inputs/'.length)) : path
     const stop = new AbortController()
     this.lifetimes.push(stop)
     const done = Promise.withResolvers<SubprocessOutcome>()

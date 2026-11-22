@@ -1916,11 +1916,12 @@ export default class SecurityWorkbench extends TypertRemoteService {
    */
   @Remote('ghidraCaches')
   async ghidraCaches(environmentId: string, key?: string): Promise<GhidraHeadlessCache[]> {
+    const controller = await this.ready
     const environment = this.config.environments.find(item => item.id === environmentId)
     const options = this.config.toolAdapters.ghidraHeadless
     if (!environment || environment.kind === 'android' || environment.externalContainer || !options)
       throw new Error('Ghidra project caches require a configured local or managed Docker environment')
-    if (key !== undefined) await (await this.ready).manageEnvironment(environmentId,
+    if (key !== undefined) await controller.manageEnvironment(environmentId,
       () => removeGhidraHeadlessCache(environment, options, key))
     return listGhidraHeadlessCaches(environment, options)
   }

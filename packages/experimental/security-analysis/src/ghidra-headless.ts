@@ -1,8 +1,8 @@
 /** Fixed Ghidra headless queries with selected Java, leased projects and bounded evidence. @module */
 import type { Context } from '@deepseek-ai/cordis'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
-import { createHash } from 'node:crypto'
-import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, rmdir, writeFile } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
+import { lstat, mkdir, readFile, readdir, realpath, rm, rmdir, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, posix, relative, resolve, sep } from 'node:path'
 import { z } from 'zod'
 import { adapterProcessFailure } from './tool-adapter-results.ts'
@@ -12,13 +12,13 @@ import { environmentPath, installation, runProcess, type ProcessResult } from '.
 import type { AnalysisContext, AnalysisResult, SecurityEnvironment, ToolInstallation } from './workbench/providers.ts'
 import type { AnalysisOperation } from './workbench/model.ts'
 import { GhidraSessionProcess } from './ghidra-session-process.ts'
-import { ghidraLauncherRoot } from './ghidra-launcher.ts'
+import { ghidraInstallationSchema, ghidraLauncherRoot } from './ghidra-launcher.ts'
 import { ghidraScripts, ghidraScriptUrl } from './ghidra-scripts.ts'
 import { ghidraImportArguments, prepareGhidraAnalysisProfile, resolveGhidraAnalysisProfile, type GhidraAnalysisProfile } from './ghidra-analysis-profile.ts'
 
-/** Deployment-owned resource budgets; a relative cacheDirectory resolves beneath the selected environment workspace. */
+/** Deployment-owned process and project cache settings. */
 export interface GhidraHeadlessOptions {
-  /** Host project-cache directory; relative paths resolve below the selected workspace and cannot contain hidden components. */
+  /** Relative to the local workspace or managed Docker exchange mount. Container project paths cannot contain hidden components. */
   cacheDirectory: string
   /** Maximum Java heap in mebibytes for each headless process. */
   maxHeapMb: number
@@ -39,10 +39,8 @@ const optionsSchema = z.object({ cacheDirectory: z.string().min(1), maxHeapMb: z
   maxCpu: z.number().int().positive(), analysisTimeoutSeconds: z.number().int().positive(),
   decompileTimeoutSeconds: z.number().int().positive(), sessionIdleTimeoutMs: z.number().int().positive(),
   maxSessions: z.number().int().positive(), protocolPollIntervalMs: z.number().int().positive() }).strict()
-const installationSchema = z.object({ version: z.string().min(1), location: z.string().min(1), javaVersion: z.string().min(1),
-  javaHome: z.string().min(1), architecture: z.string().min(1) }).strict()
 /** Verified Ghidra distribution and the JDK selected in its installation pin. */
-export type GhidraHeadlessInstallation = z.infer<typeof installationSchema>
+export type GhidraHeadlessInstallation = z.infer<typeof ghidraInstallationSchema>
 type ProcessLimits = Pick<Parameters<typeof runProcess>[4], 'durationMs' | 'maxOutputBytes' | 'graceMs'>
 const outputSchema = z.object({ format: z.literal('dsh-ghidra-headless-v1'), operation: z.string(), inputSha256: z.string(),
   ghidraVersion: z.string(), analysisSummary: ghidraAnalysisSummary, analysisTimedOut: z.boolean(),
@@ -75,6 +73,12 @@ function processError(process: ProcessResult, subject: string): string | undefin
     : process.truncated ? subject + ' exceeded the output byte limit' : undefined
 }
 
+async function createPrivateDirectory(parent: string, prefix: string): Promise<string> {
+  const path = join(parent, prefix + randomUUID())
+  await mkdir(path, { mode: 0o700 })
+  return path
+}
+
 /** Inspect the selected JDK and distribution without starting analysis or changing saved Java preferences.
  * @param ctx - subprocess owner.
  * @param environment - local or running managed Docker environment.
@@ -87,39 +91,58 @@ export async function inspectGhidraHeadlessInstallation(ctx: Context, environmen
   limits: ProcessLimits, signal: AbortSignal): Promise<GhidraHeadlessInstallation> {
   if (environment.externalContainer || environment.kind === 'android') throw new Error('Ghidra headless inspection requires local or managed Docker execution')
   const root = ghidraLauncherRoot(environment.kind, tool).directory
-  const directory = await mkdtemp(join(environment.cwd, '.dsh-ghidra-probe-'))
+  const probeRoot = environment.kind === 'docker' ? environment.exchangeRoot : environment.cwd
+  if (!probeRoot) throw new Error('Ghidra installation inspection requires a writable Docker exchange mount')
+  const directory = await createPrivateDirectory(probeRoot, '.dsh-ghidra-probe-')
   try {
     const path = join(directory, ghidraScripts.probe.file)
     await writeFile(path, await readFile(ghidraScriptUrl(ghidraScripts.probe.file)), { flag: 'wx', mode: 0o600 })
     const process = await javaProcess(ctx, environment, tool, [environmentPath(environment, path), root], limits, signal, false)
     const failure = processError(process, 'Ghidra installation inspection')
     if (failure) throw new Error(failure)
-    return installationSchema.parse(JSON.parse(process.stdout))
+    return ghidraInstallationSchema.parse(JSON.parse(process.stdout))
   } finally { await rm(directory, { recursive: true, force: true }) }
 }
 
 async function cacheRoot(environment: SecurityEnvironment, directory: string, create: true): Promise<string>
 async function cacheRoot(environment: SecurityEnvironment, directory: string, create: false): Promise<string | undefined>
 async function cacheRoot(environment: SecurityEnvironment, directory: string, create: boolean): Promise<string | undefined> {
-  const path = resolve(environment.cwd, directory)
-  const tail = relative(environment.cwd, path)
-  if (!tail || (!isAbsolute(directory) && (tail === '..' || tail.startsWith('..' + sep))))
-    throw new Error('Ghidra cacheDirectory must name an absolute cache directory or a child of the environment workspace')
+  const managed = environment.kind === 'docker'
+  const base = managed ? environment.exchangeRoot : environment.cwd
+  if (!base) throw new Error('Ghidra project caches require a writable Docker exchange mount')
+  const selected = resolve(base, directory)
+  const tail = relative(base, selected)
+  const confined = managed || !isAbsolute(directory)
+  if (!tail || (confined && (isAbsolute(tail) || tail === '..' || tail.startsWith('..' + sep))))
+    throw new Error('Ghidra cacheDirectory must name a child of the writable environment directory')
+  const path = managed
+    ? join(selected, createHash('sha256').update(JSON.stringify([environment.id, environment.cwd])).digest('hex')) : selected
   const projectPath = environmentPath(environment, path)
   if (projectPath.split(/[/\\]/u).some(part => part.startsWith('.')))
     throw new Error('Ghidra project paths cannot contain a directory starting with a dot; select a non-hidden cacheDirectory or workspace')
-  if (create) await mkdir(path, { recursive: true, mode: 0o700 })
-  else {
-    try { await lstat(path) } catch (error) {
-      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined
-      throw error
+  if (confined) {
+    let current = base
+    for (const part of relative(base, path).split(sep)) {
+      current = join(current, part)
+      if (create) {
+        try { await mkdir(current, { mode: 0o700 }) } catch (error) {
+          if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error
+        }
+      }
+      try {
+        if (!(await lstat(current)).isDirectory()) throw new Error('Ghidra cache directories must be regular directories')
+      } catch (error) {
+        if (!create && error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined
+        throw error
+      }
     }
-  }
+  } else if (create) await mkdir(path, { recursive: true, mode: 0o700 })
+  else if (!(await leased(path))) return undefined
   if ((await lstat(path)).isSymbolicLink()) throw new Error('Ghidra cache root must not be a symbolic link')
   const canonical = await realpath(path)
-  const canonicalTail = relative(await realpath(environment.cwd), canonical)
-  if (!isAbsolute(directory) && (!canonicalTail || isAbsolute(canonicalTail) || canonicalTail === '..' || canonicalTail.startsWith('..' + sep)))
-    throw new Error('Ghidra cache directory resolves outside the environment workspace')
+  const canonicalTail = relative(await realpath(base), canonical)
+  if (confined && (!canonicalTail || isAbsolute(canonicalTail) || canonicalTail === '..' || canonicalTail.startsWith('..' + sep)))
+    throw new Error('Ghidra cache directory resolves outside the writable environment directory')
   if (environmentPath(environment, canonical).split(/[/\\]/u).some(part => part.startsWith('.')))
     throw new Error('Ghidra project paths cannot contain a directory starting with a dot; select a non-hidden cacheDirectory or workspace')
   return canonical
@@ -223,6 +246,7 @@ interface ResidentProject {
   key: string
   projectId: string
   environmentId: string
+  containerId: SecurityEnvironment['containerId']
   entry: string
   lease: string
   selected: GhidraHeadlessInstallation
@@ -347,7 +371,7 @@ export class GhidraHeadlessSessions {
     const profile = resolveGhidraAnalysisProfile(request.parameters.analysis)
     const key = createHash('sha256').update(JSON.stringify({ format: 'dsh-ghidra-session-v1', projectId: asset.engagementId, input: asset.artifact.sha256,
       environment: { id: environment.id, kind: environment.kind, image: environment.resolvedImageId,
-        container: environment.containerId, cwd: environment.cwd },
+        container: environment.kind === 'docker' && environment.resolvedImageId ? undefined : environment.containerId, cwd: environment.cwd },
       tool: { command: tool.command, prefixArgs: tool.prefixArgs, ...selected }, scriptSha256, vmargs, options: this.options, profile })).digest('hex')
     return { key, root: await cacheRoot(environment, this.options.cacheDirectory, true), selected, scriptSha256,
       scripts, vmargs, distribution, launcher, tool, profile }
@@ -365,6 +389,10 @@ export class GhidraHeadlessSessions {
         if (existing.failure) throw new Error('Ghidra session cleanup must complete before reuse: ' +
           (existing.failure instanceof Error ? existing.failure.message : JSON.stringify(existing.failure)))
         if (existing.closing) await existing.closing
+        else if (existing.containerId !== context.environment.containerId) {
+          if (existing.pending) throw new Error('The previous Docker container still has an active Ghidra query')
+          await this.close(existing, false)
+        }
         else {
           clearTimeout(existing.idleTimer)
           existing.pending++
@@ -412,7 +440,7 @@ export class GhidraHeadlessSessions {
         else if (!(await readFile(path)).equals(script.bytes)) throw new Error('Ghidra cached script identity changed; remove this cache after its session stops')
       }
       input = await context.artifacts.materialize(fileAsset(context.asset).artifact)
-      const directory = await mkdtemp(join(entry, 'session-'))
+      const directory = await createPrivateDirectory(entry, 'session-')
       sessionDirectory = directory
       const profile = await prepareGhidraAnalysisProfile(prepared.profile, input)
       const analysisPath = join(directory, 'analysis.json')
@@ -433,11 +461,11 @@ export class GhidraHeadlessSessions {
           '-postScript', mapped(join(scriptDirectory, ghidraScripts.repair.file)), mapped(analysisPath)] : []),
         '-postScript', mapped(join(scriptDirectory, ghidraScripts.queries.file)), mapped(directory),
         '-log', mapped(join(directory, 'application.log')), '-scriptlog', mapped(join(directory, 'script.log'))]
-      const process = new GhidraSessionProcess(this.ctx, { environment, tool, argv, directory,
+      const process = new GhidraSessionProcess(this.ctx, { environment: { ...environment }, tool, argv, directory,
         inputSha256: fileAsset(context.asset).artifact.sha256, ghidraVersion: selected.version,
         maxOutputBytes: context.maxOutputBytes, pollIntervalMs: this.options.protocolPollIntervalMs, graceMs: this.graceMs })
       project = { key, projectId: fileAsset(context.asset).engagementId, environmentId: environment.id,
-        entry, lease, selected, scriptSha256, process, directory,
+        containerId: environment.containerId, entry, lease, selected, scriptSha256, process, directory,
         cacheReused, complete: false, closing: undefined, failure: undefined, pending: 1, tail: Promise.resolve(), idleTimer: undefined,
         input, artifacts: context.artifacts, saved: undefined, inputReleased: false, directoryReleased: false,
         cacheReleased: false, leaseReleased: false }

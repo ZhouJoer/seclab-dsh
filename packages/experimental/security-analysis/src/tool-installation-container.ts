@@ -4,6 +4,10 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { kaliToolGroups } from './tool-installation-recipes.ts'
+import { probeIdentity } from './tool-probes.ts'
+import { ghidraInstallationSchema, ghidraLauncherPin } from './ghidra-launcher.ts'
+import { ghidraScripts, ghidraScriptUrl } from './ghidra-scripts.ts'
+import type { SecurityToolPin } from './local-tools.ts'
 import type { InstallationCommandRunner } from './tool-installation-private.ts'
 import type { ToolInstallationExecutorBounds } from './tool-installation-artifacts.ts'
 import { frozenKaliInstallScript, kaliDebResolutionSchema, readKaliPackageState, resolveKaliDebs,
@@ -12,6 +16,7 @@ import type { ToolInstallationExecutionContext, ToolInstallationExecutionResult,
 import { ToolInstallationError, ToolInstallationOutcomeUnknownError } from './tool-installation-types.ts'
 
 const imageId = z.string().regex(/^sha256:[a-f0-9]{64}$/u)
+const kaliRepository = 'kalilinux/kali-last-release'
 const dataSchema = z.object({ kind: z.literal('container-v2'), command: z.string(), prefixArgs: z.array(z.string()),
   engineId: z.string().min(1), endpoint: z.string().min(1), containerId: z.string(), base: z.string(), script: z.string(),
   marker: z.string().regex(/^\/var\/tmp\/dsh-install-[a-f0-9-]+$/u), preserveTools: z.boolean(),
@@ -19,6 +24,19 @@ const dataSchema = z.object({ kind: z.literal('container-v2'), command: z.string
 
 function externalTransactionScript(script: string, marker: string): string {
   return `set -eu\nmkdir /var/tmp/dsh-tool-install.lock\ntrap 'rmdir /var/tmp/dsh-tool-install.lock' EXIT\nmkdir ${marker}\nprintf running > ${marker}/state\nset +e\n(\n${script})\nresult=$?\nprintf '%s' "$result" > ${marker}/exit\nexit "$result"\n`
+}
+
+async function resolveKaliBase(source: string, invoke: (args: string[]) => Promise<string>): Promise<string> {
+  if (source.includes('@sha256:')) return source
+  const output = await invoke(['pull', '--platform=linux/amd64', source])
+  const digests = [...output.matchAll(/^Digest: (sha256:[a-f0-9]{64})\r?$/gmu)].map(match => match[1])
+  const [digest] = z.tuple([imageId]).parse(digests)
+  const reference = kaliRepository + '@' + digest
+  // Inspect the digest returned by this pull; another client can retag the source before inspection.
+  const repositories = z.array(z.string()).parse(JSON.parse(await invoke(['image', 'inspect', '--format', '{{json .RepoDigests}}', reference])))
+  if (!repositories.some(repo => repo === reference || repo === 'docker.io/' + reference))
+    throw new Error('Docker did not confirm the pulled digest for the selected Kali repository')
+  return reference
 }
 
 async function dockerTarget(environment: ToolInstallationPreviewContext['environment'], run: InstallationCommandRunner, signal: AbortSignal): Promise<{
@@ -87,24 +105,14 @@ export async function previewContainerToolRecipe(request: ToolInstallationReques
         await invoke(['image', 'inspect', '--format', '{{json .}}', selectedImage])))
       if (previous.Config.Labels?.['dsh.security.managed-kali'] === '1' && previous.Config.Labels['dsh.security.distribution'] === 'kali') { base = previous.Id; preserveTools = true }
     }
-    if (!base) {
-      const source = options.base ?? 'kalilinux/kali-last-release'
-      if (source.includes('@sha256:')) base = source
-      else {
-        const manifest = z.object({ digest: imageId }).parse(JSON.parse(await invoke(['buildx', 'imagetools', 'inspect', source, '--format', '{{json .Manifest}}'])))
-        base = source.replace(/:.*$/u, '') + '@' + manifest.digest
-      }
-    }
+    if (!base) base = await resolveKaliBase(options.base ?? kaliRepository, invoke)
   }
   const destination = join(context.toolRoot, 'generations', request.recipeId + '-' + randomUUID())
   const marker = '/var/tmp/dsh-install-' + randomUUID()
   const previewName = 'dsh-install-preview-' + randomUUID()
   const needsResolver = !external || request.recipeId === 'kali-reverse'
   let resolverBase = base
-  if (external && needsResolver) {
-    const manifest = z.object({ digest: imageId }).parse(JSON.parse(await invoke(['buildx', 'imagetools', 'inspect', 'kalilinux/kali-last-release', '--format', '{{json .Manifest}}'])))
-    resolverBase = 'kalilinux/kali-last-release@' + manifest.digest
-  }
+  if (external && needsResolver) resolverBase = await resolveKaliBase(kaliRepository, invoke)
   let previewTarget = containerId, resolution: KaliDebResolution
   try {
     if (needsResolver) {
@@ -120,7 +128,7 @@ export async function previewContainerToolRecipe(request: ToolInstallationReques
     if (needsResolver) await run(target.command, [...target.prefixArgs, 'rm', '--force', '--volumes', previewName], context.environment.cwd, new AbortController().signal)
   }
   const script = frozenKaliInstallScript(resolution, marker, !!external, request.action === 'repair')
-  return { recipeId: request.recipeId, recipeVersion: '2', toolIds: [...Object.keys(group.tools), ...(request.recipeId === 'kali-reverse' ? ['ghidra-headless'] : [])], mode: external ? 'external-container' : 'managed-container',
+  return { recipeId: request.recipeId, recipeVersion: '2', toolIds: Object.keys(group.tools), mode: external ? 'external-container' : 'managed-container',
     version: base || 'kali-packages', destination, confirmations: external ? [{ id: 'external-container', description: `Install packages as root in existing container ${containerId} on ${target.endpoint}. Package changes persist in that container.` }] : [],
     warnings: [...(external ? ['Cancellation stops the Docker client. Remote package work may continue until reconciliation confirms its result.'] : !preserveTools ? ['This fresh Kali image replaces the previous managed image selection and its tool list.'] : [])],
     steps: [...resolution.artifacts.map(item => ({ id: 'download-' + item.name, kind: 'download' as const,
@@ -158,37 +166,33 @@ async function measureContainer(plan: ToolInstallationPlan, immutableImage: stri
   const log: ToolInstallationExecutionContext['log'] = (channel, text) => context.log(channel, text)
   const checks: ToolInstallationExecutionResult['checks'] = []
   const installations: ToolInstallationExecutionResult['installations'] = []
-  const tools = plan.environment.tools.filter(tool => tool.id === 'docker' || data.preserveTools && !Object.hasOwn(group.tools, tool.id)
-    && !(plan.recipeId === 'kali-reverse' && tool.id === 'ghidra-headless'))
+  const tools = plan.environment.tools.filter(tool => tool.id === 'docker' || data.preserveTools && !Object.hasOwn(group.tools, tool.id))
   const inspect = ([command, ...args]: [string, ...string[]]) => run(data.command,
     [...data.prefixArgs, ...(data.containerId ? ['exec', data.containerId, command, ...args]
       : ['run', '--rm', '--pull=never', '--network=none', '--entrypoint', command, immutableImage, ...args])],
     plan.environment.cwd, context.signal, log)
   for (const [toolId, invocation] of Object.entries(group.tools)) {
-    const version = (await inspect(invocation)).trim()
-    if (!version || (toolId === 'r2ghidra' && !/ghidra/iu.test(version))) throw new Error('Required tool verification failed: ' + toolId)
+    let version = (await inspect(invocation)).trim()
+    let pin: SecurityToolPin = { command: invocation[0], prefixArgs: [], versionArgs: invocation.slice(1) }
+    const metadata: Record<string, string> = {
+      endpoint: data.endpoint, engineId: data.engineId, imageId: immutableImage, containerId: data.containerId,
+    }
+    if (toolId === 'ghidra-headless') {
+      const [java, root] = z.tuple([z.string().startsWith('/'), z.string().startsWith('/')]).parse(version.split(/\r?\n/u))
+      pin = ghidraLauncherPin('docker', root, java)
+      const source = await readFile(ghidraScriptUrl(ghidraScripts.probe.file), 'utf8')
+      // Source mode reads the packaged probe from the pipe, including on read-only external containers.
+      const probe = await inspect(['sh', '-c', 'printf "%s" "$3" | "$1" -XX:-UsePerfData --source 11 /dev/stdin "$2"', 'sh', java, root, source])
+      const measured = ghidraInstallationSchema.parse(JSON.parse(probe))
+      version = measured.version
+      Object.assign(metadata, { ghidraDir: measured.location, java, javaVersion: measured.javaVersion })
+    }
+    if (toolId === 'r2ghidra') version = probeIdentity({ id: toolId, probe: { kind: 'json-plugin', name: toolId } }, version)?.version ?? ''
+    if (!version) throw new Error('Required tool verification failed: ' + toolId)
     checks.push({ id: toolId, status: 'passed', detail: version })
     installations.push({ toolId, version, location: data.containerId ? data.containerId : plan.destination,
-      ownership: data.containerId ? 'external' : 'managed', metadata: { endpoint: data.endpoint, engineId: data.engineId, imageId: immutableImage, containerId: data.containerId } })
-    tools.push({ id: toolId, command: invocation[0], prefixArgs: [], versionArgs: invocation.slice(1), source: plan.recipeId })
-  }
-  if (plan.recipeId === 'kali-reverse') {
-    const measured = (await inspect(['sh', '-c', "set -eu\nreadlink -f \"$(command -v java)\"\ndpkg-query -L ghidra | sed -n '/\\/Ghidra\\/Framework\\/Utility\\/lib\\/Utility.jar$/p'\ndpkg-query -L ghidra | sed -n '/\\/Ghidra\\/application.properties$/p' | xargs -r sed -n 's/^application.version=//p'\n"])).trim().split(/\r?\n/u)
-    const [java, utility, version] = measured
-    if (measured.length !== 3 || !java?.startsWith('/') || !utility?.endsWith('/Ghidra/Framework/Utility/lib/Utility.jar') || !version)
-      throw new Error('Ghidra did not report one Java executable, Utility.jar and application version')
-    const javaVersion = await inspect([java, '-XshowSettings:properties', '-version'])
-    if (!/sun\.arch\.data\.model\s*=\s*64/u.test(javaVersion)) throw new Error('Ghidra headless requires a verified 64-bit Java runtime')
-    const ghidraRoot = utility.slice(0, -'/Ghidra/Framework/Utility/lib/Utility.jar'.length)
-    await inspect(['test', '-f', ghidraRoot + '/support/LaunchSupport.jar'])
-    checks.push({ id: 'ghidra-headless', status: 'passed', detail: version })
-    installations.push({ toolId: 'ghidra-headless', version, location: data.containerId || plan.destination,
-      ownership: data.containerId ? 'external' : 'managed',
-      metadata: { endpoint: data.endpoint, engineId: data.engineId, imageId: immutableImage,
-        containerId: data.containerId, ghidraDir: ghidraRoot, java } })
-    tools.push({ id: 'ghidra-headless', command: java,
-      prefixArgs: ['-Djava.system.class.loader=ghidra.GhidraClassLoader', '-cp', utility, 'ghidra.Ghidra', 'ghidra.app.util.headless.AnalyzeHeadless'],
-      versionArgs: ['-version'], source: plan.recipeId })
+      ownership: data.containerId ? 'external' : 'managed', metadata })
+    tools.push({ id: toolId, ...pin, source: plan.recipeId })
   }
   const nextEnvironment = { ...plan.environment, tools, image: immutableImage, resolvedImageId: immutableImage }
   delete nextEnvironment.containerId

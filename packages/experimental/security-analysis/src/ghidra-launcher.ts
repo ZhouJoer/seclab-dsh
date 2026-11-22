@@ -1,11 +1,16 @@
 /** Translate operator-selected Ghidra and JDK paths into the fixed headless launcher. @module */
 import * as hostPath from 'node:path'
+import { z } from 'zod'
 import type { SecurityToolPin } from './local-tools.ts'
 import type { SecurityEnvironment, ToolInstallation } from './workbench/providers.ts'
 
 const utilityPath = '/Ghidra/Framework/Utility/lib/Utility.jar'
 const classLoader = '-Djava.system.class.loader=ghidra.GhidraClassLoader'
 const headlessClass = 'ghidra.app.util.headless.AnalyzeHeadless'
+
+/** Installation identity returned by the packaged probe after checking the distribution and selected JDK. */
+export const ghidraInstallationSchema = z.object({ version: z.string().min(1), location: z.string().min(1), javaVersion: z.string().min(1),
+  javaHome: z.string().min(1), architecture: z.string().min(1) }).strict()
 
 /** Read the distribution directory from a configured launcher for display in the editor.
  * @param prefixArgs - saved launcher arguments.

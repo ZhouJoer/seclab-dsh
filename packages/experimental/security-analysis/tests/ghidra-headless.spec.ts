@@ -77,9 +77,14 @@ async function fixture() {
     const selected = environment.tools.find(tool => tool.id === id)
     expect(selected?.command).toBe(context.environment.tools[0]?.command)
     const argv = selected?.prefixArgs ?? []
-    const hostPath = (path: string) => path.startsWith('/workspace/') ? join(root, path.slice('/workspace/'.length)) : path
     if (argv[0]?.endsWith('DshGhidraProbe.java')) {
-      expect(await readFile(hostPath(argv[0]), 'utf8')).toContain('ToolProvider.getSystemJavaCompiler()')
+      let source = argv[0]
+      if (environment.kind === 'docker') {
+        expect(source).toMatch(/^\/dsh-inputs\/\.dsh-ghidra-probe-[^/]+\/DshGhidraProbe\.java$/)
+        if (!environment.exchangeRoot) throw new Error('Missing Docker fixture exchange mount')
+        source = join(environment.exchangeRoot, source.slice('/dsh-inputs/'.length))
+      }
+      expect(await readFile(source, 'utf8')).toContain('ToolProvider.getSystemJavaCompiler()')
       return { ...complete, stdout: JSON.stringify(metadata) }
     }
     if (argv.includes('-vmargs')) return { ...complete, stdout: '-Djava.system.class.loader=ghidra.GhidraClassLoader\n-Dfile.encoding=UTF8\n' }
@@ -91,6 +96,20 @@ async function fixture() {
     beforeAnalysis: (action: () => Promise<void>) => { runtime.beforeQuery = action },
     run: () => provider.run(provider.resolve(request, context), context) }
 }
+
+it('opens and closes a private session in a project path longer than 260 characters', async () => {
+  const f = await fixture()
+  const workspace = join(f.root, 'a'.repeat(80), 'b'.repeat(80))
+  await mkdir(workspace, { recursive: true })
+  f.context.environment.cwd = workspace
+  const result = await f.run()
+  expect(result.failure).toBeUndefined()
+  const directory = f.observed[0]?.find(arg => arg.startsWith(workspace) && arg.includes('session-'))
+  expect(directory?.length).toBeGreaterThan(260)
+  await f.provider.closeEnvironment(f.context.environment.id)
+  expect(await listGhidraHeadlessCaches(f.context.environment, settings))
+    .toEqual([expect.objectContaining({ complete: true, inUse: false })])
+})
 
 it('publishes only the nine headless Ghidra queries and restricts semantic inputs', async () => {
   const { provider, request, context } = await fixture()
@@ -374,17 +393,46 @@ it.each([
 it('maps owned project and script files into managed Docker while retaining selected container Java paths', async () => {
   const f = await fixture()
   f.context.environment.kind = 'docker'
+  f.context.environment.exchangeRoot = join(f.root, 'runs')
+  await mkdir(f.context.environment.exchangeRoot, { recursive: true })
   f.context.environment.containerId = 'owned-container'
+  f.context.environment.resolvedImageId = 'sha256:' + 'a'.repeat(64)
   f.tool.command = '/opt/selected-java/bin/java'
   f.tool.prefixArgs[2] = '/opt/selected-ghidra/Ghidra/Framework/Utility/lib/Utility.jar'
   expect((await f.run()).failure).toBeUndefined()
   expect(f.observed[0]).toEqual(expect.arrayContaining(['/opt/selected-ghidra/Ghidra/Framework/Utility/lib/Utility.jar']))
-  expect(f.observed[0]?.some(arg => arg.startsWith('/workspace/') && arg.includes('session-'))).toBe(true)
+  expect(f.observed[0]?.some(arg => arg.startsWith('/dsh-inputs/') && arg.includes('session-'))).toBe(true)
+  expect(await readdir(f.root)).not.toContain(settings.cacheDirectory)
+  const absolute = { ...settings, cacheDirectory: join(f.context.environment.exchangeRoot, settings.cacheDirectory) }
+  expect(await listGhidraHeadlessCaches(f.context.environment, absolute)).toHaveLength(1)
+  expect(await listGhidraHeadlessCaches({ ...f.context.environment, id: 'other' }, absolute)).toEqual([])
+  f.context.environment.containerId = 'new-container'
+  expect(decode(await f.run()).raw).toMatchObject({ cacheReused: true, sessionReused: false })
+  await f.provider.closeEnvironment('host')
+  f.context.environment.resolvedImageId = 'sha256:' + 'b'.repeat(64)
+  expect(decode(await f.run()).raw).toMatchObject({ cacheReused: false, sessionReused: false })
+})
+
+it('keeps managed caches on the exchange mount and refuses links outside it', async () => {
+  const f = await fixture()
+  f.context.environment.kind = 'docker'
+  const mount = join(f.root, 'exchange'), foreign = join(f.root, 'foreign')
+  f.context.environment.exchangeRoot = mount
+  await mkdir(mount); await mkdir(foreign)
+  await expect(listGhidraHeadlessCaches(f.context.environment, { ...settings, cacheDirectory: foreign })).rejects.toThrow('writable environment directory')
+  const link = join(mount, settings.cacheDirectory)
+  await symlink(foreign, link, process.platform === 'win32' ? 'junction' : 'dir')
+  try {
+    await expect(listGhidraHeadlessCaches(f.context.environment, settings)).rejects.toThrow('regular directories')
+    expect(await readdir(foreign)).toEqual([])
+  } finally { await unlink(link) }
 })
 
 it('releases a resident Docker lease when another owner already stopped the selected container', async () => {
   const f = await fixture()
   f.context.environment.kind = 'docker'
+  f.context.environment.exchangeRoot = join(f.root, 'runs')
+  await mkdir(f.context.environment.exchangeRoot, { recursive: true })
   f.context.environment.containerId = 'owned-container'
   f.tool.command = '/opt/selected-java/bin/java'
   f.tool.prefixArgs[2] = '/opt/selected-ghidra/Ghidra/Framework/Utility/lib/Utility.jar'
@@ -398,6 +446,25 @@ it('releases a resident Docker lease when another owner already stopped the sele
   f.container.running = true
   expect((await f.run()).failure).toBeUndefined()
   expect(f.observed).toHaveLength(2)
+})
+
+it('inspects a managed installation through its exchange mount and removes the probe after use', async () => {
+  const f = await fixture()
+  f.context.environment.kind = 'docker'
+  f.context.environment.cwd = join(f.root, 'unavailable workspace')
+  f.tool.command = '/opt/selected-java/bin/java'
+  f.tool.prefixArgs[2] = '/opt/selected-ghidra/Ghidra/Framework/Utility/lib/Utility.jar'
+  const inspect = () => inspectGhidraHeadlessInstallation(f.ctx, f.context.environment, f.tool,
+    { durationMs: 1000, maxOutputBytes: 1000, graceMs: 100 }, f.context.signal)
+  await expect(inspect()).rejects.toThrow('writable Docker exchange mount')
+  const mount = join(f.root, 'exchange')
+  await mkdir(mount)
+  f.context.environment.exchangeRoot = mount
+  await expect(inspect()).resolves.toEqual(f.metadata)
+  expect(await readdir(mount)).toEqual([])
+  vi.mocked(runProcess).mockResolvedValue({ ...complete, exitCode: 1, stderr: 'JDK is incompatible' })
+  await expect(inspect()).rejects.toThrow('JDK is incompatible')
+  expect(await readdir(mount)).toEqual([])
 })
 
 it('rejects arbitrary launchers and incompatible Java diagnostics before acquiring a project', async () => {

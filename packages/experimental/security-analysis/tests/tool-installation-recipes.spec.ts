@@ -33,11 +33,12 @@ const fake: InstallationCommandRunner = async (_command, args) => {
   if (args.includes('inspect') && args.includes('{{.Id}}')) return container
   if (args.includes('inspect') && args.includes('container')) return JSON.stringify({ Id: container, State: { Running: true } })
   if (args.includes('/etc/os-release')) return 'ID=kali\n'
-  if (args.includes('imagetools')) return JSON.stringify({ digest: image })
+  if (args.includes('pull')) return 'Digest: ' + image + '\nStatus: Downloaded newer image\n'
+  if (args.includes('{{json .RepoDigests}}')) return JSON.stringify(['kalilinux/kali-last-release@' + image])
   const script = args.at(-1) ?? ''
   if (script.includes('dpkg --audit')) return 'c'.repeat(64) + '\n' + 'd'.repeat(64)
   if (script.includes('--simulate')) return 'Inst nmap (1.0 Kali [amd64])\n'
-  if (script.includes('DSH-PACKAGE')) return "DSH-PACKAGE nmap 1.0\n'https://kali.example/nmap_1.0_amd64.deb' nmap_1.0_amd64.deb 20 SHA256:" + 'e'.repeat(64) + '\nDSH-SHA256 ' + 'e'.repeat(64) + '\n'
+  if (script.includes('DSH-PACKAGE')) return "'https://kali.example/nmap_1.0_amd64.deb' nmap_1.0_amd64.deb 20 SHA256:" + 'e'.repeat(64) + '\nDSH-PACKAGE\nPackage: nmap\nVersion: 1.0\nArchitecture: amd64\nSHA256: ' + 'e'.repeat(64) + '\n'
   if (args.includes('create')) return container
   return 'tool version 1.0'
 }
@@ -52,6 +53,7 @@ it('keeps commercial registrations out of automated recipes and covers the suppo
   expect(ids).toEqual(expect.arrayContaining(['python-runtime', 'python-analysis', 'java', 'ghidra-headless', 'jadx', 'apktool',
     'android-platform-tools', 'wireshark', 'nmap', 'mitmproxy', 'kali-reverse', 'kali-firmware', 'kali-web', 'kali-network']))
   expect(ids.some(id => /ida|hopper|kuna|jeb/u.test(id))).toBe(false)
+  expect(toolInstallationRecipes().find(recipe => recipe.id === 'kali-reverse')?.toolIds).toContain('ghidra-headless')
 })
 
 it('pins the external daemon endpoint and immutable container id before approval', async () => {
@@ -104,10 +106,36 @@ it('resolves managed-image metadata in a temporary owned container and removes i
   }
   await expect(previewContainerToolRecipe(request, { toolRoot: root, environment: managed, signal }, run, bounds)).rejects.toThrow('Fixture repository unavailable')
   const create = commands.find(args => args.includes('create'))!, name = create[create.indexOf('--name') + 1]!
+  const tagged = 'kalilinux/kali-last-release', pinned = tagged + '@' + image
+  expect(commands).toContainEqual(['--host', 'npipe:////./pipe/dockerDesktopLinuxEngine', 'pull', '--platform=linux/amd64', tagged])
+  expect(commands.find(args => args.includes('{{json .RepoDigests}}'))?.at(-1)).toBe(pinned)
+  expect(create).toContain(pinned)
   expect(name).toMatch(/^dsh-install-preview-/u)
   expect(commands.at(-1)?.slice(-4)).toEqual(['rm', '--force', '--volumes', name])
   expect(commands.some(args => args.at(-1) === 'apt-get update')).toBe(true)
   expect(commands.some(args => args.includes('build'))).toBe(false)
+})
+
+it('rejects a digest belonging to another repository before creating a Kali resolver', async () => {
+  const commands: string[][] = [], root = await directory()
+  const managed: SecurityEnvironment = { id: 'kali', label: 'Kali', kind: 'docker', cwd: root, tools: environment.tools }
+  const run: InstallationCommandRunner = async (command, args, cwd, cancellation) => {
+    commands.push(args)
+    if (args.includes('{{json .RepoDigests}}')) return JSON.stringify(['other/repository@' + image])
+    return fake(command, args, cwd, cancellation)
+  }
+  await expect(previewContainerToolRecipe(request, { toolRoot: root, environment: managed, signal }, run, bounds)).rejects.toThrow('repository')
+  expect(commands.some(args => args.includes('create'))).toBe(false)
+})
+
+it('creates the resolver from an explicitly selected Kali digest without resolving the mutable tag', async () => {
+  const root = await directory(), commands: string[][] = [], base = 'kalilinux/kali-last-release@' + image
+  const managed: SecurityEnvironment = { id: 'kali', label: 'Kali', kind: 'docker', cwd: root, tools: environment.tools }
+  const plan = await previewContainerToolRecipe({ ...request, options: { base } }, { toolRoot: root, environment: managed, signal },
+    async (command, args, cwd, cancellation) => { commands.push(args); return fake(command, args, cwd, cancellation) }, bounds)
+  expect(plan.data.base).toBe(base)
+  expect(commands.some(args => args.includes('pull'))).toBe(false)
+  expect(commands.find(args => args.includes('create'))).toContain(base)
 })
 
 it('inspects reverse-package artifacts only in a temporary resolver while external APT simulation stays read-only', async () => {
@@ -166,16 +194,49 @@ it('records a managed Kali headless launcher using measured Java and Ghidra path
     data: { ...base.data, containerId: '', base: image } }
   await mkdir(plan.destination, { recursive: true }); await writeFile(join(plan.destination, 'image-id'), image)
   const result = await reconcileContainerToolRecipe(plan, context, async (command, args, cwd, cancellation) => {
-    if (args.at(-1)?.includes('application.properties')) return '/usr/lib/jvm/java-25/bin/java\n/usr/share/ghidra/Ghidra/Framework/Utility/lib/Utility.jar\n12.2\n'
-    if (args.includes('-XshowSettings:properties')) return 'sun.arch.data.model = 64\njava.version = 25.0.1\n'
-    if (args.includes('-L')) return 'r2ghidra 6.2.6 ghidra'
+    if (args.at(-1)?.includes('dpkg-query -L ghidra')) return '/usr/lib/jvm/java-25/bin/java\n/usr/share/ghidra\n'
+    if (args.at(-1)?.includes('class DshGhidraProbe')) {
+      expect(args).toContain('--network=none')
+      expect(args.slice(-4, -1)).toEqual(['sh', '/usr/lib/jvm/java-25/bin/java', '/usr/share/ghidra'])
+      return JSON.stringify({ version: '12.2', location: '/usr/share/ghidra', javaVersion: '25.0.1', javaHome: '/usr/lib/jvm/java-25', architecture: 'amd64' })
+    }
+    if (args.includes('Lcj')) return '[{"name":"r2ghidra","version":"6.2.6"}]'
     return fake(command, args, cwd, cancellation)
   })
   expect(result?.environment?.tools.find(tool => tool.id === 'ghidra-headless')).toMatchObject({
     command: '/usr/lib/jvm/java-25/bin/java', prefixArgs: ['-Djava.system.class.loader=ghidra.GhidraClassLoader', '-cp',
       '/usr/share/ghidra/Ghidra/Framework/Utility/lib/Utility.jar', 'ghidra.Ghidra', 'ghidra.app.util.headless.AnalyzeHeadless'],
   })
-  expect(result?.installations.find(receipt => receipt.toolId === 'ghidra-headless')?.version).toBe('12.2')
+  expect(result?.installations.find(receipt => receipt.toolId === 'ghidra-headless')).toMatchObject({
+    version: '12.2', metadata: { ghidraDir: '/usr/share/ghidra', javaVersion: '25.0.1' },
+  })
+})
+
+it('rejects an incompatible selected JDK during external Ghidra reconciliation', async () => {
+  const plan = { ...await externalPlan(await directory()), recipeId: 'kali-reverse' }
+  const run: InstallationCommandRunner = async (command, args, cwd, cancellation) => {
+    const script = args.at(-1) ?? ''
+    if (script.includes('printf running')) return '0'
+    if (script.includes('dpkg-query -L ghidra')) return '/opt/old-jdk/bin/java\n/usr/share/ghidra\n'
+    if (script.includes('class DshGhidraProbe')) {
+      expect(args).toContain(container)
+      expect(args[args.indexOf('sh') + 2]).toContain('/dev/stdin')
+      throw new Error('Ghidra 12.2 requires JDK 25+; selected Java is 21')
+    }
+    if (args.includes('Lcj')) return '[{"name":"r2ghidra","version":"6.2.6"}]'
+    return fake(command, args, cwd, cancellation)
+  }
+  await expect(reconcileContainerToolRecipe(plan, context, run)).rejects.toThrow('requires JDK 25+')
+})
+
+it('requires the named r2ghidra core plugin when verifying the reverse group', async () => {
+  const plan = { ...await externalPlan(await directory()), recipeId: 'kali-reverse' }
+  const run: InstallationCommandRunner = async (command, args, cwd, cancellation) => {
+    if (args.at(-1)?.includes('printf running')) return '0'
+    if (args.slice(-5).join(' ') === 'r2 -q -c Lcj --') return '[{"name":"other","desc":"mentions ghidra"}]'
+    return fake(command, args, cwd, cancellation)
+  }
+  await expect(reconcileContainerToolRecipe(plan, context, run)).rejects.toThrow('Required tool verification failed: r2ghidra')
 })
 
 it('extracts complete ZIP members into a fresh private directory', async () => {

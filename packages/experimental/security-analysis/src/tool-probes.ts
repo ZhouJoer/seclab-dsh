@@ -24,7 +24,7 @@ export function probeArguments(tool: ToolDefinition, override?: string[]): strin
  * @param output - bounded successful subprocess output.
  * @returns measured identity, or null when the requested plugin is absent.
  */
-export function probeIdentity(tool: ToolDefinition, output: string): {
+export function probeIdentity(tool: Pick<ToolDefinition, 'id' | 'probe'>, output: string): {
   version: string
   location?: string
   python?: ToolboxTool['python']
