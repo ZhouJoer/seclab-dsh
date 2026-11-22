@@ -396,6 +396,13 @@ describe('experiment interpretation through the real loop', () => {
     expect(calls(f)).toHaveLength(2)
     expect(experimentNoticeValues(f).map(value => value.status)).toEqual(reserved
       ? ['reviewed', 'unreviewed', 'reviewed'] : ['reviewed', 'reviewed', 'unreviewed'])
+    if (reserved) {
+      const notice = experimentNoticeValues(f)[1]
+      expect(notice).toMatchObject({ issue: 'reserved-interpretation-call', operationCallId: 'write-1',
+        producerCallId: 'measure-1', scientificallyVerified: false })
+      expect(notice).not.toHaveProperty('basisKey')
+      expect(notice).not.toHaveProperty('scriptPath')
+    }
     for (const index of [0, 1, 2]) expect(executedResult(f, 'write-' + index).data.message.isError).toBe(false)
   })
 

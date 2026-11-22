@@ -44,6 +44,8 @@
         provider: deepseek-official
         model: deepseek-v4-flash
         recoveryEnabled: false
+        maxPerTurn: 2
+        minConsultationIntervalMs: 0
         handoffReviewEnabled: false
         completionReviewEnabled: false
         adoptionReviewEnabled: false
