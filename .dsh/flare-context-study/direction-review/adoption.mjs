@@ -148,7 +148,7 @@ const verdictSchema = z.object({ decision: z.enum(['observe', 'supported', 'chec
   rationale: z.string().trim().min(1).max(6000), evidenceRefs: z.array(z.string().min(1)).min(1).max(64),
   nextCheck: z.string().max(6000).optional(), check: checkSchema.optional() }).strict()
 
-/** Accept complete source-linked reviews; proposed checks authorize no automatic tool execution. */
+/** Retain a cited observation when its optional check uses an unavailable tool. Only a reviewed verdict can grant permission. */
 export function parseAdoptionReview(answer, packet, config) {
   const envelope = parseReviewEnvelope(answer)
   let value = envelope.status === 'parsed' ? envelope.value : undefined
@@ -166,7 +166,12 @@ export function parseAdoptionReview(answer, packet, config) {
     return { status: 'unreviewed', message: '需要下一检查的复核必须提供非空 nextCheck 描述；没有将缺失实验当作复核通过。' }
   const verdict = { ...parsed.data, nextCheck: parsed.data.nextCheck === undefined ? '' : parsed.data.nextCheck }
   const references = resolveReviewReferences(packet, verdict.evidenceRefs)
-  if (verdict.check && !config.checkTools.includes(verdict.check.name)
+  const unavailableCheckTool = verdict.check && !config.checkTools.includes(verdict.check.name)
+  if (unavailableCheckTool && verdict.decision === 'observe' && verdict.nextCheck.trim() && !references.referenceIssues.length)
+    return { status: 'unreviewed', scientificallyVerified: false, ...references,
+      observation: { rationale: verdict.rationale, evidenceRefs: references.evidenceRefs, omittedCheckReason: 'tool-not-allowed' },
+      message: '保留顾问对所引证据的意见。建议的检查工具不在允许列表内，本次操作仍未获复核许可。' }
+  if (unavailableCheckTool
     || verdict.check && !verdict.nextCheck.trim()
     || verdict.decision === 'check-required' && (!verdict.check || !verdict.nextCheck.trim())
     || verdict.check && commandFingerprint(verdict.check.name, verdict.check.arguments) === packet.toolFingerprint

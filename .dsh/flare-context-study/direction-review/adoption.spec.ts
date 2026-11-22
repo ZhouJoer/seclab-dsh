@@ -279,6 +279,26 @@ describe('adoption review interpretation and proposed checks', () => {
     expect(parseAdoptionReview(JSON.stringify(review({ decision: 'observe', check: operation })), packet, config).status).toBe('unreviewed')
   })
 
+  it('retains a cited opinion without granting permission for the operation or its unavailable optional check', () => {
+    const f = withDecision()
+    const packet = adoptionPacket(operation, f.session, state, config)
+    const verdict = review({ decision: 'observe', evidenceRefs: ['r2'], check: { name: 'read_catalog', arguments: {} } })
+    const answer = JSON.stringify(verdict)
+    const parsed = parseAdoptionReview(answer, packet, config)
+    expect(parsed).toMatchObject({ status: 'unreviewed', scientificallyVerified: false,
+      observation: { rationale: verdict.rationale, evidenceRefs: ['source'], omittedCheckReason: 'tool-not-allowed' } })
+    for (const field of ['decision', 'nextCheck', 'check']) expect(parsed).not.toHaveProperty(field)
+    f.event('helper/auto-start', { consultationId: 'opinion', question: { reason: packet.reason, context: packet.context } })
+    f.event('helper/auto-end', { consultationId: 'opinion', status: 'completed', answer })
+    expect(acceptedDecisionFromSession(f.session, state, config, packet)).toBeUndefined()
+    for (const changes of [{ evidenceRefs: ['r2', 'invented'] }, { nextCheck: ' ' }, { decision: 'check-required' },
+      { rationale: '' }, { check: { name: 'read_catalog', arguments: [] } }]) {
+      const invalid = parseAdoptionReview(JSON.stringify({ ...verdict, ...changes }), packet, config)
+      expect(invalid.status).toBe('unreviewed')
+      expect(invalid).not.toHaveProperty('observation')
+    }
+  })
+
   it('normalizes a nextCheck object only when it exactly repeats the required check', () => {
     const f = withDecision()
     const packet = adoptionPacket(operation, f.session, state, config)

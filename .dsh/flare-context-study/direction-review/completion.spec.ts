@@ -5,14 +5,30 @@ const config = { excludedTools: [], checkTools: ['pwsh'], completionMaxRequestBy
 const manifest = { summary: 'Recovered report', limitations: 'Live changes are outside the static backup objective.',
   results: [{ title: 'Totals', result: 'A=9 B=12', toolCallIds: ['verify'], evidenceIds: [] }] }
 const view = { records: [{ kind: 'engagement', value: { objective: 'Recover both catalog and depot totals from the supplied static backup.' } }] }
-function fixture(output = 'verified all rows; A=9 B=12', isError = false) {
+function fixture(output = 'verified all rows; A=9 B=12', isError = false, callId = 'verify') {
   return { id: 'session', snapshotEvents: () => [
-    { seq: 1, type: 'tool/call', data: { name: 'read_data', callId: 'verify', arguments: '{"path":"report"}' } },
-    { seq: 2, type: 'tool/result', data: { message: { toolCallId: 'verify', isError, content: [{ type: 'text', text: output }] } } },
+    { seq: 1, type: 'tool/call', data: { name: 'read_data', callId, arguments: '{"path":"report"}' } },
+    { seq: 2, type: 'tool/result', data: { message: { toolCallId: callId, isError, content: [{ type: 'text', text: output }] } } },
   ] }
 }
 
 describe('completion scope evidence', () => {
+  it('offers a source to inspect for a mistyped call ID and requires an exact resubmission', () => {
+    const exact = 'call_abc12345aaa'
+    const typo = 'call_abc12345aab'
+    const source = fixture('A=9', false, exact)
+    const withRef = (ref: string) => ({ ...manifest, results: [{ ...manifest.results[0], toolCallIds: [ref] }] })
+    const lookup = completionPacket(withRef(typo), source, {}, config, view)
+    expect(lookup).toMatchObject({ status: 'unreviewed', missing: [typo], referenceIssues: [
+      { inspectCandidate: { callId: exact, ref: 'r2', tool: 'read_data' } },
+    ] })
+    expect(completionPacket(withRef(exact), source, {}, config, view).status).toBe('ready')
+    const other = fixture('B=12', false, 'call_abc12345bbb')
+    const both = { ...source, snapshotEvents: () => [...source.snapshotEvents(),
+      ...other.snapshotEvents().map(event => ({ ...event, seq: event.seq + 2 }))] }
+    expect(completionPacket(withRef(typo), both, {}, config, view).referenceIssues[0]).not.toHaveProperty('inspectCandidate')
+    expect(completionPacket(withRef('call_abc'), source, {}, config, view).referenceIssues[0]).not.toHaveProperty('inspectCandidate')
+  })
   it('resolves a saved evidence ID through its original completed call rather than trusting the saved summary', () => {
     const selected = { ...manifest, results: [{ ...manifest.results[0], toolCallIds: [], evidenceIds: ['saved-total'] }] }
     const records = [...view.records, { kind: 'evidence', value: { id: 'saved-total', source: { sessionId: 'session', callId: 'verify' }, summary: 'Reported totals.' } }]
@@ -52,6 +68,34 @@ describe('completion scope evidence', () => {
     const selected = { ...manifest, results: [{ ...manifest.results[0], evidenceIds: ['e1'] }] }
     expect(completionPacket(selected, fixture(), {}, config, { records: [...view.records,
       { kind: 'evidence', value: { id: 'e1', incomplete: true } }] }).status).toBe('unreviewed')
+  })
+  it('identifies the largest serialized sources of an oversized packet without copying their contents', () => {
+    const ids = ['first', 'second', 'third', 'fourth']
+    const rows = ids.flatMap((id, index) => [
+      { seq: index * 2 + 1, type: 'tool/call', data: { name: 'read_data', callId: id, arguments: '{}' } },
+      { seq: index * 2 + 2, type: 'tool/result', data: { message: { toolCallId: id, isError: false,
+        content: [{ type: 'text', text: '数据"\n'.repeat(20 * (index + 1)) }] } } },
+    ])
+    const session = { id: 'session', snapshotEvents: () => rows }
+    const saved = { id: 'saved-first', source: { sessionId: session.id, callId: 'first' }, summary: '记录'.repeat(500) }
+    const records = [...view.records, { kind: 'evidence', value: saved }]
+    const selection = { ...manifest, results: [{ ...manifest.results[0], toolCallIds: ids, evidenceIds: [saved.id] }] }
+    const ready = completionPacket(selection, session, {}, config, { records })
+    const packet = JSON.parse(ready.context)
+    const bytes = (value: object) => Buffer.byteLength(JSON.stringify(value))
+    const requestBytes = Buffer.byteLength(ready.context)
+    const report = completionPacket(selection, session, {}, { ...config, completionMaxRequestBytes: requestBytes - 1 }, { records })
+    expect(report).toMatchObject({ status: 'unreviewed', issue: 'packet-over-budget', requestBytes, maxRequestBytes: requestBytes - 1,
+      manifestBytes: bytes(packet.manifest), sourceCount: 4 })
+    expect(report.largestSources).toEqual([
+      { ref: 'r2', callId: 'first', bytes: bytes(packet.observations[0]) + bytes(packet.savedEvidence[0]) },
+      { ref: 'r8', callId: 'fourth', bytes: bytes(packet.observations[3]) },
+      { ref: 'r6', callId: 'third', bytes: bytes(packet.observations[2]) },
+    ])
+    expect(report).not.toHaveProperty('context')
+    expect(JSON.stringify(report)).not.toContain('数据')
+    expect(JSON.stringify(report)).not.toContain(saved.summary)
+    expect(completionPacket(selection, session, {}, { ...config, completionMaxRequestBytes: requestBytes }, { records })).toEqual(ready)
   })
   it('uses the same manifest for both completion entry paths', () => {
     const command = { ...manifest, results: [{ ...manifest.results[0], toolCallIds: undefined, citations: [{ kind: 'tool', callId: 'verify' }] }] }

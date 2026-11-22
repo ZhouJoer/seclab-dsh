@@ -360,7 +360,7 @@ export function apply(ctx, input) {
     const explorationSlots = config.maxPerTurn - reservedCalls
     if (config.reserveInterpretationCall && packet.measurementCited === false && explorationSlots > 1
       && state.calls === explorationSlots - 1)
-      return { status: 'unreviewed', message: '剩余一次探索咨询优先用于显式登记的决定或引用实测输出的分析脚本。当前解释仍待核对，可继续独立检查。' }
+      return { status: 'unreviewed', issue: 'reserved-interpretation-call', message: '保留最后一次探索复核。可继续独立检查，采用该前提时请登记决定。' }
     if (state.calls >= config.maxPerTurn - reservedCalls
       || spent + reservation(packet.context, reviewConfig, question) + reservedTokens > config.maxTokensPerTurn)
       return { status: 'unreviewed', message: '复核预算不足；最后交接保留独立额度。未复核的前提不能成为已验证结论。' }
@@ -436,14 +436,19 @@ export function apply(ctx, input) {
       if (concern) throw new HarnessError(JSON.stringify({ ...concern.review, executed: false, reused: true,
         disposition: '同一代码、来源和参数仍有已记录的具体疑点；本次未复核不能清除它。先执行建议检查或修正脚本，预算耗尽不代表通过。' }), 'EXPERIMENT_CHECK_REQUIRED')
       const result = await next()
+      const detail = verdict.issue === 'reserved-interpretation-call' ? {
+        operationCallId: exec.callId, producerCallId: packet.producerCallId,
+      } : {
+        scriptPath: packet.scriptPath, codeSha256: packet.scriptCodeSha256, basisKey: packet.basisKey,
+        producerCallId: packet.producerCallId,
+        scope: verdict.status === 'unreviewed'
+          ? '本次自动核对未覆盖该解释与操作；继续走原工具权限与执行流程，不表示代码、实验条件或解释得到支持。须自行核对原始字段及控制条件；后续依赖前提的排除或昂贵分支仍需显式登记。'
+          : '仅核对本次代码、结果、解释与操作；放行和进程完成不认证实验条件、阴性结论或研究解释。',
+      }
       return { ...result, additionalContexts: [...result.additionalContexts ?? [], createUserMessage({
         source: { kind: 'helper-checkpoint', form: 'notice', summary: 'Generated experiment review' },
         content: [{ type: 'text', text: JSON.stringify({ kind: 'automatic-experiment-review', ...verdict,
-          scientificallyVerified: false, stage: config.automaticExperimentStage, scriptPath: packet.scriptPath,
-          codeSha256: packet.scriptCodeSha256, basisKey: packet.basisKey, producerCallId: packet.producerCallId,
-          scope: verdict.status === 'unreviewed'
-            ? '本次自动核对未覆盖该解释与操作；继续走原工具权限与执行流程，不表示代码、实验条件或解释得到支持。须自行核对原始字段及控制条件；后续依赖前提的排除或昂贵分支仍需显式登记。'
-            : '仅核对本次代码、结果、解释与操作；放行和进程完成不认证实验条件、阴性结论或研究解释。' }) }],
+          scientificallyVerified: false, stage: config.automaticExperimentStage, ...detail }) }],
       })] }
     }
     if (packet.status !== 'ready') return executeWithNotice({ ...packet, status: 'unreviewed' })

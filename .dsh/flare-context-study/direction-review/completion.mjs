@@ -27,6 +27,17 @@ const manifestSchema = z.object({ summary: z.string().min(1), limitations: z.str
   })).min(1),
 })
 
+/** A unique hexadecimal ID prefix locates a record for inspection. The submitted citation remains unresolved. */
+function completionReferenceIssue(issue, pairs, callIds) {
+  if (issue.status !== 'unresolved' || !callIds.includes(issue.inputRef)) return issue
+  const prefix = /^((?:[a-z][a-z0-9-]*_)?[a-f0-9]{8})[a-f0-9]*$/i.exec(issue.inputRef)?.[1]
+  if (!prefix) return issue
+  const matches = pairs.filter(pair => pair.callId.startsWith(prefix))
+  if (matches.length !== 1) return issue
+  const [pair] = matches
+  return { ...issue, inspectCandidate: { callId: pair.callId, ref: 'r' + pair.resultSeq, tool: pair.name } }
+}
+
 /** Attach complete cited records, including older turns, without accepting their interpretation as fact. */
 export function completionPacket(args, session, state, config, view) {
   const parsed = manifestSchema.safeParse(args)
@@ -42,20 +53,34 @@ export function completionPacket(args, session, state, config, view) {
   const records = view.records.filter(item => item.kind === 'evidence' && evidenceIds.includes(item.value.id))
   const missing = resolutions.filter(result => result.status !== 'resolved').map(result => result.inputRef)
   if (missing.length || !callIds.length && !evidenceIds.length) return { status: 'unreviewed',
-    message: '完成声明缺少可解析的已完成原始调用；工作台 evidenceId 必须绑定到可读取的 source.sessionId/callId，保存摘要或待执行命令不能替代实际验证。',
-    missing, referenceIssues: resolutions.filter(result => result.status !== 'resolved') }
+    message: '完成声明缺少可解析的已完成原始调用。若有 inspectCandidate，先核对其记录再修正引用。工作台 evidenceId 须绑定原始调用。',
+    missing, referenceIssues: resolutions.filter(result => result.status !== 'resolved')
+      .map(issue => completionReferenceIssue(issue, all, callIds)) }
   if (records.some(record => record.value.incomplete || record.value.failure)) return { status: 'unreviewed',
     message: '引用的已存证据标记为不完整或失败，不能据此声明任务已完成。保存部分进展或提供完整验证。' }
   const unavailable = pairs.filter(pair => pair.isError || pair.recordedPartial || pair.nonTextBlocks
     || config.checkTools.includes(pair.name) && pair.execution?.status !== 'completed')
   if (unavailable.length) return { status: 'unreviewed', message: '引用包含失败、未完整记录或未确认执行的结果，不能将其作为完成验证。读取已有完整结果或执行窄范围验证。',
     unavailable: unavailable.map(pair => evidenceBinding(session, pair, config)) }
+  const observations = pairs.map(pair => ({ ...evidenceBinding(session, pair, config), arguments: pair.arguments.text, output: pair.result.text }))
+  const savedEvidence = records.map(record => record.value)
   const context = JSON.stringify({ objective, manifest, submissionStatus: '拟提交，尚未保存；仅宿主成功执行提交后才有保存回执。',
     coverage: '原始观察与主模型提交分开。保存的evidence只包含已存记录，若不足以判断请报告缺口。',
-    observations: pairs.map(pair => ({ ...evidenceBinding(session, pair, config), arguments: pair.arguments.text, output: pair.result.text })),
-    savedEvidence: records.map(record => record.value) })
-  if (Buffer.byteLength(context) > config.completionMaxRequestBytes) return { status: 'unreviewed',
-    message: '完成复核材料超过配置预算；请引用更窄且完整的验证输出。未发送裁剪材料，也未将未复核视为通过。' }
+    observations, savedEvidence })
+  const requestBytes = Buffer.byteLength(context)
+  if (requestBytes > config.completionMaxRequestBytes) {
+    const sources = observations.map(observation => ({ ref: observation.ref, callId: observation.callId,
+      bytes: Buffer.byteLength(JSON.stringify(observation)) }))
+    const byCall = new Map(sources.map(source => [source.callId, source]))
+    for (const evidence of savedEvidence) {
+      const source = byCall.get(evidence.source?.callId)
+      if (source && evidence.source.sessionId === session.id) source.bytes += Buffer.byteLength(JSON.stringify(evidence))
+    }
+    return { status: 'unreviewed', issue: 'packet-over-budget', requestBytes, maxRequestBytes: config.completionMaxRequestBytes,
+      manifestBytes: Buffer.byteLength(JSON.stringify(manifest)), sourceCount: sources.length,
+      largestSources: sources.sort((a, b) => b.bytes - a.bytes).slice(0, 3),
+      message: '请按 largestSources 定位占用最大的来源，改用能支持同一主张的完整短输出，并保留必需证据。manifestBytes 表示完成声明本身占用的字节。' }
+  }
   return { status: 'ready', context, refs: pairs.map(pair => pair.callId), referenceAliases: referenceAliases(pairs),
     reason: COMPLETION_REASON + createHash('sha256').update(context).digest('hex') }
 }

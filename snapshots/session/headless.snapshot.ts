@@ -1426,10 +1426,22 @@ describe('headless recorded-session snapshots', () => {
               const events = parseSessionLog(actualLogs[0]!.content)
               const results = events.flatMap(event => event.type === 'tool/result' ? [event.data.message] : [])
               expect(results.map(result => [result.toolCallId, result.isError])).toEqual([
-                ['source', false], ['measure', false], ['dependent', true], ['check-full', false],
+                ['source', false], ['measure', false], ['dependent', true], ['check-full', false], ['count-rows', false],
               ])
               expect(JSON.stringify(results[2])).toContain('check-required')
               expect(JSON.stringify(results[2])).not.toContain('dependent exclusion must remain paused')
+              const counted = events.findIndex(event => event.type === 'tool/result' && event.data.message.toolCallId === 'count-rows')
+              const notices = events.slice(counted + 1).filter(event => event.type === 'user/message'
+                && event.data.source.kind === 'helper-checkpoint' && event.data.source.summary === 'Generated experiment review')
+              expect(notices).toHaveLength(1)
+              const notice = notices[0]
+              if (notice?.type !== 'user/message' || notice.data.content[0]?.type !== 'text') throw new Error('Missing model-visible review notice')
+              const reservation = JSON.parse(notice.data.content[0].text)
+              expect(reservation).toMatchObject({ issue: 'reserved-interpretation-call', status: 'unreviewed',
+                operationCallId: 'count-rows', producerCallId: 'check-full', scientificallyVerified: false, stage: 'interpretation' })
+              expect(reservation).not.toHaveProperty('scriptPath')
+              expect(reservation).not.toHaveProperty('basisKey')
+              expect(events.slice(events.indexOf(notice) + 1).some(event => event.type === 'assistant/message')).toBe(true)
               const review = events.filter(event => event.type === 'helper/auto-start')
               expect(review).toHaveLength(1)
               expect(JSON.stringify(review[0])).toContain('The sampled rows point towards retaining only even entries')
