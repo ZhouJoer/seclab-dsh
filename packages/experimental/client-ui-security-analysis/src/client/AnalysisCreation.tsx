@@ -53,6 +53,7 @@ export function AnalysisCreation(props: AnalysisCreationActions & PropsLocale<ty
   }, [workspaceId])
   return <section className={css.creation} aria-label={t('newAnalysis')}>
     <h2>{t('newAnalysis')}</h2><p>{t('analysisEnvironmentHint')}</p>
+    <details><summary>{t('miningEntryHintTitle')}</summary><p>{t('miningEntryHint')}</p></details>
     {error && <p role="alert">{error}<button disabled={busy} onClick={() => void run(() => configuration
       ? Promise.resolve(configuration) : props.configurationForWorkspace(workspaceId))}>{t('dashboardRetry')}</button></p>}
     {configuration?.workspace && (!configuration.workspace.environmentIds.length || configuration.workspace.maxAttempts === undefined)
