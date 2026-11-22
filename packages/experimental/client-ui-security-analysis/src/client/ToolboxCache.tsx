@@ -5,6 +5,12 @@ import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type { NS } from './locales.ts'
 import css from './Workbench.module.css'
 
+const cacheIssueLabels = {
+  'unverified-owner': 'toolGhidraCacheUnknownOwner',
+  'invalid-ready': 'toolGhidraCacheInvalidReady',
+  'unknown-lease': 'toolGhidraCacheUnknownLease',
+} as const
+
 /** Cache maintenance requires an explicit operator action and never stops analysis.
  * @param props - selected environment, authenticated action and localized labels.
  * @returns cache entry states and guarded removal controls.
@@ -33,8 +39,10 @@ export function ToolboxCache(props: PropsLocale<typeof NS> & {
     {error && <p role="alert">{error}</p>}
     {entries?.length === 0 && <p>{props.t('toolGhidraCacheEmpty')}</p>}
     {entries?.map(entry => <div className={css.card} key={entry.key}>
-      <p><code>{entry.key}</code> · {props.t(entry.inUse ? 'toolGhidraCacheBusy' : entry.complete ? 'toolGhidraCacheComplete' : 'toolGhidraCacheIncomplete')}</p>
-      <button disabled={busy || entry.inUse} onClick={() => void run(entry.key)}>{props.t('toolGhidraCacheRemove')}</button>
+      <p><code>{entry.key}</code> · {props.t(entry.issue ? cacheIssueLabels[entry.issue]
+        : entry.inUse ? 'toolGhidraCacheBusy' : entry.complete ? 'toolGhidraCacheComplete' : 'toolGhidraCacheIncomplete')}</p>
+      {entry.issue && entry.issue !== 'unknown-lease' && entry.inUse && <p>{props.t('toolGhidraCacheBusy')}</p>}
+      <button disabled={busy || entry.inUse || entry.issue === 'unverified-owner'} onClick={() => void run(entry.key)}>{props.t('toolGhidraCacheRemove')}</button>
     </div>)}
   </section>
 }

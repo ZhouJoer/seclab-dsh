@@ -31,7 +31,10 @@ export function registerToolAdapters(ctx: Context, options: {
       description: adapter.description + ' Uses operator configuration and saves evidence. '
         + (adapter.provider === 'tool-adapter'
           ? 'Returns a bounded item page; read further items with security_evidence itemOffset/itemLimit.'
-          : 'Returns a bounded receipt; read original retained output with security_evidence offset/length.'),
+          : 'Returns a bounded receipt; read original retained output with security_evidence offset/length.')
+        + (adapter.id === 'ghidra-headless'
+          ? ' Use nextItemOffset to read saved evidence. Use nextQueryOffset as offset on the same Ghidra query to collect more results.'
+          : ''),
       parameters,
       output: { schema: { type: 'json' }, render: (_args, value: JsonValue) => [{ type: 'text', text: JSON.stringify(value) }] },
       async execute(args, exec) {
@@ -54,7 +57,8 @@ export function registerToolAdapters(ctx: Context, options: {
             operation: adapter.provider === 'tool-adapter' ? adapter.id + '.' + operation : operation,
             assetId, environmentId: admitted?.success ? admitted.data.environmentId
               : settings.route(adapter.id, project.value.environmentIds, environmentId), parameters, impact: 'observe' })
-          const evidence = await controller.observe(sessionId, request, exec.callId, AbortSignal.any([exec.signal, options.signal]))
+          const { record: evidence, collected } = await controller.observeWithSource(sessionId, request, exec.callId,
+            AbortSignal.any([exec.signal, options.signal]))
             .catch((error: unknown) => {
               const saved = controller.view(sessionId).records.find(record => record.kind === 'evidence'
               && record.value.source.sessionId === sessionId && record.value.source.callId === exec.callId)
@@ -74,7 +78,7 @@ export function registerToolAdapters(ctx: Context, options: {
             return receipt
           }
           const page = adapterResultPage(await controller.artifacts.read(evidence.value.artifact), evidence.value.id,
-            0, options.maxItems, options.modelResultBytes - 128)
+            0, options.maxItems, options.modelResultBytes - 128, collected ? 'tool-query' : 'saved-evidence')
           if (!page || typeof page !== 'object' || Array.isArray(page)) throw new Error('Expected an adapter result page')
           return { ...page, revision: controller.view(sessionId).revision }
         }

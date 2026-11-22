@@ -1,5 +1,7 @@
 /** Tool discovery preserves configured installations and separates runtime health. @module */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { join } from 'node:path'
+import { ghidraLauncherPin } from '../src/ghidra-launcher.ts'
 import { Context } from '@deepseek-ai/cordis'
 import { SubprocessExecutableNotFoundError } from '@deepseek-ai/dsh-subprocess'
 import { inspectToolbox } from '../src/toolbox.ts'
@@ -30,6 +32,21 @@ function fixture(available = ['python', 'radare2', 'docker']) {
     inspectToolbox(ctx, environment, limits, signal, toolIds)
   return { inspect, resolveExecutable }
 }
+
+it('inspects Ghidra with the private JDK even if the standalone Java command is unavailable', async () => {
+  const distribution = join(env.cwd, '已有工具', 'Ghidra 12')
+  const java = join(env.cwd, 'Private JDK', 'bin', process.platform === 'win32' ? 'java.exe' : 'java')
+  const pin = ghidraLauncherPin('local', distribution, java)
+  run.mockResolvedValue(ok(JSON.stringify({ version: '12.2', location: distribution, javaVersion: '25', javaHome: '/jdk', architecture: 'amd64' })))
+  const { inspect, resolveExecutable } = fixture([])
+  const inventory = await inspect({ ...env, tools: [{ id: 'ghidra-headless', ...pin, source: 'Operator' }] }, undefined, ['ghidra-headless'])
+  expect(inventory.tools).toMatchObject([{ id: 'ghidra-headless', status: 'available', location: distribution, command: java }])
+  expect(inventory.tools[0]?.checks?.find(check => check.kind === 'compatibility')).toMatchObject({ status: 'passed', code: 'compatible-jdk' })
+  run.mockResolvedValue({ ...ok('Incompatible JDK'), exitCode: 1 })
+  const rejected = await inspect({ ...env, tools: [{ id: 'ghidra-headless', ...pin, source: 'Operator' }] }, undefined, ['ghidra-headless'])
+  expect(rejected.tools[0]?.checks?.find(check => check.kind === 'compatibility')).toMatchObject({ status: 'unknown' })
+  expect(resolveExecutable).not.toHaveBeenCalled()
+})
 beforeEach(() => {
   run.mockReset()
   run.mockImplementation(async (_ctx, _env, id) => ok(id === 'python' ? pythonIdentity()

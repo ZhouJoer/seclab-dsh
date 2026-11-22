@@ -8,7 +8,10 @@ export const NS = 'security-workbench'
 /** Chinese operator-facing security copy. */
 export const zh = {
   ...installationZh,
-  toolGhidraCaches: '查看 Ghidra 项目缓存', toolGhidraCacheEmpty: '尚无项目缓存', toolGhidraCacheBusy: '正在使用',
+  toolGhidraCaches: '查看 Ghidra 项目缓存', toolGhidraCacheEmpty: '尚无项目缓存', toolGhidraCacheBusy: '缓存已锁定',
+  toolGhidraCacheUnknownOwner: '无法确认缓存归属，请检查所有者记录',
+  toolGhidraCacheInvalidReady: '完成记录无法验证，未锁定时可清理后重新分析',
+  toolGhidraCacheUnknownLease: '无法检查缓存锁，请核对分析进程和目录权限',
   toolGhidraCacheComplete: '分析已完成', toolGhidraCacheIncomplete: '分析未完成', toolGhidraCacheRemove: '清理缓存',
   toolTemporaryDirectory: '此工具的临时目录（可选）', toolStateFilter: '工具状态', toolConfigured: '已配置', toolNeedsAttention: '需要处理',
   toolInstallationDetails: '安装详情与诊断', toolAdoptInstallation: '采用此安装', toolCandidateInstallations: '检测到的安装',
@@ -335,6 +338,8 @@ export const zh = {
   toolConfigure: '配置工具', toolAddInstallation: '添加工具', toolCloseEditor: '关闭配置',
   toolChooseType: '工具', toolIdentifier: '自定义工具名称', toolExecutable: '可执行文件路径',
   toolExecutableHint: '点击选择本机工具文件；留空时会在 PATH 中自动查找。', toolBrowseExecutable: '选择工具文件',
+  toolGhidraDirectory: 'Ghidra 发行目录', toolGhidraJava: 'JDK 目录',
+  toolChooseGhidra: '选择 Ghidra 目录', toolChooseJdk: '选择 JDK 目录',
   toolParentDirectory: '上一级', toolClosePicker: '关闭文件选择', toolFilesTruncated: '条目较多，请进入具体安装目录或填写完整文件路径。',
   toolAdvancedArguments: '高级参数', toolArgumentsHint: '每行一个参数，无需添加引号。JAR 等脚本工具请选择解释器并填写启动参数。',
   toolPrefixArgs: '启动参数', toolVersionArgs: '版本查询参数', toolCheckSelection: '检测', toolCheckAndSave: '检测并保存',
@@ -593,7 +598,10 @@ export type SecurityKey = keyof typeof zh
 /** English operator-facing security copy. */
 export const en: Record<SecurityKey, string> = {
   ...installationEn,
-  toolGhidraCaches: 'Inspect Ghidra project cache', toolGhidraCacheEmpty: 'No cached projects', toolGhidraCacheBusy: 'In use',
+  toolGhidraCaches: 'Inspect Ghidra project cache', toolGhidraCacheEmpty: 'No cached projects', toolGhidraCacheBusy: 'Cache locked',
+  toolGhidraCacheUnknownOwner: 'Check the owner record before managing this cache.',
+  toolGhidraCacheInvalidReady: 'The completion record could not be verified. Once unlocked, remove the cache to analyze again.',
+  toolGhidraCacheUnknownLease: 'The cache lock could not be checked. Check the analysis process and directory permissions.',
   toolGhidraCacheComplete: 'Analysis complete', toolGhidraCacheIncomplete: 'Analysis incomplete', toolGhidraCacheRemove: 'Remove cache',
   toolTemporaryDirectory: 'Temporary directory for this tool (optional)', toolStateFilter: 'Tool status', toolConfigured: 'Configured', toolNeedsAttention: 'Needs attention',
   toolInstallationDetails: 'Installation details and diagnostics', toolAdoptInstallation: 'Use this installation', toolCandidateInstallations: 'Detected installations',
@@ -920,6 +928,8 @@ export const en: Record<SecurityKey, string> = {
   toolConfigure: 'Configure tool', toolAddInstallation: 'Add tool', toolCloseEditor: 'Close configuration',
   toolChooseType: 'Tool', toolIdentifier: 'Custom tool name', toolExecutable: 'Executable path',
   toolExecutableHint: 'Choose a tool file on the Host, or leave empty to search PATH.', toolBrowseExecutable: 'Choose tool file',
+  toolGhidraDirectory: 'Ghidra distribution directory', toolGhidraJava: 'JDK directory',
+  toolChooseGhidra: 'Choose Ghidra directory', toolChooseJdk: 'Choose JDK directory',
   toolParentDirectory: 'Parent directory', toolClosePicker: 'Close file picker', toolFilesTruncated: 'Too many entries; open the installation folder or enter the full file path.',
   toolAdvancedArguments: 'Advanced arguments', toolArgumentsHint: 'One argument per line, without quotes. For JARs and scripts, select an interpreter and supply startup arguments.',
   toolPrefixArgs: 'Startup arguments', toolVersionArgs: 'Version query arguments', toolCheckSelection: 'Check', toolCheckAndSave: 'Check and save',

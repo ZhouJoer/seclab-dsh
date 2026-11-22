@@ -1,6 +1,6 @@
 /** Operator-owned tool overrides shared with the source CLI. @module */
 import { createHash } from 'node:crypto'
-import { dirname, isAbsolute, join, parse } from 'node:path'
+import { dirname, isAbsolute, join, parse, posix } from 'node:path'
 import { existsSync } from 'node:fs'
 import { mkdir, opendir } from 'node:fs/promises'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
@@ -9,6 +9,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import { readToolSettings, standaloneTool, type SecurityToolPin, type SecurityToolSettings } from './local-tools.ts'
 import { toolboxCatalog } from './toolbox.ts'
+import { ghidraDistributionDirectory } from './ghidra-launcher.ts'
 import type { ToolDefinition } from './tool-definitions.ts'
 import type { ToolboxConfiguration, ToolboxFiles, ToolboxInventory } from './toolbox-types.ts'
 import type { SecurityEnvironment } from './workbench/providers.ts'
@@ -20,6 +21,9 @@ export const toolConfigurationInput = z.union([z.object({
   command: z.string().default(''), prefixArgs: z.array(z.string()).default([]), versionArgs: z.array(z.string()).default([]),
   temporaryDirectory: z.string().min(1).optional(),
   defaultEnvironmentId: z.string().min(1).optional(),
+}).strict(), z.object({
+  action: z.enum(['probe', 'save']), id: z.literal('ghidra-headless'), revision: z.string(),
+  ghidraDirectory: z.string().min(1), jdkDirectory: z.string().min(1), temporaryDirectory: z.string().min(1).optional(),
 }).strict(), z.object({ action: z.literal('bind'), id: z.string(), revision: z.string(),
   defaultEnvironmentId: z.string().min(1) }).strict(),
 z.object({ action: z.literal('reset-binding'), id: z.string(), revision: z.string() }).strict()])
@@ -199,7 +203,13 @@ export class LocalToolConfiguration {
       }), tools: [...ids].filter(id =>
         !toolboxCatalog.some(tool => tool.id === id && !tool.commands.length)).map((id) => {
         const tool = environment.tools.find(tool => tool.id === id)
+        const directory = id === 'ghidra-headless' && tool ? ghidraDistributionDirectory(tool.prefixArgs ?? []) : undefined
+        const jdkDirectory = directory && tool && /[/\\]bin[/\\]java(?:\.exe)?$/u.test(tool.command)
+          ? environment.kind === 'docker' ? posix.dirname(posix.dirname(tool.command)) : dirname(dirname(tool.command))
+          : undefined
         return { id, command: tool?.command ?? '', prefixArgs: tool?.prefixArgs ?? [],
+          ...(directory ? { ghidraDirectory: directory } : {}),
+          ...(jdkDirectory ? { jdkDirectory } : {}),
           ...(tool?.temporaryDirectory ? { temporaryDirectory: tool.temporaryDirectory } : {}),
           versionArgs: tool?.versionArgs ?? standaloneTool(id, toolboxCatalog).args, saved: Object.hasOwn(pins, id) }
       }) }

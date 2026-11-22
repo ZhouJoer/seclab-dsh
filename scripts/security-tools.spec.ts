@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { dirname, extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { execa } from 'execa'
+import { z } from 'zod'
 import { expect, it, onTestFinished } from 'vitest'
 import { resolveEnvironmentConfiguration } from '../packages/experimental/security-analysis/src/security-environment-config.ts'
 import { readSecurityEnvironments, writeSecurityEnvironments } from './security-tools-config.ts'
@@ -115,6 +116,22 @@ it('doctor reads existing home installations without moving the checkout tool ca
   expect(result.stdout).toContain('fixture: available')
   expect(result.stdout).toContain(file)
   expect(await readFile(file, 'utf8')).toBe(saved)
+})
+
+it('prints one JSON diagnostic inventory for healthy and invalid local pins without saving', cliTestOptions(1), async ({ signal }) => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-doctor-json-'))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const file = join(root, 'pins.json')
+  const initial = JSON.stringify({ fixture: process.execPath, broken: join(root, 'missing-executable') })
+  await writeFile(file, initial)
+  const result = await executeTools(root, ['doctor', '--json', 'fixture', 'broken', '--config', file], signal)
+  expect(result.exitCode).toBe(1)
+  const inventory = z.object({ environmentId: z.string(), runtime: z.string(),
+    tools: z.array(z.object({ id: z.string(), status: z.string(), checks: z.array(z.json()) })) }).parse(JSON.parse(result.stdout))
+  expect(inventory).toMatchObject({ environmentId: 'local', runtime: 'ready' })
+  expect(inventory.tools.find(tool => tool.id === 'fixture')?.checks).toContainEqual({ kind: 'installation', status: 'passed', code: 'detected', detail: '' })
+  expect(inventory.tools.find(tool => tool.id === 'broken')?.status).toBe('error')
+  expect(await readFile(file, 'utf8')).toBe(initial)
 })
 
 async function executeToolSequence(file: string, actions: string[][], signal: AbortSignal) {

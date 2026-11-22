@@ -82,6 +82,11 @@ export interface WorkbenchOptions extends ReportLimits {
   maxArtifactBytes: number
 }
 
+interface ObservationResult {
+  record: SecurityRecord
+  collected: boolean
+}
+
 /** Business owner shared by tools, Remote and provider consumers. */
 export class SecurityController {
   /** Registered analysis implementations admitted by domain commands. */
@@ -118,7 +123,7 @@ export class SecurityController {
     const { containerId: _container, exchangeRoot: _exchange, ...configuration } = environment
     return createHash('sha256').update(JSON.stringify(configuration)).digest('hex')
   }
-  private readonly observations = new Map<string, { fingerprint: string; pending: Promise<SecurityRecord> }>()
+  private readonly observations = new Map<string, { fingerprint: string; pending: Promise<ObservationResult> }>()
   private readonly reports = new Map<string, { fingerprint: string; pending: Promise<WorkbenchView> }>()
   private readonly artifactWriters = new Set<Promise<unknown>>()
   private readonly reportReads = new Map<AbortController, { project: string; done: Promise<void> }>()
@@ -1983,16 +1988,27 @@ export class SecurityController {
     callId: string,
     signal: AbortSignal,
   ): Promise<SecurityRecord> {
+    return (await this.observeWithSource(sessionId, operation, callId, signal)).record
+  }
+  /** Collect or replay an observation and identify the call that ran the provider.
+   * @param sessionId - explicitly bound owner or child.
+   * @param operation - static provider request.
+   * @param callId - originating logged call.
+   * @param signal - owner cancellation.
+   * @returns the committed record and whether this caller collected it.
+   */
+  async observeWithSource(sessionId: string, operation: AnalysisOperation, callId: string,
+    signal: AbortSignal): Promise<ObservationResult> {
     return this.withArtifactWrite(() => this.observeImpl(sessionId, operation, callId, signal))
   }
   private async observeImpl(sessionId: string, operation: AnalysisOperation, callId: string,
-    signal: AbortSignal): Promise<SecurityRecord> {
+    signal: AbortSignal): Promise<ObservationResult> {
     const key = sessionId + ':' + callId
     const fingerprint = createHash('sha256').update(JSON.stringify(operation)).digest('hex')
     const existing = this.observations.get(key)
     if (existing) {
       if (existing.fingerprint !== fingerprint) throw new Error('Observation callId was already used for different input')
-      return existing.pending
+      return { record: (await existing.pending).record, collected: false }
     }
     const pending = this.collectObservation(sessionId, operation, callId, signal, fingerprint)
     this.observations.set(key, { fingerprint, pending })
@@ -2001,7 +2017,7 @@ export class SecurityController {
   }
 
   private async collectObservation(sessionId: string, operation: AnalysisOperation, callId: string,
-    signal: AbortSignal, fingerprint: string): Promise<SecurityRecord> {
+    signal: AbortSignal, fingerprint: string): Promise<ObservationResult> {
     const view = this.view(sessionId)
     const binding = this.binding(sessionId)
     if (!binding) throw new Error('Select a security project first')
@@ -2019,7 +2035,7 @@ export class SecurityController {
       if (previous.value.requestHash !== fingerprint) throw new Error('Observation callId was already used for different input')
       await this.activity?.attachEvidence(binding.engagementId, sessionId, [callId], previous.value.id)
       if (previous.value.failure !== undefined) throw new Error(previous.value.failure)
-      return previous
+      return { record: previous, collected: false }
     }
     if (this.project(this.journal.view(), binding.engagementId).stopped) throw new Error('Project is stopped')
     const environment = this.environment(binding.engagementId, operation.environmentId)
@@ -2081,7 +2097,7 @@ export class SecurityController {
       if (saved?.kind !== 'evidence') throw new Error('Observation commit did not publish its evidence')
       await this.activity?.attachEvidence(binding.engagementId, sessionId, [callId], saved.value.id)
       if (saved.value.failure !== undefined) throw new Error(saved.value.failure)
-      return saved
+      return { record: saved, collected: true }
     } finally {
       lease.release()
     }

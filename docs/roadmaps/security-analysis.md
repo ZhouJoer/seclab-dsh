@@ -33,7 +33,7 @@ The Kali skill layer is delivered: the `pentest` module enables the `security-ka
 | Batch | Scope | Acceptance |
 |---|---|---|
 | 0 | Preserve native discovery for unsupported environments and operations | Covered by external-container and discovery regression tests. |
-| 1 | Ghidra read queries, ADB queries, offline Wi-Fi/BLE; automatic binary assets and task environment inheritance | Implemented; Loader and UI fixtures cover routing and evidence. Windows local radare2, r2ghidra, JADX and TShark passed installed-tool tests. The real-model Web flow on port 3081 passed automatic file assets and radare2/Wi-Fi observations with saved evidence. Real Ghidra, Android and external Kali combinations remain unverified. |
+| 1 | Ghidra read queries, ADB queries, offline Wi-Fi/BLE; automatic binary assets and task environment inheritance | Implemented; Loader and UI fixtures cover routing and evidence. Windows local radare2, r2ghidra, JADX and TShark passed installed-tool tests. The real-model Web flow on port 3081 passed automatic file assets and radare2/Wi-Fi observations with saved evidence. Ghidra headless passed on Windows and Linux amd64 Docker. Android and external Kali combinations remain unverified. See the [acceptance matrix](../../packages/experimental/security-analysis/README.md#tool-inventory-and-acceptance). |
 | 2 | Ghidra writes/Frida, Web/external-web, native/offline in separate units | Pending; reuse approved plans and security_execute. |
 | 3 | Nmap and Nuclei separately | Pending; deployment limits, targets and templates bind to project scope and approved plans. |
 | 4 | Metasploit query, options, recipes and selected validation | Pending; retain advanced workflows. |

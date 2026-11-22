@@ -207,6 +207,8 @@ Read security_scope and security_capabilities. For the imported static-demo.txt 
 
 在**高级详情** → **知识**中搜索 `DEMO_PARSER_ENTRY`，应能找到采集的项目证据并查看原始制品。验证委派时，让协调者把同一资产的清点交给 `reconnaissance`，任务为 `inventory`，收取 `job_output` 后，再交给 `reviewer` 以 `review` 任务复核证据。结果应包含子 Session 链接、证据引用和不确定性；子 agent 不能执行或批准验证计划。
 
+要在工具箱接入已有本机 Ghidra，选择发行目录和 JDK 目录，检测后采用。查询回执给出样本身份，并说明本次是否复用了常驻会话或重新打开了磁盘项目。复查以前的结果时，直接按证据编号读取。
+
 Ghidra headless 通过 `security_ghidra_headless` 对导入的原生二进制提供身份、函数、导入、导出、字符串、反编译、反汇编和引用查询。安装包括选定的兼容 JDK，无需 GUI 桥接。相同样本和分析设置的连续查询复用常驻会话。可选 `analysis` 参数指定语言、编译器、Raw/COM/DOL 导入、分析种子和显式修正，详见 [Ghidra 分析设置](../../../packages/experimental/security-analysis/README.zh.md#configure-analysis-providers)。打开 Ghidra 工具的缓存控制可列出项目，并在其常驻会话关闭后删除；已保存样本和证据保留。JADX 和 Frida 也需要已配置的外部工具。仅配置 Python 可执行文件不代表 Frida bindings 或设备已就绪。上述步骤不需要 Android 设备；通过这些步骤不代表外部工具验收矩阵通过。
 
 ## 当前验收限制

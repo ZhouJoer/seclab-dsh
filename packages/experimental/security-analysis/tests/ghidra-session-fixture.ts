@@ -64,6 +64,8 @@ export class GhidraFixtureSubprocess extends SubprocessRuntime {
           }
           await writeFile(join(directory, 'response.tmp'), JSON.stringify({ format: 'dsh-ghidra-headless-v1', ...query,
             ghidraVersion: this.version, analysisTimedOut: false, incomplete: false,
+            analysisSummary: { importFormat: 'auto', appliedSeeds: 0, disabledAnalyzers: 0, notApplicableAnalyzers: 0,
+              corrections: { noReturn: 'disabled', mipsSoftFloat: 'disabled', riscvAbi: 'disabled' } },
             items: [{ address: '0x401000', name: 'main' }], nextOffset: null, ...this.outputPatch }))
           await rename(join(directory, 'response.tmp'), join(directory, 'response.json'))
         }

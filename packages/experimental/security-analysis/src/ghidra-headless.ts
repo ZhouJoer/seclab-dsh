@@ -1,15 +1,19 @@
 /** Fixed Ghidra headless queries with selected Java, leased projects and bounded evidence. @module */
 import type { Context } from '@deepseek-ai/cordis'
+import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { createHash } from 'node:crypto'
 import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, rmdir, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, posix, relative, resolve, sep } from 'node:path'
 import { z } from 'zod'
-import { adapterProcessFailure, adapterResultSchema, retainAdapterResult } from './tool-adapter-results.ts'
+import { adapterProcessFailure } from './tool-adapter-results.ts'
+import { ghidraAnalysisSummary, retainGhidraEvidence } from './ghidra-evidence.ts'
 import { fileAsset } from './workbench/assessment.ts'
 import { environmentPath, installation, runProcess, type ProcessResult } from './workbench/process.ts'
 import type { AnalysisContext, AnalysisResult, SecurityEnvironment, ToolInstallation } from './workbench/providers.ts'
 import type { AnalysisOperation } from './workbench/model.ts'
 import { GhidraSessionProcess } from './ghidra-session-process.ts'
+import { ghidraLauncherRoot } from './ghidra-launcher.ts'
+import { ghidraScripts, ghidraScriptUrl } from './ghidra-scripts.ts'
 import { ghidraImportArguments, prepareGhidraAnalysisProfile, resolveGhidraAnalysisProfile, type GhidraAnalysisProfile } from './ghidra-analysis-profile.ts'
 
 /** Deployment-owned resource budgets; a relative cacheDirectory resolves beneath the selected environment workspace. */
@@ -41,26 +45,21 @@ const installationSchema = z.object({ version: z.string().min(1), location: z.st
 export type GhidraHeadlessInstallation = z.infer<typeof installationSchema>
 type ProcessLimits = Pick<Parameters<typeof runProcess>[4], 'durationMs' | 'maxOutputBytes' | 'graceMs'>
 const outputSchema = z.object({ format: z.literal('dsh-ghidra-headless-v1'), operation: z.string(), inputSha256: z.string(),
-  ghidraVersion: z.string(), analysisTimedOut: z.boolean(), incomplete: z.boolean(), items: z.array(z.json()),
+  ghidraVersion: z.string(), analysisSummary: ghidraAnalysisSummary, analysisTimedOut: z.boolean(),
+  incomplete: z.boolean(), items: z.array(z.json()),
   nextOffset: z.number().int().nonnegative().nullable(), failure: z.string().optional() }).strict()
 const cacheSchema = z.object({ format: z.literal('dsh-ghidra-cache-v1'), key: z.string(), program: z.literal('input') }).strict()
 const keySchema = z.string().regex(/^[a-f0-9]{64}$/u)
 const ownerSchema = z.object({ format: z.literal('dsh-ghidra-owner-v1'), key: keySchema,
   inputSha256: keySchema, scriptSha256: keySchema, ghidraVersion: z.string().min(1) }).strict()
 /** Operator-visible state of one provider-owned analysis project. */
-export interface GhidraHeadlessCache { key: string; complete: boolean; inUse: boolean }
-
-function ghidraRoot(environment: SecurityEnvironment, tool: ToolInstallation): { directory: string; prefixArgs: string[] } {
-  const args = tool.prefixArgs ?? []
-  const utility = args[2]
-  const suffix = '/Ghidra/Framework/Utility/lib/Utility.jar'
-  const absolute = (path: string) => environment.kind === 'docker' ? posix.isAbsolute(path) : isAbsolute(path)
-  if (!absolute(tool.command) || !/(?:^|[/\\])java(?:\.exe)?$/u.test(tool.command)
-    || args.length !== 5 || args[0] !== '-Djava.system.class.loader=ghidra.GhidraClassLoader'
-    || args[1] !== '-cp' || !utility || !absolute(utility) || !utility.replaceAll('\\', '/').endsWith(suffix)
-    || args[3] !== 'ghidra.Ghidra' || args[4] !== 'ghidra.app.util.headless.AnalyzeHeadless')
-    throw new Error('Ghidra headless requires an absolute selected Java executable and the fixed Ghidra Utility.jar launcher prefix')
-  return { directory: utility.slice(0, -suffix.length), prefixArgs: args }
+export interface GhidraHeadlessCache {
+  key: string
+  complete: boolean
+  /** A lease exists or its absence cannot be confirmed. */
+  inUse: boolean
+  /** Failed checks for this entry. Only a verified, unleased entry permits removal. */
+  issue?: 'unverified-owner' | 'invalid-ready' | 'unknown-lease'
 }
 
 function javaProcess(ctx: Context, environment: SecurityEnvironment, tool: ToolInstallation, argv: string[],
@@ -87,11 +86,11 @@ function processError(process: ProcessResult, subject: string): string | undefin
 export async function inspectGhidraHeadlessInstallation(ctx: Context, environment: SecurityEnvironment, tool: ToolInstallation,
   limits: ProcessLimits, signal: AbortSignal): Promise<GhidraHeadlessInstallation> {
   if (environment.externalContainer || environment.kind === 'android') throw new Error('Ghidra headless inspection requires local or managed Docker execution')
-  const root = ghidraRoot(environment, tool).directory
+  const root = ghidraLauncherRoot(environment.kind, tool).directory
   const directory = await mkdtemp(join(environment.cwd, '.dsh-ghidra-probe-'))
   try {
-    const path = join(directory, 'DshGhidraProbe.java')
-    await writeFile(path, await readFile(new URL('../resources/ghidra/DshGhidraProbe.java', import.meta.url)), { flag: 'wx', mode: 0o600 })
+    const path = join(directory, ghidraScripts.probe.file)
+    await writeFile(path, await readFile(ghidraScriptUrl(ghidraScripts.probe.file)), { flag: 'wx', mode: 0o600 })
     const process = await javaProcess(ctx, environment, tool, [environmentPath(environment, path), root], limits, signal, false)
     const failure = processError(process, 'Ghidra installation inspection')
     if (failure) throw new Error(failure)
@@ -151,10 +150,23 @@ export async function listGhidraHeadlessCaches(environment: SecurityEnvironment,
   const root = await cacheRoot(environment, optionsSchema.parse(options).cacheDirectory, false)
   if (!root) return []
   const entries: GhidraHeadlessCache[] = []
-  for (const key of (await readdir(root)).filter(name => keySchema.safeParse(name).success).sort()) {
+  const names = await readdir(root)
+  const keys = new Set(names.map(name => name.replace(/\.lease$/u, '')).filter(name => keySchema.safeParse(name).success))
+  for (const key of [...keys].sort()) {
     const entry = join(root, key)
-    await ownsCache(entry, key)
-    entries.push({ key, complete: await cached(entry, key), inUse: await leased(join(root, key + '.lease')) })
+    let inUse: boolean
+    try { inUse = await leased(join(root, key + '.lease')) } catch {
+      // An unreadable lease protects the project even when its process cannot be identified.
+      entries.push({ key, complete: false, inUse: true, issue: 'unknown-lease' })
+      continue
+    }
+    try { await ownsCache(entry, key) } catch {
+      entries.push({ key, complete: false, inUse, issue: 'unverified-owner' })
+      continue
+    }
+    try { entries.push({ key, complete: await cached(entry, key), inUse }) } catch {
+      entries.push({ key, complete: false, inUse, issue: 'invalid-ready' })
+    }
   }
   return entries
 }
@@ -196,12 +208,14 @@ async function cached(entry: string, key: string): Promise<boolean> {
   try {
     const info = await lstat(entry)
     if (!info.isDirectory() || info.isSymbolicLink()) throw new Error('Ghidra cache entry must be an owned directory')
-    const marker = cacheSchema.parse(JSON.parse(await readFile(join(entry, 'ready.json'), 'utf8')))
+    const path = join(entry, 'ready.json')
+    if (!(await lstat(path)).isFile()) throw new Error('Ghidra cache completion marker must be a regular file')
+    const marker = cacheSchema.parse(JSON.parse(await readFile(path, 'utf8')))
     if (marker.key !== key) throw new Error('Ghidra cache identity mismatch')
     return true
   } catch (error) {
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return false
-    throw error
+    throw new Error(`Cannot verify the Ghidra cache completion record for ${key}. Inspect the cache in the toolbox before retrying.`, { cause: error })
   }
 }
 
@@ -313,7 +327,7 @@ export class GhidraHeadlessSessions {
     const { environment, signal } = context
     if (environment.externalContainer || environment.kind === 'android') throw new Error('Ghidra headless requires local or managed Docker execution')
     const tool = installation(environment, 'ghidra-headless')
-    const { directory: distribution, prefixArgs: launcher } = ghidraRoot(environment, tool)
+    const { directory: distribution, prefixArgs: launcher } = ghidraLauncherRoot(environment.kind, tool)
     const limits = { durationMs: context.durationMs, maxOutputBytes: context.maxOutputBytes, graceMs: this.graceMs }
     const selected = await inspectGhidraHeadlessInstallation(this.ctx, environment, tool, limits, signal)
     const supportJar = environment.kind === 'docker' ? posix.join(distribution, 'support', 'LaunchSupport.jar')
@@ -324,9 +338,8 @@ export class GhidraHeadlessSessions {
     const vmargs = launch.stdout.split(/\r?\n/u).filter(Boolean)
     if (vmargs.some(arg => !arg.startsWith('-') || arg.includes('\0')) || !vmargs.includes('-Djava.system.class.loader=ghidra.GhidraClassLoader'))
       throw new Error('Ghidra LaunchSupport returned invalid JVM arguments')
-    const scripts = await Promise.all(['DshHeadless.java', 'DshGhidraPrepare.java', 'DshGhidraRepair.java',
-      'DshGhidraMipsSoftFloat.java', 'DshGhidraRiscvCallingConvention.java'].map(async name => ({
-      name, bytes: await readFile(new URL('../resources/ghidra/' + name, import.meta.url)) })))
+    const scripts = await Promise.all(Object.values(ghidraScripts).filter(script => script.phase !== 'installation')
+      .map(async script => ({ name: script.file, bytes: await readFile(ghidraScriptUrl(script.file)) })))
     const hash = createHash('sha256')
     for (const script of scripts) hash.update(script.name).update(script.bytes)
     const scriptSha256 = hash.digest('hex')
@@ -378,14 +391,16 @@ export class GhidraHeadlessSessions {
     }
     let project: ResidentProject | undefined
     let input: string | undefined
-    let owned = false
+    let sessionDirectory: string | undefined
+    let createdEntry = false
     try {
-      if (await leased(entry)) { await ownsCache(entry, key); owned = true }
-      const cacheReused = await cached(entry, key)
+      const exists = await leased(entry)
+      if (exists) await ownsCache(entry, key)
+      const cacheReused = exists && await cached(entry, key)
       if (!cacheReused) {
-        if (owned) await removeEntry(entry)
+        if (exists) await removeEntry(entry)
         await mkdir(entry, { mode: 0o700 })
-        owned = true
+        createdEntry = true
         await writeFile(join(entry, 'owner.json'), JSON.stringify({ format: 'dsh-ghidra-owner-v1', key,
           inputSha256: fileAsset(context.asset).artifact.sha256, scriptSha256, ghidraVersion: selected.version }), { flag: 'wx', mode: 0o600 })
       }
@@ -398,6 +413,7 @@ export class GhidraHeadlessSessions {
       }
       input = await context.artifacts.materialize(fileAsset(context.asset).artifact)
       const directory = await mkdtemp(join(entry, 'session-'))
+      sessionDirectory = directory
       const profile = await prepareGhidraAnalysisProfile(prepared.profile, input)
       const analysisPath = join(directory, 'analysis.json')
       await writeFile(analysisPath, JSON.stringify(profile), { flag: 'wx', mode: 0o600 })
@@ -413,9 +429,9 @@ export class GhidraHeadlessSessions {
         ...(cacheReused ? ['-process', 'input', '-noanalysis', '-readOnly'] : ['-import', mapped(input), ...ghidraImportArguments(prepared.profile)]),
         '-analysisTimeoutPerFile', String(this.options.analysisTimeoutSeconds), '-max-cpu', String(this.options.maxCpu),
         '-scriptPath', mapped(scriptDirectory),
-        ...(!cacheReused ? ['-preScript', mapped(join(scriptDirectory, 'DshGhidraPrepare.java')), mapped(analysisPath),
-          '-postScript', mapped(join(scriptDirectory, 'DshGhidraRepair.java')), mapped(analysisPath)] : []),
-        '-postScript', mapped(join(scriptDirectory, 'DshHeadless.java')), mapped(directory),
+        ...(!cacheReused ? ['-preScript', mapped(join(scriptDirectory, ghidraScripts.prepare.file)), mapped(analysisPath),
+          '-postScript', mapped(join(scriptDirectory, ghidraScripts.repair.file)), mapped(analysisPath)] : []),
+        '-postScript', mapped(join(scriptDirectory, ghidraScripts.queries.file)), mapped(directory),
         '-log', mapped(join(directory, 'application.log')), '-scriptlog', mapped(join(directory, 'script.log'))]
       const process = new GhidraSessionProcess(this.ctx, { environment, tool, argv, directory,
         inputSha256: fileAsset(context.asset).artifact.sha256, ghidraVersion: selected.version,
@@ -436,9 +452,11 @@ export class GhidraHeadlessSessions {
         throw new Error(String(error) + '\n' + diagnostics.stderr + '\n' + diagnostics.stdout)
       }
       else {
-        if (input) await context.artifacts.release(input)
-        if (owned && !(await cached(entry, key))) await removeEntry(entry)
-        await rmdir(lease)
+        try {
+          if (input) await context.artifacts.release(input)
+          if (createdEntry) await removeEntry(entry)
+          else if (sessionDirectory) await rm(sessionDirectory, { recursive: true, force: true })
+        } finally { await rmdir(lease) }
       }
       throw error
     }
@@ -452,8 +470,8 @@ export class GhidraHeadlessSessions {
 
   private async release(project: ResidentProject, force: boolean): Promise<void> {
     project.saved ??= await project.process.close(force)
-    if (!project.cacheReused && project.saved && project.complete && !(await cached(project.entry, project.key)))
-      await writeFile(join(project.entry, 'ready.json'), JSON.stringify({ format: 'dsh-ghidra-cache-v1', key: project.key, program: 'input' }), { flag: 'wx', mode: 0o600 })
+    if (!project.cacheReleased && !project.cacheReused && project.saved && project.complete)
+      await writeFileAtomic(join(project.entry, 'ready.json'), JSON.stringify({ format: 'dsh-ghidra-cache-v1', key: project.key, program: 'input' }), { mode: 0o600 })
     if (!project.inputReleased) { await project.artifacts.release(project.input); project.inputReleased = true }
     if (!project.directoryReleased) { await rm(project.directory, { recursive: true, force: true }); project.directoryReleased = true }
     if (!project.cacheReleased) {
@@ -516,34 +534,26 @@ export class GhidraHeadlessSessions {
         }
       }
     }
-    return retainGhidraResult(request, original, maxItems, prepared, project, reused, output, process, failure, cleanup)
+    return retainGhidraResult(request, original, prepared, project, reused, output, process, failure, cleanup)
   }
 }
 
-function retainGhidraResult(request: AnalysisOperation, context: AnalysisContext, _maxItems: number, prepared: PreparedSession,
+function retainGhidraResult(request: AnalysisOperation, context: AnalysisContext, prepared: PreparedSession,
   project: ResidentProject | undefined, reused: boolean, output: z.infer<typeof outputSchema> | undefined,
   process: ProcessResult | undefined, failure: string | undefined, cleanup: string | undefined): AnalysisResult {
-  let retained = retainAdapterResult({ format: 'security-tool-result-v1', tool: 'ghidra-headless', operation: request.operation,
+  const { bytes, incomplete, retainedItems } = retainGhidraEvidence({ format: 'security-tool-result-v1', tool: 'ghidra-headless', operation: request.operation,
     environmentId: context.environment.id, toolVersion: prepared.selected.version, inputSha256: fileAsset(context.asset).artifact.sha256,
     items: output?.items ?? [], incomplete: !!failure || !!cleanup || !output || output.incomplete || !!process?.truncated,
-    diagnostics: [process?.stderr, failure, cleanup].filter(Boolean).join('\n'),
-    raw: { process: process ? { ...process } : null, scriptSha256: prepared.scriptSha256, cacheKey: prepared.key, reused,
-      selected: prepared.selected, analysis: z.json().parse(prepared.profile),
-      sessionId: project?.process.id ?? null, sessionReused: reused,
-      cacheReused: project?.cacheReused ?? false, running: !!project && !project.closing && !project.failure && project.saved === undefined,
-      analysisTimedOut: output?.analysisTimedOut ?? null, nextOffset: output?.nextOffset ?? null } }, context.maxOutputBytes)
-  let page = adapterResultSchema.parse(JSON.parse(retained.bytes.toString('utf8')))
-  const offset = request.parameters.offset
-  while (typeof offset === 'number' && page.items.length < (output?.items.length ?? 0)) {
-    const raw = page.raw && typeof page.raw === 'object' && !Array.isArray(page.raw) ? page.raw : {}
-    const nextOffset = offset + page.items.length
-    if (raw.nextOffset === nextOffset) break
-    page.raw = raw.truncated ? { truncated: true, nextOffset } : { ...raw, nextOffset }
-    retained = retainAdapterResult(page, context.maxOutputBytes)
-    page = adapterResultSchema.parse(JSON.parse(retained.bytes.toString('utf8')))
-  }
-  return { ...retained, mediaType: 'application/json', toolVersion: prepared.selected.version,
-    summary: 'Ghidra headless: ' + String(page.items.length) + ' retained observations', method: 'static',
+    diagnostics: [failure, cleanup].filter(Boolean).join('\n'),
+  }, { process: process ? { ...process } : null, scriptSha256: prepared.scriptSha256, cacheKey: prepared.key, reused,
+    selected: prepared.selected, analysis: z.json().parse(prepared.profile),
+    sessionId: project?.process.id ?? null, sessionReused: project ? reused : null,
+    cacheReused: project?.cacheReused ?? null, running: !!project && !project.closing && !project.failure && project.saved === undefined,
+    analysisSummary: output?.analysisSummary ?? null, analysisTimedOut: output?.analysisTimedOut ?? null,
+    ...(output ? { nextOffset: output.nextOffset } : {}),
+  }, typeof request.parameters.offset === 'number' ? request.parameters.offset : undefined, context.maxOutputBytes)
+  return { bytes, incomplete, mediaType: 'application/json', toolVersion: prepared.selected.version,
+    summary: 'Ghidra headless: ' + String(retainedItems) + ' retained observations', method: 'static',
     observationKind: ['decompile', 'disassemble', 'xrefs-to', 'xrefs-from'].some(action => request.operation.endsWith('.' + action)) ? 'implementation' : 'inventory',
     ...(failure ? { failure } : {}), ...(cleanup ? { cleanup } : {}) }
 }

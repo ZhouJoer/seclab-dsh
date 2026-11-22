@@ -89,7 +89,7 @@ The task list and Session navigation share one Host directory subscription. The 
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
-Tool cards share the adapter operation declarations and display independent dependencies, supported routes and unavailable prerequisites. Ghidra headless selects its installation and execution route. ADB can target Android environments. Packet analysis lists Python and TShark separately. Unbound tools display **Use task environment**. See [Provider design](../security-analysis/README.md#provider-design).
+Tool cards share the adapter operation declarations and display independent dependencies, supported routes and unavailable prerequisites. For local Ghidra, select the distribution and JDK, check the pair and adopt the verified installation. ADB can target Android environments. Packet analysis lists Python and TShark separately. Unbound tools display **Use task environment**. See [Provider design](../security-analysis/README.md#provider-design).
 
 <details>
 <summary>Implementation details</summary>

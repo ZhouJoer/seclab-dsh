@@ -25,7 +25,10 @@ export function toolHealth(row: ToolboxTool, definition: ToolDefinition): Toolbo
     status: row.status === 'available' ? 'passed' : row.status === 'not-checked' ? 'unknown' : 'failed',
     code: row.reason ?? (row.status === 'available' ? 'detected' : 'unchecked'), detail: row.detail }]
   const requirement = definition.compatibility
-  if (row.status === 'available' && requirement) {
+  if (row.id === 'ghidra-headless') {
+    checks.push({ kind: 'compatibility', status: row.status === 'available' ? 'passed' : 'unknown',
+      code: row.status === 'available' ? 'compatible-jdk' : 'jdk-compatibility-unverified', detail: row.version || row.detail })
+  } else if (row.status === 'available' && requirement) {
     const match = /(?:^|\s|["v])(\d+)\.(\d+)(?:\.\d+)?/u.exec(row.version)
     const major = match ? Number(match[1]) : undefined
     const compatible = major !== undefined && (requirement.minimumMajor === undefined || major >= requirement.minimumMajor)

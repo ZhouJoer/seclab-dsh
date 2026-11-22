@@ -3,6 +3,8 @@ import { mkdir, readFile, readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
+import { ghidraLauncherPin } from './ghidra-launcher.ts'
+import { ghidraScripts, ghidraScriptUrl } from './ghidra-scripts.ts'
 import { z } from 'zod'
 import type { SecurityToolPin } from './local-tools.ts'
 import { privateToolRecipeDataSchema, privateInstallationCommands } from './tool-installation-recipes.ts'
@@ -83,9 +85,7 @@ export async function executePrivateToolRecipe(plan: ToolInstallationPlan, conte
     const properties = await readFile(join(ghidraDir, 'Ghidra/application.properties'), 'utf8')
     const version = /^application\.version=(.+)$/mu.exec(properties)?.[1]?.trim()
     if (version !== plan.version) throw new Error('Installed Ghidra version differs from the reviewed release')
-    pins['ghidra-headless'] = { command: java, prefixArgs: ['-Djava.system.class.loader=ghidra.GhidraClassLoader', '-cp',
-      join(ghidraDir, 'Ghidra/Framework/Utility/lib/Utility.jar'), 'ghidra.Ghidra', 'ghidra.app.util.headless.AnalyzeHeadless'],
-    versionArgs: ['-help'], temporaryDirectory: join(plan.destination, 'runtime-tmp') }
+    pins['ghidra-headless'] = { ...ghidraLauncherPin('local', ghidraDir, java), temporaryDirectory: join(plan.destination, 'runtime-tmp') }
   } else if (plan.recipeId === 'jadx') pins.jadx = { command: java, prefixArgs: ['-cp', join(plan.destination, 'jadx/lib/*'), 'jadx.cli.JadxCLI'], versionArgs: ['--version'] }
   else if (plan.recipeId === 'apktool') pins.apktool = { command: java, prefixArgs: ['-jar', join(plan.destination, 'apktool.jar')], versionArgs: ['--version'] }
   else if (plan.recipeId === 'android-platform-tools') {
@@ -138,7 +138,7 @@ export async function verifyPrivateToolInstallation(plan: ToolInstallationPlan, 
       const ghidraDir = observed.installations.find(receipt => receipt.toolId === toolId)?.metadata?.ghidraDir
       if (!ghidraDir || /^application\.version=(.+)$/mu.exec(await readFile(join(ghidraDir, 'Ghidra/application.properties'), 'utf8'))?.[1]?.trim() !== plan.version)
         throw new Error('The installed Ghidra version differs from the reviewed release')
-      versionArgs = [fileURLToPath(new URL('../resources/ghidra/DshGhidraProbe.java', import.meta.url)), ghidraDir]
+      versionArgs = [fileURLToPath(ghidraScriptUrl(ghidraScripts.probe.file)), ghidraDir]
     }
     if (plan.recipeId === 'python-analysis') {
       const data = privateToolRecipeDataSchema.parse(plan.data)

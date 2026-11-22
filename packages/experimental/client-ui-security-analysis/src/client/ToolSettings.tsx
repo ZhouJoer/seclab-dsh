@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ToolboxConfiguration, ToolboxConfigurationResult, ToolboxFiles, ToolboxTool } from '@deepseek-ai/dsh-experimental-security-analysis/client'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { ToolInstallationActions } from './ToolInstallationManager.tsx'
 import type { NS } from './locales.ts'
 import css from './Workbench.module.css'
 
@@ -17,13 +18,14 @@ export interface ToolConfigurationActions {
  * @returns executable picker, optional argument fields and probe feedback.
  */
 export function ToolSettings({ environmentId, configuration, selectedId, detected,
-  configureTool, toolboxFiles, onResult, onClose, notify, t }:
+  configureTool, toolboxFiles, picker, onResult, onClose, notify, t }:
   Pick<ToolConfigurationActions, 'configureTool' | 'toolboxFiles'> & PropsLocale<typeof NS> & {
     notify?: ((text: string) => void) | undefined
     environmentId: string
     configuration: ToolboxConfiguration
     selectedId: string
     detected?: ToolboxTool | undefined
+    picker?: Pick<ToolInstallationActions, 'pickInstallationDirectory' | 'listInstallationDirectory'> | undefined
     onResult(this: void, result: ToolboxConfigurationResult): void
     onClose(this: void): void
   }) {
@@ -35,6 +37,9 @@ export function ToolSettings({ environmentId, configuration, selectedId, detecte
   const [prefix, setPrefix] = useState((initial?.command ? initial.prefixArgs : detected?.installation?.prefixArgs ?? detected?.prefixArgs)?.join('\n') ?? '')
   const [version, setVersion] = useState(initial?.versionArgs.join('\n') ?? '--version')
   const [temporaryDirectory, setTemporaryDirectory] = useState(initial?.temporaryDirectory ?? '')
+  const [ghidraDirectory, setGhidraDirectory] = useState(initial?.ghidraDirectory ?? '')
+  const [jdkDirectory, setJdkDirectory] = useState(initial?.jdkDirectory ?? '')
+  const [directoryPicker, setDirectoryPicker] = useState<'ghidra' | 'jdk'>()
   const [defaultEnvironment, setDefaultEnvironment] = useState(configuration.bindings?.[selectedId] ?? '')
   const [busy, setBusy] = useState(false)
   const [files, setFiles] = useState<ToolboxFiles>()
@@ -43,6 +48,7 @@ export function ToolSettings({ environmentId, configuration, selectedId, detecte
   const [result, setResult] = useState<ToolboxConfigurationResult>()
   const adapter = settings.adapters?.find(adapter => adapter.id === id)
   const bindingOnly = adapter !== undefined && adapter.installationId !== id
+  const ghidra = id === 'ghidra-headless'
   const mounted = useRef(true)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   function select(value: string) {
@@ -52,11 +58,33 @@ export function ToolSettings({ environmentId, configuration, selectedId, detecte
     setPrefix(tool?.prefixArgs.join('\n') ?? ''); setVersion(tool?.versionArgs.join('\n') ?? '--version')
     setDefaultEnvironment(settings.bindings?.[id] ?? '')
     setTemporaryDirectory(tool?.temporaryDirectory ?? '')
+    setGhidraDirectory(tool?.ghidraDirectory ?? '')
+    setJdkDirectory(tool?.jdkDirectory ?? '')
+    setDirectoryPicker(undefined)
     setResult(undefined); setFeedback(''); setError(''); setFiles(undefined)
   }
-  async function browse(directory?: string) {
+  function changeDirectory(field: 'ghidra' | 'jdk', directory: string) {
+    if (field === 'ghidra') setGhidraDirectory(directory)
+    else setJdkDirectory(directory)
+    setResult(undefined); setFeedback(''); setFiles(undefined)
+  }
+  async function browse(directory?: string, field?: 'ghidra' | 'jdk', openPicker = false) {
     setBusy(true); setError('')
+    if (openPicker) setFiles(undefined)
     try {
+      setDirectoryPicker(field)
+      if (field && picker) {
+        if (openPicker) {
+          const choice = await picker.pickInstallationDirectory()
+          if (!mounted.current) return
+          if (choice.path) changeDirectory(field, choice.path)
+          if (!choice.browse) return
+        }
+        const listing = await picker.listInstallationDirectory(directory)
+        if (mounted.current) setFiles({ directory: listing.path, parent: listing.parent ?? listing.path, roots: [],
+          entries: listing.entries.map(entry => ({ ...entry, directory: true })), truncated: false })
+        return
+      }
       const next = await toolboxFiles(environmentId, directory)
       if (mounted.current) setFiles(next)
     }
@@ -70,8 +98,11 @@ export function ToolSettings({ environmentId, configuration, selectedId, detecte
       const binding = action === 'bind' || action === 'reset-binding'
       const next = await configureTool(environmentId, JSON.stringify(binding
         ? { action, id, revision: settings.revision, ...(action === 'bind' ? { defaultEnvironmentId: defaultEnvironment } : {}) }
-        : { action, id, command, prefixArgs: prefix.split('\n').filter(Boolean),
-          versionArgs: version.split('\n').filter(Boolean), ...(temporaryDirectory ? { temporaryDirectory } : {}), revision: settings.revision }))
+        : ghidra && action !== 'remove'
+          ? { action, id, revision: settings.revision, ghidraDirectory, jdkDirectory,
+            ...(temporaryDirectory ? { temporaryDirectory } : {}) }
+          : { action, id, command, prefixArgs: prefix.split('\n').filter(Boolean),
+            versionArgs: version.split('\n').filter(Boolean), ...(temporaryDirectory ? { temporaryDirectory } : {}), revision: settings.revision }))
       if (!mounted.current) return
       setResult(next); setSettings(next.configuration)
       if (binding) setDefaultEnvironment(next.configuration.bindings?.[id] ?? '')
@@ -96,36 +127,50 @@ export function ToolSettings({ environmentId, configuration, selectedId, detecte
       </label>
       {custom && <label className={css.field}>{t('toolIdentifier')}<input value={id} onChange={(event) => { setId(event.target.value); setFeedback(''); setResult(undefined) }} /></label>}
       {bindingOnly ? <p>{t('toolProviderSetupHint')}</p> : <>
-        <label className={css.field}>{t('toolExecutable')}<input value={command} onChange={(event) => { setCommand(event.target.value); setFeedback(''); setResult(undefined) }} /></label>
-        {!!detected?.candidates?.length && <div className={css.toolFileList} aria-label={t('toolCandidateInstallations')}>
+        {ghidra && <>
+          <label className={css.field}>{t('toolGhidraDirectory')}<input value={ghidraDirectory}
+            onChange={(event) => { changeDirectory('ghidra', event.target.value) }} /></label>
+          {settings.environmentKind !== 'docker' && <button onClick={() => void browse(ghidraDirectory || undefined, 'ghidra', true)}>{t('toolChooseGhidra')}</button>}
+          <label className={css.field}>{t('toolGhidraJava')}<input value={jdkDirectory}
+            onChange={(event) => { changeDirectory('jdk', event.target.value) }} /></label>
+          {settings.environmentKind !== 'docker' && <button onClick={() => void browse(jdkDirectory || undefined, 'jdk', true)}>{t('toolChooseJdk')}</button>}
+        </>}
+        {!ghidra && <label className={css.field}>{t('toolExecutable')}<input value={command}
+          onChange={(event) => { setCommand(event.target.value); setFeedback(''); setResult(undefined) }} /></label>}
+        {!ghidra && detected?.id === id && !!detected.candidates?.length && <div className={css.toolFileList} aria-label={t('toolCandidateInstallations')}>
           {detected.candidates.map(path => <button key={path} onClick={() => { setCommand(path); setResult(undefined); setFeedback('') }}>{path}</button>)}
         </div>}
-        <p>{t(settings.environmentKind === 'docker' ? 'toolContainerExecutableHint' : 'toolExecutableHint')}</p>
-        {settings.environmentKind !== 'docker' && <button onClick={() => void browse()}>{t('toolBrowseExecutable')}</button>}
-        {files && <section className={css.toolFilePicker} aria-label={t('toolBrowseExecutable')}>
+        {!ghidra && <p>{t(settings.environmentKind === 'docker' ? 'toolContainerExecutableHint' : 'toolExecutableHint')}</p>}
+        {!ghidra && settings.environmentKind !== 'docker' && <button onClick={() => void browse()}>{t('toolBrowseExecutable')}</button>}
+        {files && <section className={css.toolFilePicker} aria-label={t(directoryPicker ? 'installationChooseDirectory' : 'toolBrowseExecutable')}>
           <p><code>{files.directory}</code></p>
           <div className={css.tabs}>
-            {files.roots.map(root => <button key={root} onClick={() => void browse(root)}>{root}</button>)}
-            <button disabled={files.parent === files.directory} onClick={() => void browse(files.parent)}>{t('toolParentDirectory')}</button>
+            {files.roots.map(root => <button key={root} onClick={() => void browse(root, directoryPicker)}>{root}</button>)}
+            <button disabled={files.parent === files.directory} onClick={() => void browse(files.parent, directoryPicker)}>{t('toolParentDirectory')}</button>
+            {directoryPicker && <button onClick={() => {
+              changeDirectory(directoryPicker, files.directory)
+            }}>{t('installationChooseCurrent')}</button>}
             <button onClick={() => { setFiles(undefined) }}>{t('toolClosePicker')}</button>
           </div>
           <div className={css.toolFileList}>
-            {files.entries.map(entry => <button key={entry.path} title={entry.path} onClick={() => {
-              if (entry.directory) void browse(entry.path)
-              else { setCommand(entry.path); setFiles(undefined); setResult(undefined); setFeedback('') }
-            }}><span aria-hidden="true">{entry.directory ? '📁' : '📄'}</span> {entry.name}</button>)}
+            {files.entries.filter(entry => !directoryPicker || entry.directory).map(entry =>
+              <button key={entry.path} title={entry.path} onClick={() => {
+                if (entry.directory) void browse(entry.path, directoryPicker)
+                else { setCommand(entry.path); setFiles(undefined); setResult(undefined); setFeedback('') }
+              }}><span aria-hidden="true">{entry.directory ? '📁' : '📄'}</span> {entry.name}</button>)}
           </div>
           {files.truncated && <p role="status">{t('toolFilesTruncated')}</p>}
         </section>}
         <details><summary>{t('toolAdvancedArguments')}</summary>
           <label className={css.field}>{t('toolTemporaryDirectory')}<input value={temporaryDirectory} onChange={(event) => { setTemporaryDirectory(event.target.value); setResult(undefined) }} /></label>
-          <p>{t('toolArgumentsHint')}</p>
-          <label className={css.field}>{t('toolPrefixArgs')}<textarea value={prefix} onChange={(event) => { setPrefix(event.target.value); setFeedback(''); setResult(undefined) }} /></label>
-          <label className={css.field}>{t('toolVersionArgs')}<textarea value={version} onChange={(event) => { setVersion(event.target.value); setFeedback(''); setResult(undefined) }} /></label>
+          {!ghidra && <><p>{t('toolArgumentsHint')}</p>
+            <label className={css.field}>{t('toolPrefixArgs')}<textarea value={prefix} onChange={(event) => { setPrefix(event.target.value); setFeedback(''); setResult(undefined) }} /></label>
+            <label className={css.field}>{t('toolVersionArgs')}<textarea value={version} onChange={(event) => { setVersion(event.target.value); setFeedback(''); setResult(undefined) }} /></label></>}
         </details>
         <div className={css.tabs}>
-          <button disabled={!id} onClick={() => void run('probe')}>{t('toolCheckSelection')}</button>
-          <button disabled={!id} onClick={() => void run('save')}>{t('toolCheckAndSave')}</button>
+          <button disabled={!id || (ghidra && (!ghidraDirectory || !jdkDirectory))} onClick={() => void run('probe')}>{t('toolCheckSelection')}</button>
+          <button disabled={!id || (ghidra && result?.tool?.status !== 'available')} onClick={() => void run('save')}>
+            {t(ghidra ? 'toolAdoptInstallation' : 'toolCheckAndSave')}</button>
           {settings.tools.find(tool => tool.id === id)?.saved &&
           <button onClick={() => void run('remove')}>{t('toolRemoveOverride')}</button>}
         </div>

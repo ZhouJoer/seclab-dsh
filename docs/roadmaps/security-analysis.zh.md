@@ -33,7 +33,7 @@ Kali 技能层已交付：`pentest` 模块启用 `security-kali` 方法，含改
 | 批次 | 范围 | 验收 |
 |---|---|---|
 | 0 | 保留不支持环境及操作的原生发现 | 外部容器与发现回归测试已覆盖。 |
-| 1 | Ghidra 只读查询、ADB 查询、Wi-Fi/BLE 离线分析；自动二进制资产与任务环境继承 | 已实现；Loader 和 UI 夹具覆盖路由与证据。Windows 本机 radare2、r2ghidra、JADX 和 TShark 通过已安装工具测试。3081 上的真实模型 Web 流程通过自动文件资产及 radare2/Wi-Fi 观察验收，并保存了证据。真实 Ghidra、Android、外部 Kali 组合尚未验证。 |
+| 1 | Ghidra 只读查询、ADB 查询、Wi-Fi/BLE 离线分析；自动二进制资产与任务环境继承 | 已实现；Loader 和 UI 夹具覆盖路由与证据。Windows 本机 radare2、r2ghidra、JADX 和 TShark 通过已安装工具测试。3081 上的真实模型 Web 流程通过自动文件资产及 radare2/Wi-Fi 观察验收，并保存了证据。Ghidra headless 已通过 Windows 和 Linux amd64 Docker 验证。Android 与外部 Kali 组合仍待验证。详见[验收矩阵](../../packages/experimental/security-analysis/README.zh.md#tool-inventory-and-acceptance)。 |
 | 2 | Ghidra 写操作/Frida、Web/external-web、native/offline 分单元交付 | 待实现；复用已批准计划与 security_execute。 |
 | 3 | Nmap、Nuclei 分别交付 | 待实现；部署限额、目标和模板绑定项目范围及已批准计划。 |
 | 4 | Metasploit 查询、选项、recipe 与明确选择的验证 | 待实现；保留高级流程。 |

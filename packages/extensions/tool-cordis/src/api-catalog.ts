@@ -6282,7 +6282,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'GhidraHeadlessCache',
-    declaration: 'export interface GhidraHeadlessCache {\n    key: string;\n    complete: boolean;\n    inUse: boolean;\n}',
+    declaration: 'export interface GhidraHeadlessCache {\n    key: string;\n    complete: boolean;\n    inUse: boolean;\n    issue?: \'unverified-owner\' | \'invalid-ready\' | \'unknown-lease\';\n}',
   },
   {
     name: 'GoalActivation',
@@ -9094,7 +9094,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ToolboxInstallation',
-    declaration: 'export interface ToolboxInstallation {\n    temporaryDirectory?: string;\n    id: string;\n    command: string;\n    prefixArgs: string[];\n    versionArgs: string[];\n    saved: boolean;\n}',
+    declaration: 'export interface ToolboxInstallation {\n    ghidraDirectory?: string;\n    jdkDirectory?: string;\n    temporaryDirectory?: string;\n    id: string;\n    command: string;\n    prefixArgs: string[];\n    versionArgs: string[];\n    saved: boolean;\n}',
   },
   {
     name: 'ToolboxInventory',

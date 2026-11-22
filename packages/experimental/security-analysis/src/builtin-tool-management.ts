@@ -33,7 +33,7 @@ export const additionalToolDefinitions = [
     guide: 'Select a full JDK, including javac, compatible with the chosen tool. Ghidra validates its own declared Java requirements. Do not infer the JDK from a different environment.' },
   { id: 'ghidra-headless', label: 'Ghidra headless', category: 'reverse', tags: ['reverse', 'binary', 'firmware'],
     description: 'Headless native analysis with reusable owned projects / 无界面原生分析与项目复用',
-    commands: ['java'], args: ['-version'], dependencies: ['java'], url: 'https://github.com/NationalSecurityAgency/ghidra/releases',
+    commands: ['java'], args: ['-version'], url: 'https://github.com/NationalSecurityAgency/ghidra/releases',
     guide: 'Use security_ghidra_headless with an imported file asset and a bounded read-only operation. Select the Ghidra installation and JDK through the toolbox.' },
   { id: 'apktool', label: 'Apktool', category: 'reverse', tags: ['android', 'reverse'],
     description: 'Android resources and smali decoding / Android 资源与 smali 解码', commands: ['apktool'], args: ['--version'],

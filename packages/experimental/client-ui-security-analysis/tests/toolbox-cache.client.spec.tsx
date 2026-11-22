@@ -39,3 +39,21 @@ it('ignores a late reply after changing the selected environment', async () => {
   await waitFor(() => { expect(screen.getByRole<HTMLButtonElement>('button', { name: zh.toolGhidraCaches }).disabled).toBe(false) })
   expect(screen.queryByText('c'.repeat(64))).toBeNull()
 })
+
+it('allows cleanup of a damaged completion record only for a verified, unlocked cache', async () => {
+  const entries: GhidraHeadlessCache[] = [
+    { key: 'a', inUse: false, complete: false, issue: 'invalid-ready' },
+    { key: 'b', inUse: false, complete: false, issue: 'unverified-owner' },
+    { key: 'c', inUse: true, complete: false, issue: 'unknown-lease' },
+  ]
+  const read = vi.fn(async () => entries)
+  render(<ToolboxCache environmentId="local" read={read} t={t} />)
+  fireEvent.click(screen.getByRole('button', { name: zh.toolGhidraCaches }))
+  await screen.findByText(zh.toolGhidraCacheInvalidReady, { exact: false })
+  expect(screen.getByText(zh.toolGhidraCacheUnknownOwner, { exact: false })).toBeDefined()
+  expect(screen.getByText(zh.toolGhidraCacheUnknownLease, { exact: false })).toBeDefined()
+  const buttons = screen.getAllByRole<HTMLButtonElement>('button', { name: zh.toolGhidraCacheRemove })
+  expect(buttons.map(button => button.disabled)).toEqual([false, true, true])
+  fireEvent.click(buttons[0]!)
+  await waitFor(() => { expect(read).toHaveBeenLastCalledWith('local', 'a') })
+})

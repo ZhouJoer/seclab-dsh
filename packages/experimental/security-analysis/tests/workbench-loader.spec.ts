@@ -1287,6 +1287,86 @@ else if (args.includes('--output')) {
     expect(service.toolboxDirectory('local').inventory.tools.find(item => item.id === 'radare2')?.status).toBe('not-checked')
   })
 
+  it('adopts an explicitly checked Ghidra pair and retains it after an invalid replacement', async () => {
+    const { ctx, controller } = await load(false, 0, { adapters: true })
+    const service = ctx.securityWorkbench
+    const directory = roots[roots.length - 1]!
+    const ghidraDirectory = join(directory, '已有工具', 'Ghidra 12')
+    const jdkDirectory = join(directory, 'JDK 25')
+    const javaExecutable = join(jdkDirectory, 'bin', process.platform === 'win32' ? 'java.exe' : 'java')
+    const inspect = vi.spyOn(controller.environments.get('local').manager, 'inventory').mockImplementation(async environment => ({
+      environmentId: environment.id, kind: 'local', runtime: 'ready', checkedAt: 0, workdir: directory, detail: '',
+      tools: environment.tools.filter(tool => tool.id === 'ghidra-headless').map(tool => ({
+        ...tool, category: 'reverse', status: tool.command === javaExecutable ? 'available' : 'error',
+        version: '12.2', location: ghidraDirectory, invocation: 'shell', detail: '', installUrl: '',
+      })),
+    }))
+    const initial = service.toolboxConfiguration('local')
+    const input = { id: 'ghidra-headless', ghidraDirectory, jdkDirectory, revision: initial.revision }
+    const probe = await service.configureTool('local', JSON.stringify({ ...input, action: 'probe' }))
+    expect(probe).toMatchObject({ saved: false, configuration: { revision: initial.revision }, tool: { status: 'available' } })
+    const saved = await service.configureTool('local', JSON.stringify({ ...input, action: 'save' }))
+    expect(saved.saved).toBe(true)
+    const row = saved.configuration.tools.find(tool => tool.id === input.id)
+    expect(row).toMatchObject({ command: javaExecutable, ghidraDirectory, saved: true,
+      prefixArgs: ['-Djava.system.class.loader=ghidra.GhidraClassLoader', '-cp',
+        join(ghidraDirectory, 'Ghidra/Framework/Utility/lib/Utility.jar'), 'ghidra.Ghidra', 'ghidra.app.util.headless.AnalyzeHeadless'] })
+    const failed = await service.configureTool('local', JSON.stringify({ ...input, action: 'save',
+      jdkDirectory: join(directory, 'other'), revision: saved.configuration.revision }))
+    expect(failed.saved).toBe(false)
+    expect(failed.configuration.tools.find(tool => tool.id === input.id)).toEqual(row)
+    expect(inspect).toHaveBeenCalledTimes(3)
+  })
+
+  it('reads the first saved Ghidra page by evidence ID and preserves explicit byte and item ranges', async () => {
+    const { ctx, agent, controller } = await load(false, 0, { adapters: true, bindings: { 'ghidra-headless': 'local' },
+      installations: [{ id: 'ghidra-headless', command: process.execPath, versionArgs: [], source: 'Fixture' }] })
+    const send = operator(controller, agent)
+    await send({ kind: 'create', title: 'Ghidra evidence', objective: 'Read the saved function list', environmentIds: ['local'], maxAttempts: 2,
+      moduleSelection: { mode: 'manual', modules: ['reverse.native'], reason: 'Read functions' } })
+    const input = join(roots[roots.length - 1]!, 'fixture.bin')
+    await writeFile(input, 'owned sample')
+    await send({ kind: 'import', path: input, label: 'Input' })
+    const asset = controller.view(agent.id).records.find(item => item.kind === 'asset')
+    if (asset?.kind !== 'asset' || !('artifact' in asset.value)) throw new Error('Missing sample')
+    const provider = controller.providers.get('tool-adapter')
+    const result = { format: 'security-tool-result-v1', tool: 'ghidra-headless', operation: 'ghidra-headless.functions',
+      environmentId: 'local', toolVersion: '12.2', inputSha256: asset.value.artifact.sha256,
+      items: [{ name: 'main' }], diagnostics: '', incomplete: false, raw: { nextOffset: 1 } }
+    const release = Promise.withResolvers<undefined>()
+    onTestFinished(() => { release.resolve(undefined) })
+    const run = vi.spyOn(provider, 'run').mockImplementation(async () => {
+      await release.promise
+      return { bytes: Buffer.from(JSON.stringify(result)), mediaType: 'application/json',
+        summary: 'One function', incomplete: false, method: 'static', toolVersion: result.toolVersion }
+    })
+    const admitted = vi.spyOn(controller, 'observeWithSource')
+    const args = { assetId: asset.value.id, operation: 'functions' }
+    const query = () => execute(ctx, agent, 'security_ghidra_headless', args, 'function-query')
+    const first = query()
+    await vi.waitFor(() => { expect(run).toHaveBeenCalledOnce() })
+    const joining = query()
+    try { await vi.waitFor(() => { expect(admitted).toHaveBeenCalledTimes(2) }) }
+    finally { release.resolve(undefined) }
+    const [live, shared] = await Promise.all([first, joining])
+    expect(live.isError, JSON.stringify(live)).toBe(false)
+    const receipt = JSON.parse(live.content.filter(block => block.type === 'text').map(block => block.text).join('')) as { evidenceId: string }
+    expect(receipt).toMatchObject({ source: 'tool-query', nextQueryOffset: 1 })
+    expect(shared.value).toMatchObject({ source: 'saved-evidence', evidenceId: receipt.evidenceId })
+    const replay = await query()
+    expect(replay.isError, JSON.stringify(replay)).toBe(false)
+    expect(replay.value).toMatchObject({ source: 'saved-evidence', evidenceId: receipt.evidenceId })
+    const read = async (range: Record<string, number> = {}): Promise<unknown> => {
+      const response = await execute(ctx, agent, 'security_evidence', { evidenceId: receipt.evidenceId, ...range }, randomUUID())
+      expect(response.isError, JSON.stringify(response)).toBe(false)
+      return JSON.parse(response.content.filter(block => block.type === 'text').map(block => block.text).join(''))
+    }
+    expect(await read()).toMatchObject({ source: 'saved-evidence', items: result.items, nextItemOffset: null, nextQueryOffset: 1 })
+    expect(await read({ itemOffset: 1, itemLimit: 1 })).toMatchObject({ source: 'saved-evidence', items: [] })
+    expect(await read({ offset: 0, length: 1 })).toMatchObject({ encoding: 'utf8', text: '{', nextOffset: 1 })
+    expect(run).toHaveBeenCalledOnce()
+  })
+
   it('dispatches a dedicated adapter through the model and reuses saved evidence without extra activity', async () => {
     const { ctx, agent, controller, model } = await load(false, 0, { adapters: true, fileSandbox: true })
     const root = roots[roots.length - 1]!

@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { windowsStatusDiagnostic } from '@deepseek-ai/dsh-subprocess'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { ProcessResult } from './workbench/process.ts'
+import { ghidraReceipt } from './ghidra-evidence.ts'
 
 /** Versioned artifact payload, independent of Session and activity record formats. */
 export const adapterResultSchema = z.object({ format: z.literal('security-tool-result-v1'),
@@ -53,21 +54,30 @@ export function retainAdapterResult(result: AdapterResult, maxBytes: number): { 
  * @param offset - first item.
  * @param limit - requested item count.
  * @param maxBytes - complete response byte limit.
+ * @param source - whether the current tool call collected the observation or read a stored page.
  * @returns a bounded page with an item continuation, or an oversized-item diagnostic.
  */
-export function adapterResultPage(bytes: Uint8Array, evidenceId: string, offset: number, limit: number, maxBytes: number): JsonValue {
+export function adapterResultPage(bytes: Uint8Array, evidenceId: string, offset: number, limit: number, maxBytes: number,
+  source: 'tool-query' | 'saved-evidence' = 'saved-evidence'): JsonValue {
   z.number().int().nonnegative().parse(offset)
   z.number().int().positive().parse(limit)
   const result = adapterResultSchema.parse(JSON.parse(Buffer.from(bytes).toString('utf8')))
   if (offset > result.items.length) throw new Error('Item offset exceeds the retained result')
   const page = { evidenceId, tool: result.tool, operation: result.operation, incomplete: result.incomplete,
+    ...(result.tool === 'ghidra-headless' ? ghidraReceipt(result, source) : {}),
     summary: result.tool + ': ' + String(result.items.length) + ' retained observations',
     total: result.items.length, items: [] as JsonValue[], nextItemOffset: offset < result.items.length ? offset : null,
-    detail: 'Read raw evidence by byte offset for complete retained output and diagnostics.' }
+    detail: result.tool === 'ghidra-headless' ? 'nextItemOffset reads saved items. nextQueryOffset continues the same Ghidra query.'
+      : 'Read raw evidence by byte offset for complete retained output and diagnostics.' }
+  if (page.analysisSummary && Buffer.byteLength(JSON.stringify(page)) > maxBytes) page.analysisSummary = 'omitted-for-budget'
   for (const item of result.items.slice(offset, offset + limit)) {
     page.items.push(item)
     page.nextItemOffset = offset + page.items.length < result.items.length ? offset + page.items.length : null
     if (Buffer.byteLength(JSON.stringify(page)) > maxBytes) {
+      if (page.analysisSummary && page.items.length === 1) {
+        const compact = { ...page, analysisSummary: 'omitted-for-budget' }
+        if (Buffer.byteLength(JSON.stringify(compact)) <= maxBytes) return compact
+      }
       if (result.operation === 'r2ghidra.decompile' && page.items.length === 1
         && item && typeof item === 'object' && !Array.isArray(item) && typeof item.code === 'string') {
         const codePage = { ...page, items: [{ code: item.code }], detail: 'Complete pseudocode. Read raw evidence for annotations and diagnostics.' }
@@ -78,6 +88,7 @@ export function adapterResultPage(bytes: Uint8Array, evidenceId: string, offset:
       break
     }
   }
+  if (page.analysisSummary && Buffer.byteLength(JSON.stringify(page)) > maxBytes) page.analysisSummary = 'omitted-for-budget'
   if (Buffer.byteLength(JSON.stringify(page)) > maxBytes) throw new Error('Evidence page metadata exceeds the response budget')
   return page
 }

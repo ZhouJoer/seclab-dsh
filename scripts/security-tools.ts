@@ -40,6 +40,12 @@ interface EnvironmentSelection {
   prefixArgs?: string[] | undefined
   versionArgs?: string[] | undefined
   save?: boolean | undefined
+  json?: boolean | undefined
+}
+
+function reportDoctorJson(inventory: ToolboxInventory): void {
+  console.log(JSON.stringify(inventory))
+  if (inventory.runtime !== 'ready' || inventory.tools.some(tool => tool.status === 'error')) process.exitCode = 1
 }
 
 async function manageEnvironmentTools(action: string, selected: string[], options: EnvironmentSelection): Promise<void> {
@@ -83,6 +89,7 @@ async function manageEnvironmentTools(action: string, selected: string[], option
     }
     const requested = ids.length ? ids : definitions.filter(tool => tool.commands.length || tool.dependency).map(tool => tool.id)
     const inventory = await inspectTools(environment, requested, catalog)
+    if (options.json) { reportDoctorJson(inventory); return }
     for (const tool of inventory.tools)
       console.log(`${tool.id}: ${tool.status} | ${JSON.stringify([tool.command, ...tool.prefixArgs ?? []])}${tool.version ? ' | ' + tool.version : ''}${tool.detail ? ' | ' + tool.detail : ''}`)
     console.log(`Environment ${environment.id}: ${inventory.runtime}${inventory.detail ? ' | ' + inventory.detail : ''}`)
@@ -141,7 +148,7 @@ async function manageEnvironmentTools(action: string, selected: string[], option
 export async function manageSecurityTools(args: string[]): Promise<void> {
   const { values, positionals } = parseArgs({ args, allowPositionals: true, options: {
     catalog: { type: 'string' }, tag: { type: 'string', multiple: true }, collection: { type: 'string', multiple: true },
-    replace: { type: 'boolean' },
+    replace: { type: 'boolean' }, json: { type: 'boolean' },
     arg: { type: 'string', multiple: true },
     'version-arg': { type: 'string', multiple: true },
     environment: { type: 'string' }, environments: { type: 'string' },
@@ -150,10 +157,12 @@ export async function manageSecurityTools(args: string[]): Promise<void> {
     option: { type: 'string', multiple: true }, action: { type: 'string' }, limits: { type: 'string' }, follow: { type: 'boolean' },
   } })
   if (values.help) {
+    console.log('doctor --json prints the selected environment inventory and its diagnostic checks.')
     console.log('pnpm security:tools [import PACK.json [--replace] | export PACK_ID FILE.json | list | doctor [ids...] | scan [ids...] [--dir DIR] [--save] | set ID COMMAND | remove ID]\nInstallation: install-recipes | install-root [DIRECTORY] | install-preview RECIPE [--action install|repair|upgrade] [--option NAME=VALUE] | install-apply PLAN --digest DIGEST --request-id ID [--confirm ID] | install-status [OPERATION] [--follow] | install-cancel OPERATION | install-reconcile OPERATION | install-remove-preview INSTALLATION\nOptions: --environment ID; --environments FILE; --config FILE (versioned installation settings); --catalog FILE; --tag TAG; --collection ID; --dir DIR (local scan/doctor, repeatable); --save (scan/doctor only); --arg=ARG, --version-arg=ARG (repeatable, set only); --limits FILE (installation resource limits). Discovery does not install software or start containers. Installation apply follows the operation until it settles. Environment changes require restarting the security profile.')
     return
   }
   const [action = 'list', ...selected] = positionals
+  if (values.json && (action !== 'doctor' || values.save)) throw new Error('--json requires doctor without --save')
   const installAction = ['install-recipes', 'install-root', 'install-preview', 'install-apply', 'install-status', 'install-cancel', 'install-reconcile', 'install-remove-preview'].includes(action)
   if (!installAction && !['list', 'scan', 'doctor', 'set', 'remove', 'import', 'export'].includes(action)) throw new Error(`Unknown action: ${action}`)
   if (values.save && action !== 'scan' && action !== 'doctor') throw new Error('--save is only valid with scan or doctor')
@@ -194,7 +203,7 @@ export async function manageSecurityTools(args: string[]): Promise<void> {
   }
   if (values.environment) {
     await manageEnvironmentTools(action, selected, { id: values.environment, file: environmentsFile, settingsFile: file, snapshot,
-      tags: values.tag, collections: values.collection, prefixArgs: values.arg, versionArgs: values['version-arg'], save: values.save })
+      tags: values.tag, collections: values.collection, prefixArgs: values.arg, versionArgs: values['version-arg'], save: values.save, json: values.json })
     return
   }
   const toolboxCatalog = snapshot.tools
@@ -230,6 +239,7 @@ export async function manageSecurityTools(args: string[]): Promise<void> {
     const requested = ids.length ? ids : filtered.filter(tool => tool.commands.length || tool.dependency).map(tool => tool.id)
     const inventory = await inspectTools({ id: 'local', kind: 'local', label: 'Local', cwd: process.cwd(),
       tools: Object.entries(pins).map(([id, pin]) => ({ id, ...pin, source: 'Local tool configuration' })) }, requested, definitions, values.dir)
+    if (values.json) { reportDoctorJson(inventory); return }
     for (const tool of inventory.tools) {
       const { id, status } = tool
       if (status === 'available') {

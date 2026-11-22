@@ -45,6 +45,7 @@ public class DshHeadless extends HeadlessScript {
     private boolean incomplete;
     private String filter;
     private DecompInterface decompiler;
+    private Map<String, Object> analysisSummary;
 
     private Map<String, Object> record(Object... fields) {
         Map<String, Object> value = new LinkedHashMap<>();
@@ -188,7 +189,7 @@ public class DshHeadless extends HeadlessScript {
         }
     }
 
-    private Object report(String key) {
+    private JsonElement report(String key) {
         String value = currentProgram.getOptions(Program.PROGRAM_INFO).getString(key, null);
         return value == null ? null : gson.fromJson(value, JsonElement.class);
     }
@@ -216,7 +217,7 @@ public class DshHeadless extends HeadlessScript {
         int resultBytes = integer(input, "maxBytes", 1024);
         maximumBytes = resultBytes;
         Map<String, Object> output = record("format", "dsh-ghidra-headless-v1", "operation", operation,
-            "inputSha256", sha256, "ghidraVersion", Application.getApplicationVersion(),
+            "inputSha256", sha256, "ghidraVersion", Application.getApplicationVersion(), "analysisSummary", analysisSummary,
             "token", input.get("token").getAsString(), "id", input.get("id").getAsString());
         try {
             query(operation, parameters, integer(input, "decompileTimeoutSeconds", 1));
@@ -229,11 +230,12 @@ public class DshHeadless extends HeadlessScript {
         output.put("items", items);
         output.put("analysisTimedOut", analysisTimeoutOccurred());
         output.put("incomplete", incomplete || analysisTimeoutOccurred());
-        output.put("nextOffset", incomplete && !items.isEmpty() ? offset + items.size() : null);
+        boolean paged = parameters.has("offset");
+        output.put("nextOffset", paged && incomplete && !items.isEmpty() ? offset + items.size() : null);
         while (gson.toJson(output).getBytes(StandardCharsets.UTF_8).length > resultBytes && !items.isEmpty()) {
             items.remove(items.size() - 1);
             output.put("incomplete", true);
-            output.put("nextOffset", items.isEmpty() ? null : offset + items.size());
+            output.put("nextOffset", paged && !items.isEmpty() ? offset + items.size() : null);
             if (items.isEmpty()) output.put("failure", "A Ghidra observation exceeds the complete response byte limit");
         }
         if (gson.toJson(output).getBytes(StandardCharsets.UTF_8).length > resultBytes)
@@ -291,8 +293,20 @@ public class DshHeadless extends HeadlessScript {
         int maximum = integer(config, "maxRequestBytes", 1024), interval = integer(config, "pollIntervalMs", 1);
         if (currentProgram == null || !sha256.equalsIgnoreCase(currentProgram.getExecutableSHA256()))
             throw new IllegalStateException("Ghidra program does not match the imported sample SHA-256");
-        if (report("DSH analysis preparation") == null || report("DSH analysis repairs") == null)
+        JsonElement preparation = report("DSH analysis preparation"), repairs = report("DSH analysis repairs");
+        if (preparation == null || repairs == null)
             throw new IllegalStateException("Ghidra program has no completed DSH analysis preparation and correction reports");
+        JsonObject prepared = preparation.getAsJsonObject();
+        int disabled = 0, notApplicable = 0;
+        for (JsonElement item : prepared.getAsJsonArray("disabledAnalyzers")) {
+            switch (item.getAsJsonObject().get("status").getAsString()) {
+                case "disabled": disabled++; break;
+                case "not_applicable": notApplicable++; break;
+                default: throw new IllegalStateException("Unrecognized disabled-analyzer outcome");
+            }
+        }
+        analysisSummary = record("importFormat", prepared.get("importFormat"), "appliedSeeds", prepared.get("appliedSeeds"),
+            "disabledAnalyzers", disabled, "notApplicableAnalyzers", notApplicable, "corrections", repairs);
         publish(directory.resolve("ready.json"), record("format", "dsh-ghidra-ready-v1", "token", token,
             "sessionId", sessionId, "inputSha256", sha256, "ghidraVersion", Application.getApplicationVersion(),
             "analysisTimedOut", analysisTimeoutOccurred()));

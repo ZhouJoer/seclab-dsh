@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { expect, it, onTestFinished } from 'vitest'
 import { z } from 'zod'
 import { ToolAdapterProvider } from '../src/tool-adapter-provider.ts'
-import { adapterResultSchema } from '../src/tool-adapter-results.ts'
+import { adapterResultPage, adapterResultSchema } from '../src/tool-adapter-results.ts'
 import { inspectGhidraHeadlessInstallation } from '../src/ghidra-headless.ts'
 import { ArtifactStore } from '../src/workbench/artifacts.ts'
 import { fileAssetSchema, operationSchema } from '../src/workbench/model.ts'
@@ -77,8 +77,13 @@ it.skipIf(!process.env.DSH_GHIDRA_HEADLESS_DIR || !process.env.DSH_GHIDRA_HEADLE
       const resident = z.object({ sessionId: z.string(), running: z.literal(true) }).parse(saved.raw)
       sessionId ??= resident.sessionId
       expect(resident.sessionId).toBe(sessionId)
+      expect(adapterResultPage(result.bytes, operation, 0, 1, 4096, 'tool-query')).toMatchObject({
+        source: 'tool-query', analysisSource: operation === 'identity' ? 'fresh-import' : 'resident-program',
+        sessionId, inputSha256: artifact.sha256, cacheReused: false,
+        analysisSummary: { importFormat: 'auto', appliedSeeds: 0, corrections: { noReturn: 'disabled' } },
+      })
       if (['identity', 'functions', 'decompile', 'disassemble'].includes(operation)) expect(saved.items.length).toBeGreaterThan(0)
-      if (operation === 'decompile') expect(z.array(z.object({ code: z.string() })).parse(saved.items)[0]?.code).toContain('return')
+      if (operation === 'decompile') expect(z.array(z.object({ code: z.string() })).parse(saved.items)[0]?.code).toContain('return 0x2a;')
       if (operation === 'imports') {
         importedAddress = z.array(z.object({ address: z.string(), name: z.string() })).parse(saved.items)
           .find(item => item.name === 'GetCurrentProcessId')?.address
@@ -99,6 +104,12 @@ it.skipIf(!process.env.DSH_GHIDRA_HEADLESS_DIR || !process.env.DSH_GHIDRA_HEADLE
       .parse(adapterResultSchema.parse(JSON.parse(Buffer.from(reopened.bytes).toString())).raw)
     expect(reopenedRaw).toMatchObject({ cacheReused: true, sessionReused: false })
     expect(reopenedRaw.sessionId).not.toBe(sessionId)
+    expect(adapterResultPage(reopened.bytes, 'reopened', 0, 1, 4096, 'tool-query')).toMatchObject({
+      source: 'tool-query', analysisSource: 'saved-project', inputSha256: artifact.sha256, sessionId: reopenedRaw.sessionId,
+    })
+    expect(adapterResultPage(reopened.bytes, 'reopened', 0, 1, 4096)).toMatchObject({
+      source: 'saved-evidence', analysisSource: 'saved-project', inputSha256: artifact.sha256, sessionId: reopenedRaw.sessionId,
+    })
     await provider.dispose()
     expect(await readdir(join(root, 'runs'))).toEqual([])
     expect((await readdir(join(root, 'ghidra-cache'))).filter(entry => entry.endsWith('.lease'))).toEqual([])

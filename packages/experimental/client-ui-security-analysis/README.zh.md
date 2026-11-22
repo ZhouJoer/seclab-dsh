@@ -89,7 +89,7 @@ kind: "package-reference"
 <a id="understand-the-implementation"></a>
 ## 实现
 
-工具卡片共享适配器操作声明，展示独立依赖、支持的路由及不可用的前置条件。Ghidra headless 选择安装与执行路由。ADB 可选择 Android 环境。抓包分析分别列出 Python 和 TShark。未绑定工具显示**跟随任务环境**。详见 [Provider 设计](../security-analysis/README.zh.md#provider-design)。
+工具卡片共享适配器操作声明，展示独立依赖、支持的路由及不可用的前置条件。接入本机 Ghidra 时，选择发行目录和 JDK，检测后采用已验证的组合。ADB 可选择 Android 环境。抓包分析分别列出 Python 和 TShark。未绑定工具显示**跟随任务环境**。详见 [Provider 设计](../security-analysis/README.zh.md#provider-design)。
 
 <details>
 <summary>实现细节</summary>

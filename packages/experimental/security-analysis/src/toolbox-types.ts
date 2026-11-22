@@ -69,6 +69,10 @@ export interface ToolboxDirectory {
 
 /** Editable local installation values; saved distinguishes overrides from deployment defaults. */
 export interface ToolboxInstallation {
+  /** Ghidra distribution directory associated with the selected Java executable. */
+  ghidraDirectory?: string
+  /** JDK directory when the saved Ghidra launcher names its bin/java executable. */
+  jdkDirectory?: string
   temporaryDirectory?: string
   id: string
   command: string

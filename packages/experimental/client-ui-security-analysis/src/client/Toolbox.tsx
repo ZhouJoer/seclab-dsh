@@ -146,6 +146,7 @@ function ToolInstallations(props: ToolboxActions & { notifyImprovement?: (text: 
     {editing !== undefined && configuration && inventory && <ToolSettings key={inventory.environmentId + ':' + editing}
       environmentId={inventory.environmentId} configuration={configuration} selectedId={editing}
       detected={inventory.tools.find(tool => tool.id === editing)}
+      picker={props.installationActions}
       configureTool={configureTool} toolboxFiles={toolboxFiles} notify={props.notifyImprovement} t={t}
       onClose={() => { setEditing(undefined) }}
       onResult={(result) => {

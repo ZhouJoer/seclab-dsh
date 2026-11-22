@@ -129,11 +129,17 @@ JADX 接受 APK/DEX，并明确标记不完整反编译。adb 只操作指定设
 
 `toolAdapters.ghidraHeadless` 控制 `cacheDirectory`、`maxHeapMb`、`maxCpu`、`analysisTimeoutSeconds`、`decompileTimeoutSeconds`、`sessionIdleTimeoutMs`、`maxSessions` 和 `protocolPollIntervalMs`。相对缓存目录位于环境工作区内；托管 Docker 使用绝对 Host 目录时必须已有对应挂载。Ghidra 项目路径不能包含名称以点开头的目录。常驻会话按样本、环境、所选发行版与 JDK、内置脚本及分析设置隔离。同一会话中的查询串行执行，并复用 Program 和反编译器。空闲到期、容量淘汰、安装变更和 provider 关闭都会关闭所拥有的会话并等待进程退出。取消正在执行的查询会关闭对应会话；取消排队查询不会中断其他查询。
 
+接入已有本机安装时，在工具箱选择 Ghidra 发行目录和 JDK 目录。检测会用该 JDK 运行内置探针。采用已验证的组合后才保存启动路径。`pnpm security:doctor --json ghidra-headless` 输出选定安装的检测结果。
+
 独占项目租约持续到进程清理结束。只有分析成功且进程正常退出后才发布可复用的磁盘缓存；尚未保存的活动项目仍显示占用。缓存删除拒绝操作已有租约的项目。完整项目重新打开时不重复自动分析。中断的导入会清除，不完整分析在已保存证据中明确标记。已停止 Host 遗留的租约需要操作者核对后才能复用。
+
+工具箱逐项标记损坏的缓存。确认归属且未被占用的条目可删除，之后重新查询即可重建。无法核实归属或占用状态的条目需人工核对。删除项目缓存仍可读取原证据。
 
 可选 `analysis` 参数选择导入和预处理设置；后续调用应重复传入相同设置以复用该分析。`analysis.import.format` 支持 `auto`、`raw`、`dos-com` 和 `gamecube-dol`。自动导入允许指定 Ghidra `languageId` 及配套的 `compilerSpecId`；裸二进制必须同时指定这两项，以及十六进制 `baseAddress` 和 `entryAddress`。COM 使用 16 位实模式布局；DOL 先校验节范围，再建立 PowerPC 映射。`disabledAnalyzers` 指定已安装的自动分析器名称，`seeds` 提供已知函数、代码或标签地址。未知分析器、冲突设置和无效映射会明确失败。[配置校验器](src/ghidra-analysis-profile.ts) 定义可接受的输入。
 
 `analysis.corrections` 显式启用 `noReturn`、MIPS O32 的 `mipsSoftFloat` 或 RV32 的 `riscvAbi: "ilp32"`；默认全部关闭。修正仅影响 DSH 所有的分析数据库，结果记录在身份查询证据中，不修改可执行文件字节或外部 Ghidra 项目。架构修正会拒绝不兼容的程序。原始观察保留会话标识、复用状态、生效配置和进程诊断。MIPS 与 RISC-V 辅助代码附带上游 REA 许可证和来源说明。
+
+[内置脚本清单](src/ghidra-scripts.ts) 标明安装探针、首次导入的准备和修正脚本，以及常驻查询脚本。修正脚本执行成功时，实际修改的函数数也可能为零。Ghidra 回执区分复用常驻会话、重开磁盘项目和读取已保存证据。使用 `nextItemOffset` 调用 `security_evidence` 继续读已保存的条目，使用 `nextQueryOffset` 及相同 Ghidra 操作和分析设置采集下一页。旧证据缺少的字段显示为未知。
 
 <a id="tool-inventory-and-acceptance"></a>
 ### 工具清单与验收
@@ -147,7 +153,7 @@ Host 与 CLI 的工具检查共用可执行文件发现、依赖排序和探测�
 | 工具 | 操作及影响 | 执行与清理 | 已验证组合 |
 |---|---|---|---|
 | 内置二进制检查 | 实测身份、有界十六进制和 ASCII/UTF-16LE 字符串 | 读取不可变制品；限制输出，不执行目标 | PE/ELF 头与字节分页 fixture |
-| Ghidra headless 12.2 / Temurin 25.0.5 | 九项只读查询、显式导入配置和分析修正 | 所选 Java、常驻会话、独占项目缓存和有界证据 | Windows：同一会话的九项 PE 查询、关闭重开及清理；raw/COM/DOL 导入；no-return、MIPS O32 和 RV32 ilp32 修正在重开后保留；已拒绝不兼容 JDK；Docker 未验证 |
+| Ghidra headless 12.2 | 九项只读查询、显式导入配置和分析修正 | 所选 Java、常驻会话、独占项目缓存和有界证据 | Windows 与 Temurin 25.0.5 已验证同一会话的九项 PE 查询、缓存重开与清理、raw/COM/DOL 导入、重开后保留 no-return、MIPS O32 和 RV32 ilp32 修正，以及拒绝不兼容 JDK。Linux amd64 Docker 使用 Temurin 25.0.5.1 并只读挂载 Ghidra，已在同一会话中验证 ELF 身份、函数列表与反编译，随后成功重开已保存的缓存。 |
 | Frida 17.24.3 | 进程、模块、导出枚举，trace，经批准的自定义脚本及 spawn | Python helper；配置时限及输出限额；卸载、detach、停止本任务创建的进程 | Windows 自有 Python：正常结束、取消、含 NUL 的定长内存与 UTF-8 runner 路径 |
 | CDB / GDB | 单次断点、寄存器与定长内存 | 已批准的导入样本、有界子进程与自有目标终止 | Windows CDB x86 与托管 Kali GDB 18.1：无害样本、断点及超时；Windows x64 未验证 |
 | radare2 / r2ghidra / TShark | 固定静态查询与离线抓包 | 有界子进程输出及已保存的语义证据 | Windows 本机微型 ELF 的身份/反汇编/反编译及空 PCAP；容器组合未验证 |
@@ -388,7 +394,7 @@ skill 摘要占用目录上下文，入口正文在任务工作或新选专用�
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- Ghidra headless 要求所选发行版及兼容 JDK，不提供 GUI 控制、任意脚本或外部项目编辑。MIPS O32 修正覆盖已有的 float/double 签名；RISC-V 修正仅支持 RV32 ilp32。Docker 执行仍未验证。
+- Ghidra headless 要求所选发行版及兼容 JDK，不提供 GUI 控制、任意脚本或外部项目编辑。MIPS O32 修正覆盖已有的 float/double 签名；RISC-V 修正仅支持 RV32 ilp32。Kali 工具箱中的 Ghidra 安装仍需单独验证。
 - 已在本任务创建的 Windows 进程上实际验证 Frida 17.18.0 观察与清理。目前没有 Android 设备；现有 Kali 镜像缺少 Frida、JADX 和 Ghidra，镜像存在不等于分析环境受支持。
 - 真实 DeepSeek 教程分析已跑通静态证据和子 agent 报告回收，但出现错误的 ELF 解读。结构化格式解析尚未完成；新版简报仍需真实模型运行与 GUI GIF 验证。keyless 测试与外部响应模拟分别作为证据。
 - 不可变源码和二进制读取可独立运行。Provider 标识共享外部实例并使用独占租约；Ghidra headless 租约覆盖其自有项目缓存。GUI 集成、丰富的组件/JNI 关联、远程实验室、语义搜索、设备专属 IoT 验证、fastboot 写入和 John 密码审计仍不可用。
