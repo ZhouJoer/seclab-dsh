@@ -56,6 +56,12 @@ Final handoff review checks the certainty of the public answer. Evidence selecti
 
 Completion review checks a declaration against the original objective before saving it. When a mistyped call ID shares a unique hexadecimal prefix with a completed call, the error identifies the record to inspect before resubmission. Oversized declarations report the packet size, byte limit and largest cited sources so the author can select narrower evidence.
 
+With `completionReviewEnabled`, the host checks the final answer against receipts from the current user request even when automatic Advisor calls are off. With only a checkpoint, a scoped report can use any headings. A claim that the whole objective was achieved triggers a revision. After an unsuccessful completion submission, the report opens with “Partial completion” if only an intermediate result was verified, or “Result obtained, acceptance pending” if the requested endpoint was directly observed. Sections such as “Observed” and “Remaining gap” give the measurement, its scope and the outstanding requirement. An explanation can be reported as verified when the evidence distinguishes it from the alternatives. Formal acceptance requires a committed completion receipt.
+
+A conflicting answer can receive one text-only revision from the main model. The revision must deliver the report in chat using existing evidence. A new user request supersedes a pending revision. If the revision lacks a concrete observation or gap, or still claims overall completion, the host reports a delivery failure.
+
+For a requested Markdown file, `write` checks the report body when the filename or leading title identifies it as a report and the current request has a checkpoint or unsuccessful completion submission. An `edit` to such a report checks replacement lines for added claims of overall completion. This check uses only the pending file-tool arguments. The author labels other drafts when writing them and checks their status before sharing. The text-only revision can identify a stale draft in chat. Updating the file requires a tool-enabled step. Users generate official reports from the saved workbench outcome through [the security workbench](../../../packages/experimental/security-analysis/README.md).
+
 <a id="limits-and-lifecycle"></a>
 ## Limits and lifecycle
 

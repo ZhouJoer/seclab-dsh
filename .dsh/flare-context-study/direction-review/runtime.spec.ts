@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { mkdtemp, mkdir, writeFile } from 'node:fs/promises'
 import { resolve, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -102,7 +103,7 @@ async function setup(script: ConstructorParameters<typeof MockAdapter>[0], overr
     parameters: { summary: { type: 'string' }, limitations: { type: 'string' }, results: { type: 'array', items: { type: 'object', properties: {
       title: { type: 'string' }, result: { type: 'string' }, toolCallIds: { type: 'array', items: { type: 'string' } },
       evidenceIds: { type: 'array', items: { type: 'string' } },
-    }, additionalProperties: false } } }, execute: async () => { hooks.completions++; return [{ type: 'text', text: '{"completed":true}' }] } }))
+    }, additionalProperties: false } } }, execute: async () => [{ type: 'text', text: JSON.stringify({ committed: true, revision: ++hooks.completions }) }] }))
   agent.ctx.tools.register(defineTool({ name: 'evaluate', description: 'Execute a controlled measurement',
     parameters: { attempt: { type: 'number' } }, output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     execute: async args => {
@@ -145,6 +146,8 @@ async function setup(script: ConstructorParameters<typeof MockAdapter>[0], overr
 }
 type Fixture = Awaited<ReturnType<typeof setup>>
 const calls = (f: Fixture) => f.ctx.sessionProjections.stateOf(f.agent.session, 'helper')!.calls
+const stopReasons = (f: Fixture) => f.agent.session.snapshotEvents().filter(e => e.type === 'turn/end').map(e => e.data.reason.kind)
+const partialSampleReport = '部分完成\n已核实：本批抽样的 3 行均为偶数。\n剩余缺口：缺少其余批次的逐行测量，尚未得到全量计数。'
 const baseSteps = () => [toolCallResponse('raw', 'read_data', {}), toolCallResponse('check', 'evaluate', {})]
 function resultRef(f: Fixture, callId: string) {
   const event = f.agent.session.snapshotEvents().find(e => e.type === 'tool/result' && e.data.message.toolCallId === callId)
@@ -1154,6 +1157,215 @@ describe('automatic adoption and partial handoff through the real loop', () => {
   })
 })
 
+describe('final report after completion assessment through the real loop', () => {
+  const manifest = { summary: 'Dataset counted.', limitations: 'Population coverage is unknown.',
+    results: [{ title: 'Sample', result: 'The three sampled rows are even.', toolCallIds: ['check'], evidenceIds: [] }] }
+  const checkpoint = { action: 'save', phase: 'assessment', title: 'Sample measurement',
+    observations: [{ ref: 'check', description: 'The measurement covers three rows.' }],
+    interpretation: 'Only the first batch was checked.', nextCheck: 'Check all remaining batches.', evidenceIds: [], findingIds: [] }
+  const overclaim = '任务已全部完成。全部数据均为偶数，最终结果已经验证。'
+  const rejected = () => toolCallResponse('complete', 'security_complete', manifest)
+  const useNormal = (f: Fixture) => f.agent.session.append('helper/policy', { enabled: true, mode: 'normal' })
+  const answer = (f: Fixture) => f.agent.session.snapshotEvents().findLast(e => e.type === 'assistant/message')?.data.message.content
+
+  it('preserves the draft on a conflicting report write and saves the corrected report in the workspace', async () => {
+    const originalDraft = '# Counting report\nMeasurement pending.\n'
+    let reportPath: string
+    let afterRejection: string | undefined
+    const f = await setup([...baseSteps(), toolCallResponse('save', 'premise_check', checkpoint),
+      () => toolCallResponse('claim-file', 'write', { file_path: reportPath, content: '# Counts\n任务已全部完成。' }),
+      () => {
+        afterRejection = readFileSync(reportPath, 'utf8')
+        return toolCallResponse('partial-file', 'write', { file_path: reportPath, content: partialSampleReport })
+      }, textResponse(partialSampleReport)])
+    reportPath = join(f.root, 'report.md')
+    await writeFile(reportPath, originalDraft)
+    useNormal(f)
+    f.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Count the dataset and save the report to report.md.' }] }))
+    await f.agent.whenIdle()
+    expect(responses(f)[0]).toMatchObject({ status: 'saved', scientificallyVerified: false })
+    expect(executedResult(f, 'claim-file').data.message).toMatchObject({ isError: true,
+      content: [{ type: 'text', text: expect.stringMatching(/部分完成|partial completion/i) }] })
+    expect(afterRejection).toBe(originalDraft)
+    expect(executedResult(f, 'partial-file').data.message.isError).toBe(false)
+    expect(readFileSync(reportPath, 'utf8')).toBe(partialSampleReport)
+    expect(answer(f)).toEqual([{ type: 'text', text: partialSampleReport }])
+    expect(stopReasons(f)).toEqual(['completed'])
+  })
+
+  it.each(['exploring', 'finalizing'] as const)('delivers a partial assistant report after two unsuccessful submissions during %s', async phase => {
+    const badRef = { ...manifest, results: [{ ...manifest.results[0]!, toolCallIds: ['absent'] }] }
+    let f: Fixture
+    f = await setup([...baseSteps(), toolCallResponse('save', 'premise_check', checkpoint),
+      toolCallResponse('bad-reference', 'security_complete', badRef), rejected(), () => {
+        f.analysisPhase.phase = phase
+        return textResponse(overclaim)
+      }, textResponse(partialSampleReport)])
+    useNormal(f)
+    f.start(); await f.agent.whenIdle()
+    expect(responses(f)[0]).toMatchObject({ status: 'saved', scientificallyVerified: false })
+    expect(executedResult(f, 'bad-reference').data.message.isError).toBe(true)
+    expect(executedResult(f, 'complete').data.message.isError).toBe(true)
+    expect(f.hooks.completions).toBe(0)
+    expect(calls(f)).toHaveLength(0)
+    expect(f.adapter.requests).toHaveLength(7)
+    expect(f.adapter.requests.at(-1)?.tools ?? []).toEqual([])
+    const notice = f.agent.session.snapshotEvents().findLast(e => e.type === 'user/message'
+      && e.data.source.kind === 'helper-checkpoint' && e.data.source.summary === 'Research acceptance report')
+    if (notice?.type !== 'user/message') throw new Error('Missing report correction notice')
+    const instruction = notice.data.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
+    expect(instruction).toMatch(/回复.*报告全文/)
+    expect(instruction).not.toMatch(/requested (?:report )?file|reconcile any earlier draft before delivering its link|(?:请|先)(?:将.{0,10})?(?:写入|保存|更新).{0,10}文件/i)
+    expect(answer(f)).toEqual([{ type: 'text', text: partialSampleReport }])
+    expect(f.analysisPhase.deliveryGrants).toHaveLength(phase === 'finalizing' ? 1 : 0)
+    expect(stopReasons(f)).toEqual(phase === 'finalizing' ? ['completed', 'completed'] : ['completed'])
+  })
+
+  it('accepts an already qualified final report and releases the next user request from the earlier rejection', async () => {
+    const nextAnswer = 'The replacement dataset contains a single batch.'
+    const f = await setup([...baseSteps(), rejected(), textResponse(partialSampleReport), textResponse(nextAnswer)])
+    useNormal(f)
+    f.start(); await f.agent.whenIdle()
+    expect(f.adapter.requests).toHaveLength(4)
+    expect(answer(f)).toEqual([{ type: 'text', text: partialSampleReport }])
+    f.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Describe the replacement dataset.' }] }))
+    await f.agent.whenIdle()
+    expect(f.adapter.requests).toHaveLength(5)
+    expect(f.adapter.requests.at(-1)?.tools?.some(tool => tool.name === 'evaluate')).toBe(true)
+    expect(answer(f)).toEqual([{ type: 'text', text: nextAnswer }])
+    expect(stopReasons(f)).toEqual(['completed', 'completed'])
+  })
+
+  it.each([
+    { name: 'a single paragraph with an observation and gap', draft: '部分完成。已有观察：本批抽样的三行均为偶数；剩余缺口：其余批次尚未逐行计数。', revise: false },
+    { name: 'a gap labeled as empty', draft: '部分完成。已有观察：本批抽样的三行均为偶数；剩余缺口：无。', revise: true },
+    { name: 'a conflicting claim after a concrete gap', draft: partialSampleReport + '\n任务已全部完成。', revise: true },
+  ])('delivers the recorded observation and gap for $name', async ({ draft, revise }) => {
+    const script = [...baseSteps(), rejected(), textResponse(draft)]
+    if (revise) script.push(textResponse(partialSampleReport))
+    const f = await setup(script)
+    useNormal(f)
+    f.start(); await f.agent.whenIdle()
+    expect(f.adapter.requests).toHaveLength(revise ? 5 : 4)
+    expect(answer(f)).toEqual([{ type: 'text', text: revise ? partialSampleReport : draft }])
+    expect(stopReasons(f)).toEqual(['completed'])
+  })
+
+  it('preserves an independently measured endpoint with formal acceptance pending', async () => {
+    const measurement = 'The full supplied file contains 3 rows; even=3 and odd=0.'
+    const report = '结果已取得，验收未确认\n已有观察：全文件逐行计数为偶数 3 行、奇数 0 行。\n剩余缺口：完成提交尚未取得验收回执。'
+    const f = await setup([toolCallResponse('full-scan', 'evaluate', {}), toolCallResponse('complete', 'security_complete', {
+      summary: 'Full file counts measured.', limitations: 'Supplied file only.',
+      results: [{ title: 'File counts', result: measurement, toolCallIds: ['full-scan'], evidenceIds: [] }],
+    }), textResponse(report)])
+    f.hooks.evaluation = measurement
+    useNormal(f)
+    f.start(); await f.agent.whenIdle()
+    expect(executedResult(f, 'complete').data.message.isError).toBe(true)
+    expect(f.hooks.completions).toBe(0)
+    expect(f.adapter.requests).toHaveLength(3)
+    expect(answer(f)).toEqual([{ type: 'text', text: report }])
+    expect(stopReasons(f)).toEqual(['completed'])
+  })
+
+  it.each([true, false])('preserves a checkpoint with an explicit whole-task claim present=%s', async claimsCompletion => {
+    const scoped = '本批抽样的三行均为偶数。其他批次的覆盖率仍然未知。'
+    const script = [...baseSteps(), toolCallResponse('save', 'premise_check', checkpoint),
+      textResponse(claimsCompletion ? overclaim : scoped)]
+    if (claimsCompletion) script.push(textResponse(partialSampleReport))
+    const f = await setup(script)
+    useNormal(f)
+    f.start(); await f.agent.whenIdle()
+    expect(responses(f)[0]).toMatchObject({ status: 'saved', scientificallyVerified: false })
+    expect(calls(f)).toHaveLength(0)
+    expect(f.hooks.completions).toBe(0)
+    expect(f.adapter.requests).toHaveLength(claimsCompletion ? 5 : 4)
+    expect(answer(f)).toEqual([{ type: 'text', text: claimsCompletion ? partialSampleReport : scoped }])
+    expect(stopReasons(f)).toEqual(['completed'])
+  })
+
+  it.each([false, true])('delivers a scoped checkpoint with alternative headings when a completion assertion is present=%s', async claimsCompletion => {
+    const scoped = '**部分完成**。\n**已验证观察**：首批抽样的三行均为偶数。\n**未验证假设**：其余批次是否也全为偶数尚未核实。'
+    const draft = claimsCompletion ? scoped + '\n全部要求均已完成。' : scoped
+    const script = [...baseSteps(), toolCallResponse('save', 'premise_check', checkpoint), textResponse(draft)]
+    if (claimsCompletion) script.push(textResponse(partialSampleReport))
+    const f = await setup(script)
+    useNormal(f)
+    f.start(); await f.agent.whenIdle()
+    expect(f.adapter.requests).toHaveLength(claimsCompletion ? 5 : 4)
+    expect(answer(f)).toEqual([{ type: 'text', text: claimsCompletion ? partialSampleReport : draft }])
+    expect(stopReasons(f)).toEqual(['completed'])
+  })
+
+  it.each([
+    { name: 'Chinese observation and unresolved hypothesis', report: '部分完成。已验证观察：首批抽样的三行均为偶数。未验证假设：尚未核对其余批次是否也全部为偶数。', delivered: true },
+    { name: 'English Markdown headings on separate lines', report: 'Partial completion\n## Verified observations\nThree sampled rows are even.\n## Remaining gap\nThe other batches have not been counted.', delivered: true },
+    { name: 'a placeholder observation', report: '部分完成。已有观察：无。剩余缺口：其余批次尚未计数。', delivered: false },
+    { name: 'a placeholder gap', report: 'Partial completion\nObserved: Three sampled rows are even.\nRemaining gap: N/A', delivered: false },
+    { name: 'a promise to write the report', report: '我会先把报告写入文件。', delivered: false },
+  ])('checks the delivered correction for $name', async ({ report, delivered }) => {
+    const f = await setup([...baseSteps(), rejected(), textResponse(overclaim), textResponse(report)])
+    useNormal(f)
+    f.start(); await f.agent.whenIdle()
+    expect(f.adapter.requests).toHaveLength(5)
+    expect(f.adapter.requests.at(-1)?.tools ?? []).toEqual([])
+    expect(stopReasons(f)).toEqual([delivered ? 'completed' : 'error'])
+    if (delivered) expect(answer(f)).toEqual([{ type: 'text', text: report }])
+    else expect(f.agent.session.snapshotEvents().findLast(e => e.type === 'turn/end')?.data.reason)
+      .toMatchObject({ error: { message: expect.stringContaining('验收未确认') } })
+  })
+
+  it('reports an incomplete delivery when the checkpoint correction omits both the observation and the gap', async () => {
+    const f = await setup([...baseSteps(), toolCallResponse('save', 'premise_check', checkpoint),
+      textResponse(overclaim), textResponse('收到。')])
+    useNormal(f)
+    f.start(); await f.agent.whenIdle()
+    expect(responses(f)[0]).toMatchObject({ status: 'saved', scientificallyVerified: false })
+    expect(f.adapter.requests).toHaveLength(5)
+    expect(f.adapter.requests.at(-1)?.tools ?? []).toEqual([])
+    expect(stopReasons(f)).toEqual(['error'])
+    expect(f.agent.session.snapshotEvents().findLast(e => e.type === 'turn/end')?.data.reason)
+      .toMatchObject({ error: { message: expect.stringContaining('验收未确认') } })
+  })
+
+  it.each(['overclaim', 'tool'] as const)('ends an unsuccessful %s correction without another attempt or tool side effects', async response => {
+    const attempted = response === 'tool' ? toolCallResponse('forbidden-measure', 'evaluate', { attempt: 9 }) : textResponse(overclaim)
+    const f = await setup([...baseSteps(), rejected(), textResponse(overclaim), attempted])
+    const measurements: Array<number | undefined> = []
+    f.hooks.onCheck = attempt => { measurements.push(attempt) }
+    useNormal(f)
+    f.start(); await f.agent.whenIdle()
+    expect(f.adapter.requests).toHaveLength(5)
+    expect(f.adapter.requests.at(-1)?.tools ?? []).toEqual([])
+    expect(measurements).toEqual([undefined])
+    expect(stopReasons(f)).toEqual(['error'])
+    expect(f.agent.session.snapshotEvents().findLast(e => e.type === 'turn/end')?.data.reason)
+      .toMatchObject({ error: { message: expect.stringContaining('验收未确认') } })
+    expect(f.hooks.completions).toBe(0)
+  })
+
+  it('uses a later accepted submission for the same objective after an earlier rejection', async () => {
+    const covered = 'All rows were counted. The file has three even rows and zero odd rows.'
+    const updated = { summary: 'All rows counted.', limitations: 'Applies to the supplied file.',
+      results: [{ title: 'File counts', result: covered, toolCallIds: ['full-scan'], evidenceIds: [] }] }
+    let f: Fixture
+    f = await setup([...baseSteps(), rejected(), () => {
+      f.agent.session.append('helper/policy', { enabled: true, mode: 'proactive' })
+      f.hooks.evaluation = covered
+      return toolCallResponse('full-scan', 'evaluate', { attempt: 2 })
+    }, toolCallResponse('accepted', 'security_complete', updated), textResponse(JSON.stringify({ decision: 'allow',
+      rationale: 'All rows in the supplied file were counted.', evidenceRefs: ['full-scan'], nextCheck: '' })), textResponse(covered)])
+    useNormal(f)
+    f.start(); await f.agent.whenIdle()
+    expect(executedResult(f, 'complete').data.message.isError).toBe(true)
+    expect(executedResult(f, 'accepted').data.message.isError).toBe(false)
+    expect(f.hooks.completions).toBe(1)
+    expect(f.adapter.requests.filter(request => request.model === 'main')).toHaveLength(6)
+    expect(answer(f)).toEqual([{ type: 'text', text: covered }])
+    expect(stopReasons(f)).toEqual(['completed'])
+  })
+})
+
 describe('explicit premise review through the real Cordis Loader', () => {
   it('does not consult after one hundred setup or directory calls and a progress checkpoint', async () => {
     const setupSteps = Array.from({ length: 100 }, (_, i) => toolCallResponse('setup-' + i, ['list_directory', 'write', 'remember'][i % 3]!, {}))
@@ -1249,8 +1461,9 @@ describe('explicit premise review through the real Cordis Loader', () => {
     const verdict = { decision, rationale: decision === 'allow' ? 'All required counts are cited.' : 'The remaining source records have not been counted.',
       evidenceRefs: ['check'], nextCheck: decision === 'allow' ? '' : 'Count odd and even records across the full source.' }
     const f = await setup([...baseSteps(), toolCallResponse('complete1', 'security_complete', manifest), textResponse(JSON.stringify(verdict)),
-      toolCallResponse('complete2', 'security_complete', manifest), textResponse('Report the actual verified scope.')])
+      toolCallResponse('complete2', 'security_complete', manifest), textResponse(decision === 'allow' ? 'The recorded count is complete.' : partialSampleReport)])
     f.start(); await f.agent.whenIdle()
+    expect(stopReasons(f)).toEqual(['completed'])
     expect(f.hooks.completions).toBe(decision === 'allow' ? 2 : 0)
     expect(calls(f)).toHaveLength(1)
     const request = f.adapter.requests.find(item => item.model === 'flash-review')!
@@ -1273,8 +1486,9 @@ describe('explicit premise review through the real Cordis Loader', () => {
       toolCallResponse('save', 'premise_check', { action: 'save', phase: 'assessment', title: 'Partial counts',
         observations: [{ ref: 'check', description: 'The sample count completed, but population coverage is unknown.' }],
         interpretation: 'The original objective remains incomplete.', nextCheck: 'Count the remaining source records.', evidenceIds: [], findingIds: [] }),
-      toolCallResponse('repeat-complete', 'security_complete', manifest), textResponse('Partial counts saved; full coverage remains unverified.')])
+      toolCallResponse('repeat-complete', 'security_complete', manifest), textResponse(partialSampleReport)])
     f.start(); await f.agent.whenIdle()
+    expect(stopReasons(f)).toEqual(['completed'])
     expect(f.hooks.completions).toBe(0)
     expect(f.analysisPhase.saves).toBe(1)
     expect(responses(f)[0]).toMatchObject({ status: 'saved', scientificallyVerified: false, receipt: { revision: 1 } })
@@ -1311,8 +1525,9 @@ describe('explicit premise review through the real Cordis Loader', () => {
     f = await setup([...baseSteps(), toolCallResponse('complete', 'security_complete', manifest), () => {
       f.analysisPhase.objective = 'Count odd and even values and calculate their sum across the complete source.'
       return textResponse(JSON.stringify({ decision: 'allow', rationale: 'The original counts are cited.', evidenceRefs: ['check'], nextCheck: '' }))
-    }, textResponse('The expanded objective needs a new check.')])
+    }, textResponse('部分完成\n已核实：已检查本批抽样值的奇偶性。\n剩余缺口：新目标要求全部记录的总和，尚缺整份文件的求和结果。')])
     f.start(); await f.agent.whenIdle()
+    expect(stopReasons(f)).toEqual(['completed'])
     expect(f.hooks.completions).toBe(0)
     expect(calls(f)).toHaveLength(1)
     const result = f.agent.session.snapshotEvents().find(event => event.type === 'tool/result' && event.data.message.toolCallId === 'complete')
@@ -1324,8 +1539,9 @@ describe('explicit premise review through the real Cordis Loader', () => {
       results: [{ title: 'Sample', result: 'Three even rows.', toolCallIds: ['check'], evidenceIds: [] }] }
     let f: Fixture
     f = await setup([...baseSteps(), () => toolCallResponse('submit', 'premise_check', submission(f)), textResponse('Run a full scan.'),
-      toolCallResponse('complete', 'security_complete', manifest), textResponse('Budget exhausted; deliver partial work.')], { maxPerTurn: 1 })
+      toolCallResponse('complete', 'security_complete', manifest), textResponse(partialSampleReport)], { maxPerTurn: 1 })
     f.start(); await f.agent.whenIdle()
+    expect(stopReasons(f)).toEqual(['completed'])
     expect(calls(f)).toHaveLength(1)
     expect(f.hooks.completions).toBe(0)
     const result = f.agent.session.snapshotEvents().find(event => event.type === 'tool/result' && event.data.message.toolCallId === 'complete')
@@ -1336,7 +1552,7 @@ describe('explicit premise review through the real Cordis Loader', () => {
     const manifest = { summary: 'Dataset counted.', limitations: 'Unknown remaining source.',
       results: [{ title: 'Sample', result: 'Three even rows.', toolCallIds: ['check'], evidenceIds: [] }] }
     const f = await setup([...baseSteps(), toolCallResponse('complete', 'security_complete', manifest), 'hang-slow',
-      textResponse('Keep the completion unreviewed.'), textResponse('Follow the new request.')])
+      textResponse(partialSampleReport), textResponse('Follow the new request.')])
     const started = reviewStarted(f)
     f.start(); await started
     if (mode === 'policy') f.agent.session.append('helper/policy', { enabled: false, mode: 'normal' })

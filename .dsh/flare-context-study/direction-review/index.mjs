@@ -15,6 +15,9 @@ import { dependentOperationSchema, pairedOperation } from './operation.mjs'
 import { SOURCE_REFERENCE_SUMMARY, sourceReference, withSourceLocator, hasSourceReference } from './source-reference.mjs'
 import { HANDOFF_REASON, HANDOFF_QUESTION, handoffPacket, parseHandoffReview } from './handoff.mjs'
 import { installHandoffDelivery } from './handoff-runtime.mjs'
+import { installReportDelivery, REPORT_POLICY } from './report-delivery.mjs'
+import { reportFileConflict } from './report-file.mjs'
+import { reportAcceptance } from './report-status.mjs'
 import { AUTOMATIC_EXPERIMENT_REASON, automaticExperimentPacket, automaticExperimentOwnership, automaticExperimentReviewFromSession, automaticExperimentConcernFromSession, automaticExperimentCheckFromSession } from './automatic-experiment.mjs'
 import { INTERPRETATION_REASON, interpretationPacket, interpretationOwnership, interpretationReviewFromSession, interpretationConcernFromSession, interpretationCheckFromSession } from './experiment-interpretation.mjs'
 
@@ -298,6 +301,12 @@ export function apply(ctx, input) {
   }
   const humanQueued = agent => [...agent.inbox.nextStep, ...agent.inbox.nextTurn].some(message => message.source.kind === 'user')
   const localAvailable = agent => eligible(agent) && !lifetime.signal.aborted && !humanQueued(agent)
+  const reconcileReport = config.completionReviewEnabled && installReportDelivery(ctx, localAvailable)
+  if (config.completionReviewEnabled) ctx.tools.guard(exec => {
+    if (!exec.agent || !eligible(exec.agent) || !['write', 'edit'].includes(exec.name)
+      || !/\.m(?:d|arkdown)$/i.test(exec.arguments?.file_path ?? '')) return undefined
+    return reportFileConflict(exec, reportAcceptance(exec.agent.session))
+  })
   const available = agent => localAvailable(agent) && ctx.securityWorkbench.getAnalysisPhase(agent) === 'exploring'
   const manualAdmission = exec => {
     if (!available(exec.agent)) return 'The task is closing, cancelled, or superseded by user input. Do not start a consultation.'
@@ -526,6 +535,7 @@ export function apply(ctx, input) {
     })] }
   }, { prepend: true })
   ctx.on('agent/turn-stopping', async ({ agent, signal }) => {
+    if (reconcileReport && reconcileReport(agent, signal)) return
     const delivery = handoffControllers.get(agent.id)
     if (!config.handoffReviewEnabled || !delivery || delivery.hasAttempt || delivery.isActive
       || !eligible(agent) || !localAvailable(agent) || signal.aborted) return
@@ -561,7 +571,7 @@ export function apply(ctx, input) {
       : { status: 'unreviewed', message: '相同完成声明的复核未交付；不自动重复同一材料。保存部分进展与复核缺口。', reused: true }
     if (active.has(agent.id) || helper?.calls.some(call => call.status === 'running'))
       return { status: 'unreviewed', message: '已有咨询运行中；等待其结果，不并发复核完成声明。' }
-    if (!policy(agent)) return { status: 'unreviewed', message: '当前用户策略未启用自动复核。完成声明未审核；可保存部分进展并交付已验证结果。' }
+    if (!policy(agent)) return { status: 'unreviewed', issue: 'policy-disabled', message: '当前用户策略未启用自动复核。完成声明未审核；可保存部分进展并交付已验证结果。' }
     if (Date.now() - state.lastConsultationAt < config.minConsultationIntervalMs)
       return { status: 'unreviewed', message: '尚未达到共享复核间隔；不重复调用。保留完成缺口，继续必要验证或交付部分结果。' }
     const spent = state.spentTokens + Object.values(state.reservations).reduce((sum, value) => sum + value, 0)
@@ -608,7 +618,7 @@ export function apply(ctx, input) {
       throw new HarnessError('完成复核期间目标或证据已改变，未采用旧复核结果。按当前目标保存部分进度或重新验证；本次未提交完成。', 'COMPLETION_REVIEW_STALE')
     }
     throw new HarnessError(JSON.stringify({ ...verdict, saved: false,
-      disposition: '未保存任务完成。仅补必需的最小检查；预算不足或目标未达成时用 premise_check save 保存部分进展，并向用户明确缺口。复核文本不是独立证据。' }), 'COMPLETION_REVIEW_REQUIRED')
+      disposition: '未保存任务完成。提交前可修正引用或补充必需证据。现在交付时，按原目标逐项写出已有观察和剩余缺口；仅有中间证据时，正文和所交付文件均标为“部分完成”。若终点已直接观察但未获验收，保留该结果并说明验收缺口。' }), 'COMPLETION_REVIEW_REQUIRED')
   }, { prepend: true })
   ctx.on('tools/pre-execute', async (exec, next) => {
     const decision = await next()
@@ -809,7 +819,8 @@ export function apply(ctx, input) {
       output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
       execute: async (args, exec) => JSON.stringify(await run(args, exec)),
     }))
-    const prompt = agent.ctx.systemPrompt.section({ name: 'local:premise-check', order: 900, text: POLICY + '\n\n' + CHECKPOINT_POLICY, interpolate: false })
+    const prompt = agent.ctx.systemPrompt.section({ name: 'local:premise-check', order: 900,
+      text: [POLICY, CHECKPOINT_POLICY, ...(config.completionReviewEnabled ? [REPORT_POLICY] : [])].join('\n\n'), interpolate: false })
     installations.set(agent, [tool, prompt])
     if (config.handoffReviewEnabled) handoffControllers.set(agent.id, installHandoffDelivery(agent, {
       canDeliver: () => localAvailable(agent),

@@ -75,6 +75,11 @@ native/system/test/bin/
 !/.dsh/flare-context-study/direction-review/experiment-interpretation.spec.ts
 !/.dsh/flare-context-study/direction-review/handoff-runtime.mjs
 !/.dsh/flare-context-study/direction-review/handoff-runtime.spec.ts
+!/.dsh/flare-context-study/direction-review/report-delivery.mjs
+!/.dsh/flare-context-study/direction-review/report-file.mjs
+!/.dsh/flare-context-study/direction-review/report-file.spec.ts
+!/.dsh/flare-context-study/direction-review/report-status.mjs
+!/.dsh/flare-context-study/direction-review/report-status.spec.ts
 !/.dsh/flare-context-study/direction-review/handoff-selection.mjs
 !/.dsh/flare-context-study/direction-review/handoff.mjs
 !/.dsh/flare-context-study/direction-review/handoff.spec.ts
