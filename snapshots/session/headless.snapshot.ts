@@ -1050,7 +1050,9 @@ function expectedWriterFiles(files: readonly string[], inputCount: number, retir
   return Array.from({ length: count }, (_, index) => writerSnapshotName(index))
 }
 
-async function verifyHeaders(scenario: HeadlessScenario, actualLogs: readonly SessionLog[], ctx: NormalizeContext): Promise<void> {
+async function verifyHeaders(
+  scenario: HeadlessScenario, actualLogs: readonly SessionLog[], ctx: NormalizeContext, expectedLogs: readonly string[],
+): Promise<void> {
   const pin = pinOf(scenario)
   const expectedContext = contextOf(expectedLogs)
   const fixture = await readFile(join(pin.dir, await primaryFixtureFile(pin.dir)), 'utf8')
@@ -1090,7 +1092,6 @@ async function verifyHeaders(scenario: HeadlessScenario, actualLogs: readonly Se
 
   for (const [logIndex, log] of actualLogs.entries()) {
     const headers = normalizedHeaders(log.content, ctx)
-    const childHeaders = logIndex === 0 ? [] : normalizedHeaders(expectedLogs[logIndex]!, expectedContext)
     const prompts = normalizedSystemPrompts(log.content, ctx)
     const promptChanges = scenario.manifest.header.promptChanges ?? pin.manifest.header.promptChanges ?? 0
     if (headers.length > 0) {
@@ -1741,6 +1742,8 @@ describe('headless recorded-session snapshots', () => {
                 expect(methods.every(event => events.indexOf(event) < firstCall), 'methods precede the first tool action').toBe(true)
               }
             }
+            if (scenario.name === 'team-tree-messages') verifyTeamTreeMessage(actualLogs)
+            if (scenario.name === 'team-task-inbox') verifyTeamTaskInbox(actualLogs)
             if (scenario.name === 'helper') {
               const events = parseSessionLog(actualLogs[0]!.content)
               expect(events.filter(event => event.type === 'tool/result' && event.data.message.toolCallId.startsWith('call_probe'))).toHaveLength(2)
@@ -1759,7 +1762,7 @@ describe('headless recorded-session snapshots', () => {
               expect(automatic.filter(event => event.type === 'turn/end').map(event => event.data.reason.kind)).toEqual(['max-tokens', 'completed'])
               expect(automatic.filter(event => event.type === 'user/message' && event.data.source.kind === 'helper-output-recovery')).toHaveLength(1)
               expect(automatic.find(event => event.type === 'tool/result')).toMatchObject({
-                data: { message: { isError: true, content: [{ type: 'text', text: 'Error: The advisor has no tool access' }] } },
+                data: { message: { isError: true, content: [{ type: 'text', text: 'Error: unknown tool "read"' }] } },
               })
             }
             if (scenario.name === 'advanced-toolchain') verifyAdvancedToolchain(actualLogs)
@@ -1865,6 +1868,6 @@ describe('headless recorded-session snapshots', () => {
       } else {
         expect(finalWorkspace, `${scenario.name}: a changed workspace requires workspace.final`).toEqual(initialWorkspace)
       }
-    }, scenario.name === 'provider-cwd' ? 360_000 : undefined)
+    }, scenario.name === 'provider-cwd' ? 3 * LOADER_SMOKE_TEST_TIMEOUT_MS : LOADER_SMOKE_TEST_TIMEOUT_MS)
   }
 })

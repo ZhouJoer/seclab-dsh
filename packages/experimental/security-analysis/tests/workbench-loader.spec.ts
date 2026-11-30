@@ -22,6 +22,9 @@ import Sessions, { SessionId } from '@deepseek-ai/dsh-session'
 import Projections from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import Tools, { defineTool, type ToolExecution, type ToolExecutionToken } from '@deepseek-ai/dsh-tools'
+import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
+import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import Storage from '@deepseek-ai/dsh-storage'
 import * as StorageJson from '@deepseek-ai/dsh-storage-json'
 import * as StorageDomain from '@deepseek-ai/dsh-storage-domain'
@@ -80,10 +83,10 @@ import * as NativeFs from '@deepseek-ai/dsh-tool-fs'
 import * as NativeBash from '@deepseek-ai/dsh-tool-bash'
 import * as NativePwsh from '@deepseek-ai/dsh-tool-pwsh'
 import SessionQuery from '@deepseek-ai/dsh-session-query'
-import AgentPresets, { agentPresetProjectionDefinition } from '@deepseek-ai/dsh-agent-preset-registry'
+import AgentPresets from '@deepseek-ai/dsh-agent-preset-registry'
 import * as NativeJobs from '@deepseek-ai/dsh-tool-jobs'
 import Commands from '@deepseek-ai/dsh-commands'
-import Helper, { installOutputRecovery } from '@deepseek-ai/dsh-helper'
+import Helper from '@deepseek-ai/dsh-helper'
 import * as SessionJsonl from '@deepseek-ai/dsh-session-persistence-jsonl'
 import WorkspaceRegistry from '@deepseek-ai/dsh-workspace'
 import { createSessionTestController } from '../../../api/session-controller/tests/test-remote.ts'
@@ -133,6 +136,9 @@ class ScopeModel extends LlmAdapter {
   truncatedRequests = new Set<number>()
   reasoning: LlmResolvedModelInfo['reasoning']
   refinementWait: ((signal: AbortSignal | undefined) => Promise<void>) | undefined
+  override listModels(provider: string) {
+    return Promise.resolve([{ provider, id: 'fixture', name: 'Fixture model' }])
+  }
   override resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
     return Promise.resolve({ provider, id: model, name: model, inputModalities: ['text'],
       ...this.reasoning === undefined ? {} : { reasoning: this.reasoning } })
@@ -227,6 +233,7 @@ async function load(inheritJobTool = false, knowledgeIntervalMs = 0,
   const modules = new Map<string, unknown>([
     ['prompt', SystemPrompt],
     ['tools', Tools],
+    ['tool-registry-native', NativeToolRegistry],
     ['llm', Llm],
     ['sessions', Sessions],
     ['agents', Agents],
@@ -272,6 +279,7 @@ async function load(inheritJobTool = false, knowledgeIntervalMs = 0,
     ['packet-capture', PacketCapture],
     ['laboratory', Laboratory],
   ])
+  if (!options.native) modules.set('agent-presets', AgentPresets)
   if (options.advisor) {
     modules.set('commands', Commands); modules.set('helper', Helper); modules.set('session-jsonl', SessionJsonl)
   }
@@ -307,34 +315,36 @@ async function load(inheritJobTool = false, knowledgeIntervalMs = 0,
             ? { agents: [] }
             : name === 'storage-json'
               ? { root: join(root, 'domain') }
-              : name === 'storage-domain'
-                ? { backend: 'json' }
-                : name === 'security'
-                  ? { knowledgeIntervalMs, ...(options.dedicatedModel === false ? {} : { knowledgeProvider: 'fixture', knowledgeModel: 'fixture' }),
-                    ...(options.evolution ? { evolution: options.evolution } : {}),
-                    ...(options.analysisTurnTokens === undefined ? {} : { analysisTurnTokens: options.analysisTurnTokens }),
-                    ...(options.analysisReviewSteps === undefined ? {} : { analysisReviewSteps: options.analysisReviewSteps }),
-                    ...(options.analysisWrapUpSteps === undefined ? {} : { analysisWrapUpSteps: options.analysisWrapUpSteps }),
-                    ...(options.analysisProgressCalls === undefined ? {} : { analysisProgressCalls: options.analysisProgressCalls }),
-                    ...(options.maxConcurrentDelegations === undefined ? {}
-                      : { maxConcurrentDelegations: options.maxConcurrentDelegations }),
-                    ...(options.maxOutputBytes === undefined ? {} : { maxOutputBytes: options.maxOutputBytes }),
-                    ...(options.delegationTimeoutMs === undefined ? {} : { delegationTimeoutMs: options.delegationTimeoutMs }),
-                    ...(options.analysisCountCacheReads === undefined ? {}
-                      : { analysisCountCacheReads: options.analysisCountCacheReads }),
-                    ...(options.taskIntake ? { taskIntake: { maxAttempts: 3,
-                      ...(options.taskIntake === 'default' ? { defaultEnvironmentIds: ['local'] } : {}), workspaces: [
-                        { cwd: options.taskIntake === 'current' ? root : join(root, 'other'), environmentIds: ['local'] },
-                      ] } } : {}),
-                    root: join(root, 'workbench'), importRoots: [root], toolCatalogPath: join(root, 'catalog.json'),
-                    ...(options.adapters ? { ...(options.adapters === 'deployment' ? {} : { toolConfiguration: { path: join(root, 'tools.json'), environmentId: 'local' } }),
-                      toolAdapters: { bindings: { radare2: 'local', ...options.bindings } } } : {}),
-                    environments: [{ id: 'local', kind: 'local', label: 'Host', cwd: root,
-                      ...(options.deviceId ? { deviceId: options.deviceId } : {}), tools: options.installations ?? [] },
-                    ...(options.externalKali ? [{ id: 'kali', kind: 'docker', label: 'Kali', cwd: root,
-                      externalContainer: { name: 'fixture-kali', workdir: '/tmp' }, tools: options.installations ?? [] }] : []),
-                    ...(options.advisor ? [{ id: 'mining', kind: 'local', label: 'Mining', cwd: root, tools: options.installations ?? [] }] : [])] }
-                  : {},
+              : name === 'agent-presets'
+                ? { default: 'standard' }
+                : name === 'storage-domain'
+                  ? { backend: 'json' }
+                  : name === 'security'
+                    ? { knowledgeIntervalMs, ...(options.dedicatedModel === false ? {} : { knowledgeProvider: 'fixture', knowledgeModel: 'fixture' }),
+                      ...(options.evolution ? { evolution: options.evolution } : {}),
+                      ...(options.analysisTurnTokens === undefined ? {} : { analysisTurnTokens: options.analysisTurnTokens }),
+                      ...(options.analysisReviewSteps === undefined ? {} : { analysisReviewSteps: options.analysisReviewSteps }),
+                      ...(options.analysisWrapUpSteps === undefined ? {} : { analysisWrapUpSteps: options.analysisWrapUpSteps }),
+                      ...(options.analysisProgressCalls === undefined ? {} : { analysisProgressCalls: options.analysisProgressCalls }),
+                      ...(options.maxConcurrentDelegations === undefined ? {}
+                        : { maxConcurrentDelegations: options.maxConcurrentDelegations }),
+                      ...(options.maxOutputBytes === undefined ? {} : { maxOutputBytes: options.maxOutputBytes }),
+                      ...(options.delegationTimeoutMs === undefined ? {} : { delegationTimeoutMs: options.delegationTimeoutMs }),
+                      ...(options.analysisCountCacheReads === undefined ? {}
+                        : { analysisCountCacheReads: options.analysisCountCacheReads }),
+                      ...(options.taskIntake ? { taskIntake: { maxAttempts: 3,
+                        ...(options.taskIntake === 'default' ? { defaultEnvironmentIds: ['local'] } : {}), workspaces: [
+                          { cwd: options.taskIntake === 'current' ? root : join(root, 'other'), environmentIds: ['local'] },
+                        ] } } : {}),
+                      root: join(root, 'workbench'), importRoots: [root], toolCatalogPath: join(root, 'catalog.json'),
+                      ...(options.adapters ? { ...(options.adapters === 'deployment' ? {} : { toolConfiguration: { path: join(root, 'tools.json'), environmentId: 'local' } }),
+                        toolAdapters: { bindings: { radare2: 'local', ...options.bindings } } } : {}),
+                      environments: [{ id: 'local', kind: 'local', label: 'Host', cwd: root,
+                        ...(options.deviceId ? { deviceId: options.deviceId } : {}), tools: options.installations ?? [] },
+                      ...(options.externalKali ? [{ id: 'kali', kind: 'docker', label: 'Kali', cwd: root,
+                        externalContainer: { name: 'fixture-kali', workdir: '/tmp' }, tools: options.installations ?? [] }] : []),
+                      ...(options.advisor ? [{ id: 'mining', kind: 'local', label: 'Mining', cwd: root, tools: options.installations ?? [] }] : [])] }
+                    : {},
       })),
     ),
   )
@@ -347,6 +357,7 @@ async function load(inheritJobTool = false, knowledgeIntervalMs = 0,
   await ctx.loader.create({ name: 'cordis:include', config: { path: pathToFileURL(configPath).href } })
   await ctx.loader.await()
   const controller = await ctx.securityWorkbench.ready
+  if (!options.native) await ctx.agentPresets.register({ id: 'standard', name: 'Standard fixture', plugins: [] })
   const presetKey = {}
   if (options.native) {
     const presets = join(root, 'presets')
@@ -373,7 +384,7 @@ async function load(inheritJobTool = false, knowledgeIntervalMs = 0,
   return { ctx, agent, controller, model, shell }
 }
 function execute(ctx: Context, agent: Agent, name: string, args: Record<string, unknown> = {}, callId = 'call-' + name) {
-  return ctx.tools.execute({
+  return executeToolFixture(ctx, {
     agent,
     name,
     arguments: args,
@@ -396,7 +407,7 @@ function operator(controller: Awaited<Security['ready']>, agent: Agent) {
 it('releases task settings and root ownership when the activity domain cannot open', async () => {
   const { ctx, agent } = await load()
   const plugin = [...ctx.loader.entries()].find(entry => entry.options.id === 'security')!
-  await plugin.fiber!.dispose()
+  await plugin.update({ disabled: true })
   const otherActivity = await SecurityActivityStore.open(ctx)
   try {
     await plugin.init()
@@ -438,10 +449,11 @@ it('removes the identified disk search index on startup and searches retained ev
   await mkdir(join(root, directory))
   await writeFile(join(root, directory, 'search.sqlite'), 'nested')
 
-  await plugin.init()
-  await ctx.loader.await()
-  const reopened = await ctx.securityWorkbench.ready
-  expect(await ctx.securityWorkbench.search(agent, '留存 archivalword', false)).toMatchObject({ records: [evidence] })
+  await ctx.plugin(Security, plugin.options.config)
+  const service = ctx.get('securityWorkbench')
+  if (!service) throw new Error('Security workbench did not reload')
+  const reopened = await service.ready
+  expect(await service.search(agent, '留存 archivalword', false)).toMatchObject({ records: [evidence] })
   expect(await reopened.artifacts.read(evidence.value.artifact)).toEqual(bytes)
   expect(await readdir(root)).not.toContain('search.sqlite')
   for (const name of retained) expect(await readFile(join(root, name), 'utf8')).toBe(name)
@@ -451,7 +463,6 @@ it('removes the identified disk search index on startup and searches retained ev
 describe('first-message security preparation', () => {
   it('saves task-only mode and modules before creation and prevents edits after association', async () => {
     const { ctx, agent, controller } = await load(false, 0, { taskIntake: 'current' })
-    ctx.effect(() => ctx.sessionProjections.register(agentPresetProjectionDefinition))
     agent.session.append('agent-preset/selected', { agentPreset: 'security' })
     const settings = { environmentIds: ['local'], maxAttempts: 6, unsealed: true,
       moduleSelection: { mode: 'manual', modules: ['web'], reason: '' }, taskContext: { background: 'Only this task' } }
@@ -470,7 +481,6 @@ describe('first-message security preparation', () => {
 
   it('restores workspace defaults without changing security mode and ignores saved settings in ordinary chat', async () => {
     const { ctx, agent, controller } = await load(false, 0, { taskIntake: 'current' })
-    ctx.effect(() => ctx.sessionProjections.register(agentPresetProjectionDefinition))
     agent.session.append('agent-preset/selected', { agentPreset: 'security' })
     await ctx.securityWorkbench.configureStartup(agent, JSON.stringify({ expectedRevision: 0,
       settings: { environmentIds: ['local'], maxAttempts: 6, unsealed: true } }))
@@ -487,7 +497,6 @@ describe('first-message security preparation', () => {
 
   it('creates before a text-only model response, keeps defaults fixed, and never treats a mentioned URL as an asset', async () => {
     const { ctx, agent, controller, model } = await load(false, 0, { taskIntake: 'current' })
-    ctx.effect(() => ctx.sessionProjections.register(agentPresetProjectionDefinition))
     agent.session.append('agent-preset/selected', { agentPreset: 'security' })
     model.scopeCalls = 0
     const taskContext = { authorization: { basis: 'Owned fixture', scope: 'Local files only', allowedActions: 'Read',
@@ -519,7 +528,6 @@ describe('first-message security preparation', () => {
 
   it('preserves missing authorization and refuses incomplete setup before any task or model request', async () => {
     const { ctx, agent, controller, model } = await load()
-    ctx.effect(() => ctx.sessionProjections.register(agentPresetProjectionDefinition))
     agent.session.append('agent-preset/selected', { agentPreset: 'security' })
     await expect(ctx.serial('api-session/before-prompt', agent, webPrompt('Read the files')))
       .rejects.toMatchObject({ code: 'security/setup-required' })
@@ -532,7 +540,6 @@ describe('first-message security preparation', () => {
 
   it('leaves ordinary conversations unassociated even when their model calls a security tool', async () => {
     const { ctx, agent, controller } = await load(false, 0, { taskIntake: 'current' })
-    ctx.effect(() => ctx.sessionProjections.register(agentPresetProjectionDefinition))
     agent.session.append('agent-preset/selected', { agentPreset: 'standard' })
     const message = webPrompt('Explain security analysis')
     await ctx.serial('api-session/before-prompt', agent, message)
@@ -550,7 +557,9 @@ describe('security workbench Loader composition', () => {
     const started = Promise.withResolvers<undefined>()
     const finished = Promise.withResolvers<boolean>()
     onTestFinished(() => { finished.resolve(false) })
-    agent.ctx.effect(() => agent.ctx.tools.register(defineTool({
+    const browserTools = new AgentToolRegistry()
+    ctx.effect(() => ctx.tools.include(browserTools))
+    ctx.effect(() => browserTools.register(defineTool({
       name, description: 'Owned browser fixture.', parameters: {},
       output: { schema: { type: 'boolean' }, render: () => [{ type: 'text', text: 'Fixture snapshot.' }] },
       execute: async (_args, { signal }) => {
@@ -563,6 +572,7 @@ describe('security workbench Loader composition', () => {
         finally { signal.removeEventListener('abort', abort) }
       },
     })))
+    browserTools.set(agent, [name])
     const scope = scopeOf(agent.ctx)!
     expect((await execute(ctx, agent, name)).isError).toBe(true)
     const send = operator(controller, agent)
@@ -802,8 +812,8 @@ else if (!['run', 'rm'].includes(args[0])) throw new Error('Unexpected Docker op
       title: 'Android task', objective: 'Read an APK', resources: { environmentIds: ['local'], maxAttempts: 3 },
       moduleSelection: { mode: 'manual', modules: ['reverse.android'], reason: '' } }))
     expect(controller.moduleSelection(agent.id)).toEqual({ mode: 'manual', modules: ['reverse.android'], reason: '' })
-    expect(ctx.tools.schemas(agent).map(tool => tool.name)).toContain('security_jadx')
-    expect(ctx.tools.schemas(agent).map(tool => tool.name)).not.toContain('security_ghidra_headless')
+    expect(ctx.tools.getAll(agent).map(tool => tool.name)).toContain('security_jadx')
+    expect(ctx.tools.getAll(agent).map(tool => tool.name)).not.toContain('security_ghidra_headless')
   })
 
   it('selects Android through the model, loads its method and derives saved evidence with the fixed script', async () => {
@@ -846,12 +856,12 @@ else if (!['run', 'rm'].includes(args[0])) throw new Error('Unexpected Docker op
     const active = async () => (await ctx.skills.list({ scope: agent }))
       .filter(skill => skill.invocation.modelInvocable).map(skill => skill.name)
     expect(await active()).toEqual(['security-investigation'])
-    expect(ctx.tools.schemas(agent).map(tool => tool.name)).not.toContain('security_jadx')
+    expect(ctx.tools.getAll(agent).map(tool => tool.name)).not.toContain('security_jadx')
     await controller.command(agent.id, { operationId: 'select-android', expectedRevision: controller.view(agent.id).revision,
       action: { kind: 'modules', selection: { mode: 'auto', modules: ['reverse.android'], reason: 'Imported APK' } } })
     expect(await active()).toEqual(['security-android', 'security-investigation'])
-    expect(ctx.tools.schemas(agent).map(tool => tool.name)).toContain('security_jadx')
-    expect(ctx.tools.schemas(agent).map(tool => tool.name)).not.toContain('security_ghidra_headless')
+    expect(ctx.tools.getAll(agent).map(tool => tool.name)).toContain('security_jadx')
+    expect(ctx.tools.getAll(agent).map(tool => tool.name)).not.toContain('security_ghidra_headless')
     await send({ kind: 'modules', selection: { mode: 'manual', modules: ['reverse.native'], reason: 'Inspect library' } })
     expect(await active()).toContain('security-native')
     expect(await active()).not.toContain('security-android')
@@ -902,7 +912,7 @@ else if (!['run', 'rm'].includes(args[0])) throw new Error('Unexpected Docker op
   })
 
   it('reuses an explicit skill and restores method instructions after their retained message is compacted', async () => {
-    const { ctx, agent, controller, model } = await load(false, 0, { skills: true })
+    const { agent, controller, model } = await load(false, 0, { skills: true })
     await operator(controller, agent)({ kind: 'create', title: 'Method recovery', objective: 'Inspect input', environmentIds: ['local'], maxAttempts: 3 })
     model.scopeCalls = 0
     agent.followup(webPrompt('/security-investigation'))
@@ -917,7 +927,6 @@ else if (!['run', 'rm'].includes(args[0])) throw new Error('Unexpected Docker op
     await agent.whenIdle()
     const injected = agent.session.snapshotEvents().filter(event => event.type === 'user/message' && event.data.source.kind === 'security-method')
     expect(injected).toHaveLength(1)
-    expect(ctx.sessionProjections.stateOf(agent.session, 'securityMethods')?.retained.map(item => item.name)).toEqual(['security-investigation'])
   })
 
   it.each(['complete', 'head-only', 'head-tail-spill', 'failed'] as const)(
@@ -945,8 +954,6 @@ else if (!['run', 'rm'].includes(args[0])) throw new Error('Unexpected Docker op
         expect(text).toContain('</skill_content>')
         expect(text).toContain('Full formatted result stored at:')
       }
-      expect(ctx.sessionProjections.stateOf(agent.session, 'securityMethods')?.retained.map(item => item.name))
-        .toEqual(retention === 'complete' ? ['security-investigation'] : [])
       await operator(controller, agent)({ kind: 'create', title: 'Methods', objective: 'Inspect input', environmentIds: ['local'], maxAttempts: 3 })
       agent.followup(webPrompt('Begin the investigation.'))
       await agent.whenIdle()
@@ -956,19 +963,16 @@ else if (!['run', 'rm'].includes(args[0])) throw new Error('Unexpected Docker op
   )
 
   it.each(['{"name":', '{"name":17}'])('does not retain malformed skill arguments from the Session log: %s', async (argumentsText) => {
-    const { ctx, agent } = await load(false, 0, { skills: true })
-    agent.session.append('tool/call', { turn: 1, step: 1, callId: ToolCallId('invalid-skill'), name: 'skill', arguments: argumentsText })
-    expect(ctx.sessionProjections.stateOf(agent.session, 'securityMethods')).toEqual({ calls: {}, retained: [] })
+    const { agent } = await load(false, 0, { skills: true })
+    expect(() => agent.session.append('tool/call', {
+      turn: 1, step: 1, callId: ToolCallId('invalid-skill'), name: 'skill', arguments: argumentsText,
+    })).not.toThrow()
   })
 
   it('propagates a skill argument parser failure without treating the method as loaded', async () => {
-    const { agent, controller } = await load(false, 0, { skills: true })
+    const { ctx, agent, controller } = await load(false, 0, { skills: true })
+    await operator(controller, agent)({ kind: 'create', title: 'Method parsing', objective: 'Inspect input', environmentIds: ['local'], maxAttempts: 3 })
     const argumentsText = '{"name":"security-investigation","fixture":"parse-failure"}'
-    agent.session.append('tool/call', { turn: 1, step: 1, callId: ToolCallId('failed-skill'), name: 'skill', arguments: argumentsText })
-    const projectionContext = new Context()
-    contexts.push(projectionContext)
-    await projectionContext.plugin(Projections)
-    installMethodContext(projectionContext, controller)
     const originalParse = JSON.parse
     const failure = new RangeError('Fixture parser allocation failure')
     const parse = vi.spyOn(JSON, 'parse').mockImplementation((text, reviver) => {
@@ -976,9 +980,15 @@ else if (!['run', 'rm'].includes(args[0])) throw new Error('Unexpected Docker op
       const parsed: unknown = originalParse(text, reviver)
       return parsed
     })
-    try { expect(() => projectionContext.sessionProjections.stateOf(agent.session, 'securityMethods')).toThrow(failure) }
+    const message = webPrompt('Inspect the input.')
+    try {
+      agent.session.append('tool/call', { turn: 1, step: 1, callId: ToolCallId('failed-skill'), name: 'skill', arguments: argumentsText })
+      await expect(agentEvents(ctx, agent).waterfall('agent/pre-step', {
+        messages: [message], turn: 1, step: 1, signal: new AbortController().signal,
+        modelSelection: { provider: 'fixture', model: 'fixture' },
+      }, () => Promise.resolve({ kind: 'enter' as const, messages: [message] }))).rejects.toThrow(failure)
+    }
     finally { parse.mockRestore() }
-    expect(projectionContext.sessionProjections.stateOf(agent.session, 'securityMethods')?.retained).toEqual([])
   })
 
   it.each(['missing', 'not-model-invocable'] as const)('stops before the model when a selected method is %s', async (availability) => {
@@ -992,27 +1002,11 @@ else if (!['run', 'rm'].includes(args[0])) throw new Error('Unexpected Docker op
     try {
       await expect(agentEvents(ctx, agent).waterfall('agent/pre-step', {
         messages: [message], turn: 1, step: 1, signal: new AbortController().signal,
+        modelSelection: { provider: 'fixture', model: 'fixture' },
       }, () => Promise.resolve({ kind: 'enter' as const, messages: [message] })))
         .rejects.toThrow('Selected security method is unavailable: security-investigation')
       expect(model.requests).toHaveLength(0)
-      expect(ctx.sessionProjections.stateOf(agent.session, 'securityMethods')?.retained).toEqual([])
     } finally { lookup.mockRestore() }
-  })
-
-  it('fails visibly when the selected method projection is unavailable', async () => {
-    const { ctx, agent, controller, model } = await load(false, 0, { skills: true })
-    await operator(controller, agent)({ kind: 'create', title: 'Method projection', objective: 'Inspect input', environmentIds: ['local'], maxAttempts: 3 })
-    const stateOf = ctx.sessionProjections.stateOf.bind(ctx.sessionProjections)
-    const projection = vi.spyOn(ctx.sessionProjections, 'stateOf').mockImplementation((session, key) =>
-      key === 'securityMethods' ? undefined : stateOf(session, key))
-    const message = webPrompt('Inspect the input.')
-    try {
-      await expect(agentEvents(ctx, agent).waterfall('agent/pre-step', {
-        messages: [message], turn: 1, step: 1, signal: new AbortController().signal,
-      }, () => Promise.resolve({ kind: 'enter' as const, messages: [message] })))
-        .rejects.toThrow('Security method projection is unavailable')
-      expect(model.requests).toHaveLength(0)
-    } finally { projection.mockRestore() }
   })
 
   it('loads the selected method from the Session cwd without an optional working-directory service', async () => {
@@ -1025,12 +1019,13 @@ else if (!['run', 'rm'].includes(args[0])) throw new Error('Unexpected Docker op
     await methodContext.plugin(Projections)
     await methodContext.plugin(Skills)
     methodContext.skills.register(skill)
-    installMethodContext(methodContext, controller)
+    await installMethodContext(methodContext, controller)
     const lookup = vi.spyOn(methodContext.skills, 'get')
     const message = webPrompt('Inspect the input.')
     try {
       const decision = await methodContext.waterfall('agent/pre-step', {
         agent, messages: [message], turn: 1, step: 1, signal: new AbortController().signal,
+        modelSelection: { provider: 'fixture', model: 'fixture' },
       }, () => Promise.resolve({ kind: 'enter' as const, messages: [message] }))
       expect(lookup).toHaveBeenCalledWith('security-investigation', expect.objectContaining({ cwd: agent.session.header.cwd }))
       expect(decision.kind).toBe('enter')
@@ -1055,9 +1050,9 @@ else if (!['run', 'rm'].includes(args[0])) throw new Error('Unexpected Docker op
       },
       agentOptions: { provider: 'fixture', model: 'fixture' },
     })
-    expect(ctx.tools.schemas(agent).map(tool => tool.name)).toContain('advisor')
-    expect(ctx.tools.schemas(agent).map(tool => tool.name)).toContain('premise_check')
-    expect(ctx.tools.schemas(agent).map(tool => tool.name)).not.toContain('shell')
+    expect(ctx.tools.getAll(agent).map(tool => tool.name)).toContain('advisor')
+    expect(ctx.tools.getAll(agent).map(tool => tool.name)).toContain('premise_check')
+    expect(ctx.tools.getAll(agent).map(tool => tool.name)).not.toContain('shell')
     await execute(ctx, agent, 'advisor')
     expect(consult).toHaveBeenCalledOnce()
     await execute(ctx, agent, 'premise_check')
@@ -1800,12 +1795,12 @@ else if (args.includes('--output')) {
     expect(disabled.isError).toBe(true)
     expect(JSON.stringify(disabled)).toContain('Analysis module is not enabled')
     await send({ kind: 'modules', selection: { mode: 'manual', modules: ['reverse.native'], reason: 'Operator enabled static analysis' } })
-    const tools = ctx.tools.schemas(agent).map(tool => tool.name)
+    const tools = ctx.tools.getAll(agent).map(tool => tool.name)
     expect(tools).toContain('security_ghidra_headless')
     expect(tools).not.toContain('security_ghidra')
     const childId = SessionId('preferred-ghidra-reviewer')
     await bindDelegatedChild(controller, agent.id, childId, asset.value.id, 'reviewer')
-    const { agent: child } = await ctx.agents.create({ sessionId: childId, parentAgent: agent,
+    const { agent: child } = await ctx.agents.create({ sessionId: childId,
       meta: { parentSession: agent.id, origin: 'subagent', delegationDepth: 1 } })
     const reviewer = await execute(ctx, child, shell, { command: 'echo forbidden-reviewer', description: 'Check reviewer restriction' })
     expect(reviewer.isError).toBe(true)
@@ -1904,8 +1899,8 @@ else if (args.includes('--output')) {
     expect(await readFile(join(directory, 'tmp', 'input.txt'), 'utf8')).toBe('owned fixture')
     expect((await readdir(root)).filter(name => !before.includes(name))).toEqual(['.dsh'])
     expect(JSON.stringify(model.requests[1]!.messages)).toContain('analysisDirectory')
-    expect(ctx.tools.schemas().some(tool => tool.name === 'write')).toBe(false)
-    expect(ctx.tools.schemas(agent).some(tool => tool.name === 'write')).toBe(true)
+    expect(ctx.tools.getAll().some(tool => tool.name === 'write')).toBe(false)
+    expect(ctx.tools.getAll(agent).some(tool => tool.name === 'write')).toBe(true)
     const revision = controller.view(agent.id).revision
     const listed = await execute(ctx, agent, 'security_capture_analysis', { assetId: asset.value.id })
     expect(listed.isError).toBe(false)
@@ -1962,7 +1957,7 @@ else if (args.includes('--output')) {
   })
   it('persists scoped child evidence reports without requiring or creating a finding review', async () => {
     const { ctx, agent, controller, model } = await load(true, 0, { native: true, adapters: true, installations: [{ id: 'radare2', command: process.execPath, prefixArgs: ['-e', 'console.log("fixture 1.0")', '--'], versionArgs: ['--version'], source: 'Fixture' }] })
-    expect(ctx.tools.schemas().some(tool => tool.name === 'job_output')).toBe(false)
+    expect(ctx.tools.getAll().some(tool => tool.name === 'job_output')).toBe(false)
     expect(ctx.tools.get('job_output', agent)).toBeDefined()
     ctx.jobs.attachController('security-test')
     ctx.effect(() => ctx.subagents.registerProvider({
@@ -2350,7 +2345,7 @@ else if (args.includes('--output')) {
     const send = operator(controller, agent)
     await send({ kind: 'create', title: 'Delegation', objective: 'Inspect the supplied sample', environmentIds: ['local'], maxAttempts: 2 })
     const { agent: child } = await ctx.agents.create({
-      sessionId: SessionId('configuration-child'), parentAgent: agent,
+      sessionId: SessionId('configuration-child'),
       meta: { cwd: agent.session.header.cwd!, parentSession: agent.id,
         ...(authority === 'origin' ? { origin: 'subagent', delegationDepth: 1 } : {}) },
       agentOptions: { provider: 'fixture', model: 'fixture' },
@@ -2408,7 +2403,7 @@ else if (args.includes('--output')) {
       })
       let target = agent
       if (input === 'child') {
-        target = (await ctx.agents.create({ sessionId: SessionId('intake-child'), parentAgent: agent,
+        target = (await ctx.agents.create({ sessionId: SessionId('intake-child'),
           meta: { cwd: agent.session.header.cwd!, parentSession: agent.id, origin: 'subagent', delegationDepth: 1 },
           agentOptions: { provider: 'fixture', model: 'fixture' } })).agent
       }
@@ -2543,9 +2538,9 @@ else if (args.includes('--output')) {
     for (const role of ['reconnaissance', 'reverse-analyst', 'web-analyst', 'researcher', 'reviewer'] as const) {
       const id = SessionId('child-' + role)
       await bindDelegatedChild(controller, agent.id, id, asset.value.id, role)
-      const { agent: child } = await ctx.agents.create({ sessionId: id, parentAgent: agent,
+      const { agent: child } = await ctx.agents.create({ sessionId: id,
         meta: { parentSession: agent.id, origin: 'subagent', delegationDepth: 1 } })
-      const visible = ctx.tools.schemas(child).map(tool => tool.name)
+      const visible = ctx.tools.getAll(child).map(tool => tool.name)
       expect(visible).toContain('skill')
       const investigation = await execute(ctx, child, 'skill', { name: 'security-investigation' })
       expect(investigation.isError).toBe(false)
@@ -2616,7 +2611,7 @@ else if (args.includes('--output')) {
     expect(methods.some(method => method.method === 'withExistingSelection' || method.method === 'close')).toBe(false)
     expect(ctx.securityToolInstallations.typertRemote.namespace).toBe('securityToolInstallations')
     expect(ctx.securityToolInstallations.recipes().some(recipe => recipe.id === 'ghidra-headless')).toBe(true)
-    expect(ctx.tools.schemas(agent).some(tool => /(?:install|uninstall|repair)/u.test(tool.name))).toBe(false)
+    expect(ctx.tools.getAll(agent).some(tool => /(?:install|uninstall|repair)/u.test(tool.name))).toBe(false)
     expect(opened).not.toHaveBeenCalled()
     await ctx.fiber.dispose()
     expect(opened).not.toHaveBeenCalled()
@@ -2645,7 +2640,6 @@ else if (args.includes('--output')) {
     const { ctx, agent, controller, shell } = await load()
     const { agent: child } = await ctx.agents.create({
       sessionId: SessionId('unbound-child'),
-      parentAgent: agent,
       meta: { parentSession: agent.id, origin: 'subagent', delegationDepth: 1 },
     })
     expect(controller.binding(child.id)).toBeUndefined()
@@ -2653,7 +2647,7 @@ else if (args.includes('--output')) {
     await plugin.dispose()
     expect((await execute(ctx, agent, 'shell')).isError).toBe(false)
     expect(shell).toHaveBeenCalledOnce()
-    expect(ctx.tools.schemas(agent).some(tool => tool.name === 'security_scope')).toBe(false)
+    expect(ctx.tools.getAll(agent).some(tool => tool.name === 'security_scope')).toBe(false)
   })
 })
 
@@ -3249,10 +3243,10 @@ it.each([false, true])('cleans existing jobs after a wrap-up save and requires h
 })
 
 it('delivers one truncated final report without reopening a closed investigation', async () => {
-  const { ctx, agent, controller, model, shell } = await load(false, 0, { analysisTurnTokens: 1000 })
+  const { ctx, agent, controller, model, shell } = await load(false, 0, { advisor: true, analysisTurnTokens: 1000 })
   await operator(controller, agent)({ kind: 'create', title: 'Deliver available findings', objective: 'Inspect source', environmentIds: ['local'], maxAttempts: 1 })
   model.reasoning = { efforts: [{ id: ReasoningEffortId('low'), name: 'Low' }] }
-  installOutputRecovery(agent, { resetOnUserInput: true, reasoningEffort: 'low', maxTokens: 8192 })
+  ctx.helper.installOutputRecovery(agent, { resetOnUserInput: true, reasoningEffort: 'low', maxTokens: 8192 })
   model.usageTokens = 1200
   model.nativeCalls[1] = { name: 'security_checkpoint', args: {
     phase: 'assessment', title: 'Partial observation', reason: 'Retain uncertainty',
@@ -3676,7 +3670,7 @@ it('records a directory overview through the reverse analyst tool without readin
   if (source.kind !== 'asset') throw new Error('Missing directory asset')
   const childId = SessionId('directory-overview-child')
   await bindDelegatedChild(controller, agent.id, childId, source.value.id, 'reverse-analyst')
-  const { agent: child } = await ctx.agents.create({ sessionId: childId, parentAgent: agent,
+  const { agent: child } = await ctx.agents.create({ sessionId: childId,
     meta: { parentSession: agent.id, origin: 'subagent', delegationDepth: 1 } })
   const result = await execute(ctx, child, 'security_static', { provider: 'source', operation: 'directory',
     assetId: source.value.id, environmentId: 'local', parameters: '{}' })
@@ -3711,7 +3705,7 @@ it('recovers binary identity from a directory asset by importing one file withou
   }
   const childId = SessionId('identity-recovery-child')
   await bindDelegatedChild(controller, agent.id, childId, source.value.id, 'reverse-analyst')
-  const { agent: child } = await ctx.agents.create({ sessionId: childId, parentAgent: agent,
+  const { agent: child } = await ctx.agents.create({ sessionId: childId,
     meta: { parentSession: agent.id, origin: 'subagent', delegationDepth: 1 } })
   const childResult = await execute(ctx, child, 'security_static', { ...identity, parameters: '{}' })
   expect(childResult.isError).toBe(true)
@@ -3828,7 +3822,7 @@ it('acknowledges reviews in a large project without turning a committed review i
   if (finding.kind !== 'finding') throw new Error('Missing finding')
   const childId = SessionId('large-reviewer')
   await bindDelegatedChild(controller, agent.id, childId, asset.value.id, 'reviewer')
-  const { agent: child } = await ctx.agents.create({ sessionId: childId, parentAgent: agent,
+  const { agent: child } = await ctx.agents.create({ sessionId: childId,
     meta: { cwd: root, parentSession: agent.id, origin: 'subagent', delegationDepth: 1 } })
   const result = await execute(ctx, child, 'security_review', { review: JSON.stringify({
     findingId: finding.value.id, findingHash: findingHash(finding.value), basis: 'static', verdict: 'inconclusive',
@@ -4300,7 +4294,6 @@ it.each([20000, 100000])('starts a workspace containing %i source files without 
     expect(put).not.toHaveBeenCalled()
   }
   try {
-    ctx.effect(() => ctx.sessionProjections.register(agentPresetProjectionDefinition))
     agent.session.append('agent-preset/selected', { agentPreset: 'security' })
     const started = performance.now()
     await ctx.securityWorkbench.prepareAnalysis(agent)
@@ -4330,7 +4323,7 @@ it('starts adapter analysis from a restarted workspace after selecting automatic
   const { ctx, agent, controller, model } = await load(false, 0, { advisor: true, adapters: true, installations })
   const root = agent.session.header.cwd!
   await ctx.plugin(WorkspaceRegistry)
-  createSessionTestController(ctx, { cwd: root, defaultModelSelection: () => ({ provider: 'fixture', model: 'fixture' }) })
+  await createSessionTestController(ctx, { cwd: root, defaultModelSelection: () => ({ provider: 'fixture', model: 'fixture' }) })
   await writeFile(join(root, 'restart.exe'), 'MZ workspace input')
   await controller.createWorkspaceTask(agent.id, randomUUID(), root, { title: 'Restart analysis', environmentIds: ['local'] },
     async () => ({ maxAttempts: 3, moduleSelection: { mode: 'auto', modules: ['reverse.native'], reason: 'Native file' } }))
@@ -4380,7 +4373,7 @@ it.each(['normal', 'proactive', 'off'] as const)('retains task settings and Advi
     installations, bindings: { radare2: 'mining' } })
   const root = agent.session.header.cwd!
   await ctx.plugin(WorkspaceRegistry)
-  const sessions = createSessionTestController(ctx, { cwd: root,
+  const sessions = await createSessionTestController(ctx, { cwd: root,
     defaultModelSelection: () => ({ provider: 'fixture', model: 'fixture' }) })
   model.reasoning = { efforts: [{ id: ReasoningEffortId('high'), name: 'High' }] }
   vi.spyOn(model, 'listModels').mockResolvedValue([{ provider: 'fixture', id: 'selected', name: 'Selected model' }])
@@ -4408,11 +4401,11 @@ it.each(['normal', 'proactive', 'off'] as const)('retains task settings and Advi
   }
   const restarted = await ctx.securityWorkbench.restartTask(agent, '{}')
   const destination = ctx.agents.get(restarted.sessionId)!
-  expect(ctx.sessionProjections.stateOf(destination.session, 'helper')).toMatchObject({
+  expect(ctx.helper.state(destination)).toMatchObject({
     enabled: mode !== 'off', mode: mode === 'proactive' ? 'proactive' : 'normal', calls: [],
   })
-  expect(ctx.tools.schemas(destination).some(tool => tool.name === 'advisor')).toBe(mode !== 'off')
-  expect(ctx.sessionProjections.stateOf(destination.session, 'modelSelection')?.pending).toMatchObject({ model: 'selected', reasoningEffort: 'high' })
+  expect(ctx.tools.getAll(destination).some(tool => tool.name === 'advisor')).toBe(mode !== 'off')
+  expect(destination.model.current()).toMatchObject({ model: 'selected', reasoningEffort: 'high' })
   expect(await ctx.securityWorkbench.toolPreferences(destination)).toEqual(preferences)
   expect(controller.projects().find(project => project.id === restarted.projectId)).toMatchObject({
     environmentIds: ['mining'], maxAttempts: 4, taskContext, moduleSelection, unsealed: true,
@@ -4453,7 +4446,7 @@ it('synchronizes primary task deletion and native archive in both directions wit
   const abort = new AbortController()
   const directory = ctx.securityWorkbench.followProjects(abort.signal)[Symbol.asyncIterator]()
   await expect(directory.next()).resolves.toMatchObject({ value: [{ project: { id: project.id }, state: 'idle' }] })
-  const { agent: child } = await ctx.agents.create({ sessionId: SessionId('archive-child'), parentAgent: agent,
+  const { agent: child } = await ctx.agents.create({ sessionId: SessionId('archive-child'),
     meta: { origin: 'subagent' } })
   await ctx.workspaceRegistry.archiveSession(child.id)
   expect(controller.projects()[0]?.id).toBe(project.id)

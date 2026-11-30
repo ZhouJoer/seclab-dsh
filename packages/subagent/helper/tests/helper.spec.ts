@@ -7,7 +7,8 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import { ToolCallId, ReasoningEffortId, createUserMessage } from '@deepseek-ai/dsh-llm'
 import CommandRuntime from '@deepseek-ai/dsh-commands'
 import SubagentRuntime from '@deepseek-ai/dsh-subagent'
-import { defineContentToolFixture, type PostToolDecision } from '@deepseek-ai/dsh-tools'
+import type { PostToolDecision } from '@deepseek-ai/dsh-tools'
+import { defineContentToolFixture, executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import Helper, { type ApiConsultationOptions } from '../src/index.ts'
 import { helperProjection } from '../src/projection.ts'
@@ -27,7 +28,7 @@ async function setup(script: ConstructorParameters<typeof MockAdapter>[0], enabl
   ctx.llm.registerAdapter(['mock'], adapter)
   const helper = await ctx.plugin(Helper, { enabled, backend, provider: 'mock', model: 'expert', reasoningEffort: effort })
   const parent = await ctx.agentLoop.create(SessionId('parent'), { provider: 'mock', model: 'flash' }, { cwd: process.cwd() })
-  const invoke = (signal = new AbortController().signal, callId = ToolCallId('helper-1')) => parent.ctx.tools.execute({ name: 'advisor',
+  const invoke = (signal = new AbortController().signal, callId = ToolCallId('helper-1')) => executeToolFixture(parent.ctx, { name: 'advisor',
     callId, arguments: { reason: 'uncertain', question: 'Inspect evidence', attempts: 'read logs', context: 'README.md' }, agent: parent, signal })
   return { ctx, parent, adapter, invoke, helper }
 }
@@ -49,7 +50,7 @@ describe('Helper consultations', () => {
       const second = await invoke(new AbortController().signal, ToolCallId('helper-2'))
       expect(second.isError).not.toBe(true)
       expect(second.content).toEqual([{ type: 'text', text: 'second advice' }])
-      expect(ctx.sessionProjections.stateOf(parent.session, 'helper')?.calls.map(call => call.status)).toEqual(['running', 'completed'])
+      expect(ctx.helper.state(parent).calls.map(call => call.status)).toEqual(['running', 'completed'])
     } finally {
       abort.abort()
       await pending
@@ -61,17 +62,17 @@ describe('Helper consultations', () => {
     const { ctx, parent, helper } = await setup([], false)
     parent.ctx.tools.register(defineContentToolFixture({ name: 'probe', description: 'probe', parameters: {},
       execute: async () => [{ type: 'text', text: 'NO_PROGRESS' }] }))
-    const probe = () => parent.ctx.tools.execute({ name: 'probe', callId: ToolCallId('probe'),
+    const probe = () => executeToolFixture(parent.ctx, { name: 'probe', callId: ToolCallId('probe'),
       arguments: {}, agent: parent, signal: new AbortController().signal })
     expect(parent.ctx.tools.get('advisor', parent)).toBeUndefined()
     expect((await probe()).content).toEqual([{ type: 'text', text: 'NO_PROGRESS' }])
     await ctx.commands.execute(parent, '/helper on', [], new AbortController().signal)
     expect(parent.ctx.tools.get('advisor', parent)).toBeDefined()
     expect((await probe()).additionalContexts).toBeUndefined()
-    expect(ctx.sessionProjections.stateOf(parent.session, 'helper')?.mode).toBe('normal')
+    expect(ctx.helper.state(parent).mode).toBe('normal')
     const normalDescription = parent.ctx.tools.get('advisor', parent)?.description
     await ctx.commands.execute(parent, '/advisor proactive', [], new AbortController().signal)
-    expect(ctx.sessionProjections.stateOf(parent.session, 'helper')?.mode).toBe('proactive')
+    expect(ctx.helper.state(parent).mode).toBe('proactive')
     expect(parent.ctx.tools.get('advisor', parent)?.description).not.toBe(normalDescription)
     const reminded = await probe()
     expect(reminded.content).toEqual([{ type: 'text', text: 'NO_PROGRESS' }])
@@ -85,7 +86,7 @@ describe('Helper consultations', () => {
     await ctx.commands.execute(parent, '/advisor off', [], new AbortController().signal)
     expect(parent.ctx.tools.get('advisor', parent)).toBeUndefined()
     expect((await probe()).additionalContexts).toBeUndefined()
-    expect(ctx.sessionProjections.stateOf(parent.session, 'helper')?.enabled).toBe(false)
+    expect(ctx.helper.state(parent).enabled).toBe(false)
     await ctx.commands.execute(parent, '/advisor proactive', [], new AbortController().signal)
     expect((await probe()).additionalContexts).toBeUndefined()
     await helper.dispose()
@@ -109,7 +110,7 @@ describe('Helper consultations', () => {
     ask()
     await parent.whenIdle()
     expect(reminders()).toHaveLength(0)
-    expect(ctx.sessionProjections.stateOf(parent.session, 'helper')?.calls).toEqual([])
+    expect(ctx.helper.state(parent).calls).toEqual([])
   })
 
   it('uses a fresh high-effort expert, records usage and disposes the child', async () => {
@@ -120,7 +121,7 @@ describe('Helper consultations', () => {
     expect(result.additionalContexts).toBeUndefined()
     expect(adapter.requests[0]).toMatchObject({ model: 'expert', reasoningEffort: 'high' })
     expect(ctx.agents.list()).toHaveLength(1)
-    expect(ctx.sessionProjections.stateOf(parent.session, 'helper')?.calls).toEqual([
+    expect(ctx.helper.state(parent).calls).toEqual([
       expect.objectContaining({ status: 'completed', model: 'expert', reasoningEffort: 'high', backend: 'api',
         usage: { inputTokens: 10, outputTokens: 13 } }),
     ])
@@ -155,7 +156,7 @@ describe('Helper consultations', () => {
     expect(JSON.stringify(review.requests[0]?.messages)).not.toContain('PARENT_ONLY')
     expect(childHeaders).toEqual([expect.objectContaining({ provider: 'review', model: 'fresh-flash', maxTokens: 384 })])
     expect(ctx.helper.settings()).toEqual(settings)
-    const helperState = ctx.sessionProjections.stateOf(parent.session, 'helper')
+    const helperState = ctx.helper.state(parent)
     expect(helperState).toMatchObject({ enabled: true, mode: 'proactive', calls: [
       { backend: 'api', model: 'fresh-flash', reasoningEffort: 'high', status: 'completed',
         usage: { inputTokens: 10, outputTokens: 13 } },
@@ -177,7 +178,7 @@ describe('Helper consultations', () => {
     parent.ctx.tools.register(read())
     ctx.on('agent/created', ({ agent }) => {
       if (agent.session.header.parentSession === parent.id) agent.ctx.tools.register(read())
-    })
+    }, { prepend: true })
     await ctx.helper.consultAutomatically({ reason: 'Review', question: 'Use supplied evidence only.' }, parent,
       new AbortController().signal, brandString<ConsultationId>('automatic-no-tools'),
       { provider: 'mock', model: 'review', reasoningEffort: '', maxTokens: 96, toolAccess: 'none' })
@@ -188,7 +189,7 @@ describe('Helper consultations', () => {
       expect(request.reasoningEffort).toBeUndefined()
       expect(request.maxTokens).toBe(96)
     }
-    expect(JSON.stringify(adapter.requests[1]?.messages)).toContain('The advisor has no tool access')
+    expect(JSON.stringify(adapter.requests[1]?.messages)).toContain('unknown tool \\"read\\"')
     expect(ctx.agents.list()).toHaveLength(1)
   })
 
@@ -221,7 +222,7 @@ describe('Helper consultations', () => {
     parent.session.append('helper/policy', { enabled: false, mode: 'proactive' })
     await expect(call()).rejects.toThrow('disabled')
     expect(adapter.requests).toEqual([])
-    expect(ctx.sessionProjections.stateOf(parent.session, 'helper')?.calls).toEqual([])
+    expect(ctx.helper.state(parent).calls).toEqual([])
   })
 
   it('preserves downstream feedback and context without adding a consultation reminder', async () => {
@@ -235,7 +236,7 @@ describe('Helper consultations', () => {
       return { ...decision, kind: 'block', feedback: [{ type: 'text', text: 'needs correction' }],
         additionalContexts: [...decision.additionalContexts ?? [], context] }
     })
-    const result = await parent.ctx.tools.execute({ name: 'probe', callId: ToolCallId('probe'),
+    const result = await executeToolFixture(parent.ctx, { name: 'probe', callId: ToolCallId('probe'),
       arguments: {}, agent: parent, signal: new AbortController().signal })
     expect(result.isError).toBe(true)
     expect(result.content).toEqual([{ type: 'text', text: 'needs correction' }])
@@ -267,7 +268,7 @@ describe('Helper consultations', () => {
     const result = await invoke()
     expect(result.isError).toBe(true)
     expect(adapter.requests).toHaveLength(0)
-    expect(ctx.sessionProjections.stateOf(parent.session, 'helper')?.calls[0]?.status).toBe('error')
+    expect(ctx.helper.state(parent).calls[0]?.status).toBe('error')
   })
 
   it('cancels an active consultation and releases its local agent', async () => {
@@ -282,7 +283,7 @@ describe('Helper consultations', () => {
     abort.abort()
     await pending
     expect(ctx.agents.list()).toHaveLength(1)
-    expect(ctx.sessionProjections.stateOf(parent.session, 'helper')?.calls[0]?.status).toBe('aborted')
+    expect(ctx.helper.state(parent).calls[0]?.status).toBe('aborted')
   })
 
   it('keeps statistics idempotent and marks an unfinished restored consultation interrupted', () => {

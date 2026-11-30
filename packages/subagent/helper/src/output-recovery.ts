@@ -1,10 +1,10 @@
 /** Bounded, logged delivery after a known incomplete model response. @module */
 import { z } from 'zod'
-import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { Agent, ModelSelection } from '@deepseek-ai/dsh-agent'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { createUserMessage, lastAssistantStreamChunk, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import type { LlmCallConfig, MessageId } from '@deepseek-ai/dsh-llm'
-import { SessionSeq } from '@deepseek-ai/dsh-session'
+import { SessionSeq, type Session } from '@deepseek-ai/dsh-session'
 import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
 import type { ApiConsultationRecovery } from './types.ts'
 
@@ -120,8 +120,28 @@ export interface OutputRecoveryController {
  * @returns Observation of the logged attempt and an idempotent disposer.
  */
 export function installOutputRecovery(agent: Agent, options: OutputRecoveryOptions): OutputRecoveryController {
+  const helper = agent.ctx.get('helper')
+  if (helper === undefined) {
+    throw new Error('installOutputRecovery() requires the Helper service in the Agent scope; injected consumers should call ctx.helper.installOutputRecovery()')
+  }
+  return installOutputRecoveryWithState(agent, options, session => helper.outputRecoveryState(session))
+}
+
+/**
+ * Install recovery with the projection reader owned by the injecting Helper service.
+ * @param agent Agent whose context owns all callbacks and guards.
+ * @param options Explicit recovery controls and allowance scope.
+ * @param readState Projection reader retained by the Helper service.
+ * @returns Observation of the logged attempt and an idempotent disposer.
+ * @internal
+ */
+export function installOutputRecoveryWithState(
+  agent: Agent,
+  options: OutputRecoveryOptions,
+  readState: (session: Session) => OutputRecoveryState,
+): OutputRecoveryController {
   const ctx = agent.ctx
-  const read = (): OutputRecoveryState => ctx.helper.outputRecoveryState(agent.session)
+  const read = (): OutputRecoveryState => readState(agent.session)
   let active = false
   let liftToolRestriction: (() => void) | undefined
   let claimedTurn: number | undefined
@@ -130,14 +150,26 @@ export function installOutputRecovery(agent: Agent, options: OutputRecoveryOptio
   let disposal: Promise<void> | undefined
   let drainingTurn: number | undefined
   let drained: PromiseWithResolvers<void> | undefined
+  let originalSelection: Readonly<ModelSelection> | undefined
+  let recoverySelection: Readonly<ModelSelection> | undefined
   const humanPending = (): boolean => [...agent.inbox.nextStep, ...agent.inbox.nextTurn].some(message => message.source.kind === 'user')
   const canRecover = (): boolean => !disposed && (options.canRecover?.() ?? true)
-  const deactivate = (): void => {
+  const sameSelection = (left: Readonly<ModelSelection> | undefined, right: Readonly<ModelSelection> | undefined): boolean =>
+    left?.provider === right?.provider && left?.model === right?.model && left?.reasoningEffort === right?.reasoningEffort
+  const restoreSelection = (): void => {
+    if (originalSelection !== undefined && sameSelection(agent.model.current(), recoverySelection)) {
+      agent.model.select(originalSelection)
+    }
+    originalSelection = undefined
+    recoverySelection = undefined
+  }
+  const releaseActive = (): void => {
     active = false
     claimedTurn = undefined
     liftToolRestriction?.()
     liftToolRestriction = undefined
   }
+  const deactivate = (): void => { restoreSelection(); releaseActive() }
   const dropPending = (): void => {
     for (const message of [...agent.inbox.nextStep, ...agent.inbox.nextTurn]) {
       if (message.source.kind === 'helper-output-recovery') agent.inbox.remove(message.id)
@@ -147,7 +179,7 @@ export function installOutputRecovery(agent: Agent, options: OutputRecoveryOptio
   const offRequest = ctx.on('agent/request', async ({ agent: current }, next) => {
     const config = await next()
     if (current !== agent) return config
-    if (active) return { ...config, reasoningEffort: ReasoningEffortId(options.reasoningEffort), maxTokens: options.maxTokens }
+    if (active) return { ...config, maxTokens: options.maxTokens }
     restoreTried = true
     const original = (finalState ?? read()).attempt?.originalConfig
     if (original === undefined || original.provider !== config.provider || original.model !== config.model) return config
@@ -167,30 +199,37 @@ export function installOutputRecovery(agent: Agent, options: OutputRecoveryOptio
       else if (message.source.kind === 'helper-output-recovery' && !humanPending() && canRecover()) {
         active = true
         claimedTurn = turn
+        originalSelection = agent.model.current()
+        if (originalSelection !== undefined) {
+          recoverySelection = { ...originalSelection, reasoningEffort: ReasoningEffortId(options.reasoningEffort) }
+          agent.model.select(recoverySelection)
+        }
         liftToolRestriction ??= ctx.tools.restrict({ allow: [] })
       }
     }),
     ctx.on('session/event', (session, event) => {
       if (session !== agent.session) return
-      if (event.type === 'turn/end' && event.data.turn === claimedTurn) deactivate()
+      if (event.type === 'turn/end' && event.data.turn === claimedTurn) releaseActive()
       if (event.type === 'turn/end' && event.data.turn === drainingTurn) drained?.resolve()
     }),
     ctx.on('agent/inbox/inserted', ({ agent: current, message }) => {
       if (current === agent && message.source.kind === 'user') dropPending()
     }),
-    ctx.on('agent/pre-step', async ({ agent: current, turn, messages }, next) => {
+    ctx.on('agent/pre-step', async ({ agent: current, turn, messages, signal }, next) => {
+      if (current === agent && active) signal.addEventListener('abort', restoreSelection, { once: true })
       const decision = await next()
       if (current !== agent || decision.kind === 'reject') return decision
       if (messages.some(message => message.source.kind === 'user') || decision.messages.some(message => message.source.kind === 'user')) {
         deactivate()
         return { ...decision, messages: decision.messages.filter(message => message.source.kind !== 'helper-output-recovery') }
       }
-      if (active && read().latest?.turn === turn) return { kind: 'reject' }
+      if (active && read().latest?.turn === turn) { deactivate(); return { kind: 'reject' } }
       return decision
     }, { prepend: true }),
     ctx.tools.guard(exec => exec.agent === agent && active ? 'Response delivery cannot execute tools. Return the final report from the available evidence.' : undefined),
     ctx.on('agent/turn-stopping', ({ agent: current, turn, signal }) => {
       if (current !== agent) return
+      if (active && turn === claimedTurn) { deactivate(); return }
       const state = read()
       const response = state.latest
       if (signal.aborted || !canRecover() || humanPending() || response?.turn !== turn || response.hasToolCalls

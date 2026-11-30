@@ -29,7 +29,11 @@ export async function installModuleRuntime(ctx: Context, controller: SecurityCon
     views.delete(agent)
     const skills = skillsAvailable ? installSecurityMethods(agent.ctx, moduleSkills(selection)) : () => {}
     try {
-      const allow = ctx.tools.getAll(scopeParentOf(agent)).filter(tool =>
+      const inherited = new Map([
+        ...ctx.tools.getAll().map(tool => [tool.name, tool] as const),
+        ...ctx.tools.getAll(scopeParentOf(agent)).map(tool => [tool.name, tool] as const),
+      ])
+      const allow = [...inherited.values()].filter(tool =>
         toolsForRole(binding?.role).includes(tool.name) && moduleAllowsTool(tool.name, selection)).map(tool => tool.name)
       const tools = agent.ctx.get('tools')
       if (!tools) throw new Error('Module views require the tools service')

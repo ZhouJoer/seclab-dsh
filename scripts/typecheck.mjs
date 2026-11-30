@@ -9,7 +9,7 @@ const root = resolve(import.meta.dirname, '..')
 const { values } = parseArgs({ options: { 'host-only': { type: 'boolean', default: false } } })
 const compiler = require.resolve('typescript/bin/tsc')
 const commands = [
-  ['--max-old-space-size=4096', compiler, '-b', 'tsconfig.host.json'],
+  ['--max-old-space-size=8192', compiler, '-b', 'tsconfig.host.json'],
   [require.resolve('tsdown/run'), '--env.DSH_BUILD_FACE', 'host'],
 ]
 if (!values['host-only']) commands.push([compiler, '-b', 'tsconfig.client.json'])

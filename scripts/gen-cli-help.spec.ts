@@ -1,7 +1,11 @@
 /** Command discovery and complete output preservation for the CLI reference. */
 
-import { describe, expect, it } from 'vitest'
-import { cliHelpConcurrency, collectCliHelp, parseCliHelp, prefetchHelp, topLevelHelpArgs } from './gen-cli-help.ts'
+import { execFile } from 'node:child_process'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { cliHelpConcurrency, collectCliHelp, main, parseCliHelp, prefetchHelp, topLevelHelpArgs } from './gen-cli-help.ts'
+
+vi.mock('node:child_process', () => ({ execFile: vi.fn() }))
+afterEach(() => { vi.unstubAllEnvs(); vi.clearAllMocks() })
 
 interface PendingRead {
   args: string

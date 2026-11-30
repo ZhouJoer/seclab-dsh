@@ -68,16 +68,33 @@ export function topLevelHelpArgs(profiles: readonly string[]): string[][] {
 
 /**
  * Resolve the child-process allowance before any help invocation starts.
- * @param raw - optional DSH_CLI_HELP_CONCURRENCY override.
- * @param fallback - worker budget for an invocation without an explicit allowance.
+ * @param input - optional direct override, or the environment containing help and aggregate budgets.
+ * @param fallback - worker or CPU budget for an invocation without an explicit allowance.
  * @returns the maximum number of help children in flight.
  * @throws when a supplied override is not a positive decimal integer.
  */
-export function cliHelpConcurrency(raw: string | undefined, fallback: number): number {
-  if (raw === undefined || raw === '') return fallback
+export function cliHelpConcurrency(raw: string | undefined, fallback: number): number
+export function cliHelpConcurrency(env?: NodeJS.ProcessEnv, cpus?: number): number
+export function cliHelpConcurrency(input?: string | NodeJS.ProcessEnv, fallback = availableParallelism()): number {
+  if (arguments.length === 0) input = process.env
+  if (typeof input !== 'object') {
+    if (input === undefined || input === '') return fallback
+    return parseConcurrency('DSH_CLI_HELP_CONCURRENCY', input)
+  }
+  const explicit = input.DSH_CLI_HELP_CONCURRENCY
+  const aggregate = input.DSH_GATE_CONCURRENCY
+  const concurrency = explicit !== undefined
+    ? parseConcurrency('DSH_CLI_HELP_CONCURRENCY', explicit)
+    : aggregate !== undefined
+      ? parseConcurrency('DSH_GATE_CONCURRENCY', aggregate)
+      : defaultParallelism(input, fallback)
+  return explicit === undefined ? Math.min(2, concurrency) : concurrency
+}
+
+function parseConcurrency(name: 'DSH_CLI_HELP_CONCURRENCY' | 'DSH_GATE_CONCURRENCY', raw: string): number {
   const parsed = Number.parseInt(raw, 10)
   if (!Number.isSafeInteger(parsed) || parsed < 1 || String(parsed) !== raw) {
-    throw new Error(`gen-cli-help: DSH_CLI_HELP_CONCURRENCY must be a positive integer, got ${JSON.stringify(raw)}.`)
+    throw new Error(`gen-cli-help: ${name} must be a positive integer, got ${JSON.stringify(raw)}.`)
   }
   return parsed
 }
@@ -190,21 +207,6 @@ export async function collectCliHelp(
   const top = new Set<HelpPage>()
   for (const args of topLevelHelpArgs(profiles)) await visit(args, top)
   return [...pages.values()]
-}
-
-/**
- * Bound concurrent profile boots, respecting a lower aggregate budget.
- * @param env - Help-specific override and aggregate worker budget.
- * @param cpus - CPU count available to this process.
- * @returns Positive invocation count; explicit help concurrency takes precedence.
- */
-export function cliHelpConcurrency(env: NodeJS.ProcessEnv = process.env, cpus = availableParallelism()): number {
-  const explicit = env.DSH_CLI_HELP_CONCURRENCY
-  const concurrency = Number(explicit ?? env.DSH_GATE_CONCURRENCY ?? defaultParallelism(env, cpus))
-  if (!Number.isSafeInteger(concurrency) || concurrency < 1) {
-    throw new Error(`${explicit === undefined ? 'DSH_GATE_CONCURRENCY' : 'DSH_CLI_HELP_CONCURRENCY'} must be a positive integer`)
-  }
-  return explicit === undefined ? Math.min(2, concurrency) : concurrency
 }
 
 async function collectHelp(): Promise<HelpPage[]> {

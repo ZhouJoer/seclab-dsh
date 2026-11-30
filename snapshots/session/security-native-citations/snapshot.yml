@@ -6,6 +6,7 @@ recording: authored
 header:
   class: security-workbench
   pin: true
+  systemPromptSource: security-workbench
 replay:
   override: true
 environment:

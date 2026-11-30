@@ -99,6 +99,14 @@ function allowsClosingCall(name: string, args: unknown): boolean {
 export function installAnalysisBudget(ctx: Context, config: BudgetConfig, roleOf: (id: SessionId) => SecurityRole | undefined,
   viewOf: (id: SessionId) => WorkbenchView): AnalysisBudget {
   const turns = new Map<SessionId, TurnBudget>()
+  const toolRestrictions = new Map<Agent, () => void>()
+  const hideTools = (agent: Agent): void => {
+    if (!toolRestrictions.has(agent)) toolRestrictions.set(agent, agent.ctx.tools.restrict({ allow: [] }))
+  }
+  const showTools = (agent: Agent): void => {
+    toolRestrictions.get(agent)?.()
+    toolRestrictions.delete(agent)
+  }
   const progress = (id: SessionId) => investigationProgress(viewOf(id))
   const noProgressInstruction = 'No new complete observation has been linked to a finished check since the last scheduled review. A saved or rewritten checkpoint does not establish that a premise was tested. If existing evidence resolves a planned criterion, finish that check with its evidence. Otherwise execute the smallest check that distinguishes the remaining explanations before using a premise to exclude candidates or expand a search. Keep unresolved claims and failed or incomplete checks explicit. Save a checkpoint when handing off unfinished work, using the available checkpoint tool; saving is not a prerequisite for an informative experiment. If the required observation is unavailable, report that limit and the next check. Treat advice as a hypothesis until verified.'
   function stateFor(id: SessionId): TurnBudget {
@@ -113,6 +121,10 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig, roleOf
     const state = turns.get(agent.id)
     return config.analysisTurnTokens > 0 && roleOf(agent.id) !== undefined && state !== undefined
       && (state.closing || state.used >= config.analysisTurnTokens) ? state : undefined
+  }
+  const syncFinalTools = (agent: Agent, state: TurnBudget | undefined): void => {
+    if (state?.finalizing && !state.cleanupAdvanced) hideTools(agent)
+    else showTools(agent)
   }
   const pendingJobs = (agent: Agent, state: TurnBudget) => ctx.jobs.list(agent.id)
     .filter(job => job.owner === agent.id && (job.status === 'running' || job.status === 'stopping' || !state.collectedJobs.has(job.id)))
@@ -147,20 +159,19 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig, roleOf
   })
   ctx.on('agent/disposed', ({ agent }) => { turns.delete(agent.id) })
   ctx.on('agent/inbox/claimed', ({ agent, message }) => {
+    const current = turns.get(agent.id)
+    if (current?.delivery?.messageId === message.id) hideTools(agent)
     if (message.source.kind !== 'user') return
     const boundary = ctx.agents.turnBoundaryOf(agent.session)
     // Inbox claims reset the allowance before the new user's first request.
     if (boundary?.openTurnStartSeq !== null && boundary !== undefined
-      && (boundary.lastStepStartSeq === null || boundary.lastStepStartSeq < boundary.openTurnStartSeq)) turns.delete(agent.id)
+      && (boundary.lastStepStartSeq === null || boundary.lastStepStartSeq < boundary.openTurnStartSeq)) {
+      turns.delete(agent.id)
+      showTools(agent)
+    }
     const state = stateFor(agent.id)
     state.requestId = message.id
     delete state.delivery
-  })
-  ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
-    const assembled = await next()
-    const state = context.agent && turns.get(context.agent.id)
-    // Only the final delivery fallback changes tool definitions; normal wrap-up preserves the cached prefix.
-    return state?.finalizing && !state.cleanupAdvanced ? { ...assembled, tools: [] } : assembled
   })
   // Schema omission never authorizes execution, including a provider's tool calls during text-only delivery.
   ctx.tools.guard((exec) => {
@@ -182,6 +193,7 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig, roleOf
         attempts.add(JobId(args.job_id))
       }
       state.cleanupAdvanced = true
+      if (exec.agent) showTools(exec.agent)
     }
     return next()
   })
@@ -208,7 +220,9 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig, roleOf
       && allowsClosingCall(exec.name, exec.arguments)) state.saved = true
     if (state?.closing && exec.name === 'premise_check' && !result.isError
       && closingPremise.safeParse(exec.arguments).data?.action === 'save' && savedPremise.safeParse(result.value).success) state.saved = true
+    if (exec.agent && exec.toolStep) syncFinalTools(exec.agent, state)
   })
+  ctx.on('agent/turn-stopping', ({ agent }) => { syncFinalTools(agent, closingState(agent)) })
   ctx.on('agent/pre-step', async ({ agent, signal, turn, step }, next) => {
     const decision = await next()
     if (decision.kind === 'reject' || signal.aborted) return decision
@@ -264,6 +278,7 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig, roleOf
         delete state.delivery
         state.deliveryConsumed = true
         state.deliveryOnly = true
+        hideTools(agent)
         state.finalizing = true
         state.cleanupAdvanced = false
         return decision
@@ -278,6 +293,7 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig, roleOf
           if (step === 1) return { ...decision, messages: [] }
           if (state.deliveryOnly) return { kind: 'reject' }
           state.deliveryOnly = true
+          hideTools(agent)
           return { ...decision, messages: [...decision.messages.filter(message => message.source.kind !== 'user'),
             createUserMessage({ source: { kind: 'plugin:security-analysis-budget' }, content: [{ type: 'text',
               text: 'No permitted cleanup advanced. Deliver the final response now from existing observations in Simplified Chinese: current conclusion, limitations, and the next action. No tools are available for this final delivery. Do not retry the denied action, begin new analysis, or claim unverified completion. State whether the earlier save succeeded and retain any pending job IDs or cleanup failure.' }] })] }
@@ -319,7 +335,15 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig, roleOf
       })],
     }
   })
-  ctx.effect(() => () => { turns.clear() })
+  ctx.on('agent/disposed', ({ agent }) => {
+    toolRestrictions.get(agent)?.()
+    toolRestrictions.delete(agent)
+  })
+  ctx.effect(() => () => {
+    for (const dispose of toolRestrictions.values()) dispose()
+    toolRestrictions.clear()
+    turns.clear()
+  })
   return {
     phase(agent: Agent): AnalysisPhase {
       const state = closingState(agent)

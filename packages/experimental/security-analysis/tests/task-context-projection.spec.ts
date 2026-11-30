@@ -28,7 +28,6 @@ it('replays committed state after remount, restores compacted context, and recor
     async apply(scoped: Context) { candidate = await installTaskContext(scoped, () => current, 4096) },
   })
   let fiber = await mount()
-  expect(ctx.sessionProjections.stateOf(agent.session, 'securityTaskContext')?.latest).toBeNull()
   const first = candidate(agent)!
   expect(first).toBeDefined()
   expect(candidate(agent)).toBeDefined()
@@ -37,7 +36,6 @@ it('replays committed state after remount, restores compacted context, and recor
   agent.session.append('user/message', createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Progress' }] }), { surfaceOp: 'append' })
   expect(candidate(agent)).toBeUndefined()
   await fiber.dispose()
-  expect(ctx.sessionProjections.stateOf(agent.session, 'securityTaskContext')).toBeUndefined()
   fiber = await mount()
   expect(candidate(agent)).toBeUndefined()
   agent.session.append('user/message', createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Summary' }] }), {

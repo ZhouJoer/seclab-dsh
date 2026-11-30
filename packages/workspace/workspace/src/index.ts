@@ -422,6 +422,11 @@ export class WorkspaceRegistry extends Service {
           pinnedSessionIds: state.pinnedSessionIds.filter(id => id !== sessionId),
         })
         if (options.stopActivity === true) await this.stopSessionActivity(sessionId)
+        try {
+          await this.ctx.parallel('workspace/session-archived', { sessionId })
+        } catch (error: unknown) {
+          this.ctx.logger.warn('Session archived, but archive follow-up admission failed: %s', error)
+        }
       })
     })
   }
@@ -443,6 +448,7 @@ export class WorkspaceRegistry extends Service {
       await this.ctx.waterfall('workspace/session-archive-change', { sessionId, archived: false }, async () => {
         const state = this.requireState()
         if (!state.archivedSessionIds.includes(sessionId)) return
+        await this.ctx.parallel('workspace/session-unarchiving', { sessionId })
         await this.setState({
           ...state,
           archivedSessionIds: state.archivedSessionIds.filter(id => id !== sessionId),

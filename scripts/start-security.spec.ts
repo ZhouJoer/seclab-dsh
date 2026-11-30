@@ -7,13 +7,13 @@ import { fileURLToPath } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
 import Loader, { interpolate } from '@deepseek-ai/cordis-plugin-loader'
 import Group from '@deepseek-ai/cordis-plugin-group'
-import entryListSchema from '@deepseek-ai/cordis-plugin-include'
+import { parseEntryYaml } from '@deepseek-ai/cordis-plugin-include'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
+import AgentRegistry from '@deepseek-ai/dsh-agent'
 import { LOADER_SMOKE_TEST_TIMEOUT_MS, resolveExampleLaunch } from '@deepseek-ai/dsh-loader-smoke'
 import AgentPresetRegistry from '@deepseek-ai/dsh-agent-preset-registry'
 import * as SecurityProfile from '@deepseek-ai/dsh-experimental-security-profile'
 import { execa } from 'execa'
-import { load } from 'js-yaml'
 import { expect, it } from 'vitest'
 import { resolveSecurityToolsFile } from './security-tools-config.ts'
 
@@ -55,7 +55,7 @@ it('keeps task intake and operator tools in the launched profile and resolves it
     })
     expect(result.timedOut, result.stderr).toBe(false)
     expect(result.exitCode, result.stderr).toBe(0)
-    const entries = load(result.stdout, { schema: entryListSchema }) as DumpEntry[]
+    const entries = parseEntryYaml(result.stdout) as DumpEntry[]
     expect(Array.isArray(entries)).toBe(true)
     const workbench = entries.find(entry => entry.id === 'security-workbench')
     expect(workbench?.disabled).not.toBe(true)
@@ -108,7 +108,7 @@ it('keeps task intake and operator tools in the launched profile and resolves it
         cwd, env: launch.env, input: '', timeout: 30_000, killSignal: 'SIGKILL', reject: false,
       })
       expect(run.exitCode, run.stderr).toBe(0)
-      return (load(run.stdout, { schema: entryListSchema }) as DumpEntry[]).find(entry => entry.id === 'security-workbench')?.config
+      return (parseEntryYaml(run.stdout) as DumpEntry[]).find(entry => entry.id === 'security-workbench')?.config
     }
     await writeFile(profilePatch, patch(saved))
     expect(await effective()).toEqual(saved)
@@ -127,6 +127,7 @@ it('keeps task intake and operator tools in the launched profile and resolves it
     await ctx.plugin(Loader)
     ctx.loader.builtins.group = Group
     await ctx.plugin(SessionProjectionRegistry)
+    await ctx.plugin(AgentRegistry)
     await ctx.plugin(AgentPresetRegistry, { default: 'security' })
     await ctx.plugin(SecurityProfile)
     const preset = await ctx.agentPresets.resolve()
