@@ -2740,9 +2740,10 @@ it('publishes submitted conclusions through the Loader without a report model re
   expect(report?.kind).toBe('report')
   if (report?.kind !== 'report') throw new Error('Report missing')
   const markdown = (await controller.artifacts.read(report.value.markdown)).toString()
-  expect(markdown).toContain('已确认，静态复核')
+  expect(markdown).toContain('确认（静态复核）')
   expect(markdown).toContain('调用方与运行行为未验证。')
-  expect(markdown).not.toContain('读取前校验记录所有权')
+  expect(markdown).toContain('## 修复建议')
+  expect(markdown).toMatch(/^- .+：读取前校验记录所有权$/mu)
   const recommendations = report.value.recommendationsMarkdown!
   const preview: unknown = JSON.parse(await ctx.securityWorkbench.projectArtifact(report.value.engagementId, recommendations.sha256))
   expect(preview).toMatchObject({ sha256: recommendations.sha256, size: recommendations.size })

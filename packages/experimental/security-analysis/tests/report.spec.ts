@@ -20,7 +20,7 @@ it('renders exact observed excerpts, supplied narrative and separate recommendat
   const records = fixture()
   records.push({ kind: 'asset', value: workspaceAssetSchema.parse({ kind: 'workspace', id: 'workspace', engagementId: 'project', label: 'Source workspace', root: '/source' }) })
   const report = renderReport(records, limits)
-  expect(report.markdown).toContain('## 范围\n- Source workspace：/source')
+  expect(report.markdown).toContain('### 范围\n- Source workspace：/source')
   expect(report.markdown).toContain('src/login.ts:2-3')
   expect(report.markdown).toContain('        if (user) {\n          run();')
   expect(report.markdown).toContain('疑似')
@@ -30,8 +30,39 @@ it('renders exact observed excerpts, supplied narrative and separate recommendat
   expect(report.markdown).toContain('会话：session；调用：read')
   expect(report.markdown).toContain('原始产物 SHA-256：' + 'a'.repeat(64))
   expect(report.markdown).not.toContain('<a id=')
-  expect(report.markdown).not.toContain('验证调用者权限')
+  expect(report.markdown).toContain('验证调用者权限')
   expect(report.recommendationsMarkdown).toContain('验证调用者权限')
+})
+
+it('leads with the verdict and a finding table before any process section', () => {
+  const records = fixture()
+  const project = records.find(item => item.kind === 'engagement')!
+  const finding = records.find(item => item.kind === 'finding')!
+  finding.value = { ...finding.value, impact: '匿名请求可越权执行命令', status: 'confirmed' }
+  project.value = { ...project.value, completion: { ...project.value.completion!, verdict: '登录校验可被绕过。' } }
+  const markdown = renderReport(records, limits).markdown
+  expect(markdown).toMatch(/^# 源码调查：安全分析报告\n\n## 结论\n登录校验可被绕过。\n/mu)
+  expect(markdown).toContain('| 待核实登录路径 | 匿名请求可越权执行命令 | 外部请求 | 确认 |')
+  expect(markdown.indexOf('## 结论')).toBeLessThan(markdown.indexOf('## 依据'))
+  expect(markdown.indexOf('## 依据')).toBeLessThan(markdown.indexOf('## 附录'))
+})
+
+it('states an explicit no-finding conclusion with its coverage', () => {
+  const records = fixture().filter(item => item.kind !== 'finding')
+  const project = records.find(item => item.kind === 'engagement')!
+  project.value = { ...project.value, completion: { ...project.value.completion!, verdict: '未发现可利用的越权路径。',
+    recommendations: undefined, noFindingReason: '审阅了全部 12 个路由处理器及其鉴权中间件。' } }
+  const markdown = renderReport(records, limits).markdown
+  expect(markdown).toContain('## 结论\n未发现可利用的越权路径。')
+  expect(markdown).toContain('**未发现可确认的漏洞。** 审阅了全部 12 个路由处理器及其鉴权中间件。')
+  expect(markdown).not.toContain('| 发现 |')
+})
+
+it('falls back to the summary when no verdict was submitted', () => {
+  const records = fixture()
+  const markdown = renderReport(records, limits).markdown
+  expect(markdown).toContain('## 结论\n静态分析发现可疑路径')
+  expect(markdown).not.toContain('### 执行摘要')
 })
 
 it('includes reference definitions in a standalone findings appendix', () => {
@@ -45,7 +76,7 @@ it('does not require new narrative fields for legacy saved outcomes', () => {
   const project = records.find(item => item.kind === 'engagement')!
   delete project.value.completion!.summary
   delete project.value.completion!.analysis
-  expect(renderReport(records, limits).markdown).not.toContain('## 执行摘要')
+  expect(renderReport(records, limits).markdown).not.toContain('### 执行摘要')
 })
 
 it('preserves every captured call and failure in native log references', () => {

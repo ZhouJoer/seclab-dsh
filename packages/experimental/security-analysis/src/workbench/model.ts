@@ -74,6 +74,10 @@ export const sourceCitationSchema = z.object({ path: text, startLine: z.number()
 }).strict()
 /** Coordinator-authored outcomes with explicit evidence and validation limitations. */
 export const taskOutcomeSchema = z.object({
+  /** One-sentence answer to the task objective, rendered first in the report. */
+  verdict: text.max(600).optional(),
+  /** Coverage statement that lets a vulnerability-oriented task close without a recorded finding. */
+  noFindingReason: text.max(2000).optional(),
   summary: text.max(4000).optional(),
   methods: z.array(text.max(2000)).max(30).optional(),
   analysis: z.array(text.max(4000)).max(50).optional(),
@@ -198,6 +202,8 @@ export const findingSchema = z
     assetId: id,
     title: text,
     explanation: text,
+    /** One-sentence statement of what an attacker gains or what breaks; the report table shows it first. */
+    impact: text.max(600).optional(),
     status: z.enum(['suspected', 'confirmed', 'refuted', 'inconclusive']),
     evidenceIds: z.array(id).min(1),
     conditions: text,

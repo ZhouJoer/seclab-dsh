@@ -1589,7 +1589,7 @@ it.each(['confirmed', 'refuted', 'inconclusive'] as const)('derives %s from an i
   const report = view.records.find(item => item.kind === 'report')!
   if (report.kind !== 'report') throw new Error('Missing report')
   expect((await artifacts.read(report.value.markdown)).toString()).toContain(
-    verdict === 'confirmed' ? '已确认' : verdict === 'inconclusive' ? '未定' : '本任务未记录漏洞发现',
+    verdict === 'confirmed' ? '确认' : verdict === 'inconclusive' ? '未定' : '本任务未记录漏洞发现',
   )
   expect(JSON.parse((await artifacts.read(report.value.json)).toString())).toMatchObject({ revision: report.value.revision })
 })

@@ -15,6 +15,11 @@ interface RenderedReport {
 function clean(value: string): string {
   return value.replace(/([<>\\`*_\[\]#|])/gu, '\\$1')
 }
+const findingStatus = { suspected: '疑似', confirmed: '确认', inconclusive: '未定', refuted: '已排除' } as const
+const findingReview = (records: SecurityRecord[], finding: Extract<SecurityRecord, { kind: 'finding' }>['value']) => {
+  const review = records.find(item => item.kind === 'review' && item.value.id === finding.review && item.value.findingHash === findingHash(finding))
+  return review?.kind === 'review' ? review.value.basis === 'static' ? '静态复核' : '运行复核' : ''
+}
 /** Render saved conclusions and observations without a model call or filesystem read.
  * @param records - fixed project revision including the submitted outcome.
  * @param limits - output limits applied to every complete document.
@@ -37,27 +42,42 @@ export function renderReport(records: SecurityRecord[], limits: ReportLimits): R
   }).join(' ')
   const findingLine = (record: Extract<SecurityRecord, { kind: 'finding' }>) => {
     const finding = record.value
-    const review = records.find(item => item.kind === 'review' && item.value.id === finding.review && item.value.findingHash === findingHash(finding))
-    const status = { suspected: '疑似', confirmed: '已确认', inconclusive: '未定', refuted: '已排除' }[finding.status]
-    const basis = review?.kind === 'review' ? review.value.basis === 'static' ? '，静态复核' : '，运行复核' : ''
-    return `- ${clean(finding.title)}（${status}${basis}）：${clean(finding.explanation)}；条件：${clean(finding.conditions)}。 ${links(finding.evidenceIds)}`
+    const basis = findingReview(records, finding)
+    const status = findingStatus[finding.status] + (basis ? '，' + basis : '')
+    return `- ${clean(finding.title)}（${status}）：${clean(finding.explanation)}；条件：${clean(finding.conditions)}。 ${links(finding.evidenceIds)}`
   }
   const main = findings.slice(0, limits.reportMaxFindings)
   const extra = findings.slice(limits.reportMaxFindings)
-  const lines = [`# ${title}：任务分析报告`, '', '## 任务目标', clean(project.objective)]
+  const lines = [`# ${title}：安全分析报告`, '', '## 结论']
+  const verdict = outcome.verdict ?? outcome.summary
+  if (verdict) lines.push(clean(verdict))
+  else if (main.length) lines.push(`共 ${main.length} 条发现，其中 ${main.filter(item => item.value.status === 'confirmed').length} 条已确认。`)
+  lines.push('')
+  if (main.length) lines.push('| 发现 | 影响 | 触发条件 | 状态 |', '| --- | --- | --- | --- |',
+    ...main.map((item) => {
+      const basis = findingReview(records, item.value)
+      return `| ${clean(item.value.title)} | ${clean(item.value.impact ?? item.value.explanation)} | ${clean(item.value.conditions)} | ${findingStatus[item.value.status]}${basis ? '（' + basis + '）' : ''} |`
+    }), '')
+  else lines.push(outcome.noFindingReason ? `**未发现可确认的漏洞。** ${clean(outcome.noFindingReason)}` : '本任务未记录漏洞发现。', '')
+  const recommendations = outcome.recommendations?.map((item) => {
+    const finding = findings.find(record => record.value.id === item.findingId)
+    if (!finding) throw new Error('Recommendation cites a foreign finding')
+    return `- ${clean(finding.value.title)}：${clean(item.text)}`
+  }) ?? []
+  if (recommendations.length) lines.push('## 修复建议', ...recommendations, '')
+  lines.push('## 依据', '', '### 结果', ...outcome.results.map(item => `- ${clean(item.title)}：${clean(item.result)} ${links(item.evidenceIds)}`))
+  if (outcome.analysis?.length) lines.push('', '### 验证过程', ...outcome.analysis.map((item, index) => `${index + 1}. ${clean(item)}`))
+  if (outcome.methods?.length) lines.push('', '### 分析方法', ...outcome.methods.map(item => '- ' + clean(item)))
+  if (outcome.summary && outcome.verdict) lines.push('', '### 执行摘要', clean(outcome.summary))
+  lines.push('', '### 限制与未覆盖范围', clean(outcome.limitations) || '未提交额外限制；这不构成完整覆盖证明。')
   const assets = records.filter(item => item.kind === 'asset')
-  lines.push('', '## 范围', ...assets.map(({ value }) => {
+  lines.push('', '## 附录', '', '### 范围', ...assets.map(({ value }) => {
     const location = 'kind' in value && value.kind === 'workspace' ? value.root : 'origin' in value ? value.origin : ''
     return `- ${clean(value.label)}${location ? '：' + clean(location) : ''}`
   }))
   if (!assets.length) lines.push('未登记目标。')
   if (project.environmentIds.length) lines.push('登记环境：' + project.environmentIds.map(clean).join('、'))
-  if (outcome.summary) lines.push('', '## 执行摘要', clean(outcome.summary))
-  if (outcome.methods?.length) lines.push('', '## 分析方法', ...outcome.methods.map(item => '- ' + clean(item)))
-  if (outcome.analysis?.length) lines.push('', '## 推导与验证过程', ...outcome.analysis.map((item, index) => `${index + 1}. ${clean(item)}`))
-  lines.push('', '## 结果', ...outcome.results.map(item => `- ${clean(item.title)}：${clean(item.result)} ${links(item.evidenceIds)}`),
-    '', '## 技术发现', ...(main.length ? main.map(findingLine) : ['本任务未记录漏洞发现。']),
-    ...(extra.length ? ['其他发现见补充发现。'] : []), '', '## 限制与未覆盖范围', clean(outcome.limitations) || '未提交额外限制；这不构成完整覆盖证明。', '', '## 引用')
+  lines.push('', '### 任务目标', clean(project.objective), '', '### 引用')
   references.forEach((record, index) => {
     const evidence = record.value
     const callIds = Array.isArray(evidence.request.callIds) && evidence.request.callIds.every(id => typeof id === 'string')
@@ -76,14 +96,9 @@ export function renderReport(records: SecurityRecord[], limits: ReportLimits): R
     lines.push('', `[^reference-${index + 1}]: ${detail[0]}`,
       ...detail.slice(1).map(line => line ? '    ' + line : ''))
   })
-  const recommendations = outcome.recommendations?.map((item) => {
-    const finding = findings.find(record => record.value.id === item.findingId)
-    if (!finding) throw new Error('Recommendation requires a current, non-refuted finding')
-    return `- ${clean(finding.value.title)}：${clean(item.text)}`
-  }) ?? []
   const documents: RenderedReport = { markdown: lines.join('\n') + '\n',
     ...(extra.length ? { findingsMarkdown: [`# ${title}：补充发现`, '', ...extra.map(findingLine),
-      ...lines.slice(lines.indexOf('## 引用')), ''].join('\n') } : {}),
+      ...lines.slice(lines.indexOf('### 引用')), ''].join('\n') } : {}),
     ...(recommendations.length ? { recommendationsMarkdown: [`# ${title}：修复建议`, '', ...recommendations, ''].join('\n') } : {}) }
   for (const content of [documents.markdown, documents.findingsMarkdown, documents.recommendationsMarkdown])
     if (content !== undefined && Buffer.byteLength(content) > limits.maxOutputBytes)
