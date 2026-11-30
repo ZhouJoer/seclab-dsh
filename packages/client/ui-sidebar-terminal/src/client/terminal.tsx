@@ -2,11 +2,11 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
-import { Button, IconPlusOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconPlusOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { TerminalViewState, TerminalView } from '@deepseek-ai/dsh-api-terminal-controller/client'
-import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ThemeSnapshot } from '@deepseek-ai/dsh-client-ui-theme/client'
-import type { TerminalBodyInjected } from './face.ts'
+import type { TerminalInjected } from './face.ts'
 import type {} from './locales.ts'
 import '@xterm/xterm/css/xterm.css'
 import css from './terminal.module.css'
@@ -14,7 +14,7 @@ import { TerminalTheme } from './terminal-theme.ts'
 import { observeTerminalCursor } from './terminal-cursor.ts'
 
 /** Standard sidebar owner share plus terminal model and localized copy. */
-export type TerminalBodyProps = PropsRuntime<'sidebar.right.pane.tab'> & PropsLocale<'sidebarTerminal'> & InjectFace<TerminalBodyInjected>
+export type TerminalBodyProps = PropsRuntime<'sidebar.right.pane.tab'> & PropsLocale<'sidebarTerminal'> & InjectFace<TerminalInjected>
 
 /**
  * Render the retained terminal with the application theme.
@@ -87,6 +87,16 @@ export function TerminalViewport({ model, state, theme, visible, t, onNew }: Ter
   )
 }
 
+/**
+ * xterm.js reports the person's input and terminal-protocol replies through the same data event, so input that
+ * follows a person's gesture within this window counts as typed; IME commits arrive in a later task. Scrolling is
+ * not a gesture: xterm turns the wheel into arrow keys on the alternate screen, and reading must not take over.
+ */
+const TYPED_INPUT_WINDOW_MS = 250
+const INPUT_GESTURES = ['keydown', 'beforeinput', 'paste', 'compositionend', 'drop', 'mousedown', 'touchstart'] as const
+/** Focus-in and focus-out reports (DECSET 1004) that xterm.js sends when a click focuses the screen. */
+const FOCUS_REPORTS = new Set(['\x1b[I', '\x1b[O'])
+
 /* oxlint-disable typescript/no-non-null-assertion -- React sets the DOM ref, then these effects initialize and use the emulator. */
 function TerminalScreen({ state, model, visible, label, theme }: {
   state: TerminalViewState
@@ -96,9 +106,9 @@ function TerminalScreen({ state, model, visible, label, theme }: {
   theme: ThemeSnapshot
 }): ReactNode {
   const element = useRef<HTMLDivElement>(null)
-  const terminal = useRef<Terminal>()
-  const fit = useRef<FitAddon>()
-  const colors = useRef<TerminalTheme>()
+  const terminal = useRef<Terminal>(undefined)
+  const fit = useRef<FitAddon>(undefined)
+  const colors = useRef<TerminalTheme>(undefined)
   const lastRevision = useRef(0)
   const fontFamily = terminalFontFamily(theme.fontFamilies.terminal)
   const fontSize = theme.fontSizes.terminal
@@ -121,7 +131,12 @@ function TerminalScreen({ state, model, visible, label, theme }: {
     terminal.current = xterm
     fit.current = addon
     lastRevision.current = 0
-    const input = xterm.onData((data) => { model.write(data) })
+    let gestureAt = Number.NEGATIVE_INFINITY
+    const gesture = (): void => { gestureAt = performance.now() }
+    for (const type of INPUT_GESTURES) node.addEventListener(type, gesture, { capture: true, passive: true })
+    const input = xterm.onData((data) => {
+      model.write(data, performance.now() - gestureAt < TYPED_INPUT_WINDOW_MS && !FOCUS_REPORTS.has(data))
+    })
     const measure = (): void => {
       if (!current.current.visible || !current.current.state.writable || node.clientWidth === 0 || node.clientHeight === 0) return
       fitScreen(xterm, addon, current.current.state, model)
@@ -130,6 +145,7 @@ function TerminalScreen({ state, model, visible, label, theme }: {
     observer.observe(node)
     return () => {
       observer.disconnect()
+      for (const type of INPUT_GESTURES) node.removeEventListener(type, gesture, { capture: true })
       input.dispose()
       cursor.dispose()
       palette.dispose()

@@ -84,7 +84,7 @@
       "path": "../../llm/llm"
     },
     {
-      "path": "../../document/office-to-pdf"
+      "path": "../../document/office-kit"
     },
     {
       "path": "../../subagent/helper"

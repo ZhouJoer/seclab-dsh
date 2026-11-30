@@ -3,8 +3,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { ComponentProps } from 'react'
-import { DEFAULT_TERMINAL_MAX_LINES, TerminalBlock as LocalizedTerminalBlock } from '../src/index.ts'
-import { writeClipboard } from '../src/clipboard.ts'
+import { DEFAULT_TERMINAL_MAX_LINES, TerminalBlock as LocalizedTerminalBlock } from '../src/client/index.ts'
+import { writeClipboard } from '../src/client/clipboard.ts'
 import { terminalBlockLabels } from './labels.client.ts'
 
 function TerminalBlock(props: Omit<ComponentProps<typeof LocalizedTerminalBlock>, 'labels'>) {
@@ -411,7 +411,7 @@ describe('TerminalBlock copy', () => {
     // While the ok label is showing, further clicks are no-ops.
     fireEvent.click(screen.getByRole('button', { name: '复制成功' }))
     expect(writeText).toHaveBeenCalledTimes(1)
-    await vi.advanceTimersByTimeAsync(1000)
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
     expect(screen.getByRole('button', { name: '复制' })).toBeTruthy()
   })
 
@@ -448,12 +448,30 @@ describe('writeClipboard', () => {
     expect(writeText).toHaveBeenCalledWith('payload')
   })
 
-  it('reports false when the Clipboard API rejects', async () => {
+  it('reports false when the Clipboard API rejects and no fallback exists', async () => {
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
       value: { writeText: vi.fn().mockRejectedValue(new Error('denied')) },
     })
+    Object.defineProperty(document, 'execCommand', { configurable: true, value: undefined })
     await expect(writeClipboard('payload')).resolves.toBe(false)
+  })
+
+  it('falls back to execCommand when the Clipboard API rejects', async () => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: vi.fn().mockRejectedValue(new Error('denied')) },
+    })
+    let selected: string | undefined
+    const exec = vi.fn(() => {
+      selected = document.querySelector<HTMLTextAreaElement>('textarea[readonly]')?.value
+      return true
+    })
+    Object.defineProperty(document, 'execCommand', { configurable: true, value: exec })
+    await expect(writeClipboard('payload')).resolves.toBe(true)
+    expect(exec).toHaveBeenCalledWith('copy')
+    expect(selected).toBe('payload')
+    expect(document.querySelector('textarea')).toBeNull()
   })
 
   it('selects a detached textarea for the execCommand fallback and removes it after', async () => {
@@ -468,6 +486,25 @@ describe('writeClipboard', () => {
     expect(exec).toHaveBeenCalledWith('copy')
     expect(selected).toBe('payload')
     expect(document.querySelector('textarea')).toBeNull()
+  })
+
+  it('returns focus to the copy control after the execCommand fallback', async () => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined })
+    Object.defineProperty(document, 'execCommand', { configurable: true, value: vi.fn(() => true) })
+    const button = document.createElement('button')
+    document.body.appendChild(button)
+    button.focus()
+    await expect(writeClipboard('payload')).resolves.toBe(true)
+    expect(document.activeElement).toBe(button)
+    button.remove()
+  })
+
+  it('copies through the fallback when nothing had focus', async () => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined })
+    Object.defineProperty(document, 'execCommand', { configurable: true, value: vi.fn(() => true) })
+    const activeElement = vi.spyOn(document, 'activeElement', 'get').mockReturnValue(null)
+    await expect(writeClipboard('payload')).resolves.toBe(true)
+    activeElement.mockRestore()
   })
 
   it('reports execCommand\'s own refusal verbatim', async () => {

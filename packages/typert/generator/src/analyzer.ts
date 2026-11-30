@@ -2757,7 +2757,11 @@ class FaceAnalyzer {
   }
 
   private resolveSymbol(symbol: ts.Symbol): ts.Symbol {
-    return (symbol.flags & ts.SymbolFlags.Alias) === 0 ? symbol : this.checker.getAliasedSymbol(symbol)
+    // A module augmentation of an interface reached through `export *` merges into a clone of the original symbol;
+    // the module's export table keeps the original, so identity compares merged symbols.
+    return this.checker.getMergedSymbol(
+      (symbol.flags & ts.SymbolFlags.Alias) === 0 ? symbol : this.checker.getAliasedSymbol(symbol),
+    )
   }
 
   private symbolId(symbol: ts.Symbol): SymbolId {
@@ -3064,6 +3068,9 @@ function classShape(node: ts.ClassDeclaration): ts.ClassDeclaration {
     if (ts.isClassStaticBlockDeclaration(member) || nonPublic(member)
       || (name !== undefined && ts.isPrivateIdentifier(name))) return []
     if (ts.isMethodDeclaration(member)) {
+      if (member.body !== undefined && node.members.some(candidate => ts.isMethodDeclaration(candidate)
+        && candidate.body === undefined && memberName(candidate.name) === memberName(member.name)
+        && hasModifier(candidate, ts.SyntaxKind.StaticKeyword) === hasModifier(member, ts.SyntaxKind.StaticKeyword))) return []
       return [ts.factory.updateMethodDeclaration(
         member,
         member.modifiers,

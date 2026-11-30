@@ -1,10 +1,22 @@
 - insert:
+    - id: office-kit
+      name: '@deepseek-ai/dsh-office-kit'
+      config:
+        outputDirectory: !!js dshHomePath('office-kit', 'outputs')
+
+    - id: tool-document
+      name: '@deepseek-ai/dsh-tool-document'
+
+    - id: workspace-dependencies
+      name: '@deepseek-ai/dsh-tool-workspace-dependencies'
+      config:
+        source: !!js process.cwd() + '/runtime-source'
+        root: !!js process.cwd() + '/runtime-installed'
+
     - id: skill-office
       name: '@deepseek-ai/dsh-skill-office'
       config:
         assetRoot: !!js process.cwd() + '/office-skills'
-        node: !!js process.cwd() + '/office-node'
-        cli: !!js process.cwd() + '/render-cli.cjs'
 
 - id: tool-bash
   disabled: true
@@ -12,6 +24,13 @@
 - id: tool-pwsh
   disabled: true
 
-- id: tools
+- id: tool-registry-native
+  disabled: true
+
+- id: tool-registry-ptc
+  disabled: false
+
+# Recorded programs are async function bodies, so replay keeps the per-call runtime.
+- id: ptc-runtime
   config:
-    mode: ptc
+    executionMode: per-call

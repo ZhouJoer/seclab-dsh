@@ -1,20 +1,25 @@
-/** Execution-period records, capacity slots, child serialization, and local output capture.
+/** Execution-period records, capacity slots, child serialization, and local result capture.
  * @module @deepseek-ai/dsh-subagent/activation
  */
 
-import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
-import type { SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
+import type { Agent, AgentHandle, ConsumedWorkFoldState } from '@deepseek-ai/dsh-agent'
+import { foldConsumedWorkForEvent } from '@deepseek-ai/dsh-agent'
+import type { SessionEvent, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
-import { finalAssistantOutput } from './assistant-output.ts'
+import type { AssistantOutputFold } from './assistant-output.ts'
 import { epochStopReason } from './lifecycle.ts'
-import type { ActivationObserver } from './lifecycle.ts'
 import { SubagentError } from './error.ts'
 import type { StructuredAttachment } from './structured.ts'
-import type { SubagentResult, SubagentRun } from './types.ts'
+import type { SubagentResult, SubagentRun, SubagentRunId } from './types.ts'
 
-/** Process-local slots shared through uninterrupted continuable parent links. */
+/** Process-local capacity shared by every member of a subagent tree. */
 export class ActivationPool {
   private readonly slots = new Set<symbol>()
+
+  /** Slots reserved by starting, resident, or stopping children. */
+  get size(): number {
+    return this.slots.size
+  }
 
   /**
    * Reserve before reconstruction; release also tolerates unpublished rollback.
@@ -40,37 +45,36 @@ export class ActivationPool {
  * The manager owns admission, execution handles, and resource release.
  */
 interface ActivationBase {
-  /** Shared capacity for this Activation and all its managed descendants. */
-  readonly pool: ActivationPool
   /** Return this epoch's slot after its handle has finished disposal. */
   readonly releaseSlot: () => void
   /** The durable child this Activation is an epoch of. */
   readonly childId: SessionId
-  readonly parent: Agent
+  /** Unique identity shared by this residency epoch's start/end event pair. */
+  readonly runId: SubagentRunId
+  /** Provider recorded at creation, retained across cold resumes. */
+  readonly provider: string
+  /** Exact live subagent tree root owning this instance and its shared capacity. */
+  readonly root: Agent
+  /** Verified creation ancestors, from subagent tree root to direct creator. */
+  readonly ancestors: readonly SessionId[]
+  /** Slash-separated names from the root; undefined when this child or a creator below the root has no name. */
+  readonly path: string | undefined
   readonly delivery: 'parent' | 'caller'
   readonly result: PromiseWithResolvers<SubagentResult>
   /** Published synchronously before teardown; subsequent callers share this transaction. */
   closing: Promise<void> | undefined
   /**
-   * Exact live Agent ancestry observed when this Activation materialized.
-   * Weak membership preserves host-scope identity across an intermediate
-   * ancestor leaving the registry without retaining that ancestor's runtime.
+   * Whether local input was accepted or external startup completed, including
+   * any required catalog publication. Until then, teardown owes the parent no
+   * settlement notice, even if this epoch's start event was already published.
    */
-  readonly ancestry: WeakSet<Agent>
+  accepted: boolean
   /**
-   * Session ids of the child Activations this one owns. Because one Session has
-   * at most one live Activation, the id identifies the live child without
-   * another runtime-incarnation reference. Non-empty blocks settlement.
+   * Whether this local epoch was restored only to record durable child state.
+   * It holds no capacity slot, publishes no lifecycle events, admits no input,
+   * and closes before its child lock is released.
    */
-  readonly ownedChildren: Set<SessionId>
-  /** The lifecycle observer that emits this epoch's start and terminal edges. */
-  readonly observer: ActivationObserver
-  /**
-   * Whether any delivery to this child was ever accepted. A materialization
-   * rolled back before its first acceptance is a child the caller was told does
-   * not exist, so its teardown owes the parent no settlement account.
-   */
-  announced: boolean
+  readonly maintenance: boolean
 }
 
 /** Resources retained only for the selected execution kind. */
@@ -78,12 +82,24 @@ export type ActivationResource =
   | {
     readonly kind: 'local'
     readonly handle: AgentHandle
-    readonly outputStart: SessionLogOffset
+    /** Fold of every child event committed since this epoch began. */
+    readonly output: AssistantOutputFold
+    /** {@link foldConsumedWorkForEvent} state over the same events; `undefined` before the first. */
+    work: ConsumedWorkFoldState | undefined
+    /** The first error each fold threw; {@link captureLocalResult} rethrows it. */
+    outputFailure: { error: unknown } | undefined
+    workFailure: { error: unknown } | undefined
     readonly structured: StructuredAttachment | undefined
     /** Latest live failure not superseded by a later committed turn ending. */
     failureAt: SessionLogOffset | undefined
-    /** Renewed when local settlement must recheck input or owned children. */
+    /** Renewed when local settlement must recheck input. */
     poke: PromiseWithResolvers<void>
+    /**
+     * Whether this child's settlement notice omits its closing text: true while
+     * the child's last logged tool call was a message to its direct parent and
+     * no input was claimed since.
+     */
+    omitClosingText: boolean
   }
   | {
     readonly kind: 'external'
@@ -143,15 +159,41 @@ export function observeLocalFailure(activation: LocalActivation, wake: () => voi
 }
 
 /**
+ * Fold one committed child event into the result its epoch settles with.
+ * `session/event` dispatch discards a listener exception, so each fold keeps
+ * its first one and stops; {@link captureLocalResult} rethrows it.
+ * @param activation - the resident local execution that owns the child.
+ * @param event - the child Session event just committed.
+ */
+export function foldLocalResult(activation: LocalActivation, event: SessionEvent): void {
+  if (activation.outputFailure === undefined) {
+    try {
+      activation.output.push(event)
+    } catch (error: unknown) {
+      activation.outputFailure = { error }
+    }
+  }
+  if (activation.workFailure === undefined) {
+    try {
+      activation.work = foldConsumedWorkForEvent(activation.work, event)
+    } catch (error: unknown) {
+      activation.workFailure = { error }
+    }
+  }
+}
+
+/**
  * Capture local output and retain failures without a later committed turn ending.
  * @param activation - the settled local execution and any structured result.
  * @returns final output, stop reason, and committed structured value.
+ * @throws the first error a fold of this epoch's events threw; the stop-reason
+ *   fold is not consulted after a retained live failure.
  */
 export function captureLocalResult(activation: LocalActivation): SubagentResult {
-  // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
-  const events = activation.handle.agent.session.snapshotEvents(activation.outputStart)
-  const output = finalAssistantOutput(events) ?? []
-  const stopReason = activation.failureAt === undefined ? epochStopReason(events) : 'error'
+  if (activation.outputFailure !== undefined) throw activation.outputFailure.error
+  if (activation.failureAt === undefined && activation.workFailure !== undefined) throw activation.workFailure.error
+  const output = activation.output.collect() ?? []
+  const stopReason = activation.failureAt === undefined ? epochStopReason(activation.work ?? { droppedUnrun: false }) : 'error'
   const structured = activation.structured
   if (structured !== undefined) {
     const captured = structured.captured()

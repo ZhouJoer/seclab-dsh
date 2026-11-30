@@ -14,7 +14,8 @@ import { join, parse, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
 import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local'
-import { FsVersion } from '@deepseek-ai/dsh-fs'
+import type { FsVersion } from '@deepseek-ai/dsh-fs'
+import { brandString } from '@deepseek-ai/dsh-brand'
 import type { FsTarget } from '@deepseek-ai/dsh-fs'
 
 let dir: string
@@ -132,6 +133,52 @@ describe('resolve', () => {
     expect(fs.contains(root, root)).toBe(true)
     expect(fs.contains(root, child)).toBe(true)
     expect(fs.contains(root, outside)).toBe(false)
+  })
+})
+
+describe('home prefix', () => {
+  let home: string
+  beforeEach(async () => {
+    home = await mkdtemp(join(tmpdir(), 'dsh-fs-home-'))
+    vi.stubEnv('HOME', home)
+    vi.stubEnv('USERPROFILE', home)
+    await writeFile(join(home, 'note.txt'), 'home note')
+  })
+  afterEach(async () => {
+    vi.unstubAllEnvs()
+    await rm(home, { recursive: true, force: true })
+  })
+
+  it('resolves and lstats a leading ~ against the home directory', async () => {
+    expect((await fs.resolve('~')).displayPath).toBe(home)
+    const note = await fs.resolve('~/note.txt')
+    expect(note.displayPath).toBe(join(home, 'note.txt'))
+    expect(await fs.readText(note)).toBe('home note')
+    expect((await fs.lstat('~/note.txt'))?.type).toBe('file')
+  })
+
+  it('keeps ~user and later ~ segments relative to cwd', async () => {
+    expect((await fs.resolve('~user/x.txt')).displayPath).toBe(join(dir, '~user', 'x.txt'))
+    expect((await fs.resolve('a/~/b.txt')).displayPath).toBe(join(dir, 'a', '~', 'b.txt'))
+  })
+
+  it.skipIf(process.platform === 'win32')('keeps POSIX ~\\ literal and physical parent traversal after ~/', async () => {
+    expect((await fs.resolve('~\\note.txt')).displayPath).toBe(join(dir, '~\\note.txt'))
+    await mkdir(join(home, 'real', 'sub'), { recursive: true })
+    await writeFile(join(home, 'real', 'a.txt'), 'beside link target')
+    await symlink(join(home, 'real', 'sub'), join(home, 'link'))
+    expect(await fs.readText(await fs.resolve('~/link/../a.txt'))).toBe('beside link target')
+  })
+
+  it.skipIf(process.platform !== 'win32')('expands the Windows ~\\ prefix', async () => {
+    expect((await fs.resolve('~\\note.txt')).displayPath).toBe(join(home, 'note.txt'))
+  })
+
+  it('lists a child literally named ~ under its parent', async () => {
+    await mkdir(join(dir, '~'))
+    const [entry] = await fs.listDir(await fs.resolve('.'))
+    expect(entry?.target.displayPath).toBe(join(dir, '~'))
+    expect(entry?.target.targetKey).toBe(await realpath(join(dir, '~')))
   })
 })
 
@@ -654,6 +701,52 @@ describe('writeText', () => {
   })
 })
 
+describe('writeBytes', () => {
+  const BINARY = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x00, 0xff, 0x0a])
+
+  it('stores exact bytes without decoding or newline normalization', async () => {
+    const outcome = await fs.writeBytes(await fs.resolve('blob.bin'), BINARY)
+    expect(outcome.operation).toBe('create')
+    expect(new Uint8Array(await readFile(join(dir, 'blob.bin')))).toEqual(BINARY)
+  })
+
+  it('creates missing parent directories', async () => {
+    const outcome = await fs.writeBytes(await fs.resolve('.dsh/im/12.2-report.pdf'), BINARY)
+    expect(outcome.operation).toBe('create')
+    expect(new Uint8Array(await readFile(join(dir, '.dsh/im/12.2-report.pdf')))).toEqual(BINARY)
+  })
+
+  it('overwrites an existing file and reports its post-write version', async () => {
+    await fs.writeBytes(await fs.resolve('blob.bin'), BINARY)
+    const target = await fs.resolve('blob.bin')
+    const outcome = await fs.writeBytes(target, new Uint8Array([1, 2, 3]))
+    expect(outcome.operation).toBe('update')
+    expect(outcome.version).toBe(await versionOf(target))
+    expect(new Uint8Array(await readFile(join(dir, 'blob.bin')))).toEqual(new Uint8Array([1, 2, 3]))
+  })
+
+  it('honors createIfAbsent and replaceIfVersion guards', async () => {
+    const target = await fs.resolve('blob.bin')
+    await fs.writeBytes(target, BINARY, { kind: 'createIfAbsent' })
+    await expect(fs.writeBytes(target, BINARY, { kind: 'createIfAbsent' }))
+      .rejects.toMatchObject({ code: 'FS_NOT_OBSERVED' })
+    const version = await versionOf(target)
+    await fs.writeBytes(target, new Uint8Array([7]), { kind: 'replaceIfVersion', version })
+    await expect(fs.writeBytes(target, new Uint8Array([8]), { kind: 'replaceIfVersion', version }))
+      .rejects.toMatchObject({ code: 'FS_STALE_VERSION' })
+    expect(new Uint8Array(await readFile(join(dir, 'blob.bin')))).toEqual(new Uint8Array([7]))
+  })
+
+  it('refuses a non-file target and an aborted write', async () => {
+    await mkdir(join(dir, 'folder'))
+    await expect(fs.writeBytes(await fs.resolve('folder'), BINARY))
+      .rejects.toMatchObject({ code: 'FS_NOT_REGULAR_FILE' })
+    await expect(fs.writeBytes(await fs.resolve('blob.bin'), BINARY, undefined, AbortSignal.abort()))
+      .rejects.toMatchObject({ code: 'FS_ABORTED' })
+    await expect(readFile(join(dir, 'blob.bin'))).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+})
+
 describe('editText', () => {
   it('applies a literal edit at the matching version', async () => {
     await writeFile(join(dir, 'a.txt'), 'hello world')
@@ -717,7 +810,7 @@ describe('editText', () => {
 
   it('rejects a non-regular target', async () => {
     const target = await fs.resolve('.')
-    await expect(fs.editText(target, { oldString: 'a', newString: 'b', replaceAll: false }, { version: FsVersion('v') }))
+    await expect(fs.editText(target, { oldString: 'a', newString: 'b', replaceAll: false }, { version: brandString<FsVersion>('v') }))
       .rejects.toMatchObject({ code: 'FS_NOT_REGULAR_FILE' })
   })
 

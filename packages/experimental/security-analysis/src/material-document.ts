@@ -1,7 +1,7 @@
 /** Read-only document rendering from project-owned artifact bytes. @module */
 import { z } from 'zod'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import type { OfficeToPdf, OfficeExtension, OfficeSourceKey } from '@deepseek-ai/dsh-office-to-pdf'
+import type { OfficeKit, OfficeExtension, OfficeSourceKey } from '@deepseek-ai/dsh-office-kit'
 import type { MaterialDocument } from './material-browser-types.ts'
 import type { WorkbenchView } from './workbench/model.ts'
 import type { ArtifactStore } from './workbench/artifacts.ts'
@@ -18,7 +18,7 @@ const requestSchema = z.object({ assetId: z.string().min(1).max(128), path: z.st
  * @param signal - Caller and owner lifetime.
  * @returns Snapshot identity and display-only content; no workspace path or write operation. */
 export async function readMaterialDocument(records: WorkbenchView['records'], store: ArtifactStore, input: string,
-  maxTextBytes: number, converter: Pick<OfficeToPdf, 'convert'> | undefined, signal: AbortSignal): Promise<MaterialDocument> {
+  maxTextBytes: number, converter: Pick<OfficeKit, 'convert'> | undefined, signal: AbortSignal): Promise<MaterialDocument> {
   signal.throwIfAborted()
   const request = requestSchema.parse(JSON.parse(input))
   const asset = records.find(item => item.kind === 'asset' && item.value.id === request.assetId)

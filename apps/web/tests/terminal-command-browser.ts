@@ -118,7 +118,11 @@ export async function expectWrappedCommandText(
       if (start.tail.y > viewport.y + viewport.height) {
         await page.mouse.move(start.head.x + 0.1, viewport.y + viewport.height - 2)
         await page.mouse.wheel(0, await scrollport.evaluate(element => element.scrollHeight))
-        await expect.poll(async () => (await geometry()).tail.y < viewport.y + viewport.height).toBe(true)
+        // Chromium's drag-selection autoscroll and the wheel move the scrollport after these calls return;
+        // a tail read before it rests at its end releases the drag below the tail once the remaining scroll lands.
+        await expect.poll(() => scrollport.evaluate(element =>
+          element.scrollTop + element.clientHeight >= element.scrollHeight - 1)).toBe(true)
+        expect((await geometry()).tail.y).toBeLessThan(viewport.y + viewport.height)
       }
       const end = await geometry()
       await page.mouse.move(end.tail.x - 0.1, end.tail.y, { steps: 5 })
@@ -150,7 +154,7 @@ export async function expectWrappedCommandText(
 export async function expectWrappedTerminalCommand(page: Page, card: Locator, expected: string, width: number) {
   const originalWidth = await card.evaluate(element => element.style.width)
   const command = card.locator('[data-command-text]').first()
-  const header = card.locator('[class*="_header_"]').first()
+  const header = card.locator('[data-terminal-banner]')
   const observations: ({ colorScheme: 'light' | 'dark' } & Awaited<ReturnType<typeof expectWrappedCommandText>>)[] = []
   try {
     for (const colorScheme of ['light', 'dark'] as const) {
@@ -177,11 +181,11 @@ export async function expectWrappedTerminalCommand(page: Page, card: Locator, ex
  * @returns Resolves after the dot fits inside the banner and aligns with the first line.
  */
 export async function expectFirstLineTerminalState(card: Locator, state: 'ongoing' | 'done'): Promise<void> {
-  const dot = card.locator('[class*="_runState_"][data-state]')
+  const dot = card.locator('[data-terminal-banner] [data-state]')
   await expect.poll(() => dot.getAttribute('data-state')).toBe(state)
   const geometry = await dot.evaluate((element) => {
-    const prompt = element.closest('[class*="_promptLine_"]')
-    const header = element.closest('[class*="_header_"]')
+    const prompt = element.parentElement
+    const header = element.closest('[data-terminal-banner]')
     if (prompt === null || header === null) throw new Error('Terminal status has no prompt banner')
     const bounds = element.getBoundingClientRect()
     const viewport = header.getBoundingClientRect()

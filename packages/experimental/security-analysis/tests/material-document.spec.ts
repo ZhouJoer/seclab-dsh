@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile, unlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
-import type { OfficeToPdf, OfficeToPdfKey, OfficeToPdfGeneration } from '@deepseek-ai/dsh-office-to-pdf'
+import type { OfficeKit, OfficeKitKey, OfficeKitGeneration } from '@deepseek-ai/dsh-office-kit'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { ArtifactStore } from '../src/workbench/artifacts.ts'
 import { recordSchema } from '../src/workbench/model.ts'
@@ -24,7 +24,7 @@ async function fixture() {
   ] })
   const records = [recordSchema.parse({ kind: 'asset', value: { id: 'owned', engagementId: 'task', kind: 'source', label: 'Workspace', identity: 'measured', artifact } })]
   const signal = new AbortController().signal
-  const read = (path: string, converter?: Pick<OfficeToPdf, 'convert'>, budget = 4096) =>
+  const read = (path: string, converter?: Pick<OfficeKit, 'convert'>, budget = 4096) =>
     readMaterialDocument(records, store, JSON.stringify({ assetId: 'owned', path }), budget, converter, signal)
   return { root, store, records, read, text, office, signal }
 }
@@ -49,7 +49,7 @@ it('rejects unowned assets and non-member paths before conversion', async () => 
 it('defers Office bytes to the bounded converter and preserves the source digest', async () => {
   const { read, store, office, signal } = await fixture()
   const readBytes = vi.spyOn(store, 'read')
-  const converter: Pick<OfficeToPdf, 'convert'> = { convert: async (request, cancellation) => {
+  const converter: Pick<OfficeKit, 'convert'> = { convert: async (request, cancellation) => {
     expect(cancellation).toBe(signal)
     expect(request.extension).toBe('docx')
     expect(request.source.version).toBe(office.sha256)
@@ -57,7 +57,7 @@ it('defers Office bytes to the bounded converter and preserves the source digest
     await expect(request.source.read(signal, 1)).rejects.toThrow('limit')
     const source = await request.source.read(signal, 4096)
     expect(Buffer.from(source.bytes).toString()).toBe('office snapshot bytes')
-    return { pdf: new Uint8Array([37, 80, 68, 70]), missingFonts: ['Missing font'], cacheKey: brandString<OfficeToPdfKey>('fixture'), generation: brandString<OfficeToPdfGeneration>('fixture') }
+    return { pdf: new Uint8Array([37, 80, 68, 70]), missingFonts: ['Missing font'], cacheKey: brandString<OfficeKitKey>('fixture'), generation: brandString<OfficeKitGeneration>('fixture') }
   } }
   expect(await read('中文.docx', converter)).toMatchObject({ kind: 'pdf', version: office.sha256, missingFonts: ['Missing font'] })
   expect(await store.read(office)).toEqual(Buffer.from('office snapshot bytes'))

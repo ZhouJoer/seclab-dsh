@@ -15,6 +15,9 @@
       "path": "../../../vendor/cordis"
     },
     {
+      "path": "../../util/error"
+    },
+    {
       "path": "../../core/tools"
     },
     {
@@ -34,6 +37,9 @@
     },
     {
       "path": "../../session/session-projection"
+    },
+    {
+      "path": "../../preset/agent-preset-registry"
     }
   ]
 }

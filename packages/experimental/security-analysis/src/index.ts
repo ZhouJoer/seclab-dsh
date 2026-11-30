@@ -1,7 +1,7 @@
 import { projectSkillUsage, type SecuritySkillUsagePage } from './skill-usage.ts'
 import { readProjectMaterial } from './material-browser.ts'
 import { readMaterialDocument } from './material-document.ts'
-import type {} from '@deepseek-ai/dsh-office-to-pdf'
+import type {} from '@deepseek-ai/dsh-office-kit'
 import type { MaterialBrowserView, MaterialDocument } from './material-browser-types.ts'
 /** Host service exposing the security workbench to tools and generated Remote clients. @module */
 import { resolveCitation } from './citations.ts'
@@ -2702,7 +2702,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
     const controller = await this.ready
     combined.throwIfAborted()
     const pending = readMaterialDocument(controller.projectView(projectId).records, controller.artifacts,
-      input, this.config.maxOutputBytes, this.ctx.get('officeToPdf'), combined)
+      input, this.config.maxOutputBytes, this.ctx.get('officeKit'), combined)
     this.pending.add(pending)
     try { return await pending } finally { this.pending.delete(pending) }
   }

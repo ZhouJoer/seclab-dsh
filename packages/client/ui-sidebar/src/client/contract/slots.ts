@@ -45,15 +45,31 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
      * the sidebar owns the button and resolves its label from list metadata.
      */
     'sidebar.panellist': { kind: 'list'; scope: 'root'; owner: SidebarPanelIconOwnerProps }
+    /**
+     * Non-interactive inline content at the end of a panel's navigation row, registered with the panel's id, such as a
+     * count. The expanded row lays it out after its title, before the space its unpin action takes, so a row without
+     * content keeps its full title width; the collapsed rail shows it over the icon's top trailing corner. It renders
+     * inside the row's button: its text describes that button for assistive technology, so decorative parts are
+     * `aria-hidden`, and it holds no interactive elements.
+     */
+    'sidebar.panellist.trailing': { kind: 'list'; scope: 'root'; inline: true; owner: SidebarPanelTrailingOwnerProps }
     /** Rows of the panel list's More menu; the sidebar shows More only while this list has registrations. */
     'sidebar.panellist.actions': { kind: 'list'; scope: 'root'; owner: SidebarPanelActionsOwnerProps }
     /**
      * The workspace/session browsing region: section header, search, the
      * grouped/flat session list, and every workspace dialog. Declared by this
      * package's 'sidebar' entry (declaring is claiming); ui-workspace
-     * registers the browser.
+     * registers the browser. The section renders inside the sidebar viewport,
+     * which is a size container one viewport tall and a scroll-state container,
+     * and binds its own vertical scroller through `useSectionScroller`.
      */
-    'sidebar.workspaces': { kind: 'single'; scope: 'root'; owner: SidebarSectionOwnerProps }
+    'sidebar.workspaces': {
+      kind: 'single'
+      scope: 'root'
+      owner: SidebarSectionOwnerProps
+      hookContext: SidebarSectionHookContext
+      inject: SidebarSectionInjected
+    }
     /**
      * The settings seat at the sidebar foot. Declared by this package's
      * 'sidebar' entry; ui-settings registers its trigger row + modal panel.
@@ -65,6 +81,16 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
      * package's 'sidebar' entry; each action receives only the column state.
      */
     'sidebar.footer.action': { kind: 'list'; scope: 'root'; owner: SidebarFooterActionOwnerProps }
+    /**
+     * HOC layer around the inner content of the New-session row — the Tooltip
+     * and button the shell passes as `children`, rendered only while the Peer
+     * may create Sessions. Each occupant can render `children` with its own
+     * controls. Forwarded content sits in `[data-slot-children="sidebar.session.action"]`.
+     * An occupant that adds nothing must return `children`; with no occupant
+     * the content renders directly in the slot anchor.
+     * Declared by this package's 'sidebar' entry.
+     */
+    'sidebar.session.action': { kind: 'hoc'; scope: 'root'; owner: SidebarSessionActionOwnerProps }
   }
 }
 
@@ -84,6 +110,14 @@ export interface SidebarBrandNameOwnerProps {
 export interface SidebarPanelIconOwnerProps {
   /** Requested square edge in pixels. */
   size: number
+  /** Whether this panel is selected in the main column. */
+  active: boolean
+}
+
+/** Row state supplied to a panel's trailing content. */
+export interface SidebarPanelTrailingOwnerProps {
+  /** Whether the sidebar is expanded; the collapsed rail leaves room for a mark of a few pixels only. */
+  wide: boolean
   /** Whether this panel is selected in the main column. */
   active: boolean
 }
@@ -136,8 +170,34 @@ export interface SidebarPanelActionsOwnerProps {
 export interface SidebarSectionOwnerProps {
   /** Shell fold-state output: wide renders the full browser, rail the icon column. */
   wide: boolean
-  /** Rail icons request expansion; the browser rides the wide flip for focus. */
+  /** Ensure the sidebar is visible; safe to call while already expanded. */
   expandSidebar: () => void
+}
+
+/** Sidebar viewport capability handed to the `sidebar.workspaces` occupant. */
+export interface SectionScroller {
+  /**
+   * Ref callback for the occupant's own vertical scroller. While bound, wheel scrolling over
+   * the sidebar viewport moves the navigation away first and then continues into this element;
+   * scrolling up returns this element to its top before the navigation reappears.
+   */
+  readonly bindScrollerRef: RefCallback<HTMLElement>
+}
+
+/**
+ * Bind the occupant to the sidebar viewport it renders in.
+ * @returns The same object on every call for one sidebar.
+ */
+export type UseSectionScroller = () => SectionScroller
+
+/** Viewport capability supplied with each `sidebar.workspaces` render. */
+export interface SidebarSectionHookContext {
+  readonly useSectionScroller: UseSectionScroller
+}
+
+/** Slot-level Hook factory for the `sidebar.workspaces` occupant. */
+export interface SidebarSectionInjected {
+  hooks: { sectionScroller: SlotHookFactory<'sidebar.workspaces', UseSectionScroller> }
 }
 
 /**
@@ -151,6 +211,12 @@ export interface SidebarSettingsOwnerProps {
 
 /** Owner share of an action rendered beside Settings at the sidebar foot. */
 export interface SidebarFooterActionOwnerProps {
+  /** Whether the sidebar renders wide content (false = 56px rail). */
+  wide: boolean
+}
+
+/** Owner share of the New-session row's HOC layer. */
+export interface SidebarSessionActionOwnerProps {
   /** Whether the sidebar renders wide content (false = 56px rail). */
   wide: boolean
 }
@@ -200,10 +266,10 @@ export type SidebarRootComponentProps =
     | 'sidebar.brand.mark'
     | 'sidebar.brand.name'
     | 'sidebar.toggle.badge'
-    | 'sidebar.panellist'
     | 'sidebar.panellist.actions'
     | 'sidebar.workspaces'
     | 'sidebar.settings'
     | 'sidebar.footer.action'
+    | 'sidebar.session.action'
   >
   & InjectFace<SidebarRootInjected> & PropsLocale<'sidebar'> & PropsRenderFactories

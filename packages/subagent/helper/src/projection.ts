@@ -2,7 +2,7 @@
 import { z } from 'zod'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { ToolCallId } from '@deepseek-ai/dsh-llm/brand'
+import type { ToolCallId } from '@deepseek-ai/dsh-llm/types'
 import type { AutomaticHelperCall, ConsultationId, HelperCall } from './types.ts'
 import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
 import type { HelperState } from './types.ts'
