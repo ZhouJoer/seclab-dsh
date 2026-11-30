@@ -1,6 +1,6 @@
 /** Compact security tool presentation with optional technical details. @module */
 import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { NS, SecurityKey } from './locales.ts'
 import css from './SecurityToolRow.module.css'
 

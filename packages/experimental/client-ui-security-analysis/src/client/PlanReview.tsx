@@ -1,8 +1,8 @@
 /** Human-readable approval summary and persisted execution outcome for a validation plan. @module */
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { WorkbenchView, HttpSequence } from '@deepseek-ai/dsh-experimental-security-analysis/client'
 import { HttpPlanSummary } from './HttpPlanSummary.tsx'
-import { MarkdownText } from '@deepseek-ai/dsh-client-ui-primitives'
+import { MarkdownText } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { NS } from './locales.ts'
 import css from './Workbench.module.css'
 

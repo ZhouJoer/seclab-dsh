@@ -1103,7 +1103,8 @@ export default class SecurityWorkbench extends TypertRemoteService {
       const message = messages.find(item => item.source.kind === 'user' && 'rpcId' in item.source
         && item.content.some(part => part.type === 'text' && part.text.trim() !== '')
         && decision.messages.some(admitted => admitted.id === item.id))
-      if (message && this.ctx.sessionProjections.stateOf(agent.session, 'agentPreset') === undefined
+      const selectedPreset = this.ctx.get('agentPresets')?.presetForSession(agent.session)
+      if (message && (selectedPreset === undefined || selectedPreset === null)
         && !this.intakeCandidates.get(agent.id)?.committed) {
         assert(this.journal, 'Task intake requires initialized storage')
         const action = resolveWorkspaceTaskAdmission({ message, cwd: agent.session.header.cwd,
@@ -1115,7 +1116,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
         if (action) this.intakeCandidates.set(agent.id, { message, committed: false,
           action: { ...action, taskContext: this.defaultTaskContext(agent) ?? null } })
       }
-      const context = projectTaskContext(agent)
+      const context = (await projectTaskContext)(agent)
       return context ? { ...decision, messages: [...decision.messages, context] } : decision
     })
     ctx.systemPrompt.section({
@@ -1379,15 +1380,14 @@ export default class SecurityWorkbench extends TypertRemoteService {
               this.creating.set(parent.id, { delegationId: captured.id, preferences })
               try {
                 return await this.ctx.subagents.startActivation({ provider: 'spawn', signal, label: input.question, delivery: 'caller',
-                  request: { parent, maxDepth: 1,
-                    prompt: [{ type: 'text', text: delegationPrompt({ ...input,
-                      ...(check?.kind === 'check' ? { check: { id: check.value.id, title: check.value.title, criterion: check.value.criterion } } : {}),
-                      durationMs: this.config.delegationTimeoutMs, maxOutputBytes: this.config.maxOutputBytes }) }],
-                    outputSchema: { type: 'object', additionalProperties: false,
-                      properties: { summary: { type: 'string' }, evidenceIds: { type: 'array', items: { type: 'string' } },
-                        uncertainty: { type: 'string' }, nextSteps: { type: 'array', items: { type: 'string' } } },
-                      required: ['summary', 'evidenceIds', 'uncertainty', 'nextSteps'] },
-                  },
+                  parent, maxDepth: 1,
+                  prompt: [{ type: 'text', text: delegationPrompt({ ...input,
+                    ...(check?.kind === 'check' ? { check: { id: check.value.id, title: check.value.title, criterion: check.value.criterion } } : {}),
+                    durationMs: this.config.delegationTimeoutMs, maxOutputBytes: this.config.maxOutputBytes }) }],
+                  outputSchema: { type: 'object', additionalProperties: false,
+                    properties: { summary: { type: 'string' }, evidenceIds: { type: 'array', items: { type: 'string' } },
+                      uncertainty: { type: 'string' }, nextSteps: { type: 'array', items: { type: 'string' } } },
+                    required: ['summary', 'evidenceIds', 'uncertainty', 'nextSteps'] },
                 })
               } finally { this.creating.delete(parent.id) }
             })
@@ -1544,7 +1544,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
         timer.unref()
         return () =>{  clearInterval(timer) }
       })
-      installModuleRuntime(this.ctx, controller, this.journal)
+      await installModuleRuntime(this.ctx, controller, this.journal)
       return controller
     } catch (error) {
       try { await this.evolution?.close() } finally { await this.closeStorage() }
@@ -1723,15 +1723,14 @@ export default class SecurityWorkbench extends TypertRemoteService {
     const workspace = workspaces.list().find(item => item.sessionIds.includes(agent.id))
     const cwd = agent.session.header.cwd
     assert(cwd, 'Restart requires a workspace directory')
-    const agentPreset = this.ctx.sessionProjections.stateOf(agent.session, 'agentPreset')
+    const agentPreset = this.ctx.get('agentPresets')?.presetForSession(agent.session)
     const result = await sessions.create({ sessionId: receipt.sessionId,
       ...(workspace ? { workspaceId: workspace.id } : { cwd }),
       ...(agentPreset ? { agentPreset } : {}) })
     if (result.sessionId !== receipt.sessionId) throw new Error('Restart destination is no longer blank; reload the task')
-    const selection = this.ctx.sessionProjections.stateOf(agent.session, 'modelSelection')
-    const model = selection?.pending ?? selection?.lastUsed
+    const model = agent.model.current()
     if (model) await sessions.selectModel({ ...model, sessionId: receipt.sessionId })
-    const advisor = this.ctx.sessionProjections.stateOf(agent.session, 'helper')
+    const advisor = this.ctx.get('helper')?.state(agent)
     if (advisor?.enabled !== undefined && advisor.enabled !== null) {
       const destination = this.ctx.agents.get(receipt.sessionId)
       const commands = this.ctx.get('commands')
@@ -2491,7 +2490,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
   }
 
   private async prepareAnalysisImpl(agent: Agent): Promise<void> {
-    const preset = this.ctx.sessionProjections.stateOf(agent.session, 'agentPreset')
+    const preset = this.ctx.get('agentPresets')?.presetForSession(agent.session)
     if (preset !== 'security' || agent.session.header.origin === 'subagent') return
     const controller = await this.ready
     if (controller.binding(agent.id)) { await controller.ensureWorkspaceTarget(agent.id); return }

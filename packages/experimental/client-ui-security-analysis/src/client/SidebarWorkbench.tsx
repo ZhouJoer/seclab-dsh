@@ -1,8 +1,8 @@
 /** Task browsing in the native chat sidebar, with navigation owned by each tab. @module */
 import { useMemo, useState } from 'react'
-import type { InjectFace, PropsRenderFactories, PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace, PropsRenderFactories, PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SidebarRightTabParamsFor } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
-import { IconShieldOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconShieldOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { Dashboard, type DashboardActions } from './Dashboard.tsx'
 import type { DirectoryHooks } from './directory.ts'
 import type { NS } from './locales.ts'

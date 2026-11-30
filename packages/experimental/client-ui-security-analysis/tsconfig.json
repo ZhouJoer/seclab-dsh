@@ -69,7 +69,7 @@
       "path": "../../api/workspace-controller/tsconfig.client.json"
     },
     {
-      "path": "../../client/ui-workspace"
+      "path": "../../client/ui-workspace/tsconfig.client.json"
     },
     {
       "path": "../../util/values"

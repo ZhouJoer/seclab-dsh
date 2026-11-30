@@ -57,6 +57,12 @@
     "packages/client/*/tests/**/*.host.ts"
   ],
   "references": [
+    { "path": "./packages/client/ui-action-cards" },
+    { "path": "./packages/client/ui-creation-recommendations" },
+    { "path": "./packages/experimental/client-ui-connectors/tsconfig.client.json" },
+    { "path": "./packages/client/ui-plugin-recommendations" },
+    { "path": "./packages/client/ui-file-drag" },
+    { "path": "./packages/session/message-quotes" },
     { "path": "./packages/experimental/research-workbench/tsconfig.client.json" },
     { "path": "./packages/experimental/research-security" },
     { "path": "./packages/experimental/research-runtime" },

@@ -14,8 +14,8 @@ import type { SecurityJournal } from './workbench/journal.ts'
  * @param controller - initialized task owner.
  * @param journal - committed task notifications.
  */
-export function installModuleRuntime(ctx: Context, controller: SecurityController, journal: SecurityJournal): void {
-  installMethodContext(ctx, controller)
+export async function installModuleRuntime(ctx: Context, controller: SecurityController, journal: SecurityJournal): Promise<void> {
+  await installMethodContext(ctx, controller)
   const views = new Map<Agent, { key: string; dispose(): void }>()
   let skillsAvailable = false
   let disposed = false
@@ -29,7 +29,7 @@ export function installModuleRuntime(ctx: Context, controller: SecurityControlle
     views.delete(agent)
     const skills = skillsAvailable ? installSecurityMethods(agent.ctx, moduleSkills(selection)) : () => {}
     try {
-      const allow = ctx.tools.schemas(scopeParentOf(agent)).filter(tool =>
+      const allow = ctx.tools.getAll(scopeParentOf(agent)).filter(tool =>
         toolsForRole(binding?.role).includes(tool.name) && moduleAllowsTool(tool.name, selection)).map(tool => tool.name)
       const tools = agent.ctx.get('tools')
       if (!tools) throw new Error('Module views require the tools service')
@@ -51,14 +51,6 @@ export function installModuleRuntime(ctx: Context, controller: SecurityControlle
   })
   ctx.on('agent/created', ({ agent }) => { refresh(agent) })
   ctx.on('agent/disposed', ({ agent }) => { views.get(agent)?.dispose(); views.delete(agent) })
-  ctx.on('system-prompt/assemble', async (_assembly, { agent }, next) => {
-    const assembly = await next()
-    if (!agent) return assembly
-    const allowed = toolsForRole(controller.binding(agent.id)?.role)
-    const selection = controller.moduleSelection(agent.id)
-    // Session-owned browser registrations are exempt from inherited-tool restrictions.
-    return { ...assembly, tools: assembly.tools.filter(tool => allowed.includes(tool.name) && moduleAllowsTool(tool.name, selection)) }
-  })
   ctx.systemPrompt.context({ name: 'security:modules', order: ctx.systemPrompt.getContextOrder('SANDBOX_POLICY'),
     text: ({ agent }) => agent ? 'Active analysis modules: ' + JSON.stringify(resolveModuleSelection(controller.moduleSelection(agent.id)))
       + '. In auto mode the coordinator selects relevant modules with security_command action modules before specialist analysis. Manual mode requires an operator change. A module grants no additional permission.'

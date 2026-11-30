@@ -24,15 +24,15 @@ export const inject = ['helper', 'sessionProjections']
  * @param input Loader configuration, disabled by default.
  * @returns Teardown which aborts and joins all owned work.
  */
-export function apply(ctx: Context, input: Config): () => Promise<void> {
+export async function apply(ctx: Context, input: Config): Promise<() => Promise<void>> {
   const config = resolveConfig(input)
   if (!config.enabled) return async () => {}
-  ctx.sessionProjections.register(progressProjection(config))
+  const progress = await ctx.sessionProjections.register(progressProjection(config))
   const lifetime = new AbortController()
   const pending = new Set<Promise<PreStepDecision>>()
   const active = new Map<Agent, AbortController>()
   const available = (agent: Agent): boolean => {
-    const helper = ctx.sessionProjections.stateOf(agent.session, 'helper')
+    const helper = ctx.helper.state(agent)
     return agent.session.header.origin !== 'subagent' && helper?.enabled === true && helper.mode === 'proactive'
       && !helper.calls.some(call => call.status === 'running')
   }
@@ -45,8 +45,8 @@ export function apply(ctx: Context, input: Config): () => Promise<void> {
     const decision = await next()
     if (decision.kind === 'reject' || signal.aborted || lifetime.signal.aborted || !available(agent)
       || (decision.messages.length === 0 && (step === 1 || messages.length > 0))) return decision
-    const state = ctx.sessionProjections.stateOf(agent.session, 'advisorJev')
-    if (!state || state.completedSteps < config.minToolSteps || state.completedSteps - state.lastCheck < config.checkEverySteps
+    const state = progress.stateOf(agent.session)
+    if (state.completedSteps < config.minToolSteps || state.completedSteps - state.lastCheck < config.checkEverySteps
       || state.consultations >= config.maxConsultationsPerTurn || active.has(agent)) return decision
     // Fresh human steering supersedes a judgement about the preceding task evidence.
     if (decision.messages.some(message => message.source.kind === 'user')) return decision

@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { HttpStep, HttpIdentityDescription, HttpIdentityId, HttpHistoryItem, HttpSequence, WorkbenchView, WorkbenchConfiguration } from '@deepseek-ai/dsh-experimental-security-analysis/client'
 import { HttpRequestEditor, newHttpStep } from './HttpRequestEditor.tsx'
 import { HttpHistory, type HttpReadActions } from './HttpHistory.tsx'
@@ -44,7 +44,7 @@ export function HttpWorkbench(props: PropsLocale<typeof NS> & HttpActions & {
   const [steps, setSteps] = useState(() => [newHttpStep(t('httpValidationTitle'))]); const [replayOf, setReplayOf] = useState<HttpSequence['replayOf']>()
   const [hypothesis, setHypothesis] = useState(''); const [expected, setExpected] = useState(''); const [impact, setImpact] = useState(''); const [cleanup, setCleanup] = useState(''); const [duration, setDuration] = useState(30000)
   const [error, setError] = useState(''); const [notice, setNotice] = useState(''); const [busy, setBusy] = useState(false)
-  const check = useRef<{ target: string; id: string }>()
+  const check = useRef<{ target: string; id: string } | undefined>(undefined)
   const attempts = useRef(new Map<string, string>())
   const [link, setLink] = useState<HttpHistoryItem>(); const [findingId, setFindingId] = useState(''); const [role, setRole] = useState('baseline')
   useEffect(() => {

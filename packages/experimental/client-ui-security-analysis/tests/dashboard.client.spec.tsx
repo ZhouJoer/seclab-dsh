@@ -196,7 +196,7 @@ it('browses tasks beside a mounted chat and follows explicit sidebar navigation'
   const { api, release, props: dashboard } = harness({ findSession: vi.fn(async (id: string) => SessionId(id === 'Alpha' ? 's1' : 's2')) })
   let navigation = { revision: 1, params: { projectId: 'Alpha' } }
   const props = { ...dashboard, sessionId: SessionId('s1'), renderSlot: vi.fn(() => <div />),
-    useTabInfo: (): SidebarRightTabInfo => ({ sidebar: { expanded: true, fullscreen: false }, panel: { id: 'pane' as PaneId },
+    useTabInfo: (): SidebarRightTabInfo => ({ sidebar: { expanded: true, fullscreen: false }, panel: { id: 'pane' as PaneId, isFloating: false },
       tab: { id: 'workbench' as TabId, kind: 'security-workbench', contentId: 'sidebar://security-workbench',
         title: 'Security workspace', visible: true, navigation: { ...navigation, address: 'sidebar://security-workbench' },
         signal: new AbortController().signal,

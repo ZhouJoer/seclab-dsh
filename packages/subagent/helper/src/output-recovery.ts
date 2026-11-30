@@ -121,13 +121,9 @@ export interface OutputRecoveryController {
  */
 export function installOutputRecovery(agent: Agent, options: OutputRecoveryOptions): OutputRecoveryController {
   const ctx = agent.ctx
-  const releaseProjection = ctx.sessionProjections.register(outputRecoveryProjection)
-  const read = (): OutputRecoveryState => {
-    const state = ctx.sessionProjections.stateOf(agent.session, 'helperOutputRecovery')
-    if (state === undefined) throw new Error('Output recovery requires its projection')
-    return state
-  }
+  const read = (): OutputRecoveryState => ctx.helper.outputRecoveryState(agent.session)
   let active = false
+  let liftToolRestriction: (() => void) | undefined
   let claimedTurn: number | undefined
   let disposed = false
   let finalState: OutputRecoveryState | undefined
@@ -136,6 +132,12 @@ export function installOutputRecovery(agent: Agent, options: OutputRecoveryOptio
   let drained: PromiseWithResolvers<void> | undefined
   const humanPending = (): boolean => [...agent.inbox.nextStep, ...agent.inbox.nextTurn].some(message => message.source.kind === 'user')
   const canRecover = (): boolean => !disposed && (options.canRecover?.() ?? true)
+  const deactivate = (): void => {
+    active = false
+    claimedTurn = undefined
+    liftToolRestriction?.()
+    liftToolRestriction = undefined
+  }
   const dropPending = (): void => {
     for (const message of [...agent.inbox.nextStep, ...agent.inbox.nextTurn]) {
       if (message.source.kind === 'helper-output-recovery') agent.inbox.remove(message.id)
@@ -161,14 +163,16 @@ export function installOutputRecovery(agent: Agent, options: OutputRecoveryOptio
   const detach = [
     ctx.on('agent/inbox/claimed', ({ agent: current, message, turn }) => {
       if (current !== agent) return
-      if (message.source.kind === 'user') { active = false; claimedTurn = undefined }
+      if (message.source.kind === 'user') deactivate()
       else if (message.source.kind === 'helper-output-recovery' && !humanPending() && canRecover()) {
-        active = true; claimedTurn = turn
+        active = true
+        claimedTurn = turn
+        liftToolRestriction ??= ctx.tools.restrict({ allow: [] })
       }
     }),
     ctx.on('session/event', (session, event) => {
       if (session !== agent.session) return
-      if (event.type === 'turn/end' && event.data.turn === claimedTurn) { active = false; claimedTurn = undefined }
+      if (event.type === 'turn/end' && event.data.turn === claimedTurn) deactivate()
       if (event.type === 'turn/end' && event.data.turn === drainingTurn) drained?.resolve()
     }),
     ctx.on('agent/inbox/inserted', ({ agent: current, message }) => {
@@ -178,15 +182,11 @@ export function installOutputRecovery(agent: Agent, options: OutputRecoveryOptio
       const decision = await next()
       if (current !== agent || decision.kind === 'reject') return decision
       if (messages.some(message => message.source.kind === 'user') || decision.messages.some(message => message.source.kind === 'user')) {
-        active = false; claimedTurn = undefined
+        deactivate()
         return { ...decision, messages: decision.messages.filter(message => message.source.kind !== 'helper-output-recovery') }
       }
       if (active && read().latest?.turn === turn) return { kind: 'reject' }
       return decision
-    }, { prepend: true }),
-    ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
-      const assembled = await next()
-      return context.agent === agent && active ? { ...assembled, tools: [] } : assembled
     }, { prepend: true }),
     ctx.tools.guard(exec => exec.agent === agent && active ? 'Response delivery cannot execute tools. Return the final report from the available evidence.' : undefined),
     ctx.on('agent/turn-stopping', ({ agent: current, turn, signal }) => {
@@ -202,7 +202,6 @@ export function installOutputRecovery(agent: Agent, options: OutputRecoveryOptio
     }),
   ]
   const release = ctx.effect(function* () {
-    yield releaseProjection
     for (const off of detach) yield off
     yield async () => {
       disposed = true
@@ -214,7 +213,7 @@ export function installOutputRecovery(agent: Agent, options: OutputRecoveryOptio
         await drained.promise
       }
       finalState = read()
-      active = false; claimedTurn = undefined
+      deactivate()
       const original = finalState.attempt?.originalConfig
       const current = finalState.config
       if (original === undefined || current === undefined || current.provider !== original.provider || current.model !== original.model
@@ -224,8 +223,4 @@ export function installOutputRecovery(agent: Agent, options: OutputRecoveryOptio
   }, 'helper response delivery')
   const dispose = (): Promise<void> => disposal ??= Promise.resolve(release())
   return { get state() { return finalState ?? read() }, get isRecovering() { return active }, dispose }
-}
-
-declare module '@deepseek-ai/dsh-session-projection/types' {
-  interface SessionProjectionStateMap { helperOutputRecovery: OutputRecoveryState }
 }

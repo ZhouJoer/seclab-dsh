@@ -1,6 +1,6 @@
 /** Operator-triggered evidence download using the browser's authenticated Host connection. @module */
 import { useEffect, useRef, useState } from 'react'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { NS } from './locales.ts'
 
 /** Preflight one report and hand its ZIP to the browser download manager.
@@ -13,7 +13,7 @@ export function ReportExportButton({ projectId, reportId, notify, t }: PropsLoca
   notify: (text: string) => void
 }) {
   const [pending, setPending] = useState(false)
-  const current = useRef<AbortController>()
+  const current = useRef<AbortController | undefined>(undefined)
   useEffect(() => {
     setPending(false)
     return () => { current.current?.abort() }

@@ -126,6 +126,7 @@
     "lib/typert.host.d.ts",
     "lib/typert.remote-client.js",
     "lib/typert.remote-client.d.ts",
+    "lib/typert.remote-client.d.ts.map",
     "resources/**/*.java",
     "resources/ghidra/REA-LICENSE.txt",
     "resources/security-python-requirements.txt"

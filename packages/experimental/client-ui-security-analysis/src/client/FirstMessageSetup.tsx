@@ -1,10 +1,10 @@
 /** First-send task settings with explicit workspace-default actions. @module */
 import { useRef, useState } from 'react'
-import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { WorkbenchConfiguration, SecurityProjectSummary } from '@deepseek-ai/dsh-experimental-security-analysis/client'
-import { Button, IconShieldOutlineRegular, IconChevronDownOutlineRegular, StateDot } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconShieldOutlineRegular, IconChevronDownOutlineRegular, StateDot } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { WorkspaceResources } from './WorkspaceResources.tsx'
 import { ToolPreferences, type ToolPreferenceActions } from './ToolPreferences.tsx'
 import type { FirstMessageState } from './first-message.ts'
@@ -12,7 +12,7 @@ import type { SecurityDirectorySnapshot } from './directory.ts'
 import type { NS } from './locales.ts'
 import css from './FirstMessageSetup.module.css'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface ResourceProtocolMap {
     /** Workspace defaults used only before the first security task association. */
     'security-startup': WorkbenchConfiguration

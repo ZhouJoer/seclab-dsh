@@ -19,7 +19,7 @@ import { HelperSettingsCard } from './HelperSettings.tsx'
 import { HelperControl, HelperToolCard, type UsageActions } from './HelperUsage.tsx'
 import { en, zh, type HelperKey } from './locales.ts'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap { helper: HelperKey }
 }
 declare module '@deepseek-ai/dsh-api-session-controller/client' {

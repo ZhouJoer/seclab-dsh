@@ -1,5 +1,5 @@
 /** Opt-in, read-only expert consultations using DSH or native Codex. @module */
-import { Context, type Volatile } from '@deepseek-ai/cordis'
+import { Context, Service, type Volatile } from '@deepseek-ai/cordis'
 import { randomUUID } from 'node:crypto'
 import Schema from '@deepseek-ai/schemastery'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
@@ -8,8 +8,9 @@ import type { CommandDefinitionId } from '@deepseek-ai/dsh-commands'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { ReasoningEffortId, lastAssistantStreamChunk } from '@deepseek-ai/dsh-llm'
 import type { TokenUsage } from '@deepseek-ai/dsh-llm'
-import { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId, type Session } from '@deepseek-ai/dsh-session'
 import type { SessionEvent } from '@deepseek-ai/dsh-session/types'
+import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-system-prompt'
@@ -17,8 +18,8 @@ import type {} from '@deepseek-ai/dsh-subagent-codex'
 import type { SubagentActivation, SubagentResult } from '@deepseek-ai/dsh-subagent'
 import { helperProjection } from './projection.ts'
 import { AdvisorOutputError, AdvisorPromptConflictError, AutomaticConsultationFailure } from './failure.ts'
-import { installOutputRecovery } from './output-recovery.ts'
-import type { OutputRecoveryController } from './output-recovery.ts'
+import { installOutputRecovery, outputRecoveryProjection } from './output-recovery.ts'
+import type { OutputRecoveryController, OutputRecoveryState } from './output-recovery.ts'
 export { AdvisorOutputError, AutomaticConsultationFailure } from './failure.ts'
 export { installOutputRecovery } from './output-recovery.ts'
 export type { OutputRecoveryController, OutputRecoveryOptions, OutputRecoveryState, OutputRecoveryAttempt, DeliveryResponse } from './output-recovery.ts'
@@ -83,6 +84,8 @@ export class Helper extends TypertRemoteService {
     codexReasoningEffort: Schema.string().default('high').volatile(),
   })
   private readonly installations = new Map<Agent, () => void>()
+  private helperProjectionHandle!: ProjectionHandle<HelperState>
+  private outputRecoveryProjectionHandle!: ProjectionHandle<OutputRecoveryState>
   private readonly consultations = new Map<SessionId, {
     metrics: LocalMetrics
     allow: string[]
@@ -99,7 +102,6 @@ export class Helper extends TypertRemoteService {
    */
   constructor(ctx: Context, private readonly config: Config) {
     super(ctx, 'helper', { namespace: 'helper' })
-    ctx.sessionProjections.register(helperProjection)
     ctx.effect(() => ctx.subagents.registerProvider({
       name: 'helper-api', inheritsParentContext: false,
       capabilities: { agentOptions: true, agentPreset: false, outputSchema: false, depthLimit: true },
@@ -116,7 +118,6 @@ export class Helper extends TypertRemoteService {
           if (session === agent.session) this.observeMetrics(consultation.metrics, event)
         })
         if (consultation.defaultEffort) delete agent.options.reasoningEffort
-        childCtx.tools.presentAs('native')
         childCtx.tools.restrict({ allow: consultation.allow })
         childCtx.tools.guard(exec => consultation.toolAccess === 'none'
           ? 'The advisor has no tool access'
@@ -128,8 +129,9 @@ export class Helper extends TypertRemoteService {
         if (consultation.toolAccess === 'none') {
           childCtx.on('system-prompt/assemble', async (_assembly, _context, next) => {
             const assembled = await next()
-            return { ...assembled, tools: [], sections: [...assembled.sections,
-              { name: 'helper:tool-free-advisor-role', text: NO_TOOLS_SYSTEM_ROLE, interpolate: false },
+            return { ...assembled, sections: [...assembled.sections,
+              { name: 'helper:tool-free-advisor-role', order: childCtx.systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_SUFFIX'),
+                text: NO_TOOLS_SYSTEM_ROLE, interpolate: false },
             ] }
           }, { prepend: true })
           childCtx.on('llm/stream', (request, next) => {
@@ -173,13 +175,22 @@ export class Helper extends TypertRemoteService {
         },
       }))
     })
-    for (const agent of ctx.agents.list()) this.reconcile(agent)
   }
 
-  private state(agent: Agent): HelperState {
-    const state = this.ctx.sessionProjections.stateOf(agent.session, 'helper')
-    if (!state) throw new Error('Helper requires its session projection')
-    return state
+  protected async [Service.init](): Promise<void> {
+    this.helperProjectionHandle = await this.ctx.sessionProjections.register(helperProjection)
+    this.outputRecoveryProjectionHandle = await this.ctx.sessionProjections.register(outputRecoveryProjection)
+    for (const agent of this.ctx.agents.list()) this.reconcile(agent)
+  }
+
+  /** Read the committed Advisor state for one live Agent. */
+  state(agent: Agent): HelperState {
+    return this.helperProjectionHandle.stateOf(agent.session)
+  }
+
+  /** Read the committed response-delivery state for one Session. */
+  outputRecoveryState(session: Session): OutputRecoveryState {
+    return this.outputRecoveryProjectionHandle.stateOf(session)
   }
 
   private remove(agent: Agent): void {
@@ -340,10 +351,9 @@ export class Helper extends TypertRemoteService {
       run = await this.ctx.subagents.startActivation({
         provider: api ? 'helper-api' : 'helper-codex', signal, label: args.reason, delivery: 'caller',
         ...childId === undefined ? {} : { childId },
-        request: { parent: agent, agentOptions: options,
-          prompt: [{ type: 'text', text: `${persona}\n\nReason: ${args.reason}\nQuestion: ${args.question}\nAttempts: ${args.attempts ?? ''}\nContext: ${args.context ?? ''}` }],
-          ...api ? { maxDepth: 1 } : {},
-        },
+        parent: agent, agentOptions: options,
+        prompt: [{ type: 'text', text: `${persona}\n\nReason: ${args.reason}\nQuestion: ${args.question}\nAttempts: ${args.attempts ?? ''}\nContext: ${args.context ?? ''}` }],
+        ...api ? { maxDepth: 1 } : {},
       })
       if (!api) agent.session.append('helper/codex-trace', { ...identity, childSessionId: run.childId })
       signal.addEventListener('abort', cancel, { once: true })

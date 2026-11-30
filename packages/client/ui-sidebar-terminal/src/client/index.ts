@@ -19,7 +19,7 @@ import { TerminalTitle } from './TerminalTitle.tsx'
 import { AgentTerminalOpener, type AgentTerminalOpenerInjected } from './AgentTerminalOpener.tsx'
 // import { TerminalRecovery, type TerminalRecoveryInjected } from './TerminalRecovery.tsx'
 // import { TerminalCleanup, type TerminalCleanupInjected } from './TerminalCleanup.tsx'
-import type { TerminalInjected } from './face.ts'
+import type { TerminalBodyInjected, TerminalInjected } from './face.ts'
 import { en, ja, es, fr, de, ru, pt, zh } from './locales.ts'
 
 /** Services needed by the terminal's two sidebar seats. */
@@ -82,15 +82,10 @@ export function apply(ctx: Context): void {
     view: key => view(sessionId, key),
     keyedHooks: { terminal: key => view(sessionId, key).state },
   })
-  const theme: TerminalBodyInjected['hooks']['theme'] = {
-    getSnapshot: () => ctx.theme.getTheme(),
-    subscribe: listener => ctx.on('theme/change', listener),
-  }
   ctx.effect(() => ctx.slots.registerFactory({ name: 'terminal.viewport', scope: 'session', locale: namespace,
     inject: (sessionId): TerminalBodyInjected => ({
       view: key => ctx.webTerminals.view(sessionId, key, key),
       keyedHooks: { terminal: key => ctx.webTerminals.view(sessionId, key, key).state },
-      hooks: { theme },
     }),
   }, Viewport), 'ui-sidebar-terminal.shared-viewport')
   ctx.effect(() => ctx.slots.inject('sidebar.right.tab.guide.entry', () => ctx.slots.register({

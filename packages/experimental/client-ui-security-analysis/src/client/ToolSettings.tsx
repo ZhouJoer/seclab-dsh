@@ -1,7 +1,7 @@
 /** Mouse-driven local tool selection with bounded Host probes and immediate save feedback. @module */
 import { useEffect, useRef, useState } from 'react'
 import type { ToolboxConfiguration, ToolboxConfigurationResult, ToolboxFiles, ToolboxTool } from '@deepseek-ai/dsh-experimental-security-analysis/client'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ToolInstallationActions } from './ToolInstallationManager.tsx'
 import type { NS } from './locales.ts'
 import css from './Workbench.module.css'

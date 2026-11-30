@@ -19,7 +19,7 @@ import { LazyTerminalBody } from '../src/client/LazyTerminalBody.tsx'
 import { TerminalTitle } from '../src/client/TerminalTitle.tsx'
 import { AgentTerminalOpener, type AgentTerminalOpenerInjected } from '../src/client/AgentTerminalOpener.tsx'
 import type { TerminalInjected } from '../src/client/face.ts'
-import { en, zh } from '../src/client/locales.ts'
+import { en, ja, zh, es, fr, de, ru, pt } from '../src/client/locales.ts'
 
 vi.mock('@xterm/xterm', () => ({ Terminal: vi.fn() }))
 const SHORTCUT_CATALOG: readonly never[] = []
@@ -64,7 +64,7 @@ async function mountPlugin() {
   let params: { terminalId: WebTerminalId } | { shellPath: string } | undefined
   const occurrence = vi.fn(() => ({ navigation: { getSnapshot: () => ({ params, address: 'sidebar://terminal/content' }) } }))
   const sidebarTabs: { id: string; kind: string; contentId: string }[] = []
-  const adopted = true
+  let adopted = true
   const openTabIn = vi.fn(() => {
     if (adopted) sidebarTabs.push({ id: `tab-${sidebarTabs.length + 1}`, kind: 'terminal', contentId: `sidebar://terminal/${sidebarTabs.length + 1}` })
   })
@@ -98,9 +98,9 @@ async function mountPlugin() {
   ctx.provide('theme', {} as never)
   const fiber = await ctx.plugin({ inject, apply })
   return {
-    tabs, entries, dictionaries, factories, terminals, model, occurrence, openTabIn, tabsIn, openTabs, theme,
-    commandTarget, openTabFromTarget, commands,
-    emitTheme() { ctx.emit('theme/change', theme) },
+    tabs, entries, dictionaries, factories, terminals, model, occurrence, openTabIn, tabsIn, closeIn, sidebarTabs, openTabs,
+    commandTarget, openTabFromTarget, commands, represented, rosterListeners, releaseRoster,
+    setAdopted(next: boolean) { adopted = next },
     get closeHandler() { return closeHandler },
     setParams(next: typeof params) { params = next },
     async dispose() { await fiber.dispose(); await ctx.fiber.dispose() },
@@ -119,7 +119,7 @@ it('registers terminal views and the agent terminal opener without recovery or c
     expect(renderToStaticMarkup(createElement(Icon, { size: 22 }))).toContain('width="22"')
     expect(renderToStaticMarkup(createElement(Icon))).toContain('width="36"')
     expect(definition.multiple).toBe(true)
-    expect(h.dictionaries.get('sidebarTerminal')).toEqual({ en, zh })
+    expect(h.dictionaries.get('sidebarTerminal')).toEqual({ en, zh, ja, es, fr, de, ru, pt })
     expect(h.factories.has('terminal.viewport')).toBe(true)
     expect(h.entries.map(entry => [entry.name, entry.component, entry.locale])).toEqual([
       ['sidebar.right.tab.guide.entry', TerminalGuide, 'sidebarTerminal'],

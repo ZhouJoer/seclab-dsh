@@ -1,7 +1,7 @@
 /** Reviewed installation plans and durable operation progress for authenticated operators. @module */
 import { useEffect, useRef, useState } from 'react'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ManagedToolInstallation, ToolInstallationFrame, ToolInstallationOperation, ToolInstallationPhase, ToolInstallationPlan,
   ToolInstallationRecipeSummary, ToolInstallationRequest, ToolInstallationRoot, ToolboxEnvironment } from '@deepseek-ai/dsh-experimental-security-analysis/client'
 import type { NS } from './locales.ts'

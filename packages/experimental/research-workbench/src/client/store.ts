@@ -1,6 +1,6 @@
 /** Research view state and recoverable drafts, separate from resource reads. @module */
 import { defineStore, type ActionsDecl, type EngineStoreHandle } from '@deepseek-ai/dsh-client-store'
-import type { FloatRect } from '@deepseek-ai/dsh-client-ui-dockkit'
+import type { FloatRect } from '@deepseek-ai/dsh-client-ui-dockkit/client'
 import type { ResearchContent, ResearchResource } from './contract.ts'
 
 /** One open document and its explicitly started editing draft. */

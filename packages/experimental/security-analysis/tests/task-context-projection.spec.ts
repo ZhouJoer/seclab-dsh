@@ -23,7 +23,10 @@ it('replays committed state after remount, restores compacted context, and recor
     context: { authorization: { basis: 'Owner', scope: 'Sample', allowedActions: 'Read', restrictions: 'No execution', expiresAt: 100 }, background: 'Background' },
   }
   let candidate: (agent: Agent) => UserMessage | undefined = () => undefined
-  const mount = () => ctx.plugin({ inject: ['sessionProjections'], apply(scoped: Context) { candidate = installTaskContext(scoped, () => current, 4096) } })
+  const mount = () => ctx.plugin({
+    inject: ['sessionProjections'],
+    async apply(scoped: Context) { candidate = await installTaskContext(scoped, () => current, 4096) },
+  })
   let fiber = await mount()
   expect(ctx.sessionProjections.stateOf(agent.session, 'securityTaskContext')?.latest).toBeNull()
   const first = candidate(agent)!
@@ -64,6 +67,6 @@ it('does not manufacture an empty context for a new conversation', async () => {
   await mountAgentLoopTestDependencies(ctx)
   const harness = await mountAgentLoopTestHarness(ctx)
   const agent = await harness.create(SessionId('empty-context'))
-  const project = installTaskContext(ctx, () => ({ projectId: null, context: undefined }), 4096)
+  const project = await installTaskContext(ctx, () => ({ projectId: null, context: undefined }), 4096)
   expect(project(agent)).toBeUndefined()
 })

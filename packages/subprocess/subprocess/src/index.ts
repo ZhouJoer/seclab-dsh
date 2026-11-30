@@ -16,6 +16,13 @@ import type { SubprocessTerminalEnvironment, SubprocessTerminalHandle, Subproces
 
 export { DSH_ENV_PREFIX } from './types.ts'
 export { windowsStatusDiagnostic } from './windows-status.ts'
+export {
+  SUBPROCESS_ERROR_CODES,
+  SubprocessError,
+  SubprocessExecutableNotFoundError,
+  subprocessSpawnFailure,
+  type SubprocessErrorCode,
+} from './error.ts'
 export type {
   CollectedOutput,
   DshEnvironment,

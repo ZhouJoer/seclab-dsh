@@ -1,14 +1,14 @@
 /** Shared bottom and modal reader; all reads use framework resource props. @module */
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-documentpreview/client'
-import type { FactoryComponentPropsOf, PropsRuntime, PropsRenderFactories, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { FactoryComponentPropsOf, PropsRuntime, PropsRenderFactories, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
-import { Button, FileTypeIcon, Modal, DiffBlock, CodeBlock } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, FileTypeIcon, Modal, DiffBlock, CodeBlock } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ResearchContent } from './contract.ts'
 import type { ResearchDocument } from './store.ts'
 import './slots.ts'
-import { DockSurface, FloatLayer } from '@deepseek-ai/dsh-client-ui-dockkit'
+import { DockSurface, FloatLayer } from '@deepseek-ai/dsh-client-ui-dockkit/client'
 import { researchDock } from './docking.ts'
 import css from './Surface.module.css'
 
@@ -202,12 +202,12 @@ function ImagePreview({ media, label }: { media: NonNullable<ResearchContent['me
 export function Surface(props: Props) {
   const state = props.useStore(value => value)
   const view = props.useView(value => value)
-  const drag = useRef<{ y: number; height: number }>()
+  const drag = useRef<{ y: number; height: number } | undefined>(undefined)
   const fullscreen = state.expanded && (state.fullscreen || view.narrow)
   const docking = researchDock(state, props, view.narrow)
   const groups = [...new Map(state.documents.map(doc => [doc.resource.group,
     doc.resource.locator.root ?? doc.resource.label])).entries()]
-  const renderTab = (tab: import('@deepseek-ai/dsh-client-ui-dockkit').TabRecord) => {
+  const renderTab = (tab: import('@deepseek-ai/dsh-client-ui-dockkit/client').TabRecord) => {
     const doc = state.documents.find(item => item.resource.id === tab.contentId)
     return doc ? <Document key={doc.resource.id} {...props} doc={doc} /> : null
   }

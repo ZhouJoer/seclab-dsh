@@ -1,5 +1,5 @@
 /** Collapsed manual-entry card for the experimental CVE mining benchmark. @module */
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { NS } from './locales.ts'
 import css from './Workbench.module.css'
 

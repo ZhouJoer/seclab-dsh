@@ -31,7 +31,7 @@ export function excerpt(text: string, limit: number): string {
  * @param config Evidence retention limits.
  * @returns Registered fold, replayable without network or consultation effects.
  */
-export function progressProjection(config: Config): ProjectionDefinition<'advisorJev'> {
+export function progressProjection(config: Config): ProjectionDefinition<'advisorJev', ProgressState> {
   const clip = (value: string) => excerpt(value, config.maxFieldChars)
   return {
     key: 'advisorJev', stateVersion: 1, stateSchema,

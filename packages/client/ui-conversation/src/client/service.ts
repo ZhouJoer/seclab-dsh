@@ -295,6 +295,9 @@ export class ConversationController extends Service implements IConversation {
     )
     await this.ctx.serial('conversation/before-send', session.sessionId, signal)
     signal?.throwIfAborted()
+    // The composer owns the attachments until the Host accepts the prompt.
+    const ownership = { accepted: false, retiredUnobserved: false }
+    const acceptance = Promise.withResolvers<undefined>()
     const submission = session.beginSubmission({
       mode,
       text,

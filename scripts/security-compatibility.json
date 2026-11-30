@@ -370,15 +370,17 @@
     {
       "id": "tool-cordis-integration",
       "paths": [
-        "packages/extensions/tool-cordis/src/api-catalog.ts"
+        "packages/extensions/cordis-host-runner/src/api-catalog.ts"
       ],
       "consumers": [
+        "packages/extensions/cordis-host-runner/src",
         "packages/extensions/tool-cordis/src"
       ],
       "checks": [
+        "packages/extensions/cordis-host-runner/tests",
         "packages/extensions/tool-cordis/tests"
       ],
-      "behavior": "Generated API and slot catalogs reflect the installed plugin interfaces.",
+      "behavior": "The generated Host API catalog reflects the installed plugin interfaces used by Cordis inspection providers.",
       "retireWhen": "Upstream provides the documented behavior and all listed consumers pass their checks after switching to it."
     },
     {

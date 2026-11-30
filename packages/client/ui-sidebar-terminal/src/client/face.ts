@@ -10,6 +10,8 @@ export interface TerminalInjected {
   readonly keyedHooks: { readonly terminal: (key: string) => HostObservable<TerminalViewState> }
 }
 
+/** Shared terminal Factory injection. */
+export type TerminalBodyInjected = TerminalInjected
 
 declare module '@deepseek-ai/dsh-client-ui-sidebar-right/client' {
   interface SidebarRightTabParamsMap {

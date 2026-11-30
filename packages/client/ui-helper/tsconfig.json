@@ -48,7 +48,7 @@
       "path": "../ui-tool"
     },
     {
-      "path": "../ui-workspace"
+      "path": "../ui-workspace/tsconfig.client.json"
     },
     {
       "path": "../../api/session-controller/tsconfig.client.json"

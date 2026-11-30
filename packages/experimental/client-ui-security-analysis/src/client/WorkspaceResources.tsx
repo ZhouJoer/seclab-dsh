@@ -1,12 +1,12 @@
 /** Shared workspace resource settings for security task creation. @module */
 import { useState } from 'react'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { WorkbenchConfiguration } from '@deepseek-ai/dsh-experimental-security-analysis/client'
 import type { TaskContext } from '@deepseek-ai/dsh-experimental-security-analysis/client'
 import { TaskContextFields, taskContextIssue } from './TaskContextFields.tsx'
 import { resolveModuleSelection, type ModuleSelection } from '@deepseek-ai/dsh-experimental-security-analysis/client'
 import { ModuleSelectionFields } from './ModuleSelection.tsx'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { NS } from './locales.ts'
 import css from './Workbench.module.css'
 

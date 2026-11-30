@@ -22,13 +22,7 @@ const stateSchema = z.object({
   retained: z.array(z.object({ name: z.string(), seq: z.number().int().nonnegative().transform(SessionSeq) })),
 })
 type MethodState = z.infer<typeof stateSchema>
-declare module '@deepseek-ai/dsh-session-projection/types' {
-  interface SessionProjectionStateMap {
-    securityMethods: MethodState
-  }
-}
-
-const projection: ProjectionDefinition<'securityMethods'> = {
+const projection: ProjectionDefinition<'securityMethods', MethodState> = {
   key: 'securityMethods', stateSchema, stateVersion: 1,
   init: () => ({ calls: {}, retained: [] }),
   apply(state, event) {
@@ -68,15 +62,14 @@ function suppliedMethods(messages: readonly UserMessage[]): Set<string> {
  * @param ctx - plugin lifetime with the Session projection registry.
  * @param controller - committed task and module selection owner.
  */
-export function installMethodContext(ctx: Context, controller: SecurityController): void {
-  ctx.sessionProjections.register(projection)
+export async function installMethodContext(ctx: Context, controller: SecurityController): Promise<void> {
+  const projectionHandle = await ctx.sessionProjections.register(projection)
   ctx.on('agent/pre-step', async ({ agent, signal }, next) => {
     const decision = await next()
     if (decision.kind === 'reject' || !controller.binding(agent.id)) return decision
     const skills = ctx.get('skills')
     if (!skills) return decision
-    const state = ctx.sessionProjections.stateOf(agent.session, 'securityMethods')
-    if (!state) throw new Error('Security method projection is unavailable')
+    const state = projectionHandle.stateOf(agent.session)
     const supplied = suppliedMethods(decision.messages)
     for (const item of state.retained) supplied.add(item.name)
     const selection = controller.moduleSelection(agent.id)

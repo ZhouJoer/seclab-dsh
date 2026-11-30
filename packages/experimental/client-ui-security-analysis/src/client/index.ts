@@ -31,11 +31,11 @@ import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type {} from '@deepseek-ai/dsh-api-session-controller/client'
 import { NS, zh, en, type SecurityKey } from './locales.ts'
 import { SidebarWorkbench, SidebarWorkbenchTitle } from './SidebarWorkbench.tsx'
-import { IconShieldOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconShieldOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { FirstMessageSetup, type FirstMessageSetupInjected } from './FirstMessageSetup.tsx'
 import { FirstMessagePreparation } from './first-message.ts'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface SlotMap {
     /** Retained coordinator Session hosted within the security task detail. */
     'security.workbench.session': { kind: 'single'; scope: 'session'; owner: DashboardSessionInput }

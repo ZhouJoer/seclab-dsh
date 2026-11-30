@@ -28,6 +28,16 @@
     // not declaration path aliases, keep each package/vendor source compiled
     // under its own tsconfig boundary.
     "paths": {
+      "@deepseek-ai/dsh-desktop-publisher/*": ["./apps/desktop-publisher/src/*"],
+      "@deepseek-ai/dsh-client-script-realm": ["./packages/client/script-realm/src/index.ts"],
+      "@deepseek-ai/dsh-client-script-realm/client": ["./packages/client/script-realm/src/client/index.ts"],
+      "@deepseek-ai/dsh-client-script-realm-iframe": ["./packages/client/script-realm-iframe/src/index.ts"],
+      "@deepseek-ai/dsh-client-script-realm-iframe/client": ["./packages/client/script-realm-iframe/src/client/index.ts"],
+      "@deepseek-ai/dsh-client-ui-file-actions": ["./packages/client/ui-file-actions/src/index.ts"],
+      "@deepseek-ai/dsh-client-ui-file-actions/client": ["./packages/client/ui-file-actions/src/client/index.ts"],
+      "@deepseek-ai/dsh-client-ui-file-actions/types": ["./packages/client/ui-file-actions/src/types.ts"],
+      "@deepseek-ai/dsh-client-ui-context-menu": ["./packages/client/ui-context-menu/src/index.ts"],
+      "@deepseek-ai/dsh-client-ui-context-menu/client": ["./packages/client/ui-context-menu/src/client/index.ts"],
       "@deepseek-ai/dsh-experimental-research-workbench": ["./packages/experimental/research-workbench/src/index.ts"],
       "@deepseek-ai/dsh-experimental-research-workbench/client": ["./packages/experimental/research-workbench/src/client/index.ts"],
       "@deepseek-ai/dsh-experimental-research-workbench/types": ["./packages/experimental/research-workbench/src/types.ts"],
@@ -145,6 +155,7 @@
       "@deepseek-ai/dsh-shared-texture/client": ["./packages/shared-texture/shared-texture/src/client/index.ts"],
       "@deepseek-ai/dsh-shared-texture/types": ["./packages/shared-texture/shared-texture/src/types.ts"],
       "@deepseek-ai/dsh-browser-use": ["./packages/browser-use/browser-use/src/index.ts"],
+      "@deepseek-ai/dsh-browser-use/types": ["./packages/browser-use/browser-use/src/types.ts"],
       "@deepseek-ai/dsh-browser-use/brand": ["./packages/browser-use/browser-use/src/brand.ts"],
       "@deepseek-ai/dsh-experimental-security-analysis/client": ["./packages/experimental/security-analysis/src/workbench-client.ts"],
       "@deepseek-ai/dsh-experimental-security-analysis/environment": ["./packages/experimental/security-analysis/src/environment-local.ts"],

@@ -1,7 +1,7 @@
 /** Save analysis materials before opening the native composer or sending immediately. @module */
 import { useRef, useState } from 'react'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { MaterialPanel, type MaterialSelection } from './MaterialPanel.tsx'
 import { ToolPreferences, type ToolPreferenceActions } from './ToolPreferences.tsx'
 import type { TaskContext } from '@deepseek-ai/dsh-experimental-security-analysis/client'
@@ -77,7 +77,7 @@ export function AnalysisStart(props: AnalysisStartProps) {
   const [contextOverride, setContextOverride] = useState<TaskContext | null>()
   const [moduleSelection, setModuleSelection] = useState(() => resolveModuleSelection())
   const taskContext = contextOverride === undefined ? props.defaultTaskContext ?? null : contextOverride
-  const attempt = useRef<{ payload: string; operationId: string }>()
+  const attempt = useRef<{ payload: string; operationId: string } | undefined>(undefined)
   const environmentId = environment ?? defaultEnvironment(props, origin.trim() !== '')?.id ?? ''
   const environmentIds = [...new Set([environmentId, preferenceOrder(props).find(item => item.kind === 'local')?.id]
     .filter((id): id is string => !!id))]

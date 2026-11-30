@@ -5,10 +5,10 @@ import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/c
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
-import type { InjectFace, PropsRenderFactories, PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace, PropsRenderFactories, PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { DeviceDirectory, WorkbenchView, WorkbenchConfiguration } from '@deepseek-ai/dsh-experimental-security-analysis/client'
 import { CaptureControls } from './CaptureControls.tsx'
-import { IconRefreshOutlineRegular, MarkdownText } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconRefreshOutlineRegular, MarkdownText } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { ProjectManagement } from './ProjectManagement.tsx'
 import type { ToolPreferenceActions } from './ToolPreferences.tsx'
 import { RestartTask } from './RestartTask.tsx'
@@ -103,7 +103,7 @@ export function Dashboard(props: Props) {
   const [assistantWidth, setAssistantWidth] = useState(40)
   const [expanded, setExpanded] = useState(false)
   const root = useRef<HTMLElement>(null)
-  const drag = useRef<{ x: number; width: number; available: number }>()
+  const drag = useRef<{ x: number; width: number; available: number } | undefined>(undefined)
   const [missingSession, setMissingSession] = useState(false)
   const [artifact, setArtifact] = useState<{ text: string; size: number; truncated: boolean; binary?: boolean }>()
   const [reportId, setReportId] = useState('')

@@ -148,7 +148,7 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig, roleOf
   ctx.on('agent/disposed', ({ agent }) => { turns.delete(agent.id) })
   ctx.on('agent/inbox/claimed', ({ agent, message }) => {
     if (message.source.kind !== 'user') return
-    const boundary = ctx.sessionProjections.stateOf(agent.session, 'turnBoundary')
+    const boundary = ctx.agents.turnBoundaryOf(agent.session)
     // Inbox claims reset the allowance before the new user's first request.
     if (boundary?.openTurnStartSeq !== null && boundary !== undefined
       && (boundary.lastStepStartSeq === null || boundary.lastStepStartSeq < boundary.openTurnStartSeq)) turns.delete(agent.id)
