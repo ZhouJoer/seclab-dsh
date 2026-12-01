@@ -36,16 +36,27 @@ export function saveSourceManifest(store: ArtifactStore, manifest: z.infer<typeo
   return store.put(Buffer.from(JSON.stringify(sourceManifestSchema.parse(manifest))), 'application/vnd.dsh.source-tree+json')
 }
 
+/** Import budget for one source tree. */
+export interface SourceLimits {
+  /** Maximum directory entries visited. */
+  entries: number
+  /** Maximum cumulative bytes of imported files. */
+  bytes: number
+  /** During a directory sweep, files above this size are excluded without being read; an explicitly selected file is never pruned. */
+  fileBytes?: number | undefined
+}
+/** Source-tree budget used when a deployment sets none: real project trees fit; binary members are still imported for later analysis. */
+export const DEFAULT_SOURCE_LIMITS: Readonly<SourceLimits> = Object.freeze({ entries: 100000, bytes: 1073741824, fileBytes: 16777216 })
 /**
  * Snapshot regular files without following links or executing source.
  * @param store - immutable artifact owner.
  * @param path - selected source file or directory; a file is the only member and uses its basename.
  * @param roots - operator-approved import roots.
- * @param limits - maximum visited entries and cumulative file bytes.
+ * @param limits - maximum visited entries, cumulative file bytes and the per-file ceiling applied during a sweep.
  * @returns measured manifest artifact.
  */
 export async function importSource(store: ArtifactStore, path: string, roots: string[],
-  limits: { entries: number; bytes: number }): Promise<Artifact> {
+  limits: SourceLimits): Promise<Artifact> {
   if (!isAbsolute(path)) throw new Error('Select an absolute source file or directory')
   const root = await realpath(path)
   const approved = await Promise.all(roots.map(value => realpath(value)))
@@ -58,43 +69,56 @@ export async function importSource(store: ArtifactStore, path: string, roots: st
   const manifest: z.infer<typeof sourceManifestSchema> = { version: 1, files: [], excluded: [] }
   let entries = 0
   let bytes = 0
-  const importFile = async (absolute: string, path: string, size: number): Promise<void> => {
+  const budget = (size: number): void => {
     if (bytes + size > limits.bytes) throw new Error('Source snapshot exceeds the configured byte limit')
-    const imported = await store.import(absolute, [root])
-    bytes += imported.artifact.size
-    if (bytes > limits.bytes) throw new Error('Source snapshot exceeds the configured byte limit')
-    const content = await store.read(imported.artifact)
-    manifest.files.push({ path, artifact: imported.artifact, text: isSourceText(content) })
+    bytes += size
   }
-  const visit = async (directory: string, prefix: string): Promise<void> => {
-    const names = (await readdir(directory)).sort()
-    for (const name of names) {
-      if (++entries > limits.entries) throw new Error(`Source snapshot exceeds the configured entry limit (${limits.entries}; visited ${entries}). Increase security-workbench.maxDerivedAssets and restart the Host, or select a smaller directory.`)
+  const entryLimitExceeded = (): never => {
+    throw new Error(`Source snapshot exceeds the configured entry limit (${limits.entries}; visited ${entries}). Increase security-workbench.maxSourceEntries and restart the Host, or select a smaller directory.`)
+  }
+  if (selected.isFile()) {
+    // An explicitly selected file is the operator's choice; the per-file limit only prunes directory sweeps.
+    if (++entries > limits.entries) entryLimitExceeded()
+    budget(selected.size)
+    const imported = await store.import(root, [root])
+    manifest.files.push({ path: memberPath.parse(basename(root)), artifact: imported.artifact,
+      text: isSourceText(await store.read(imported.artifact)) })
+    return saveSourceManifest(store, manifest)
+  }
+  // Phase 1 walks the tree with lstat only and keeps sorted order; phase 2 imports the members in one batch.
+  const pending: { absolute: string; path: string }[] = []
+  const walk = async (directory: string, prefix: string): Promise<void> => {
+    for (const name of (await readdir(directory)).sort()) {
+      if (++entries > limits.entries) entryLimitExceeded()
       const path = memberPath.parse(prefix + name)
+      const absolute = join(directory, name)
       if (path === '.dsh/analysis') {
         manifest.excluded.push({ path, reason: 'Task analysis outputs are not input materials' })
         continue
       }
-      const absolute = join(directory, name)
       const stat = await lstat(absolute)
-      if (stat.isSymbolicLink() || (!stat.isFile() && !stat.isDirectory())) {
+      if (stat.isDirectory() && name === '.git') {
+        manifest.excluded.push({ path, reason: 'Version control metadata is not source' })
+      } else if (stat.isSymbolicLink() || (!stat.isFile() && !stat.isDirectory())) {
         manifest.excluded.push({ path, reason: 'Not a regular file or directory' })
       } else if (stat.isDirectory()) {
-        const resolved = await realpath(absolute)
-        const tail = relative(root, resolved)
+        const tail = relative(root, await realpath(absolute))
         if (tail === '..' || tail.startsWith('..' + sep) || isAbsolute(tail)) throw new Error('Source directory changed during import')
-        await visit(absolute, path + '/')
+        await walk(absolute, path + '/')
+      } else if (limits.fileBytes !== undefined && stat.size > limits.fileBytes) {
+        manifest.excluded.push({ path, reason: `File exceeds the source file size limit (${limits.fileBytes} bytes) and was not imported` })
       } else {
-        await importFile(absolute, path, stat.size)
+        budget(stat.size)
+        pending.push({ absolute, path })
       }
     }
   }
-  if (selected.isFile()) {
-    if (++entries > limits.entries) throw new Error(`Source snapshot exceeds the configured entry limit (${limits.entries}; visited ${entries}). Increase security-workbench.maxDerivedAssets and restart the Host, or select a smaller directory.`)
-    await importFile(root, memberPath.parse(basename(root)), selected.size)
-  } else {
-    await visit(root, '')
-  }
+  await walk(root, '')
+  const imported = await store.importSweep(pending.map(member => member.absolute), root, isSourceText)
+  manifest.files = pending.flatMap((member, index) => {
+    const result = imported[index]
+    return result ? [{ path: member.path, artifact: result.artifact, text: result.inspected }] : []
+  })
   return saveSourceManifest(store, manifest)
 }
 

@@ -45,7 +45,7 @@ import type { SecurityActivityStore } from './activity.ts'
 import { canObserve, toolsForRole, resolveTask } from './roles.ts'
 import { findingHash } from './assessment.ts'
 import { renderReport, type ReportLimits } from './report.ts'
-import { importSource, sourceManifest, sourceManifestSchema } from './source.ts'
+import { DEFAULT_SOURCE_LIMITS, importSource, sourceManifest, sourceManifestSchema, type SourceLimits } from './source.ts'
 import { materialInputSchema, prepareMaterials } from './materials.ts'
 import { apkMembers } from './apk.ts'
 import { validateExternalTarget } from '../http-scope.ts'
@@ -80,6 +80,8 @@ export interface WorkbenchOptions extends ReportLimits {
   sessionSelfApprove: boolean
   maxDerivedAssets: number
   maxArtifactBytes: number
+  /** Import budget for one source tree; omitted uses DEFAULT_SOURCE_LIMITS. APK members and derived files keep maxDerivedAssets. */
+  sourceLimits?(): SourceLimits
 }
 
 interface ObservationResult {
@@ -663,8 +665,7 @@ export class SecurityController {
           : replacement ? { kind: 'path' as const, path: replacement } : sample.inputSource
         if (!source) throw new Error('Reselect the original file or directory for: ' + sample.label)
         if (source.kind === 'path') {
-          const measured = await prepareMaterials(this.artifacts, source,
-            { bytes: this.options.maxArtifactBytes, entries: this.options.maxDerivedAssets })
+          const measured = await prepareMaterials(this.artifacts, source, this.options.sourceLimits?.() ?? DEFAULT_SOURCE_LIMITS)
           for (const material of measured) inputs.push(assetSchema.parse({ ...material, id: randomUUID(), engagementId: project.id }))
         } else {
           await this.artifacts.read(sample.artifact)
@@ -720,7 +721,7 @@ export class SecurityController {
       if (project.stopped || project.archived) throw new Error('Project is stopped')
       if (!request.material && !request.target && created.length === 0) throw new Error('Select materials to add to the existing task')
       const materials = request.material ? await prepareMaterials(this.artifacts, request.material,
-        { bytes: this.options.maxArtifactBytes, entries: this.options.maxDerivedAssets }) : []
+        this.options.sourceLimits?.() ?? DEFAULT_SOURCE_LIMITS) : []
       const assets = materials.map(material => assetSchema.parse({ ...material, id: randomUUID(), engagementId: project.id }))
       const records: SecurityRecord[] = [...created]
       if (request.target) {
@@ -1097,7 +1098,7 @@ export class SecurityController {
           }
           case 'import-source': {
             const artifact = await importSource(this.artifacts, action.path, operator ? [action.path] : importRoots,
-              { entries: this.options.maxDerivedAssets, bytes: this.options.maxArtifactBytes })
+              this.options.sourceLimits?.() ?? DEFAULT_SOURCE_LIMITS)
             return this.importedRecords(sourceAssetSchema.parse({
               kind: 'source', id: randomUUID(), engagementId: project.id, label: action.label,
               artifact, identity: 'measured',

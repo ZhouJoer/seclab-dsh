@@ -178,10 +178,16 @@ export interface WorkbenchConfig {
   environments: SecurityEnvironment[]
   /** Optional absolute JSON file overriding environments by identity and intake defaults. Missing files add no overrides. */
   environmentConfigurationPath?: string
-  /** Maximum source directory entries or members extracted from one APK. */
+  /** Maximum members extracted from one APK or files derived from one imported tree. */
   maxDerivedAssets: number
   /** Maximum bytes in one imported sample or immutable artifact. */
   maxArtifactBytes: number
+  /** Maximum directory entries visited when importing one source tree; real projects exceed the derived-asset budget. */
+  maxSourceEntries: number
+  /** Maximum cumulative bytes of the files imported from one source tree. */
+  maxSourceBytes: number
+  /** During a directory sweep, files above this size are excluded without being read; an explicitly selected file is never pruned. */
+  maxSourceFileBytes: number
   /** Maximum uncompressed report archive bytes, including its manifest and checksums. */
   exportMaxBytes: number
   /** Maximum raw collection or knowledge-refinement output bytes. */
@@ -321,6 +327,9 @@ export default class SecurityWorkbench extends TypertRemoteService {
       Schema.object({ path: Schema.string().required(), environmentId: Schema.string().required() }).required()]),
     maxDerivedAssets: Schema.number().step(1).min(1).default(256),
     maxArtifactBytes: Schema.number().step(1).min(1).default(268435456),
+    maxSourceEntries: Schema.number().step(1).min(1).default(100000),
+    maxSourceBytes: Schema.number().step(1).min(1).default(1073741824),
+    maxSourceFileBytes: Schema.number().step(1).min(1).default(16777216),
     exportMaxBytes: Schema.number().step(1).min(1).default(268435456),
     maxOutputBytes: Schema.number().step(1).min(4096).default(1048576),
     maxDurationMs: Schema.number().step(1).min(1).max(2147483647).default(60000),
@@ -1497,7 +1506,9 @@ export default class SecurityWorkbench extends TypertRemoteService {
       const controller = new SecurityController(
         journal,
         artifacts,
-        { ...this.config, sessionSelfApprove: this.config.approval.sessionSelfApprove },
+        { ...this.config, sessionSelfApprove: this.config.approval.sessionSelfApprove,
+          sourceLimits: () => ({ entries: this.config.maxSourceEntries, bytes: this.config.maxSourceBytes,
+            fileBytes: this.config.maxSourceFileBytes }) },
         this.activity,
         async (project) => {
           await this.evolution?.cancel(project); await this.evolutionStore?.removeProject(project)
@@ -2562,6 +2573,8 @@ export default class SecurityWorkbench extends TypertRemoteService {
       },
       taskContextMaxBytes: this.config.taskContextMaxBytes,
       materialLimits: { bytes: this.config.maxArtifactBytes, entries: this.config.maxDerivedAssets },
+      sourceLimits: { bytes: this.config.maxSourceBytes, entries: this.config.maxSourceEntries, fileBytes: this.config.maxSourceFileBytes },
+      importRoots: [...this.config.importRoots],
       ...(selectedProject === undefined ? {} : { selectedProject }),
       projects: controller.projects().map(({ id, title }) => ({ id, title })),
       environments: this.config.environments.map(({ id, kind, label, tools }) => ({

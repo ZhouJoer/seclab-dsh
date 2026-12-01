@@ -9,7 +9,7 @@ export function workbenchConfiguration(overrides: Partial<WorkbenchConfiguration
   return {
     taskContextMaxBytes: 4096,
     workspace: { cwd: '/workspace', revision: 0, configured: true, environmentIds: ['local'], maxAttempts: 3 },
-    materialLimits: { bytes: 1024, entries: 10 }, projects: [],
+    materialLimits: { bytes: 1024, entries: 10 }, sourceLimits: { bytes: 65536, entries: 100, fileBytes: 4096 }, importRoots: ['/workspace'], projects: [],
     environments: [{ id: 'local', label: 'Lab', tools: [], kind: 'local' }], providers: [], knowledgeIntervalMs: 0,
     ...overrides,
   }

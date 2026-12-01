@@ -4,7 +4,7 @@ import { lstat } from 'node:fs/promises'
 import { basename, resolve } from 'node:path'
 import { z } from 'zod'
 import { ArtifactStore, detectFileFormat } from './artifacts.ts'
-import { importSource, isSourceText, saveSourceManifest, sourceManifestSchema } from './source.ts'
+import { importSource, isSourceText, saveSourceManifest, sourceManifestSchema, type SourceLimits } from './source.ts'
 import type { Artifact, FileAsset, SourceAsset } from './model.ts'
 
 const name = sourceManifestSchema.shape.files.element.shape.path
@@ -26,14 +26,14 @@ export type MaterialAsset = Omit<FileAsset, 'id' | 'engagementId'> | Omit<Source
  * @returns measured assets; invalid names, encodings and oversized selections reject before publication.
  */
 export async function prepareMaterials(store: ArtifactStore, input: z.infer<typeof materialInputSchema>,
-  limits: { bytes: number; entries: number }): Promise<MaterialAsset[]> {
+  limits: SourceLimits): Promise<MaterialAsset[]> {
   const materials = await prepareInput(store, input, limits)
   return materials.map(material => ({ ...material, inputSource: input.kind === 'path'
     ? { kind: 'path', path: resolve(input.path) } : { kind: 'stored' } }))
 }
 
 async function prepareInput(store: ArtifactStore, input: z.infer<typeof materialInputSchema>,
-  limits: { bytes: number; entries: number }): Promise<MaterialAsset[]> {
+  limits: SourceLimits): Promise<MaterialAsset[]> {
   if (input.kind === 'path') {
     const selected = await lstat(input.path)
     if (selected.isDirectory()) return [{ kind: 'source', label: basename(input.path), identity: 'measured',

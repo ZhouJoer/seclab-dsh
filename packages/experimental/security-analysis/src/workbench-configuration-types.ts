@@ -26,6 +26,10 @@ export interface WorkbenchConfiguration {
   /** Saved configuration for this conversation before its first project association. */
   startup?: { revision: number; settings?: FirstMessageSettings | undefined }
   materialLimits: { bytes: number; entries: number }
+  /** Import budget for one source directory; files above fileBytes are recorded as excluded, not imported. */
+  sourceLimits: { bytes: number; entries: number; fileBytes: number }
+  /** Host directories whose contents an operator may import; shown beside source path inputs. */
+  importRoots: string[]
   taskContextMaxBytes: number
   selectedProject?: string
   projects: { id: string; title: string }[]

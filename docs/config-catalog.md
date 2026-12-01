@@ -1286,10 +1286,16 @@ export interface WorkbenchConfig {
   environments: SecurityEnvironment[]
   /** Optional absolute JSON file overriding environments by identity and intake defaults. Missing files add no overrides. */
   environmentConfigurationPath?: string
-  /** Maximum source directory entries or members extracted from one APK. */
+  /** Maximum members extracted from one APK or files derived from one imported tree. */
   maxDerivedAssets: number
   /** Maximum bytes in one imported sample or immutable artifact. */
   maxArtifactBytes: number
+  /** Maximum directory entries visited when importing one source tree; real projects exceed the derived-asset budget. */
+  maxSourceEntries: number
+  /** Maximum cumulative bytes of the files imported from one source tree. */
+  maxSourceBytes: number
+  /** During a directory sweep, files above this size are excluded without being read; an explicitly selected file is never pruned. */
+  maxSourceFileBytes: number
   /** Maximum uncompressed report archive bytes, including its manifest and checksums. */
   exportMaxBytes: number
   /** Maximum raw collection or knowledge-refinement output bytes. */

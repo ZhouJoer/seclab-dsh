@@ -4,6 +4,9 @@ import { mkdir, open, readFile, realpath, stat, link, unlink, rm } from 'node:fs
 import { isAbsolute, join, relative, sep, dirname, resolve } from 'node:path'
 import type { Artifact, FileAsset, SecurityRecord } from './model.ts'
 
+/** Observes one imported file's bytes while they are in memory. */
+export type ArtifactInspector<T> = (bytes: Buffer) => T
+
 /** Host-owned evidence storage; filenames are SHA-256 digests, never model paths. */
 export class ArtifactStore {
   constructor(
@@ -105,6 +108,62 @@ export class ArtifactStore {
     } finally {
       await handle.close()
     }
+  }
+  /**
+   * Import many files of one source tree with bounded concurrency and without per-file flushing.
+   * Source snapshots are re-importable from their origin and never serve as evidence, so they skip the
+   * durability cost that `put` applies to evidence. Each member still gets a content-addressed, verified artifact.
+   * @param files - absolute regular files inside `root`.
+   * @param root - the single approved root every file must resolve into.
+   * @param concurrency - maximum files in flight.
+   * @param inspect - observes each file's bytes while they are in memory, so nothing is retained after a member is stored.
+   * @returns one artifact and its inspect result per input, in input order.
+   */
+  async importSweep<T>(
+    files: readonly string[], root: string, inspect: ArtifactInspector<T>, concurrency: number = 16,
+  ): Promise<{ artifact: Artifact; inspected: T }[]> {
+    if (!isAbsolute(root)) throw new Error('Select an absolute source directory')
+    const approved = await realpath(root)
+    const results = new Map<number, { artifact: Artifact; inspected: T }>()
+    // Each queued item carries its position, so a worker never indexes the queue.
+    const queue = files.map((file, index) => ({ file, index }))
+    const directory = join(this.root, 'artifacts')
+    await mkdir(directory, { recursive: true, mode: 0o700 })
+    const worker = async (): Promise<void> => {
+      for (let item = queue.shift(); item !== undefined; item = queue.shift()) {
+        const resolved = await realpath(item.file)
+        const tail = relative(approved, resolved)
+        if (tail === '..' || tail.startsWith('..' + sep) || isAbsolute(tail)) throw new Error('Sample is outside the configured import roots')
+        const bytes = await readFile(resolved)
+        if (bytes.byteLength > this.maxBytes) throw new Error('Sample must be a regular file within the byte limit')
+        const inspected = inspect(bytes)
+        const sha256 = createHash('sha256').update(bytes).digest('hex')
+        const path = join(directory, sha256)
+        const temporary = join(directory, '.' + randomUUID())
+        const handle = await open(temporary, 'wx', 0o600)
+        try {
+          await handle.writeFile(bytes)
+        } finally {
+          await handle.close()
+        }
+        try {
+          await link(temporary, path)
+        } catch (error) {
+          if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error
+          const existing = await readFile(path)
+          if (createHash('sha256').update(existing).digest('hex') !== sha256) throw new Error('Stored artifact is corrupt')
+        } finally {
+          await unlink(temporary)
+        }
+        results.set(item.index, { artifact: { sha256, size: bytes.byteLength, mediaType: 'application/octet-stream' }, inspected })
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(concurrency, files.length) }, () => worker()))
+    return files.map((_, index) => {
+      const result = results.get(index)
+      if (!result) throw new Error('Source sweep left a member unimported')
+      return result
+    })
   }
   /**
    * Materialize a verified artifact for a provider into a private run directory.
