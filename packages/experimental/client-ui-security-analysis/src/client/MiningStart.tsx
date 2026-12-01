@@ -1,7 +1,7 @@
 /** Mining task form: a source directory analyzed in place, plus an optional fix reference and scope note. @module */
 import { useRef, useState } from 'react'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
-import { resolveModuleSelection } from '@deepseek-ai/dsh-experimental-security-analysis/client'
+import type { ModuleSelection } from '@deepseek-ai/dsh-experimental-security-analysis/client'
 import type { AnalysisStartProps } from './AnalysisStart.tsx'
 import css from './Workbench.module.css'
 
@@ -13,6 +13,7 @@ export interface MiningStartProps extends AnalysisStartProps {
 
 /**
  * Compose the mining objective from the submitted source directory and optional leads.
+ * The objective states intent only; how to mine is the mining method, which the task's module supplies.
  * @param t - localized copy.
  * @param fields - source path, fix reference and scope note.
  * @returns the objective text sent as the first task message.
@@ -21,11 +22,12 @@ export function draftMiningObjective(t: AnalysisStartProps['t'], fields: { sourc
   const lines = [t('miningObjectiveIntro')]
   if (fields.sourcePath.trim()) lines.push(`${t('miningObjectiveSource')} ${fields.sourcePath.trim()}`)
   if (fields.fixReference.trim()) lines.push(`${t('miningObjectiveFix')} ${fields.fixReference.trim()}`)
-  else lines.push(t('miningObjectiveAudit'))
   if (fields.scopeNote.trim()) lines.push(`${t('miningObjectiveScope')} ${fields.scopeNote.trim()}`)
-  lines.push(t('miningObjectiveConstraints'))
   return lines.join('\n')
 }
+
+/** The mining method is this task's module; it supplies how to mine so the objective need not. */
+export const MINING_MODULE_SELECTION: ModuleSelection = { mode: 'manual', modules: ['mining'], reason: '' }
 
 /**
  * Render the mining form with one required field.
@@ -40,7 +42,7 @@ export function MiningStart(props: MiningStartProps) {
   const [prepared, setPrepared] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [moduleSelection] = useState(() => resolveModuleSelection())
+  const moduleSelection = MINING_MODULE_SELECTION
   const attempt = useRef<{ payload: string; operationId: string }>()
   const dockerish = props.environments.find(item => item.kind === 'docker')
   const environmentId = dockerish?.id ?? ''

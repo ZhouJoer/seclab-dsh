@@ -49,12 +49,21 @@ it('registers the directory as a workspace and starts the task there without cop
   if (!call) throw new Error('startAnalysis was not called')
   const [targetWorkspace, raw] = call
   expect(targetWorkspace).toBe(sourceWorkspaceId)
-  const request = JSON.parse(raw) as { title: string; sessionId: string; environmentIds: string[]; operationId: string; material?: unknown }
+  const request = JSON.parse(raw) as {
+    title: string
+    sessionId: string
+    environmentIds: string[]
+    operationId: string
+    material?: unknown
+    moduleSelection?: { mode: string; modules: string[] }
+  }
   expect(request.title).toBe('vulnerable')
   expect(request.sessionId).toMatch(/^[0-9a-f-]{36}$/u)
   expect([...request.environmentIds].sort()).toEqual(['local', 'mining'])
   expect(request.operationId).toMatch(/^[0-9a-f-]{36}$/u)
   expect(request.material).toBeUndefined()
+  // The mining method is the task's module, so the Host supplies it to the model before any work.
+  expect(request.moduleSelection).toEqual({ mode: 'manual', modules: ['mining'], reason: '' })
   expect(api.sendAnalysis).toHaveBeenCalledWith(sessionId, expect.stringContaining('D:/cve/ndpi/vulnerable'))
   expect(api.openChat).toHaveBeenCalledWith(sessionId)
 })

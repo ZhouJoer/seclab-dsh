@@ -72,7 +72,8 @@ export function MiningCreation(props: MiningCreationActions & PropsLocale<typeof
         attempts.current.set(sourcePath, attempt)
         // The Host owns conversation identity; use the session it actually created, not the one requested.
         const created = await props.startAnalysis(attempt.workspaceId, JSON.stringify({ operationId: attempt.operationId,
-          sessionId: attempt.sessionId, title: input.title, environmentIds: input.environmentIds }))
+          sessionId: attempt.sessionId, title: input.title, environmentIds: input.environmentIds,
+          moduleSelection: input.moduleSelection }))
         started.current = created.sessionId
       }}
       send={async (objective) => {

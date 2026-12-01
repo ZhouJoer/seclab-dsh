@@ -907,6 +907,23 @@ else if (!['run', 'rm'].includes(args[0])) throw new Error('Unexpected Docker op
     expect(restored.session.snapshotEvents().filter(event => event.type === 'user/message'
       && event.data.source.kind === 'security-method')).toHaveLength(2)
   })
+  it('supplies the mining method with the first request when the task is created with the mining module', async () => {
+    const { agent, controller, model } = await load(false, 0, { skills: true })
+    const send = operator(controller, agent)
+    await send({ kind: 'create', title: 'Mining task', objective: 'Conduct an authorized vulnerability mining of the task source.',
+      environmentIds: ['local'], maxAttempts: 3, moduleSelection: { mode: 'manual', modules: ['mining'], reason: '' } })
+    model.nativeCalls = [{ name: 'security_scope', args: {} }]
+    agent.followup(webPrompt('Begin the mining task.'))
+    await agent.whenIdle()
+    const text = (index: number) => model.requests[index]?.messages.flatMap(message => message.content)
+      .filter(block => block.type === 'text').map(block => block.text).join('\n')
+    expect(text(0)).toContain('<skill_content name="security-investigation">')
+    expect(text(0)).toContain('<skill_content name="security-cve-mining">')
+    expect(text(0)).toContain('Validate differentially')
+    const loaded = agent.session.snapshotEvents().flatMap(event => event.type === 'user/message'
+      && event.data.source.kind === 'security-method' ? [event.data.source.name] : [])
+    expect(loaded).toEqual(['security-investigation', 'security-cve-mining'])
+  })
 
   it('reuses an explicit skill and restores method instructions after their retained message is compacted', async () => {
     const { ctx, agent, controller, model } = await load(false, 0, { skills: true })

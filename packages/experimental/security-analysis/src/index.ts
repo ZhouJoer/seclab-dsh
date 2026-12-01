@@ -2554,12 +2554,14 @@ export default class SecurityWorkbench extends TypertRemoteService {
 
   /** Create an associated task and blank native conversation without sending a message.
    * @param workspaceId - explicitly selected native workspace.
-   * @param input - stable operation and Session identities, localized initial title and selected environments.
+   * @param input - stable operation and Session identities, localized initial title, selected environments
+   *   and an optional module selection.
    * @returns durable identities; repeating the same request recovers the existing task. */
   @Remote('startAnalysis')
   async startAnalysis(workspaceId: string, input: string): Promise<{ sessionId: SessionId; projectId: string }> {
     const request = z.object({ operationId: z.uuid(), sessionId: z.uuid(), title: z.string().trim().min(1),
-      environmentIds: z.array(z.string().min(1)).min(1) }).strict().parse(JSON.parse(input))
+      environmentIds: z.array(z.string().min(1)).min(1),
+      moduleSelection: moduleSelectionSchema.optional() }).strict().parse(JSON.parse(input))
     const controller = await this.ready
     const workspace = this.ctx.get('workspaceRegistry')?.get(brandString<WorkspaceId>(workspaceId))
     const sessions = this.ctx.get('sessionController')
@@ -2576,7 +2578,8 @@ export default class SecurityWorkbench extends TypertRemoteService {
         if (maxAttempts === undefined) throw new Error('Configure the workspace attempt limit before creating an analysis')
         if (request.environmentIds.some(id => !configuration.environments.some(item => item.id === id)))
           throw new Error('Select an available analysis environment')
-        return { maxAttempts, moduleSelection: resolveModuleSelection(configuration.workspace?.moduleSelection),
+        // A caller that names the task's kind supplies its module selection; otherwise the workspace default applies.
+        return { maxAttempts, moduleSelection: request.moduleSelection ?? resolveModuleSelection(configuration.workspace?.moduleSelection),
           taskContext: configuration.workspace?.taskContext ?? null,
           unsealed: configuration.workspace?.unsealed ?? false }
       })

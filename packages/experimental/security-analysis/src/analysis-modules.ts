@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { isSecurityBrowserTool } from './browser-tools.ts'
 
 /** Stable module identities; common investigation capabilities are always present. */
-export const analysisModuleIdSchema = z.enum(['reverse.android', 'reverse.native', 'web', 'iot', 'pentest'])
+export const analysisModuleIdSchema = z.enum(['reverse.android', 'reverse.native', 'web', 'iot', 'pentest', 'mining'])
 /** A supported analysis module. */
 export type AnalysisModuleId = z.infer<typeof analysisModuleIdSchema>
 /** Persisted selection; automatic decisions require an explanation, not additional authority. */
@@ -45,6 +45,9 @@ export const analysisModules: readonly AnalysisModule[] = [
   { id: 'pentest', description: 'Authorized penetration testing through operator-managed Kali environments: network, Web/API, password and wireless scenarios.',
     entrySkill: 'security-kali',
     skills: ['security-kali', 'security-web'], tools: [], scripts: [] },
+  { id: 'mining', description: 'Vulnerability rediscovery in C/C++ source: sanitizer builds and differential reproducers in the mining environment.',
+    entrySkill: 'security-cve-mining',
+    skills: ['security-cve-mining'], tools: [], scripts: [] },
 ]
 
 /** Resolve absent historical selections without rewriting their records.

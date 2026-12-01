@@ -1,6 +1,6 @@
 /** Module selection controls both discovery and generic provider execution. @module */
 import { expect, it } from 'vitest'
-import { moduleAllowsDefinition, moduleAllowsOperation, moduleAllowsTool, moduleSelectionSchema, moduleSkills, resolveModuleSelection } from '../src/analysis-modules.ts'
+import { analysisModules, moduleAllowsDefinition, moduleAllowsOperation, moduleAllowsTool, moduleSelectionSchema, moduleSkills, resolveModuleSelection } from '../src/analysis-modules.ts'
 import { manifestItems } from '../src/android-manifest.ts'
 import { securityBrowserTools } from '../src/browser-tools.ts'
 import { toolsForRole } from '../src/workbench/roles.ts'
@@ -38,6 +38,16 @@ it('combines Android and native skills without enabling unrelated provider paths
   expect(moduleSelectionSchema.safeParse({ ...selection, modules: ['web', 'web'] }).success).toBe(false)
 })
 
+it('routes the mining module to the mining method and leaves execution tools available', () => {
+  const selection = moduleSelectionSchema.parse({ mode: 'manual', modules: ['mining'], reason: 'vulnerability rediscovery' })
+  expect(moduleSkills(selection)).toEqual(['security-cve-mining'])
+  expect(analysisModules.find(module => module.id === 'mining')?.entrySkill).toBe('security-cve-mining')
+  // Plans, execution and approvals are common to every task; the mining module must not lock them out.
+  for (const tool of ['security_execute', 'security_command', 'security_plan_mining', 'security_complete', 'security_delegate'])
+    expect(moduleAllowsTool(tool, selection)).toBe(true)
+  expect(moduleAllowsOperation('mining', 'build', selection)).toBe(true)
+  expect(moduleAllowsOperation('mining', 'run', selection)).toBe(true)
+})
 it('routes the pentest module to Kali and Web skills without enabling reverse capabilities', () => {
   const selection = moduleSelectionSchema.parse({ mode: 'manual', modules: ['pentest'], reason: 'authorized lab exercise' })
   expect(moduleSkills(selection)).toEqual(['security-kali', 'security-web'])
