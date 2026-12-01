@@ -87,8 +87,8 @@ const actions = z.discriminatedUnion('kind', [
       durationMs: z.number().int().positive(),
     })
     .strict(),
-  z.object({ kind: z.literal('approve'), planId: text }).strict(),
-  z.object({ kind: z.literal('revoke'), planId: text }).strict(),
+  z.object({ kind: z.literal('approve'), planId: text, reason: text.optional() }).strict(),
+  z.object({ kind: z.literal('revoke'), planId: text, reason: text.optional() }).strict(),
   z.object({ kind: z.literal('stop') }).strict(),
   z.object({ kind: z.literal('resume') }).strict(),
   z.object({ kind: z.literal('publish'), knowledgeId: text }).strict(),

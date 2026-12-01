@@ -8,10 +8,10 @@ function fixture(): WorkbenchView {
     { kind: 'engagement', value: engagementSchema.parse({ id: 'project', title: 'HTTP', objective: 'Compare', environmentIds: ['local'], stopped: false, maxAttempts: 3 }) },
     { kind: 'check', value: checkSchema.parse({ id: 'check', engagementId: 'project', assetId: 'asset', title: 'Verify', phase: 'validation', criterion: 'Compare', dependencies: [], evidenceIds: [], status: 'planned', attempts: 0, rationale: '' }) },
     { kind: 'plan', value: validationPlanSchema.parse({ id: 'plan', engagementId: 'project', checkId: 'check', hypothesis: 'Compare', expectedObservation: 'Response', impact: 'Read', cleanup: 'Close', durationMs: 1000,
-      hash: 'a'.repeat(64), environmentHash: 'b'.repeat(64), status: 'draft', operation: { provider: 'external-web', operation: 'sequence', environmentId: 'local', assetId: 'asset', parameters: {}, impact: 'observe', approvalUse: 'single-execution' } }) },
+      hash: 'a'.repeat(64), environmentHash: 'b'.repeat(64), status: 'pending', operation: { provider: 'external-web', operation: 'sequence', environmentId: 'local', assetId: 'asset', parameters: {}, impact: 'observe', approvalUse: 'single-execution' } }) },
   ] }
 }
-it('counts only running Sessions with active bindings and keeps approval visible while running', () => {
+it('counts only running Sessions with active bindings and shows a waiting plan ahead of running', () => {
   const view = fixture()
   view.records.push({ kind: 'engagement', value: engagementSchema.parse({
     id: 'other', title: 'Other', objective: 'Review', environmentIds: ['local'], stopped: false, maxAttempts: 3,
@@ -24,7 +24,7 @@ it('counts only running Sessions with active bindings and keeps approval visible
   }
   const directory = projectDirectory(view, new Set(['current', 'previous', 'unbound', 'another', 'child']), new Map([['other', 2]]))
   expect(directory).toMatchObject([
-    { project: { id: 'project' }, state: 'running', runningAgentCount: 1, runningInvocationCount: 0, pendingPlanIds: ['plan'],
+    { project: { id: 'project' }, state: 'approval', runningAgentCount: 1, runningInvocationCount: 0, pendingPlanIds: ['plan'],
       sessions: [{ sessionId: 'current', active: true }, { sessionId: 'previous', active: false }, { sessionId: 'idle', active: true }] },
     { project: { id: 'other' }, state: 'running', runningAgentCount: 2, runningInvocationCount: 2, pendingPlanIds: [],
       sessions: [{ sessionId: 'another', active: true }, { sessionId: 'child', active: true }] },

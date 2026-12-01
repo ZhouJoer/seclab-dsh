@@ -33,12 +33,14 @@ export function projectDirectory(view: WorkbenchView, runningSessions: ReadonlyS
     const runningInvocationCount = invocations.get(project.id) ?? 0
     const active = runningAgentCount > 0 || runningInvocationCount > 0 || records.some(item =>
       item.kind === 'execution' && item.value.status === 'running' || item.kind === 'delegation' && ['pending', 'running'].includes(item.value.status))
-    const pendingPlanIds = records.filter(item => item.kind === 'plan').filter(item => item.value.status === 'draft' && !consumed.has(item.value.id) &&
+    const pendingPlanIds = records.filter(item => item.kind === 'plan').filter(item => item.value.status === 'pending' && !consumed.has(item.value.id) &&
       checks.some(check => check.value.id === item.value.checkId && check.value.status === 'planned')).map(item => item.value.id)
     const blockedCheckIds = checks.filter(item => item.value.status === 'blocked').map(item => item.value.id)
     const interruptedCheckIds = checks.filter(item => item.value.status === 'interrupted').map(item => item.value.id)
+    // A plan waiting for the operator outranks "running": the coordinator may be blocked inside security_execute
+    // on that very decision, and the operator's attention is what unblocks it.
     const state: SecurityProjectSummary['state'] = project.archived ? 'removed' : project.stopped ? active ? 'stopping' : 'stopped'
-      : active ? 'running' : interruptedCheckIds.length ? 'interrupted' : pendingPlanIds.length ? 'approval' : blockedCheckIds.length ? 'blocked' : 'idle'
+      : pendingPlanIds.length ? 'approval' : active ? 'running' : interruptedCheckIds.length ? 'interrupted' : blockedCheckIds.length ? 'blocked' : 'idle'
     return { project, sessions, runningAgentCount, runningInvocationCount, pendingPlanIds, blockedCheckIds, interruptedCheckIds, state,
       next: project.completion ? '' : records.findLast(item => item.kind === 'checkpoint')?.value.next ?? '' }
   })

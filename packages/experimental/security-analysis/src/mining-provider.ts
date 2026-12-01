@@ -47,15 +47,22 @@ function requireManagedContainer(environment: SecurityEnvironment): string {
 }
 
 /**
- * Replace declared path tokens with resolved Host paths mapped into the container mounts.
+ * Replace declared path tokens with the paths the container itself sees.
+ * Tokens are substituted with container paths rather than Host paths so a token inside a compound `sh -c`
+ * argument maps correctly; `runProcess` only remaps arguments that are a whole Host path.
+ * @param environment - selected execution world.
  * @param args - approved argv entries.
- * @param paths - exact token replacements.
+ * @param paths - exact Host paths behind the tokens.
  * @returns argv with every token occurrence substituted.
  */
-function substituteTokens(args: readonly string[], paths: { sourceDir: string; buildRoot: string }): string[] {
+function substituteTokens(
+  environment: SecurityEnvironment, args: readonly string[], paths: { sourceDir: string; buildRoot: string },
+): string[] {
+  const source = environmentPath(environment, paths.sourceDir)
+  const build = environmentPath(environment, paths.buildRoot)
   return args.map(arg => arg
-    .replaceAll('{sourceDir}', paths.sourceDir)
-    .replaceAll('{buildRoot}', paths.buildRoot))
+    .replaceAll('{sourceDir}', source)
+    .replaceAll('{buildRoot}', build))
 }
 
 /**
@@ -66,7 +73,7 @@ function substituteTokens(args: readonly string[], paths: { sourceDir: string; b
 function requireInside(path: string, root: string): void {
   const tail = relative(root, path)
   if (!isAbsolute(path) || tail === '..' || tail.startsWith('..' + sep) || isAbsolute(tail))
-    throw new Error('Mining path is outside the selected environment workspace')
+    throw new Error(`Mining path is outside the selected environment workspace: ${path} must be inside ${root}. Import the source from a directory under the workspace root, or select the environment whose workspace contains it.`)
 }
 
 /**
@@ -89,7 +96,7 @@ function boundedJson(raw: ProcessResult & { steps?: unknown[] }, maxOutputBytes:
 export class MiningProvider implements AnalysisProvider {
   readonly id = 'mining'
   readonly operations = ['build', 'run']
-  readonly inputGuide = 'Vulnerability reproduction in a managed Docker mining environment: propose one build or one run. build parameters: sourceDir (absolute Host directory inside the environment workspace), buildTag (unique short identity for this build tree) and steps, an ordered argv list. Each step selects a tool registered in that environment (cmake, make, gcc, python) with literal arguments; {sourceDir} and {buildRoot} tokens are replaced by the resolved Host paths, which map to the container mounts. Add sanitizers explicitly, for example -DCMAKE_C_FLAGS="-fsanitize=address -fno-omit-frame-pointer -g -O1" and -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address". run parameters: buildTag, program (path relative to that build root), args and optional input text supplied on stdin within the configured byte limit. Preparation measures the source directory, creates an isolated build root and verifies the program exists. A crashing or sanitizer-terminating run is recorded as an observation, not a provider failure; keep the complete stderr including sanitizer reports. Validate a hypothesis by running the same PoC against vulnerable and fixed builds and recording both evidence records. Autotools sources run through sh configure; source trees stay read-only and all outputs belong to the build root.'
+  readonly inputGuide = 'Vulnerability reproduction in a managed Docker mining environment: propose one build or one run. build parameters: sourceDir (absolute Host directory inside the environment workspace), buildTag (unique short identity for this build tree) and steps, an ordered argv list. Each step selects a tool registered in that environment (cmake, make, gcc, python) with literal arguments; {sourceDir} and {buildRoot} tokens are replaced by the paths the container itself sees, also inside a sh -c command string; never write a Host path into a step. Add sanitizers explicitly, for example -DCMAKE_C_FLAGS="-fsanitize=address -fno-omit-frame-pointer -g -O1" and -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address". run parameters: buildTag, program (path relative to that build root), args and optional input text supplied on stdin within the configured byte limit. Preparation measures the source directory, creates an isolated build root and verifies the program exists. A crashing or sanitizer-terminating run is recorded as an observation, not a provider failure; keep the complete stderr including sanitizer reports. Validate a hypothesis by running the same PoC against vulnerable and fixed builds and recording both evidence records. Autotools sources run sh autogen.sh and sh ./configure inside a copy under {buildRoot}; all outputs belong to the build root. Submit plans through security_plan_mining; security_execute asks the operator to approve the pending plan.'
   constructor(private readonly ctx: Context, private readonly config: Config) {}
   resourceKey(request: AnalysisOperation): string | null {
     const tag = z.looseObject({ buildTag: z.string().min(1) }).safeParse(request.parameters)
@@ -106,7 +113,8 @@ export class MiningProvider implements AnalysisProvider {
       for (const step of args.steps)
         if (!known.has(step.tool)) throw new Error('Build step selects an unregistered tool: ' + step.tool)
       const parameters = buildParameters.parse({ ...args, buildRoot,
-        steps: args.steps.map(step => ({ ...step, args: substituteTokens(step.args, { sourceDir: args.sourceDir, buildRoot }) })) })
+        steps: args.steps.map(step => ({ ...step,
+          args: substituteTokens(context.environment, step.args, { sourceDir: args.sourceDir, buildRoot }) })) })
       return { ...request, parameters, impact: 'analysis-write' }
     }
     if (request.operation === 'run') {
@@ -128,7 +136,8 @@ export class MiningProvider implements AnalysisProvider {
       const buildRoot = join(requireManagedContainer(context.environment), 'mining', args.buildTag)
       await mkdir(buildRoot, { recursive: true, mode: 0o700 })
       return this.resolve({ ...request, parameters: { ...args, sourceDir, buildRoot,
-        steps: args.steps.map(step => ({ ...step, args: substituteTokens(step.args, { sourceDir, buildRoot }) })) } }, context)
+        steps: args.steps.map(step => ({ ...step,
+          args: substituteTokens(context.environment, step.args, { sourceDir, buildRoot }) })) } }, context)
     }
     if (request.operation === 'run') {
       const { input, ...args } = runProposal.parse(request.parameters)

@@ -416,6 +416,55 @@ describe('security workbench', () => {
     await expect(controller.execute('parent', plan.value.id, randomUUID(), journal.view().revision, 'replay', new AbortController().signal)).rejects.toThrow('already been used')
     expect(requests).toBe(1)
   })
+  it('moves a submitted plan from pending to approved or declined and only an approved plan reaches the provider', async () => {
+    const { controller, send, assetId, journal } = await harness()
+    const run = vi.fn(async () => ({ bytes: Buffer.from('{}'), mediaType: 'application/json', summary: '', incomplete: false, toolVersion: 'fixture' }))
+    controller.providers.register({ id: 'lifecycle', operations: ['request'], resolve: value => value, run })
+    await send({ kind: 'check', check: { assetId, title: 'Guarded request', phase: 'validation', criterion: 'One response', dependencies: [], evidenceIds: [] } })
+    const check = controller.view('parent').records.find(item => item.kind === 'check')!
+    const operation: AnalysisOperation = { provider: 'lifecycle', operation: 'request', assetId, environmentId: 'local', impact: 'observe', parameters: {} }
+    const submit = async (label: string) => {
+      await send({ kind: 'plan', checkId: check.value.id, operation, hypothesis: label, expectedObservation: 'One response', impact: 'Read', cleanup: 'None', durationMs: 1000 })
+      const record = controller.view('parent').records.find(item => item.kind === 'plan' && item.value.hypothesis === label)
+      if (record?.kind !== 'plan') throw new Error('Missing submitted plan ' + label)
+      return record.value
+    }
+    const planOf = (plan: { id: string }) => {
+      const record = controller.view('parent').records.find(item => item.kind === 'plan' && item.value.id === plan.id)
+      if (record?.kind !== 'plan') throw new Error('Missing plan ' + plan.id)
+      return record.value
+    }
+    // Submission creates a pending plan; nothing runs and the model cannot settle it.
+    const first = await submit('approve me')
+    expect(first.status).toBe('pending')
+    expect(typeof first.submittedAt).toBe('number')
+    expect(first.decision).toBeUndefined()
+    await expect(send({ kind: 'approve', planId: first.id })).rejects.toThrow('operator')
+    await expect(controller.execute('parent', first.id, randomUUID(), journal.view().revision, 'too-early', new AbortController().signal))
+      .rejects.toThrow('Plan is not approved')
+    expect(run).not.toHaveBeenCalled()
+    // The operator approves; the plan runs exactly once.
+    await send({ kind: 'approve', planId: first.id }, true)
+    const approved = planOf(first)
+    expect(approved.status).toBe('approved')
+    expect(typeof approved.approvedUntil).toBe('number')
+    expect(approved.decision).toMatchObject({ by: 'operator', outcome: 'approved' })
+    expect(typeof approved.decision?.at).toBe('number')
+    await expect(send({ kind: 'approve', planId: first.id }, true)).rejects.toThrow('Only a pending plan')
+    await controller.execute('parent', first.id, randomUUID(), journal.view().revision, 'after-approval', new AbortController().signal)
+    expect(run).toHaveBeenCalledTimes(1)
+    // The operator declines a second plan with a reason; it is revoked and never runs.
+    const second = await submit('decline me')
+    await send({ kind: 'revoke', planId: second.id, reason: 'Too intrusive for this scope' }, true)
+    const declined = planOf(second)
+    expect(declined.status).toBe('revoked')
+    expect(declined.approvedUntil).toBe(0)
+    expect(declined.decision).toMatchObject({ by: 'operator', outcome: 'declined', reason: 'Too intrusive for this scope' })
+    expect(typeof declined.decision?.at).toBe('number')
+    await expect(controller.execute('parent', second.id, randomUUID(), journal.view().revision, 'declined', new AbortController().signal))
+      .rejects.toThrow('Plan is not approved')
+    expect(run).toHaveBeenCalledTimes(1)
+  })
   it('lets an operator reconcile stopped checks without resuming the project', async () => {
     const { controller, send, assetId, journal } = await harness()
     await send({ kind: 'check', check: { assetId, title: 'Read caller', phase: 'assessment', criterion: 'Read the caller', dependencies: [], evidenceIds: [] } })

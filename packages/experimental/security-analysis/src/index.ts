@@ -104,6 +104,30 @@ const HARNESS_IDENTITY_SECTION = 'harness:identity'
 import { SecurityEvolution, evolutionConfig, type EvolutionConfig } from './evolution.ts'
 import { EvolutionStore } from './evolution-store.ts'
 import type { EvolutionView, EvolutionBundle } from './evolution-model.ts'
+import type { ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
+import type { ValidationPlan } from './workbench/model.ts'
+
+/**
+ * Describe a pending plan for the operator's approval prompt.
+ * @param plan - the plan awaiting a decision.
+ * @returns the question, the claim it tests, and exactly what will run.
+ */
+function planApprovalReason(plan: ValidationPlan): string {
+  const operation = plan.operation
+  const lines = ['Approve this validation plan?', `Claim: ${plan.hypothesis}`, `Runtime: ${operation.provider} / ${operation.operation}`]
+  const steps = operation.parameters.steps
+  if (Array.isArray(steps)) for (const [index, step] of steps.entries()) {
+    const entry = step as { tool?: unknown; args?: unknown }
+    const argv = Array.isArray(entry.args) ? entry.args.map(String).join(' ') : ''
+    // Only a string tool id is shown as given; any other value would stringify into a misleading label.
+    const tool = typeof entry.tool === 'string' ? entry.tool : '(unnamed step)'
+    lines.push(`Step ${index + 1}: ${tool} ${argv}`.trimEnd())
+  }
+  const sourceDir = operation.parameters.sourceDir ?? operation.parameters.program
+  if (typeof sourceDir === 'string') lines.push(`Target: ${sourceDir}`)
+  lines.push(`Duration: up to ${Math.round(plan.durationMs / 1000)} s`, `Impact: ${operation.impact}`, `Cleanup: ${plan.cleanup}`)
+  return lines.join('\n')
+}
 
 const scopeKinds = [...recordSchema.options.map(option => option.shape.kind.value), 'http', 'http-identities']
 
@@ -290,7 +314,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
     knowledgeIntervalMs: Schema.number().step(1).min(0).max(2147483647).default(3600000),
     knowledgeInputBytes: Schema.number().step(1).min(4096).default(131072),
     knowledgeOutputTokens: Schema.number().step(1).min(1).default(8192),
-    modelResultBytes: Schema.number().step(1).min(1024).default(16384),
+    modelResultBytes: Schema.number().step(1).min(1024).default(20480),
     activityPageSize: Schema.number().step(1).min(1).max(100).default(20),
     analysisTurnTokens: Schema.number().step(1).min(0).default(120000),
     analysisReviewSteps: Schema.number().step(1).min(1).default(12),
@@ -744,9 +768,63 @@ export default class SecurityWorkbench extends TypertRemoteService {
     )
     ctx.tools.register(
       defineTool({
+        name: 'security_plan_mining',
+        description: 'Propose one mining build or run as structured fields; the Host wraps them into a pending validation plan. Prefer this over hand-writing a plan command. Call security_execute on the returned planId: the operator is asked to approve it there.',
+        parameters: {
+          checkId: { type: 'string', required: true, description: 'Validation check this plan belongs to.' },
+          hypothesis: { type: 'string', required: true, description: 'What the run will show and why it distinguishes the claim.' },
+          expectedObservation: { type: 'string', required: true, description: 'Observation that would support the hypothesis.' },
+          cleanup: { type: 'string', required: true, description: 'What the run leaves behind and how it is removed.' },
+          durationMs: { type: 'integer', required: true, description: 'Upper bound for every step together, within the deployment limit.' },
+          kind: { type: 'string', required: true, description: 'build or run.' },
+          buildTag: { type: 'string', required: true, description: 'Unique lowercase identity of this build tree, for example ndpi-vuln-asan; one tag per source variant.' },
+          sourceDir: { type: 'string', description: 'Build only: absolute Host directory of the source to compile, inside the environment workspace. Use the task source directory itself; do not copy it elsewhere.' },
+          steps: { type: 'array', required: true, description: 'Build only: ordered steps. Each step is one tool call, not a shell line.', items: { type: 'object', properties: {
+            tool: { type: 'string', required: true, description: 'Tool id registered in the mining environment, for example sh, make, gcc, cmake.' },
+            args: { type: 'array', required: true, items: { type: 'string' }, description: 'Literal argv. Write {sourceDir} and {buildRoot} as tokens; the Host replaces them with the paths the container sees, also inside a sh -c command string.' },
+          }, additionalProperties: false } },
+          program: { type: 'string', description: 'Run only: program path relative to the build root.' },
+          args: { type: 'array', items: { type: 'string' }, description: 'Run only: program arguments; {buildRoot} tokens are replaced.' },
+          input: { type: 'string', description: 'Run only: text supplied to the program on stdin.' },
+        },
+        output,
+        execute: async (args, exec) => {
+          if (!exec.agent) throw new Error('Security tools require a session')
+          const controller = await this.ready
+          const binding = controller.binding(exec.agent.id)
+          if (binding?.role !== 'coordinator') throw new Error('Coordinator role required')
+          const before = controller.view(exec.agent.id)
+          const mining = before.records.filter((record): record is Extract<typeof record, { kind: 'asset' }> => record.kind === 'asset')
+            .find(record => record.value.engagementId === binding.engagementId
+              && 'kind' in record.value && (record.value.kind === 'workspace' || record.value.kind === 'source'))
+          if (!mining) throw new Error('No source target is registered for this task')
+          const base = { provider: 'mining', environmentId: 'mining', assetId: mining.value.id, approvalUse: 'single-execution', impact: 'analysis-write' }
+          const operation = args.kind === 'build'
+            ? { ...base, operation: 'build', parameters: { sourceDir: args.sourceDir, buildTag: args.buildTag,
+              steps: args.steps.map((step: { tool: string; args: string[] }) => ({ tool: step.tool, args: step.args })) } }
+            : { ...base, operation: 'run', parameters: { buildTag: args.buildTag, program: args.program, args: args.args ?? [],
+              ...(args.input ? { input: args.input } : {}) } }
+          const after = await controller.command(exec.agent.id, {
+            operationId: JSON.stringify(['plan-mining', exec.agent.id, exec.callId]),
+            expectedRevision: before.revision,
+            action: { kind: 'plan', checkId: args.checkId, operation, hypothesis: args.hypothesis,
+              expectedObservation: args.expectedObservation, impact: 'Build and run outputs stay inside the isolated build root',
+              cleanup: args.cleanup, durationMs: args.durationMs } },
+          false, AbortSignal.any([exec.signal, this.shutdown.signal])).catch((error: unknown) => { throw analysisFailure(error) })
+          const fresh = after.records.filter((record): record is Extract<typeof record, { kind: 'plan' }> => record.kind === 'plan'
+            && record.value.engagementId === binding.engagementId
+            && !before.records.some(prior => prior.kind === 'plan' && prior.value.id === record.value.id))
+          return json({ ...commandReceipt(before, after, Math.floor(config.modelResultBytes / 2)),
+            planId: fresh.at(-1)?.value.id ?? null, status: fresh.at(-1)?.value.status ?? null,
+            next: 'The plan is pending. Call security_execute with this planId; the operator is asked to approve it there.' })
+        },
+      }),
+    )
+    ctx.tools.register(
+      defineTool({
         name: 'security_execute',
         description:
-          'Execute one approved immutable plan; returns a managed job. Collect it through job_output. Reuse operationId only when retrying the same execution.',
+          'Execute one validation plan; returns a managed job. Collect it through job_output. Reuse operationId only when retrying the same execution. A pending plan asks the operator to approve it inside this call and returns their decision; an approved plan runs at once.',
         parameters: {
           planId: { type: 'string', required: true },
           operationId: { type: 'string', required: true },
@@ -758,6 +836,32 @@ export default class SecurityWorkbench extends TypertRemoteService {
           if (!owner) throw new Error('Security tools require a session')
           const controller = await this.ready
           if (controller.binding(owner.id)?.role !== 'coordinator') throw new Error('Coordinator role required')
+          const plan = controller.view(owner.id).records.find(record => record.kind === 'plan' && record.value.id === args.planId)
+          if (plan?.kind !== 'plan') throw new Error('Unknown plan for this task')
+          // A pending plan is settled by the operator here: the call waits on their answer and the turn stays open.
+          // Settling commits a revision, so the execution below carries the revision observed afterwards.
+          let expectedRevision = args.expectedRevision
+          if (plan.value.status === 'pending') {
+            const signal = AbortSignal.any([exec.signal, this.shutdown.signal])
+            const settle = (action: { kind: 'approve' | 'revoke'; planId: string }) => controller.command(owner.id,
+              { operationId: JSON.stringify(['plan-' + action.kind, owner.id, exec.callId]),
+                expectedRevision: controller.view(owner.id).revision, action }, true, signal)
+            // A deployment that lets sessions approve their own plans has already granted that authority; nobody is asked.
+            const outcome: ApprovalOutcome = config.approval.sessionSelfApprove ? 'allowed-once'
+              : await (ctx.get('approval')?.request({ agent: owner, toolName: 'security_execute', callId: exec.callId,
+                reason: planApprovalReason(plan.value), signal }) ?? Promise.resolve('unavailable'))
+            exec.signal.throwIfAborted()
+            if (outcome === 'rejected') {
+              const settled = await settle({ kind: 'revoke', planId: args.planId })
+              expectedRevision = settled.revision
+              return json({ planId: args.planId, status: 'revoked', approved: false, outcome,
+                next: 'The operator declined this plan. Do not retry it; revise the approach or record the limitation.' })
+            }
+            if (outcome !== 'allowed-once') return json({ planId: args.planId, status: plan.value.status, approved: false, outcome,
+              next: 'The approval was not answered, so the plan stays pending. Call security_execute again to ask the operator.' })
+            const settled = await settle({ kind: 'approve', planId: args.planId })
+            expectedRevision = settled.revision
+          }
           const id = ctx.jobs.start({
             owner: owner.id,
             kind: 'security-check',
@@ -769,7 +873,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
                 owner.id,
                 args.planId,
                 args.operationId,
-                args.expectedRevision,
+                expectedRevision,
                 exec.callId,
                 AbortSignal.any([abort.signal, this.shutdown.signal]),
               )

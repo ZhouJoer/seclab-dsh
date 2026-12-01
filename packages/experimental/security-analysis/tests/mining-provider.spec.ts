@@ -50,10 +50,20 @@ it('resolves build tokens to the isolated exchange build root and stays idempote
   const resolved = await provider.prepare(request, context)
   const buildRoot = join(exchange, 'mining', 'cve-asan')
   expect(resolved).toMatchObject({ impact: 'analysis-write', parameters: { buildRoot, sourceDir: source, steps: [
-    { tool: 'cmake', args: ['-S', source, '-B', buildRoot, '-DCMAKE_C_FLAGS=-fsanitize=address'] },
-    { tool: 'make', args: ['-C', buildRoot, '-j2'] },
+    { tool: 'cmake', args: ['-S', '/workspace/json-c', '-B', '/dsh-inputs/mining/cve-asan', '-DCMAKE_C_FLAGS=-fsanitize=address'] },
+    { tool: 'make', args: ['-C', '/dsh-inputs/mining/cve-asan', '-j2'] },
   ] } })
   expect(provider.resolve(resolved, context)).toEqual(resolved)
+})
+it('substitutes tokens inside a compound shell step, which per-argument mapping cannot reach', async () => {
+  const { provider, context, source, exchange } = await fixture()
+  context.environment.tools.push({ id: 'sh', command: 'sh', versionArgs: [], source: 'image' })
+  const step = { tool: 'sh', args: ['-c', 'cp -a {sourceDir}/. {buildRoot}/tree && cd {buildRoot}/tree && sh autogen.sh'] }
+  const resolved = await provider.prepare({ ...buildRequest(source), parameters: { sourceDir: source, buildTag: 'cve-asan', steps: [step] } }, context)
+  expect(resolved.parameters.steps).toEqual([{ tool: 'sh', args: ['-c',
+    'cp -a /workspace/json-c/. /dsh-inputs/mining/cve-asan/tree && cd /dsh-inputs/mining/cve-asan/tree && sh autogen.sh'] }])
+  expect(resolved.parameters.sourceDir).toBe(source)
+  expect(exchange).toBeDefined()
 })
 it('rejects unmanaged environments, scripts, unknown tools and misplaced sources before approval', async () => {
   const { provider, context, source } = await fixture()
@@ -79,7 +89,7 @@ it('runs each approved step through its registered container tool and records pe
   expect(runProcess).toHaveBeenCalledTimes(2)
   const [ctx2, environment, toolId, args] = vi.mocked(runProcess).mock.calls.at(-1)!
   expect(toolId).toBe('make')
-  expect(args).toEqual(['-C', join(context.environment.exchangeRoot ?? '', 'mining', 'cve-asan'), '-j2'])
+  expect(args).toEqual(['-C', '/dsh-inputs/mining/cve-asan', '-j2'])
   expect(environment.tools.find(tool => tool.id === 'make')?.command).toBe('make')
   void ctx2
 })

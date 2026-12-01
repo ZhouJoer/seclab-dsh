@@ -219,7 +219,7 @@ function independentTool(ctx: Context, name: string, execute = vi.fn(async () =>
 }
 
 async function load(inheritJobTool = false, knowledgeIntervalMs = 0,
-  options: { fileSandbox?: boolean; advisor?: boolean; jobs?: boolean; browser?: boolean; externalKali?: boolean; bindings?: Record<string, string>; deviceId?: string; adapters?: boolean | 'deployment'; evolution?: Partial<EvolutionConfig>; installations?: ToolInstallation[]; dedicatedModel?: boolean; analysisTurnTokens?: number; analysisReviewSteps?: number; analysisWrapUpSteps?: number; analysisProgressCalls?: number; analysisCountCacheReads?: boolean; skills?: boolean; native?: boolean; taskIntake?: 'current' | 'other' | 'default'; maxConcurrentDelegations?: number; maxOutputBytes?: number; delegationTimeoutMs?: number } = {}) {
+  options: { fileSandbox?: boolean; advisor?: boolean; jobs?: boolean; browser?: boolean; externalKali?: boolean; bindings?: Record<string, string>; deviceId?: string; adapters?: boolean | 'deployment'; evolution?: Partial<EvolutionConfig>; installations?: ToolInstallation[]; dedicatedModel?: boolean; analysisTurnTokens?: number; analysisReviewSteps?: number; analysisWrapUpSteps?: number; analysisProgressCalls?: number; analysisCountCacheReads?: boolean; skills?: boolean; native?: boolean; taskIntake?: 'current' | 'other' | 'default'; maxConcurrentDelegations?: number; maxOutputBytes?: number; delegationTimeoutMs?: number; sessionSelfApprove?: boolean } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'dsh-workbench-loader-'))
   roots.push(root)
   const model = new ScopeModel()
@@ -320,6 +320,7 @@ async function load(inheritJobTool = false, knowledgeIntervalMs = 0,
                       : { maxConcurrentDelegations: options.maxConcurrentDelegations }),
                     ...(options.maxOutputBytes === undefined ? {} : { maxOutputBytes: options.maxOutputBytes }),
                     ...(options.delegationTimeoutMs === undefined ? {} : { delegationTimeoutMs: options.delegationTimeoutMs }),
+                    ...(options.sessionSelfApprove ? { approval: { sessionSelfApprove: true } } : {}),
                     ...(options.analysisCountCacheReads === undefined ? {}
                       : { analysisCountCacheReads: options.analysisCountCacheReads }),
                     ...(options.taskIntake ? { taskIntake: { maxAttempts: 3,
@@ -387,6 +388,12 @@ function webPrompt(text: string) {
   return createUserMessage({ content: [{ type: 'text', text }], source })
 }
 
+/** The one plan record of a task; refuses to continue with anything else. */
+function thePlan(controller: Awaited<Security['ready']>, agent: Agent, id: string) {
+  const record = controller.view(agent.id).records.find(item => item.kind === 'plan' && item.value.id === id)
+  if (record?.kind !== 'plan') throw new Error('Missing plan ' + id)
+  return record.value
+}
 function operator(controller: Awaited<Security['ready']>, agent: Agent) {
   return (action: Record<string, unknown>) => controller.command(agent.id, {
     operationId: JSON.stringify(action), expectedRevision: controller.view(agent.id).revision, action,
@@ -2092,6 +2099,80 @@ else if (args.includes('--output')) {
     const unknown = await execute(ctx, agent, 'security_help', { action: 'not-a-command' })
     expect(unknown.isError).toBe(true)
     expect(JSON.stringify(unknown)).toContain('Unknown security command action: not-a-command')
+  })
+  // A submitted plan is pending; security_execute asks the operator inside the call and branches on the answer.
+  async function runPendingPlan(outcome: 'allowed-once' | 'rejected' | 'cancelled' | 'self', selfApprove = false) {
+    const { ctx, agent, controller, model } = await load(false, 0, selfApprove ? { sessionSelfApprove: true } : {})
+    const send = operator(controller, agent)
+    await send({ kind: 'create', title: 'Approval fixture', objective: 'Run one approved request', environmentIds: ['local'], maxAttempts: 3 })
+    const path = join(agent.session.header.cwd!, 'plan-target.txt')
+    await writeFile(path, 'fixture')
+    await send({ kind: 'import', path, label: 'Owned fixture' })
+    const asset = controller.view(agent.id).records.find(item => item.kind === 'asset')!
+    if (asset.kind !== 'asset') throw new Error('Missing fixture asset')
+    await send({ kind: 'check', check: { assetId: asset.value.id, title: 'One approved request', phase: 'validation', criterion: 'One response', dependencies: [], evidenceIds: [] } })
+    const check = controller.view(agent.id).records.find(item => item.kind === 'check')!
+    const run = vi.fn(async () => ({ bytes: Buffer.from('observed'), mediaType: 'text/plain', summary: 'ran', incomplete: false, toolVersion: 'fixture' }))
+    controller.providers.register({ id: 'fixture-run', operations: ['request'], resolve: value => value, run })
+    await send({ kind: 'plan', checkId: check.value.id, operation: { provider: 'fixture-run', operation: 'request', assetId: asset.value.id,
+      environmentId: 'local', impact: 'observe', parameters: {} }, hypothesis: 'One request', expectedObservation: 'One response', impact: 'Read', cleanup: 'None', durationMs: 1000 })
+    const submitted = controller.view(agent.id).records.find(item => item.kind === 'plan')
+    if (submitted?.kind !== 'plan') throw new Error('Missing submitted plan')
+    const plan = submitted.value
+    expect(plan.status).toBe('pending')
+    const prompted: { reason?: string; toolName: string }[] = []
+    if (outcome !== 'self') ctx.on('approval/request', async (request) => { prompted.push(request); return outcome })
+    model.nativeCalls = [{ name: 'security_execute', args: { planId: plan.id, operationId: 'execute-1', expectedRevision: controller.view(agent.id).revision } }]
+    agent.followup(webPrompt('Run the validation plan.'))
+    await agent.whenIdle()
+    const result = agent.session.snapshotEvents().find(event => event.type === 'tool/result'
+      && event.data.message.toolCallId === model.nativeCallId(1))
+    if (result?.type !== 'tool/result') throw new Error('Missing security_execute result')
+    const text = result.data.message.content.filter(block => block.type === 'text').map(block => block.text).join('\n')
+    // Execution runs as a managed job; settle it before judging whether the provider was reached.
+    const jobId = (JSON.parse(text) as { jobId?: string }).jobId
+    if (jobId) {
+      const job = await ctx.jobs.wait(JobId(jobId), 10000, agent.id)
+      const execution = controller.view(agent.id).records.find(item => item.kind === 'execution' && item.value.planId === plan.id)
+      expect({ status: job.status, execution: execution?.kind === 'execution' ? execution.value : null })
+        .toMatchObject({ status: 'completed', execution: { status: 'completed' } })
+    }
+    return { prompted, text, after: thePlan(controller, agent, plan.id), run }
+  }
+  it('revokes a pending plan without running it when the operator rejects it', async () => {
+    const { prompted, text, after, run } = await runPendingPlan('rejected')
+    expect(prompted).toHaveLength(1)
+    expect(prompted[0]!.toolName).toBe('security_execute')
+    expect(String(prompted[0]!.reason)).toContain('Claim: One request')
+    expect(after).toMatchObject({ status: 'revoked', decision: { by: 'operator', outcome: 'declined' } })
+    expect(JSON.parse(text)).toMatchObject({ planId: after.id, status: 'revoked', approved: false, outcome: 'rejected' })
+    expect(run).not.toHaveBeenCalled()
+  })
+  it('keeps a pending plan when the approval is withdrawn unanswered', async () => {
+    const { prompted, text, after, run } = await runPendingPlan('cancelled')
+    expect(prompted).toHaveLength(1)
+    expect(after.status).toBe('pending')
+    expect(JSON.parse(text)).toMatchObject({ planId: after.id, status: 'pending', approved: false, outcome: 'cancelled' })
+    expect(run).not.toHaveBeenCalled()
+  })
+  it('runs a pending plan without asking anyone when the deployment lets sessions approve their own plans', async () => {
+    const { prompted, text, after, run } = await runPendingPlan('self', true)
+    expect(prompted).toHaveLength(0)
+    expect(after).toMatchObject({ status: 'approved', decision: { by: 'operator', outcome: 'approved' } })
+    const receipt = JSON.parse(text) as { planId: string; jobId: string }
+    expect(receipt.planId).toBe(after.id)
+    expect(receipt.jobId.length).toBeGreaterThan(0)
+    expect(run).toHaveBeenCalledTimes(1)
+  })
+  it('approves and runs a pending plan when the operator allows it', async () => {
+    const { prompted, text, after, run } = await runPendingPlan('allowed-once')
+    expect(prompted).toHaveLength(1)
+    expect(after.status).toBe('approved')
+    expect(typeof after.approvedUntil).toBe('number')
+    expect(after.decision).toMatchObject({ by: 'operator', outcome: 'approved' })
+    expect(typeof after.decision?.at).toBe('number')
+    expect((JSON.parse(text) as { planId: string }).planId).toBe(after.id)
+    expect(run).toHaveBeenCalledTimes(1)
   })
   it('loads independent providers and logs model-visible scope through the unchanged loop', async () => {
     const { ctx, agent, controller, model } = await load()

@@ -1323,6 +1323,7 @@ export class SecurityController {
               environmentHash: this.environmentHash(environment),
             }
             const hash = createHash('sha256').update(JSON.stringify(fields)).digest('hex')
+            // A created plan is submitted: it is complete and waits only for the operator.
             return [
               {
                 kind: 'plan',
@@ -1331,7 +1332,8 @@ export class SecurityController {
                   hash,
                   id: randomUUID(),
                   engagementId: project.id,
-                  status: 'draft',
+                  status: 'pending',
+                  submittedAt: Date.now(),
                 }),
               },
             ]
@@ -1340,14 +1342,20 @@ export class SecurityController {
           case 'revoke': {
             const item = scoped('plan', action.planId)
             if (item.kind !== 'plan') throw new Error('Plan required')
+            if (action.kind === 'approve' && item.value.status !== 'pending') throw new Error('Only a pending plan can be approved')
+            if (action.kind === 'revoke' && item.value.status !== 'pending' && item.value.status !== 'approved') throw new Error('Only a pending or approved plan can be revoked')
+            const approved = action.kind === 'approve'
             return [
               {
                 kind: 'plan',
-                value: {
+                value: validationPlanSchema.parse({
                   ...item.value,
-                  status: action.kind === 'approve' ? 'approved' : 'revoked',
-                  approvedUntil: action.kind === 'approve' ? Date.now() + this.options.approvalTtlMs : 0,
-                },
+                  status: approved ? 'approved' : 'revoked',
+                  approvedUntil: approved ? Date.now() + this.options.approvalTtlMs : 0,
+                  // Revoking a pending plan is the operator declining it; revoking an approved one withdraws consent.
+                  decision: { by: 'operator', outcome: approved ? 'approved' : item.value.status === 'pending' ? 'declined' : 'approved',
+                    at: Date.now(), ...(action.reason ? { reason: action.reason } : {}) },
+                }),
               },
             ]
           }

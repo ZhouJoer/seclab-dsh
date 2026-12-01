@@ -243,7 +243,18 @@ export const operationSchema = z
     approvalUse: z.literal('single-execution').optional(),
   })
   .strict()
-/** Approval binds the complete plan, including script content and target parameters. */
+/** Who settled a pending plan and why; absent while the plan still waits or was never submitted. */
+export const planDecisionSchema = z.object({
+  by: z.literal('operator'),
+  outcome: z.enum(['approved', 'declined']),
+  reason: z.string().optional(),
+  at: z.number().int().nonnegative(),
+}).strict()
+/**
+ * A validation plan moves draft → pending → approved | revoked.
+ * `pending` is the one waiting point: the plan is complete and only the operator can settle it.
+ * Approval binds the complete plan, including script content and target parameters.
+ */
 export const validationPlanSchema = z
   .object({
     id: id.transform(brandString<ValidationPlanId>),
@@ -257,8 +268,12 @@ export const validationPlanSchema = z
     durationMs: z.number().int().positive(),
     hash: digest,
     environmentHash: digest,
+    status: z.enum(['draft', 'pending', 'approved', 'revoked']),
+    /** Set when the plan was submitted to the operator. */
+    submittedAt: z.number().int().nonnegative().optional(),
+    /** Expiry of an approval; absent unless approved. */
     approvedUntil: z.number().int().nonnegative().optional(),
-    status: z.enum(['draft', 'approved', 'revoked']),
+    decision: planDecisionSchema.optional(),
   })
   .strict()
 /** Validated child conclusions; original interaction remains in the child Session. */

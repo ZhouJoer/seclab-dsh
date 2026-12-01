@@ -27,19 +27,23 @@ export function installation(environment: SecurityEnvironment, id: string): Tool
   if (!tool) throw new Error('Tool is not configured: ' + id)
   return tool
 }
+/** Fixed mount targets of a managed mining container, in the order `environmentPath` resolves them. */
+const containerMounts = [['exchangeRoot', '/dsh-inputs'], ['cwd', '/workspace']] as const
+
 /**
  * Map an owned host path into the selected container mounts.
  * @param environment - selected execution world.
  * @param path - provider argument; external-container arguments already use container paths.
  * @returns mapped path for managed mounts, otherwise the original argument. External containers do not stage Host files.
+ * @throws When an absolute host path lies outside both managed mounts. A path already inside a container mount passes through unchanged.
  */
 export function environmentPath(environment: SecurityEnvironment, path: string): string {
   if (environment.externalContainer) return path
   if (environment.kind !== 'docker' || !isAbsolute(path)) return path
-  for (const [host, target] of [
-    [environment.exchangeRoot, '/dsh-inputs'],
-    [environment.cwd, '/workspace'],
-  ] as const) {
+  // Tokens are substituted with container paths before this mapping; keep them stable across repeated mapping.
+  if (containerMounts.some(([, target]) => path === target || path.startsWith(target + '/'))) return path
+  for (const [key, target] of containerMounts) {
+    const host = environment[key]
     if (!host) continue
     const tail = relative(host, path)
     if (tail !== '..' && !tail.startsWith('..' + sep) && !isAbsolute(tail))
