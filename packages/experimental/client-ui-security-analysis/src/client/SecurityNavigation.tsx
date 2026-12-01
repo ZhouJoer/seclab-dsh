@@ -21,8 +21,11 @@ function associatedProject(directory: SecurityDirectorySnapshot, sessionId: Sess
 /** Start security analysis from the ordinary creation menu.
  * @param props - localized creation action and menu dismissal.
  * @returns the security creation mode. */
-export function NewAnalysisMenu(props: PropsLocale<typeof NS> & { close(): void; beginAnalysis(): void }) {
-  return <MenuItemButton onSelect={() => { props.close(); props.beginAnalysis() }}>{props.t('newAnalysis')}</MenuItemButton>
+export function NewAnalysisMenu(props: PropsLocale<typeof NS> & { close(): void; beginAnalysis(): void; beginMining(): void }) {
+  return <>
+    <MenuItemButton onSelect={() => { props.close(); props.beginAnalysis() }}>{props.t('newAnalysis')}</MenuItemButton>
+    <MenuItemButton onSelect={() => { props.close(); props.beginMining() }}>{props.t('newMiningTask')}</MenuItemButton>
+  </>
 }
 
 /** Persistent association mark; opening it never starts or resumes an analysis.

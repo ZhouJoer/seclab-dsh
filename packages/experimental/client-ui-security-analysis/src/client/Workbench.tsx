@@ -11,7 +11,6 @@ import type { NS, SecurityKey } from './locales.ts'
 import css from './Workbench.module.css'
 import { ToolPreferences, type ToolPreferenceActions } from './ToolPreferences.tsx'
 import { AnalysisStart } from './AnalysisStart.tsx'
-import { MiningStart } from './MiningStart.tsx'
 import { WorkspaceResources } from './WorkspaceResources.tsx'
 import { MaterialPanel } from './MaterialPanel.tsx'
 import { ProjectManagement, projectLabel } from './ProjectManagement.tsx'
@@ -24,9 +23,9 @@ import { TechnicalDetails } from './TechnicalDetails.tsx'
 
 /** Service actions injected by the Cordis browser plugin. */
 export interface WorkbenchActions extends ActivityActions, ToolPreferenceActions {
-  sendAnalysis(sessionId: SessionId, objective: string): Promise<void>
+  sendAnalysis(this: void, sessionId: SessionId, objective: string): Promise<void>
   /** Open the native composer with an objective draft, preserving any existing draft and attachments. */
-  openAnalysisChat(sessionId: SessionId, objective: string): void
+  openAnalysisChat(this: void, sessionId: SessionId, objective: string): Promise<void>
   /** Re-pull authoritative records after a new connection generation. */
   subscribeReset(this: void, listener: () => void): () => void
   manageProject(projectId: string, input: string): Promise<void>
@@ -49,6 +48,8 @@ export type WorkbenchProps = Pick<PropsRuntime<'security.workbench.session'>, 's
     snapshot?: WorkbenchView
     initialTab: 'overview' | 'planApprovals' | 'checks' | 'environments'
     focusCheckId?: string | undefined
+    /** Open the mining creation page; supplied where the host owns task navigation. */
+    beginMining?: (() => void) | undefined
   }
 const settingsTabs = ['environments', 'checks', 'planApprovals', 'reviews', 'knowledge'] as const
 type Tab = typeof settingsTabs[number] | 'overview' | 'findings' | 'reports'
@@ -217,6 +218,7 @@ export function Workbench(props: WorkbenchProps) {
   const evidence = view.records.filter(item => item.kind === 'evidence')
   const blockedChecks = checks.filter(item => item.value.status === 'blocked' || item.value.status === 'interrupted')
   const childReports = view.records.filter(item => item.kind === 'binding' && item.value.report)
+  const pendingPlans = view.records.filter(item => item.kind === 'plan' && item.value.status === 'pending')
   return (
     <>
       {open && !configuration && (error ? <p role="alert">{error}
@@ -239,6 +241,7 @@ export function Workbench(props: WorkbenchProps) {
                   action: { kind: 'unseal', unsealed } }))
                 if (activeSession.current === sessionId) await load()
               }} />}
+            {tab !== 'overview' && <button onClick={() => { setTab('overview'); setDetail('') }}>{t('dashboardOverview')}</button>}
             <button disabled={busy > 0} onClick={() => void perform(load)}>{t('refresh')}</button>
             {project?.kind === 'engagement' && (
               <button disabled={busy > 0} onClick={() => void perform(() => command({ kind: 'leave' }))}>{t('leaveProject')}</button>
@@ -354,9 +357,14 @@ export function Workbench(props: WorkbenchProps) {
                               await command({ kind: 'report' })
                               if (activeSession.current === sessionId) setTab('reports')
                             })}>{t('generateReport')}</button>
+                            {props.beginMining && <button disabled={busy > 0} onClick={props.beginMining}>{t('newMiningTask')}</button>}
                             <button onClick={() => { setOpen(false) }}>{t('backToConversation')}</button>
                           </div>
                         </section>
+                        {pendingPlans.length > 0 && <section className={css.blockedCard} role="status">
+                          <div className={css.sectionHeading}><h3>{t('pendingPlanHint')} ({pendingPlans.length})</h3>
+                            <button disabled={busy > 0} onClick={() => { setTab('planApprovals'); setDetail('') }}>{t('planApprovals')}</button></div>
+                        </section>}
                         <div className={css.metrics}>
                           <article><span>{t('confirmedFindings')}</span><strong>{findings.filter(item => item.value.status === 'confirmed').length}</strong></article>
                           <article><span>{t('pendingFindings')}</span><strong>{findings.filter(item => ['suspected', 'inconclusive'].includes(item.value.status)).length}</strong></article>
@@ -418,33 +426,14 @@ export function Workbench(props: WorkbenchProps) {
                           }}
                           continueInChat={(objective) => {
                             if (activeSession.current !== sessionId) throw new Error(t('analysisSessionChanged'))
-                            props.openAnalysisChat(sessionId, objective)
+                            return props.openAnalysisChat(sessionId, objective)
                           }}
                           started={() => { if (activeSession.current === sessionId) setOpen(false) }} />
-                        <MiningStart key={sessionId + '-mining'} t={t} disabled={busy > 0 || running || maxAttempts === undefined}
-                          workspaceEnvironmentIds={workspace?.environmentIds}
-                          defaultTaskContext={workspace?.taskContext} taskContextMaxBytes={configuration.taskContextMaxBytes}
-                          limits={configuration.materialLimits} environments={configuration.environments}
-                          prepare={async (input) => {
-                            if (maxAttempts === undefined) throw new Error(t(workspace ? 'missingAttemptLimit' : 'missingAnalysisWorkspace'))
-                            await props.importMaterials(sessionId, JSON.stringify({
-                              operationId: input.operationId, expectedRevision: view.revision,
-                              material: input.material, target: input.target ? { ...input.target,
-                                environmentId: input.environmentId, label: input.title } : undefined,
-                              title: input.title, objective: input.objective,
-                              taskContext: input.taskContext, moduleSelection: input.moduleSelection,
-                              resources: { environmentIds: input.environmentIds, maxAttempts },
-                            }))
-                          }}
-                          send={async (objective) => {
-                            if (activeSession.current !== sessionId) throw new Error(t('analysisSessionChanged'))
-                            await props.sendAnalysis(sessionId, objective)
-                          }}
-                          continueInChat={(objective) => {
-                            if (activeSession.current !== sessionId) throw new Error(t('analysisSessionChanged'))
-                            props.openAnalysisChat(sessionId, objective)
-                          }}
-                          started={() => { if (activeSession.current === sessionId) setOpen(false) }} />
+                        <details className={css.secondaryDetails}>
+                          <summary>{t('miningTaskTitle')}</summary>
+                          <p>{t('miningInPlaceHint')}</p>
+                          {props.beginMining && <button disabled={busy > 0} onClick={props.beginMining}>{t('newMiningTask')}</button>}
+                        </details>
                         <button onClick={() => { setOpen(false) }}>{t('backToConversation')}</button>
                       </>
                     )}

@@ -1,0 +1,85 @@
+// @vitest-environment jsdom
+/** The mining creation page analyzes a source directory in place: a workspace and task are created, nothing is copied. @module */
+import { afterEach, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
+import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
+import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import { MiningCreation } from '../src/client/MiningCreation.tsx'
+import { workbenchConfiguration } from './configuration-fixture.client.ts'
+import { zh } from '../src/client/locales.ts'
+
+const workspaceId = 'workspace' as WorkspaceId
+const sourceWorkspaceId = 'source-workspace' as WorkspaceId
+const sessionId = 'session-1' as SessionId
+
+function mount(overrides: Record<string, unknown> = {}) {
+  const api = {
+    configurationForWorkspace: vi.fn(async () => workbenchConfiguration({
+      environments: [{ id: 'mining', label: 'Mining', tools: [], kind: 'docker' }, { id: 'local', label: 'Local', tools: [], kind: 'local' }],
+      workspace: { cwd: '/workspace', revision: 0, configured: true, environmentIds: ['local', 'mining'], maxAttempts: 3 },
+    })),
+    configureAnalysisWorkspace: vi.fn(async () => workbenchConfiguration()),
+    startAnalysis: vi.fn(async (_id: WorkspaceId, _input: string) => ({ sessionId, projectId: 'task' })),
+    createWorkspace: vi.fn(async (_path: string) => sourceWorkspaceId),
+    sendAnalysis: vi.fn(async () => {}),
+    openAnalysisChat: vi.fn(),
+    openChat: vi.fn(),
+    ...overrides,
+  }
+  render(<MiningCreation t={makeTranslate(zh, commonZh)} workspaceId={workspaceId} {...api} />)
+  return api
+}
+
+afterEach(cleanup)
+
+it('registers the directory as a workspace and starts the task there without copying files', async () => {
+  const api = mount()
+  await screen.findByText(zh.miningCreationHint)
+  expect(api.createWorkspace).not.toHaveBeenCalled()
+  fireEvent.change(screen.getByLabelText(zh.miningSourcePath), { target: { value: 'D:/cve/ndpi/vulnerable' } })
+  const start = screen.getByRole<HTMLButtonElement>('button', { name: zh.miningStart })
+  expect(start.disabled).toBe(false)
+  await act(async () => { fireEvent.click(start) })
+  expect(api.createWorkspace).toHaveBeenCalledTimes(1)
+  expect(api.createWorkspace).toHaveBeenCalledWith('D:/cve/ndpi/vulnerable')
+  expect(api.startAnalysis).toHaveBeenCalledTimes(1)
+  const call = api.startAnalysis.mock.calls[0]
+  if (!call) throw new Error('startAnalysis was not called')
+  const [targetWorkspace, raw] = call
+  expect(targetWorkspace).toBe(sourceWorkspaceId)
+  const request = JSON.parse(raw) as { title: string; sessionId: string; environmentIds: string[]; operationId: string; material?: unknown }
+  expect(request.title).toBe('vulnerable')
+  expect(request.sessionId).toMatch(/^[0-9a-f-]{36}$/u)
+  expect([...request.environmentIds].sort()).toEqual(['local', 'mining'])
+  expect(request.operationId).toMatch(/^[0-9a-f-]{36}$/u)
+  expect(request.material).toBeUndefined()
+  expect(api.sendAnalysis).toHaveBeenCalledWith(sessionId, expect.stringContaining('D:/cve/ndpi/vulnerable'))
+  expect(api.openChat).toHaveBeenCalledWith(sessionId)
+})
+
+it('reuses one workspace, task and conversation when the same directory is retried', async () => {
+  const startAnalysis = vi.fn(async (_id: WorkspaceId, _input: string) => ({ sessionId, projectId: 'task' }))
+  startAnalysis.mockRejectedValueOnce(new Error('Task creation failed'))
+  const api = mount({ startAnalysis })
+  await screen.findByText(zh.miningCreationHint)
+  fireEvent.change(screen.getByLabelText(zh.miningSourcePath), { target: { value: 'D:/cve/ndpi/vulnerable' } })
+  const save = () => screen.getByRole('button', { name: zh.saveAnalysisAndChat })
+  await act(async () => { fireEvent.click(save()) })
+  await screen.findByText('Task creation failed', { exact: false })
+  await act(async () => { fireEvent.click(save()) })
+  await waitFor(() => { expect(api.openAnalysisChat).toHaveBeenCalledTimes(1) })
+  expect(api.createWorkspace).toHaveBeenCalledTimes(1)
+  expect(api.startAnalysis).toHaveBeenCalledTimes(2)
+  expect(api.startAnalysis.mock.calls[0]).toEqual(api.startAnalysis.mock.calls[1])
+  expect(api.sendAnalysis).not.toHaveBeenCalled()
+})
+
+it('refuses to start without a mining environment and explains why', async () => {
+  mount({ configurationForWorkspace: vi.fn(async () => workbenchConfiguration()) })
+  await screen.findByText(zh.miningCreationHint)
+  fireEvent.change(screen.getByLabelText(zh.miningSourcePath), { target: { value: 'D:/cve/ndpi/vulnerable' } })
+  expect((await screen.findByRole('alert')).textContent).toBe(zh.miningNoEnvironment)
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: zh.miningStart }).disabled).toBe(true)
+})

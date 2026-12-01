@@ -40,6 +40,7 @@ type Tab = 'graphTitle' | 'overview' | 'activityEntry' | 'assets' | 'findings' |
 /** Native Session ownership and project-scoped reads injected by the plugin. */
 export interface DashboardActions extends ProjectActions, ActivityActions, ImprovementActions, HttpActions, ToolPreferenceActions {
   beginAnalysis(): void
+  beginMining(this: void): void
   openChat(id: SessionId): void
   selectDestination(projectId: string): void
   generateReport(sessionId: SessionId, revision: number): Promise<WorkbenchView>
@@ -141,7 +142,7 @@ export function Dashboard(props: Props) {
     ? workspaceTarget.value.root : project?.workspaceMaterials?.root
   const reports = view.records.filter(item => item.kind === 'report')
   const blocked = view.records.filter(item => item.kind === 'check').filter(item => ['blocked', 'interrupted'].includes(item.value.status))
-  const pendingPlans = view.records.filter(item => item.kind === 'plan' && item.value.status === 'draft')
+  const pendingPlans = view.records.filter(item => item.kind === 'plan' && item.value.status === 'pending')
   const chosenEvidence = evidence.find(item => item.value.id === evidenceId)?.value
   const selectedReport = reportId || reports.at(-1)?.value.id || ''
   const recommendationsAvailable = Boolean(reports.find(item => item.value.id === selectedReport)?.value.recommendationsMarkdown)
@@ -303,7 +304,7 @@ export function Dashboard(props: Props) {
   return <section ref={root} className={`${css.root} ${project?.unsealed ? css.unsealed : ''}`} aria-label={t('title')}>
     <div className={css.main}>
       <header className={css.topbar}><h1>{t('dashboardTitle')}</h1>
-        <div className={css.actions}><button disabled={busy} onClick={() => { props.refreshDirectory(); void perform(refresh) }}>{t('refresh')}</button><button className={css.primary} onClick={() => { props.beginAnalysis() }}>{t('newAnalysis')}</button>
+        <div className={css.actions}><button disabled={busy} onClick={() => { props.refreshDirectory(); void perform(refresh) }}>{t('refresh')}</button><button className={css.primary} onClick={() => { props.beginAnalysis() }}>{t('newAnalysis')}</button><button onClick={() => { props.beginMining() }}>{t('newMiningTask')}</button>
           {project && <ProjectUnseal key={`unseal:${project.id}`} t={t} value={project.unsealed}
             disabled={busy || !!project.archived} save={async (unsealed) => {
               const current = generation.current
@@ -422,6 +423,7 @@ export function Dashboard(props: Props) {
           </details>
           {!project.archived && pendingPlans.length > 0 && <div className={css.notice}>
             <p role="status">{t('pendingPlanHint')} ({pendingPlans.length})</p>
+            <button disabled={busy} onClick={() => void perform(() => connect(false, false, true, true))}>{t('planApprovals')}</button>
           </div>}
           {project.stopped && !project.archived && <div className={css.notice}><p>{t('dashboardStoppedHint')}</p><button disabled={busy} onClick={() => void perform(() => connect(true, true))}>{t('resume')}</button></div>}
           {missingSession && <div className={css.notice}><p>{t('dashboardMissingSession')}</p>{workspacePicker}<button className={css.primary} disabled={busy || !selectedWorkspace} onClick={() => void perform(() => connect(true, project.stopped))}>{t('dashboardContinue')}</button></div>}
@@ -514,7 +516,8 @@ export function Dashboard(props: Props) {
         <div className={css.actions}><button onClick={() => { setExpanded(value => !value) }}>{t(expanded ? 'restoreAssistant' : 'expandAssistant')}</button>
           <button onClick={() => { setAdvanced(false); void perform(refresh) }}>{t('close')}</button></div></header>
       <props.SessionProvider session={reference}>
-        {props.renderSettings({ advancedOpen: advanced, reviewOpen, focusCheckId, snapshot: view })}
+        {props.renderSettings({ advancedOpen: advanced, reviewOpen, focusCheckId, snapshot: view,
+          beginMining: props.beginMining })}
       </props.SessionProvider></aside>}
   </section>
 }

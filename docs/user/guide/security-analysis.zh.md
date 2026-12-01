@@ -187,7 +187,9 @@ pnpm security
 
 ## 4. 批准与停止验证
 
-从任务或**调查链路**中的验证计划打开**计划审批**，检查目标、脚本、预期观察、影响、时限及清理方案；展开计划详情可查看版本哈希与参数。批准所展示的计划版本。改变目标、脚本或环境需要创建新计划，批准也会到期。**停止分析任务**阻止新操作，并取消正在执行的 provider 和委派工作。恢复不会自动重放未完成的注入或进程创建。
+智能体提交的计划在你做出决定前处于**等待批准**状态。智能体的下一步是执行它，而这次执行会在对话中向你显示审批提示；左侧会话行也会标出等待状态，因此从任务页进入的任务同样能找到它。提示列出每个步骤、目标和时限。批准后计划立即执行；拒绝后智能体会收到指引，调整方案。
+
+同样的计划也列在从任务或**调查链路**中的验证计划打开的**计划审批**里，可在那里检查目标、脚本、预期观察、影响、时限及清理方案，展开计划详情查看版本哈希与参数，并批准、拒绝或撤销。等待批准的计划在任务列表中优先于运行中状态显示。改变目标、脚本或环境需要创建新计划，批准也会到期；主机重启会撤销尚未执行的批准，仍在等待的计划则继续等待。**停止分析任务**阻止新操作，并取消正在执行的 provider 和委派工作。恢复不会自动重放未完成的注入或进程创建。
 
 区分疑似、已验证、已反驳和证据不足的发现。工具执行成功本身不代表存在漏洞。共享经验需要操作者审核，始终作为参考材料，不能直接成为项目证据。
 
@@ -225,7 +227,7 @@ Windows Frida 的正常结束和取消，以及 Docker 生命周期已有本地�
 3. 返回聊天工作台并刷新。在 **高级详情** → **资产** 中选择靶场环境，填写 Web 目标名称和允许的路径前缀（初次可用 /），登记已启动目标。重置后须重新登记。
 4. 添加检查并准备计划：provider 为 web，operation 为 request，parameters 为 {"path":"/","method":"GET"}。填写假设、预期响应、持续时间、影响和清理说明，核对并批准具体版本后执行。HTTP 采集支持 GET 和 HEAD；记录重定向但不跟随。
 5. 根据已保存证据记录疑似发现。请协调者委派新的 reviewer 子 Session 复核；复核者调用 security_review，提交发现哈希、`basis`（`static` 或 `runtime`）、支持/反对证据和不确定性。在 **高级详情** → **独立复核** 页面应用结论。静态结论须有完整的实现材料；运行验证结论须有已完成批准计划的完整证据。修改发现会使复核失效。
-6. 使用会话模型或配置的专用模型，在 **报告** 页面生成报告。项目侧栏保留简短 Markdown 报告、完整 JSON 和可选的补充发现附表。正文概括安全判断、修复、可复用经验与未覆盖范围。输入或输出超出配置限额时，不会发布新报告。分析预算默认不计重复的缓存读取。接近探索限额时，DSH 会要求给出阶段总结，说明已保存的结果和未完成检查。可沿着下一项具体行动继续使用这些结果；阶段总结不代表调查已完成。
+6. 智能体保存结论后，在 **报告** 页面生成报告。这一步不调用模型：报告由已保存的结论和证据排版而成，因此开头即是一句话结论和一张发现表（影响、触发条件、状态），或是带覆盖范围说明的明确“未发现”声明。随后是修复建议；验证过程、方法、限制、范围与引用作为支撑细节置于其后。项目侧栏保留该 Markdown 报告、完整 JSON 和可选的补充发现附表。已保存的结论缺少一句话结论时回退为摘要；输出超出配置限额时，不会发布新报告。分析预算默认不计重复的缓存读取。接近探索限额时，DSH 会要求给出阶段总结，说明已保存的结果和未完成检查。可沿着下一项具体行动继续使用这些结果；阶段总结不代表调查已完成。
 
 Nuclei 与 Metasploit 专用 provider 执行、审核模块目录、Vulhub 编排及通过这些 provider 访问任意外部目标尚不可用。配方安装其二进制不代表 provider 能力已可用。John provider 仅进行固定能力检测，离线密码审计后续实现。构建失败时查看记录的错误，先停止已拥有资源再重试。Host 重启将未完成靶场标为待核对，不会重放检查。
 
@@ -234,7 +236,7 @@ Nuclei 与 Metasploit 专用 provider 执行、审核模块目录、Vulhub 编�
 
 挖掘环境在受管 Docker 容器内用 sanitizer 重编译导入的 C/C++ 源码并运行复现程序。单独准备的镜像需要[开发 Dockerfile](../../../packages/experimental/security-analysis/resources/toolbox/Dockerfile)所列的构建工具和 `/opt/dsh-toolbox/diffcheck.py`。在 `environments[].tools` 下注册工具，并上调 `maxDurationMs` 使完整 sanitizer 构建能放入一次审批计划。`pnpm security:toolbox --environment ID --group kali-firmware` 只预览共享管理器的 Kali 软件包安装，不准备基准镜像，也不安装差分辅助脚本。该基准需要可导入的源码树以及修复引用或两个版本。没有源码的固件镜像应通过 `security-firmware` 方法按普通调查任务分析。
 
-该能力为实验性且仅限手动：对话不会自动启动挖掘，工具箱只在折叠卡片中展示。`pnpm security:cve-bench prepare [--force]` 将每个种子案例固定的漏洞与修复 commit 克隆到 `.dsh/cve-bench/`，写出 `patch.diff` 作为唯一线索，并生成盲测任务与 overlay。`pnpm security:cve-bench run [--launch]` 打印无头启动命令，或以 `--launch` 直接执行；无头会话把工作台存储钉在案例工作区内，对该一次性工作区开启 `approval.sessionSelfApprove`（会话自建任务并自批 mining 计划；其他所有场景仍默认逐条 operator 审批），并对 `webAccess: off` 的案例禁用 web 搜索/抓取工具，使盲态约束落在机制而非提示词上。`pnpm security:cve-bench verify --case <id>` 在 toolbox 镜像内重执行每对已记录的 mining 运行，结构化解析 AddressSanitizer 报告并写出 `verify.json`；`pnpm security:cve-bench grade --case <id>` 读取案例 journal（或 `--report <report.json>` 导出）评分，机械差分结果优先于文本匹配。无头结果按设计不出现在操作员的 Web 工作台里。`pnpm security:cve-bench web --case <id>` 在准备好的案例工作区上打开常规 Web 工作台，供操作员驱动运行：在对话 Workbench 概览页的“挖掘任务”表单提交目标（源码路径、二进制上传或网页目标，以及再发现线索），在计划审批中逐条批准 mining 计划，结束后对同一份 journal 执行 `verify` 与 `grade`。`pnpm security:cve-bench review --case <id>` 则把同一工作台打开在已完成运行的 journal 上，可在现有侧栏浏览任务、计划、证据与 finding；两个入口都不改动任何网页功能。任务全程看不到 CVE 编号或公告文字；复现标准是同一 PoC 在漏洞构建上触发 sanitizer 崩溃而修复构建正常结束。案例分 tier：`patch-guided` 把修复 diff 作为唯一线索交给会话，`version-diff` 只准备两个版本、不提供补丁文件，定位版本间的安全相关改动本身就是任务的一部分。把包含固定 commit 与评分字段的 JSON 放入 `resources/cve-cases/` 即可新增案例；`cve: "PENDING"` 表示修复尚无公告编号。
+该能力为实验性且仅限手动：对话不会自动启动挖掘，工具箱只在折叠卡片中展示。`pnpm security:cve-bench prepare [--force]` 将每个种子案例固定的漏洞与修复 commit 克隆到 `.dsh/cve-bench/`，写出 `patch.diff` 作为唯一线索，并生成盲测任务与 overlay。`pnpm security:cve-bench run [--launch]` 打印无头启动命令，或以 `--launch` 直接执行；无头会话把工作台存储钉在案例工作区内，对该一次性工作区开启 `approval.sessionSelfApprove`（会话自建任务并自批 mining 计划；其他所有场景仍默认逐条 operator 审批），并对 `webAccess: off` 的案例禁用 web 搜索/抓取工具，使盲态约束落在机制而非提示词上。`pnpm security:cve-bench verify --case <id>` 在 toolbox 镜像内重执行每对已记录的 mining 运行，结构化解析 AddressSanitizer 报告并写出 `verify.json`；`pnpm security:cve-bench grade --case <id>` 读取案例 journal（或 `--report <report.json>` 导出）评分，机械差分结果优先于文本匹配。无头结果按设计不出现在操作员的 Web 工作台里。`pnpm security:cve-bench web --case <id>` 在准备好的案例工作区上打开常规 Web 工作台，供操作员驱动运行：在任务页点「新建挖掘任务」（或对话「新建」菜单的同名项），填写源码目录即可提交，修复参考（补丁文件或修复版目录）与任务说明都是可选项。该目录直接成为任务的工作区并在原位分析：不复制源码到制品库，目录大小不受限制。在计划审批中逐条批准 mining 计划，结束后对同一份 journal 执行 `verify` 与 `grade`。`pnpm security:cve-bench review --case <id>` 则把同一工作台打开在已完成运行的 journal 上，可在现有侧栏浏览任务、计划、证据与 finding；两个入口都不改动任何网页功能。任务全程看不到 CVE 编号或公告文字；复现标准是同一 PoC 在漏洞构建上触发 sanitizer 崩溃而修复构建正常结束。案例分 tier：`patch-guided` 把修复 diff 作为唯一线索交给会话，`version-diff` 只准备两个版本、不提供补丁文件，定位版本间的安全相关改动本身就是任务的一部分。把包含固定 commit 与评分字段的 JSON 放入 `resources/cve-cases/` 即可新增案例；`cve: "PENDING"` 表示修复尚无公告编号。
 
 ## 源码与静态前端项目
 

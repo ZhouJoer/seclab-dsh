@@ -40,7 +40,7 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用
 
-`security_complete` 通过 `summary`、`results`（标题、精确结果、`toolCallIds`、`evidenceIds`）和 `limitations` 保存已验证结果。宿主提供版本与操作标识，并固定引用证据。提交不要求已有检查点或发现。保存结论即可收尾调查，不会生成报告，也不追加模型收尾步骤。用户可在报告区生成报告，或在对话中明确要求生成。发布失败保留结果以便重试。结论与报告保留检查点和证据引用；仅写入本地 Markdown 文件不算提交结果。
+`security_complete` 通过 `verdict`、`summary`、`results`（标题、精确结果、`toolCallIds`、`evidenceIds`）、`limitations` 保存已验证结果；面向漏洞的任务未记录发现时另附 `noFindingReason`。`verdict` 是对任务目标的一句话回答，置于报告开头。宿主提供版本与操作标识，并固定引用证据。提交不要求已有检查点或发现。保存结论即可收尾调查，不会生成报告，也不追加模型收尾步骤。用户可在报告区生成报告，或在对话中明确要求生成。发布失败保留结果以便重试。结论与报告保留检查点和证据引用；仅写入本地 Markdown 文件不算提交结果。
 
 通过 `security_capabilities kind:scripts` 发现内置脚本；使用 `scriptIds` 和 `details` 获取调用参考。工具发现保留未启用模块中的候选并说明模块前置条件，不会开启执行权限。适配器接受任务环境内的单次 `environmentId` 选择，并保留固定绑定。`security_environment cached:true` 读取已有观察而不进行探测；未检查项仍保持未检查状态。操作员可通过 `manageProject` 的 `add-environments` 为已有项目追加已配置环境。
 
@@ -250,7 +250,7 @@ Host 运行期间，配置成对的 `knowledgeProvider` 和 `knowledgeModel` 后
 
 经过认证的 Connection Fetch 提供操作者专用 `GET/HEAD /api/security.report.export?projectId=…&reportId=…`。ZIP 包含选定报告、可选发现附录、不可变 JSON 快照、全部原始观察及其引用的计划脚本，按 SHA-256 去重。版本 1 的 `manifest.json` 映射记录与文件，并列出未包含的导入材料；`SHA256SUMS` 覆盖载荷和清单。导入样本和源码目录成员默认不包含，除非其字节作为观察或脚本被明确纳入。`exportMaxBytes` 默认 268,435,456 字节，限制去重后的未压缩载荷、清单和校验文件。缺失、损坏或超限内容会失败，不生成完整 ZIP。取消下载、卸载插件或永久删除项目时会取消读取并等待释放；生成另一份报告不会改变选定快照。
 
-`import-source` 将选定的源码文件或目录保存为一个资产，包含相对路径、SHA-256 哈希和不可变内容制品。选择单个文件时，清单仅包含以该文件名命名的一项，不会导入相邻文件。目录遍历会记录排除的链接而不跟随它们。`maxDerivedAssets` 限制遍历条目，`maxArtifactBytes` 限制源码总字节数。`source` provider 提供有界的 `list`、`read` 和字面文本 `search` 操作；结果保留文件哈希、行号和续读位置。旧文件资产仍可读取。
+`import-source` 将选定的源码文件或目录保存为一个资产，包含相对路径、SHA-256 哈希和不可变内容制品。选择单个文件时，清单仅包含以该文件名命名的一项，不会导入相邻文件。目录遍历会记录排除的链接而不跟随它们，跳过 `.git`，并把超过 `maxSourceFileBytes` 的文件记为排除而不复制。源码树有独立的预算：`maxSourceEntries` 限制遍历条目（默认 100000，真实项目目录可以导入），`maxSourceBytes` 限制源码总字节数（默认 1 GiB）；`maxDerivedAssets` 不再限制源码树，继续限制 APK 成员和派生文件，`maxArtifactBytes` 继续限制单个制品。显式选定的单个文件不会被 `maxSourceFileBytes` 排除。`source` provider 提供有界的 `list`、`read` 和字面文本 `search` 操作；结果保留文件哈希、行号和续读位置。旧文件资产仍可读取。
 
 `./native` 插件直接在 Host（包括 Windows）执行已审批的 `native/python` 计划。选择验证检查项和本机环境，提交完整 Python 脚本，参数为 `{}` 或环境工作区内的 `{cwd: 绝对目录}`。准备阶段发现已配置或可用的 Python，固定程序路径、版本、操作系统和已存在的工作目录。执行前重新核对这些值，通过标准输入和 `-I -u -B` 运行已保存脚本，不另行加载可变脚本包装器。输入和依赖仍为本机当前文件，应使用绝对路径并在结果中记录其身份。本机执行具有 Host 当前用户的文件、网络和设备权限，不提供 Docker 隔离；计划须说明影响和清理方式。审批、时长与输出上限、项目停止和子进程清理仍生效。脚本生成的文件保留；`graceMs` 配置进程清理宽限期。Windows DLL 需要 Windows 和兼容的 Python 架构。应新建本机计划，不能复用离线审批。
 
@@ -302,9 +302,12 @@ flowchart LR
   B --> E[Immutable evidence and diagnostics]
   E --> O[Bounded receipt and retained pages]
   Q[Plan request] --> V[AnalysisProvider.prepare]
-  V --> H[Operator approval]
-  H --> X[security_execute]
-  X --> R
+  V --> N[Pending plan]
+  N --> X[security_execute]
+  X --> H[Operator approval inside the call]
+  H -->|allowed| A2[Approved plan]
+  H -->|declined| D[Revoked plan]
+  A2 --> R
 ```
 
 与原生 Grep 一样，模型提供问题和查询范围，实现选择后端并组织参数。例如，`security_ghidra_headless` 接收 `assetId`、`operation: functions` 和 `limit`；其 provider 使用所选 Java 可执行文件和 Ghidra 发行版分析导入的样本。`security_adb` 接收包查询，由环境选择设备。`security_packet_capture` 接收已导入抓包及 Wi-Fi/BLE 参数，由配置选择 Python 和 TShark。服务凭据、可执行文件路径、启动前缀和容器设置不是模型参数。
@@ -351,7 +354,7 @@ flowchart LR
 
 ./web 和 ./laboratory 插件提供批准后的 HTTP 证据采集与操作者显式管理的靶场生命周期。配置见 [Web 靶场指南](../../../docs/user/guide/security-analysis.zh.md#local-web-laboratory)，未验收或延后项见 [交付范围](../../../docs/roadmaps/security-analysis.zh.md#web-delivery-scope-2026-09-22)。版本化配方使用官方 Kali，记录已安装软件包，并以已知 yescrypt 向量检测作为构建条件。操作者可从本地 Docker 镜像库复用 `existingImage`（默认 `vxcontrol/kali-linux:latest`），不拉取或构建工具箱。复用会固定镜像 ID，在自有断网容器内检测工具，记录 yescrypt 失败而不阻塞 HTTP；缺少 Python 运行时则拒绝登记。每次复用或构建产生独立版本，升级时保留已有靶场。安装 Nuclei 和 Metasploit 不会增加专用 provider 接口；原生 Shell 调用遵循 DSH 权限。
 
-独立复核绑定发现内容、同目标证据和复核子 Session。完整的静态实现材料可支持独立复核后的确认或反驳；身份、版本及字符串线索不能单独确认。运行验证结论仍须具备已完成的批准计划。当前分析代理撰写报告提交，Host 校验和排版，不再请求模型。主报告包含已保存的目标、总判断、方法、分析、结果、当前发现裁决、限制和[固定引用片段](#recorded-citations)。可选修复建议关联正式发现，并单独导出为 `recommendations.md`；超出的发现进入可选附表，JSON 保留项目记录。`reportMaxFindings` 默认五条。发布失败或超限时保留已保存提交以供重试。
+独立复核绑定发现内容、同目标证据和复核子 Session。完整的静态实现材料可支持独立复核后的确认或反驳；身份、版本及字符串线索不能单独确认。运行验证结论仍须具备已完成的批准计划。当前分析代理撰写报告提交，Host 校验和排版，不再请求模型。主报告结论先行：开头是已保存的 `verdict`（旧提交回退为 `summary`）和一张当前未排除发现的表格（影响、触发条件、状态），或带 `noFindingReason` 覆盖说明的明确“未发现”声明。随后是针对正式发现的修复建议，再是支撑性的结果、验证过程、方法和限制；范围、任务目标和[固定引用片段](#recorded-citations)置于附录。修复建议同时单独导出为 `recommendations.md`；超出的发现进入可选附表，JSON 保留项目记录。`reportMaxFindings` 默认五条。发布失败或超限时保留已保存提交以供重试。
 
 使用 `security_checkpoint` 保存简短的方向标题（最多 100 字符）、阶段、转向原因、结论、下一步（后三项各最多 300 字符）及证据或发现引用。Host 提供修订号和操作标识。保持相同标题与阶段会更新当前方向；任一改变会新建方向。既有 `security_command` 的 `checkpoint` 动作仍可用。检查点会拒绝观察修订号之后所属项目或当前 Session 选择发生变化的保存；无关项目的提交不会造成冲突。其他命令保留原有修订检查。保存第一个检查点时，会关联该项目中同一协调会话此前未归类的调用；其他会话及已有阶段的调用保持原归属。子任务调用保留委派时的进展归属。Provider 请求及原生 Shell/PTC 后台任务根据实际执行记录计数，活动独立持久化，不改变审批修订号。命令文本只能识别待确认的工具候选，安装检测不计分析次数。失败、中断、重启后的未知结果及不完整输出与安全结论分别显示。协调者回合结束时将有长度上限的可见回复简报保存到当前方向，预算收尾也适用。`activityPageSize` 默认为 20，每页可配置 1–100 条调用详情。
 
@@ -374,7 +377,7 @@ flowchart LR
 
 <a id="model-experience"></a>
 
-普通回答与恢复出的值无需先生成正式报告。持久化失败不否定已独立验证的结果，应说明哪些内容未保存。需要保存任务报告时，协调者以 `security_complete` 或详细的 `complete-task` 命令收尾已实现的目标，提交 `summary`、可选 `methods` 和 `analysis`、含标题、准确成果值及引用的 `results`、`limitations`，以及可选的关联发现的 `recommendations`。Host 保存校验后的提交和固定证据，报告状态为 `saved`。单独由用户触发的 `report` 动作才写入报告产物。普通回合结束、预算耗尽及等待均不表示任务完成。解题成果无需创建漏洞发现。`report` 发布已保存提交，不重新读取文件、匹配引用或请求模型；材料相同则复用已保存报告。发布期间发现或复核变化会拒绝发布，取消会停止发布，重启将未完成交付标为中断。失败时保留成果以供重试。旧提交缺少可选正文时根据已保存结果生成基础报告。当前提交已发布报告时，回执才提供该报告的鉴权下载链接 `/api/security.report`。仅在用户明确要求时另写 Markdown 文件。
+普通回答与恢复出的值无需先生成正式报告。持久化失败不否定已独立验证的结果，应说明哪些内容未保存。需要保存任务报告时，协调者以 `security_complete` 或详细的 `complete-task` 命令收尾已实现的目标，提交 `verdict`、`summary`、可选 `methods` 和 `analysis`、含标题、准确成果值及引用的 `results`、`limitations`、可选的关联发现的 `recommendations`；面向漏洞的任务未记录发现时，提交 `noFindingReason` 说明已检查的范围。Host 保存校验后的提交和固定证据，报告状态为 `saved`。单独由用户触发的 `report` 动作才写入报告产物。普通回合结束、预算耗尽及等待均不表示任务完成。解题成果无需创建漏洞发现。`report` 发布已保存提交，不重新读取文件、匹配引用或请求模型；材料相同则复用已保存报告。发布期间发现或复核变化会拒绝发布，取消会停止发布，重启将未完成交付标为中断。失败时保留成果以供重试。旧提交缺少可选正文时根据已保存结果生成基础报告。当前提交已发布报告时，回执才提供该报告的鉴权下载链接 `/api/security.report`。仅在用户明确要求时另写 Markdown 文件。
 
 ## 模型体验
 

@@ -57,7 +57,7 @@ function harness(extra: object = {}, directory = taskDirectory([alpha.value, bet
     httpIdentities: unavailable, configureHttpIdentity: unavailable, removeHttpIdentity: unavailable,
     command: unavailable, execute: unavailable,
     useResource: () => ({ status: 'none', value: undefined, failure: undefined }),
-    generateReport: unavailable, beginAnalysis: vi.fn(), openChat: vi.fn(), selectDestination: vi.fn(),
+    generateReport: unavailable, beginAnalysis: vi.fn(), beginMining: vi.fn(), openChat: vi.fn(), selectDestination: vi.fn(),
     configuration: vi.fn(async () => workbenchConfiguration()),
     configureWorkspace: vi.fn(async (_id: string, input: string) => workbenchConfiguration({
       workspace: { ...workbenchConfiguration().workspace!, revision: 1,
@@ -97,6 +97,12 @@ function harness(extra: object = {}, directory = taskDirectory([alpha.value, bet
   // The fixture supplies only framework seats consumed by this component.
   return { api, release, source, props: api as Parameters<typeof Dashboard>[0] }
 }
+it('routes the mining entry through the shared begin action', async () => {
+  const { props } = harness()
+  render(<Dashboard {...props} />)
+  fireEvent.click(await screen.findByRole('button', { name: en.newMiningTask }))
+  expect(props.beginMining).toHaveBeenCalledTimes(1)
+})
 it('retries the shared directory and displays recovered task status', async () => {
   const { props, source } = harness()
   const projects = source.getSnapshot().projects
@@ -382,12 +388,12 @@ it('opens plan approvals directly on the existing coordinator Session', async ()
   const plan = recordSchema.parse({ kind: 'plan', value: { id: 'plan', engagementId: 'Alpha', checkId: 'check',
     hypothesis: 'Inspect modules', expectedObservation: 'Module list', impact: 'Observe process', cleanup: 'Detach', durationMs: 100,
     operation: { provider: 'frida', operation: 'modules', environmentId: 'local', assetId: 'sample', parameters: {}, impact: 'observe' },
-    hash: 'a'.repeat(64), environmentHash: 'b'.repeat(64), status: 'draft' } })
+    hash: 'a'.repeat(64), environmentHash: 'b'.repeat(64), status: 'pending' } })
   const { api, props } = harness({ renderSettings, project: async () => ({ revision: 2, records: [alpha, plan] }) })
   render(<Dashboard {...props} />)
   fireEvent.click(await screen.findByRole('button', { name: /Alpha/ }))
-  await screen.findByText(en.pendingPlanHint, { exact: false })
-  fireEvent.click(screen.getByRole('button', { name: en.planApprovals }))
+  const notice = (await screen.findByText(en.pendingPlanHint, { exact: false })).closest('div')!
+  fireEvent.click(within(notice).getByRole('button', { name: en.planApprovals }))
   await waitFor(() => { expect(renderSettings).toHaveBeenCalledWith(expect.objectContaining({
     advancedOpen: true, reviewOpen: true,
   })) })

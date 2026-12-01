@@ -39,7 +39,7 @@ it('keeps approval visible while explaining a saved execution failure and its re
   expect(screen.getByText(zh.planExecutionDetails).closest('details')?.open).toBe(false)
 })
 it('shows native permissions, interpreter and working directory before approval', () => {
-  const native = validationPlanSchema.parse({ ...plan, status: 'draft', operation: { ...plan.operation,
+  const native = validationPlanSchema.parse({ ...plan, status: 'pending', operation: { ...plan.operation,
     provider: 'native', impact: 'target-write', parameters: { platform: 'win32', python: 'C:/Python/python.exe', version: '3.12.1', cwd: 'E:/analysis' } } })
   render(<PlanReview t={makeTranslate(zh, common)} plan={native} view={{ revision: 1, records: [] }}
     environment="Local reverse analysis" busy={false} disabled={false}
@@ -49,4 +49,31 @@ it('shows native permissions, interpreter and working directory before approval'
   expect(screen.getByText('E:/analysis')).toBeDefined()
   expect(screen.getByText('C:/Python/python.exe (3.12.1)')).toBeDefined()
   expect(screen.queryByText(zh.planOfflineLimits)).toBeNull()
+})
+it('offers approve and decline on a pending plan and never executes it before approval', () => {
+  const approve = vi.fn(); const revoke = vi.fn(); const execute = vi.fn()
+  const pending = validationPlanSchema.parse({ ...plan, status: 'pending', submittedAt: 1 })
+  render(<PlanReview t={makeTranslate(zh, common)} plan={pending} view={{ revision: 1, records: [] }}
+    environment="Local reverse analysis" busy={false} disabled={false}
+    approve={approve} revoke={revoke} execute={execute} preview={vi.fn()} />)
+  expect(screen.getByText(zh.pending)).toBeDefined()
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: zh.approve }).disabled).toBe(false)
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: zh.decline }).disabled).toBe(false)
+  expect(screen.queryByRole('button', { name: zh.revoke })).toBeNull()
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: zh.execute }).disabled).toBe(true)
+  fireEvent.click(screen.getByRole('button', { name: zh.decline }))
+  expect(revoke).toHaveBeenCalledTimes(1)
+  expect(approve).not.toHaveBeenCalled()
+  expect(execute).not.toHaveBeenCalled()
+})
+it('shows the operator decision and reason once a plan is settled and offers no further approval', () => {
+  const declined = validationPlanSchema.parse({ ...plan, status: 'revoked', approvedUntil: 0,
+    decision: { by: 'operator', outcome: 'declined', reason: 'Too intrusive for this scope', at: 2 } })
+  render(<PlanReview t={makeTranslate(zh, common)} plan={declined} view={{ revision: 2, records: [] }}
+    environment="Local reverse analysis" busy={false} disabled={false}
+    approve={vi.fn()} revoke={vi.fn()} execute={vi.fn()} preview={vi.fn()} />)
+  expect(screen.getByText(zh.planDecidedDeclined)).toBeDefined()
+  expect(screen.getByText(zh.planDecisionReason + ': Too intrusive for this scope')).toBeDefined()
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: zh.approve }).disabled).toBe(true)
+  expect(screen.queryByRole('button', { name: zh.decline })).toBeNull()
 })

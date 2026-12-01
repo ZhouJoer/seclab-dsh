@@ -206,6 +206,8 @@
 .sectionHeading h3 { font-size: 16px; line-height: 1.5; margin: 0; }
 .sectionHeading span { flex-shrink: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
 .summaryHint { color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 1.7; }
+.linkButton { padding: 0; border: 0; background: none; color: var(--dsw-alias-link-primary); font-size: 13px; cursor: pointer; text-align: left; }
+.linkButton:hover { text-decoration: underline; }
 .blockedCard { margin-top: 12px; padding: 16px; border-left: 2px solid var(--dsw-alias-state-warn-primary); background: var(--dsw-alias-bg-layer-2); border-radius: 6px; }
 .blockedCard span { margin-left: 12px; font-size: 12px; line-height: 1.5; color: var(--dsw-alias-label-secondary); }
 .blockedCard p { margin-bottom: 0; font-size: 13px; line-height: 1.7; overflow-wrap: anywhere; }

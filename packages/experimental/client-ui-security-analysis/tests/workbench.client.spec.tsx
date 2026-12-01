@@ -153,7 +153,7 @@ it('does not reveal an old project when its request completes after changing Ses
 })
 it('opens pending plans directly and requires approval before execution', async () => {
   const plan = recordSchema.parse({ kind: 'plan', value: { id: 'plan', engagementId: 'project', checkId: 'check', hypothesis: 'Check bounds', expectedObservation: 'A bounded observation', impact: 'Existing process instrumentation', cleanup: 'Unload and detach', durationMs: 100,
-    operation: { provider: 'frida', operation: 'modules', environmentId: 'local', assetId: 'sample', parameters: {}, impact: 'observe' }, hash: 'a'.repeat(64), environmentHash: 'b'.repeat(64), status: 'draft' } })
+    operation: { provider: 'frida', operation: 'modules', environmentId: 'local', assetId: 'sample', parameters: {}, impact: 'observe' }, hash: 'a'.repeat(64), environmentHash: 'b'.repeat(64), status: 'pending' } })
   const approved = recordSchema.parse({ ...plan, value: { ...plan.value, status: 'approved' } })
   const api = actions({ load: vi.fn(async () => ({ ...view, records: [project, plan] })),
     command: vi.fn(async () => ({ revision: 9, records: [project, approved] })) })
@@ -168,6 +168,35 @@ it('opens pending plans directly and requires approval before execution', async 
   await waitFor(() => { expect(screen.getByRole<HTMLButtonElement>('button', { name: zh.execute }).disabled).toBe(false) })
   fireEvent.click(screen.getByRole('button', { name: zh.execute }))
   await waitFor(() => { expect(api.execute).toHaveBeenCalledWith('parent', 'plan', expect.any(String), 9) })
+})
+
+it('flags pending plan approvals on the task overview and jumps to review', async () => {
+  const plan = recordSchema.parse({ kind: 'plan', value: { id: 'plan', engagementId: 'project', checkId: 'check', hypothesis: 'Check bounds', expectedObservation: 'A bounded observation', impact: 'Existing process instrumentation', cleanup: 'Unload and detach', durationMs: 100,
+    operation: { provider: 'frida', operation: 'modules', environmentId: 'local', assetId: 'sample', parameters: {}, impact: 'observe' }, hash: 'a'.repeat(64), environmentHash: 'b'.repeat(64), status: 'pending' } })
+  const api = actions({ load: vi.fn(async () => ({ ...view, records: [project, plan] })) })
+  render(<Workbench {...props(api)} />)
+  await screen.findByRole('heading', { name: 'Review the sample' })
+  expect(screen.queryByRole('button', { name: zh.dashboardOverview })).toBeNull()
+  const notice = screen.getByText(`${zh.pendingPlanHint} (1)`).closest('section')!
+  fireEvent.click(within(notice).getByRole('button', { name: zh.planApprovals }))
+  await screen.findByText('a'.repeat(64))
+})
+
+it('returns to the task overview from a settings tab', async () => {
+  const api = actions()
+  render(<Workbench {...props(api)} initialTab="environments" />)
+  await waitFor(() => { expect(api.load).toHaveBeenCalled() })
+  expect(screen.queryByRole('heading', { name: 'Review the sample' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: zh.dashboardOverview }))
+  await screen.findByRole('heading', { name: 'Review the sample' })
+})
+
+it('offers a mining entry on the attached task overview', async () => {
+  const beginMining = vi.fn()
+  render(<Workbench {...props(actions())} beginMining={beginMining} />)
+  await screen.findByRole('heading', { name: 'Review the sample' })
+  fireEvent.click(screen.getByRole('button', { name: zh.newMiningTask }))
+  expect(beginMining).toHaveBeenCalledTimes(1)
 })
 
 it('refreshes a persisted execution failure instead of leaving only the approved status', async () => {

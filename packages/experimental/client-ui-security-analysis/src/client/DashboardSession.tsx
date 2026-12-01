@@ -8,6 +8,8 @@ export interface DashboardSessionInput {
   advancedOpen: boolean
   reviewOpen?: boolean
   focusCheckId?: string | undefined
+  /** Open the mining creation page; supplied where the host owns task navigation. */
+  beginMining?: (() => void) | undefined
   /** Current task facts shared with the parent workbench. */
   snapshot?: WorkbenchView
 }
@@ -18,5 +20,6 @@ export interface DashboardSessionInput {
 export function DashboardSession(props: DashboardSessionInput & Omit<WorkbenchProps, 'initialTab'>) {
   if (!props.advancedOpen) return null
   return <div className={css.advanced}><Workbench {...props}
-    initialTab={props.reviewOpen ? 'planApprovals' : props.focusCheckId ? 'checks' : 'environments'} /></div>
+    initialTab={props.reviewOpen ? 'planApprovals' : props.focusCheckId ? 'checks'
+      : props.snapshot?.records.some(item => item.kind === 'engagement') === false ? 'overview' : 'environments'} /></div>
 }

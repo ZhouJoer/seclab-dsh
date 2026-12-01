@@ -209,6 +209,15 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
       destination.set({ kind: 'create', ...(workspaceId ? { workspaceId } : {}) })
       scoped.layout.selectPanel(panel)
     }
+    const beginMining = () => {
+      scoped.layout.beginNavigation()
+      const sessions = scoped.sessions.list.getSnapshot()
+      const current = sessions.ids.find(id => sessions.byId[id]?.retainedBy.mainView)
+      const workspaces = scoped.workspaces.list.getSnapshot().items
+      const workspaceId = workspaces.find(item => current && item.sessionIds.includes(current))?.workspaceId ?? workspaces[0]?.workspaceId
+      destination.set({ kind: 'create', mode: 'mining', ...(workspaceId ? { workspaceId } : {}) })
+      scoped.layout.selectPanel(panel)
+    }
     const navigation = () => ({ hooks: { directory }, openWorkbench })
     const openSidebarWorkbench = (projectId?: string) => {
       scoped.sidebarRight.openTab('security-workbench', { params: projectId ? { projectId } : {} })
@@ -220,7 +229,7 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
     scoped.slots.inject('conversation.session.header.navigation', () => scoped.slots.register({ name: 'conversation.session.header.navigation',
       id: 'security-analysis', locale: NS, inject: () => ({ hooks: { directory }, openWorkbench: openSidebarWorkbench }) }, SecurityConversationNavigation))
     scoped.slots.inject('sidebar.new.item', () => scoped.slots.register({ name: 'sidebar.new.item',
-      id: 'security-analysis', locale: NS, inject: () => ({ beginAnalysis }) }, NewAnalysisMenu))
+      id: 'security-analysis', locale: NS, inject: () => ({ beginAnalysis, beginMining }) }, NewAnalysisMenu))
     scoped.slots.inject('sidebar.panellist', () => scoped.slots.register({ name: 'sidebar.panellist', id: panel, order: 30, label: () => scoped.locale.bind(NS)('title'), locale: NS }, ProjectIcon))
     const actions: WorkbenchActions = {
       openChild: (address) => { scoped.uiWorkspace.openSession(address) },
@@ -229,18 +238,20 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
       followActivity: (id, signal) => remote.followActivity(id, signal),
       skillUsage: id => unwrap(remote.skillUsage(id)),
       activityDetails: (id, checkpoint, offset, through) => unwrap(remote.activityDetails(id, checkpoint, offset, through)),
-      sendAnalysis: async (id, objective) => {
+      // `using` loads the conversation first, so a task created in the background by New mining task can be
+      // messaged before the browser has ever displayed it.
+      sendAnalysis: (id, objective) => scoped.sessions.using(id, { source: 'securityWorkbench' }, async () => {
         const session = scoped.sessions.binding(id)?.session
         if (!session) throw new Error(scoped.locale.bind(NS)('analysisSessionChanged'))
         await unwrap(session.prompt([{ type: 'text', text: objective }], 'queue'))
-      },
-      openAnalysisChat: (id, objective) => {
+      }),
+      openAnalysisChat: (id, objective) => scoped.sessions.using(id, { source: 'securityWorkbench' }, () => {
         const binding = scoped.sessions.binding(id)
         if (!binding) throw new Error(scoped.locale.bind(NS)('analysisSessionChanged'))
         const input = scoped.conversation.input.for(binding.ctx)
         if (!input.state.getSnapshot().draft) input.setDraft(objective)
         scoped.uiWorkspace.openSession(id)
-      },
+      }),
       manageProject: projectActions.manageProject,
       importMaterials: (id, input) => unwrap(remote.importMaterials(id, input)),
       subscribeReset: projectActions.subscribeReset,
@@ -266,6 +277,7 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
       generateReport: (id, revision) => scoped.sessions.using(id, { source: 'securityWorkbench' }, () =>
         actions.command(id, JSON.stringify({ operationId: randomUUID(), expectedRevision: revision, action: { kind: 'report' } }))),
       beginAnalysis,
+      beginMining,
       openChat: (id) => { scoped.uiWorkspace.openSession(id) },
       selectDestination: (id) => { openWorkbench(id) },
       configureWorkspace: (id, input) => actions.configureWorkspace(id, input),
@@ -330,6 +342,8 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
           await scoped.sessions.refresh()
           return result
         },
+        sendAnalysis: actions.sendAnalysis,
+        openAnalysisChat: actions.openAnalysisChat,
       }),
     }, AnalysisHome))
     scoped.slots.inject('security.workbench.session', () => scoped.slots.register({

@@ -18,6 +18,8 @@ export interface AnalysisStartProps extends PropsLocale<typeof NS> {
   environments: { id: string; label: string; kind: string }[]
   workspaceEnvironmentIds?: readonly string[] | undefined
   limits: { bytes: number; entries: number } | undefined
+  /** Host directories whose contents the deployment allows importing. */
+  importRoots?: readonly string[] | undefined
   defaultTaskContext?: TaskContext | undefined
   taskContextMaxBytes: number | undefined
   toolPreferences?: ToolPreferenceActions & { sessionId: SessionId }
@@ -33,7 +35,7 @@ export interface AnalysisStartProps extends PropsLocale<typeof NS> {
     target?: { origin: string; pathPrefix: string; allowedAddresses: string[] }
   }): Promise<void>
   send(objective: string): Promise<void>
-  continueInChat(objective: string): void
+  continueInChat(objective: string): void | Promise<void>
   started(): void
 }
 
@@ -105,7 +107,7 @@ export function AnalysisStart(props: AnalysisStartProps) {
         setPrepared(true)
       }
       if (sendImmediately) await props.send(objective.trim())
-      else props.continueInChat(objective.trim())
+      else await props.continueInChat(objective.trim())
       props.started()
     } catch (error) { setError(error instanceof Error ? error.message : String(error)) }
     finally { setBusy(false) }

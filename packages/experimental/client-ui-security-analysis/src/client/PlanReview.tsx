@@ -62,10 +62,15 @@ export function PlanReview(props: PropsLocale<typeof NS> & {
       {failed && <p>{t(offline && execution.value.detail.includes('FileNotFoundError') ? 'planOfflineMissingFile' : 'planExecutionFailureHint')}</p>}
       {execution.value.detail && <details><summary>{t('planExecutionDetails')}</summary><pre>{execution.value.detail}</pre></details>}
     </section>}
+    {plan.decision && <section className={css.planNotice} role="status">
+      <strong>{t(plan.decision.outcome === 'approved' ? 'planDecidedApproved' : 'planDecidedDeclined')}</strong>
+      {plan.decision.reason && <p>{t('planDecisionReason')}: {plan.decision.reason}</p>}
+    </section>}
     <div className={css.taskActions}>
-      <button disabled={props.busy || props.disabled || plan.status === 'approved'} onClick={props.approve}>{t('approve')}</button>
+      <button disabled={props.busy || props.disabled || plan.status !== 'pending'} onClick={props.approve}>{t('approve')}</button>
       <button disabled={props.busy || props.disabled || consumed || plan.status !== 'approved'} onClick={props.execute}>{t('execute')}</button>
-      <button disabled={props.busy || plan.status !== 'approved'} onClick={props.revoke}>{t('revoke')}</button>
+      <button disabled={props.busy || props.disabled || !(plan.status === 'pending' || plan.status === 'approved')} onClick={props.revoke}>
+        {t(plan.status === 'pending' ? 'decline' : 'revoke')}</button>
     </div>
     <details><summary>{t('planTechnicalDetails')}</summary>
       <dl className={css.planFacts}><dt>{t('environment')}</dt><dd>{props.environment}</dd>

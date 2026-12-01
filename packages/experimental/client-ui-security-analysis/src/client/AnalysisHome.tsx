@@ -5,13 +5,14 @@ import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { Dashboard, type DashboardActions } from './Dashboard.tsx'
-import { AnalysisCreation, type AnalysisCreationActions } from './AnalysisCreation.tsx'
+import { AnalysisCreation } from './AnalysisCreation.tsx'
+import { MiningCreation, type MiningCreationActions } from './MiningCreation.tsx'
 import type { DirectoryHooks } from './directory.ts'
 import type { NS } from './locales.ts'
 import css from './Dashboard.module.css'
 
 /** View selection owned by this client plugin instance. */
-export type AnalysisDestination = { kind: 'overview' } | { kind: 'create'; workspaceId?: WorkspaceId }
+export type AnalysisDestination = { kind: 'overview' } | { kind: 'create'; workspaceId?: WorkspaceId; mode?: 'mining' }
   | { kind: 'project'; projectId: string; sessionId?: SessionId }
 /** Navigation source bound by the renderer. */
 export interface AnalysisHomeInjected {
@@ -21,7 +22,7 @@ export interface AnalysisHomeInjected {
 /** Render creation or the exact task requested by native navigation; successful creation returns the global destination to overview.
  * @param props - native workspace facts, task actions and shared destination.
  * @returns the selected analysis surface. */
-export function AnalysisHome(props: DashboardActions & AnalysisCreationActions & InjectFace<AnalysisHomeInjected>
+export function AnalysisHome(props: DashboardActions & MiningCreationActions & InjectFace<AnalysisHomeInjected>
   & PropsRenderFactories & PropsLocale<typeof NS> & PropsRuntime<'main'> & PropsRenderSlots<'security.workbench.session'>) {
   const destination = props.useDestination(value => value)
   const workspaces = props.useWorkspaces(value => value.items)
@@ -36,9 +37,12 @@ export function AnalysisHome(props: DashboardActions & AnalysisCreationActions &
   return <section className={css.root}>
     <div className={css.main}>
       <button onClick={() => { props.selectDestination('') }}>{props.t('dashboardBack')}</button>
-      {workspaceId ? <AnalysisCreation key={workspaceId} {...props} workspaceId={workspaceId} openChat={(id) => {
-        props.selectDestination(''); props.openChat(id)
-      }} /> : <section className={css.creation}>
+      {workspaceId ? (destination.mode === 'mining'
+        ? <MiningCreation key={`mining:${workspaceId}`} {...props} workspaceId={workspaceId}
+          openChat={(id) => { props.selectDestination(''); props.openChat(id) }} />
+        : <AnalysisCreation key={workspaceId} {...props} workspaceId={workspaceId} openChat={(id) => {
+          props.selectDestination(''); props.openChat(id)
+        }} />) : <section className={css.creation}>
         <h2>{props.t('newAnalysis')}</h2><p>{props.t('dashboardNoWorkspace')}</p>
         <label>{props.t('dashboardWorkspacePath')}<input value={path} onChange={(event) => { setPath(event.target.value) }} /></label>
         {error && <p role="alert">{error}</p>}

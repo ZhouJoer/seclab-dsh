@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
-/** The mining start form drafts the objective from mode and target and submits through the shared actions. @module */
+/** The mining form needs only a source directory and drafts the objective from optional leads. @module */
 import { afterEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
-import { MiningStart } from '../src/client/MiningStart.tsx'
+import { MiningStart, draftMiningObjective } from '../src/client/MiningStart.tsx'
 import { zh } from '../src/client/locales.ts'
 
 const environments = [{ id: 'mining', label: 'Mining sanitizer builds', kind: 'docker' }, { id: 'local', label: 'Local', kind: 'local' }]
@@ -15,55 +15,72 @@ const actions = () => ({
 function mount(overrides: Partial<Parameters<typeof MiningStart>[0]> = {}) {
   const acts = actions()
   render(<MiningStart t={makeTranslate(zh, commonZh)} disabled={false}
-    environments={overrides.environments ?? environments} limits={{ bytes: 1000, entries: 10 }}
+    environments={overrides.environments ?? environments} limits={{ bytes: 1000, entries: 10 }} importRoots={['D:/project']}
     taskContextMaxBytes={4096} {...acts} {...overrides} />)
   return acts
 }
 
 afterEach(cleanup)
 
-it('renders collapsed, reveals the mining modes and drafts the objective from the target', () => {
+it('renders collapsed and starts with only the source directory field', () => {
   mount()
   const card = screen.getByText('挖掘任务（实验）').closest('details')!
   expect(card.open).toBe(false)
   fireEvent.click(screen.getByText('挖掘任务（实验）'))
   expect(card.open).toBe(true)
-  expect(screen.getByText('补丁引导（提供修复补丁作为唯一线索）')).toBeDefined()
-  expect(screen.getByText('版本差分（提供两个版本，自行定位改动）')).toBeDefined()
-  fireEvent.change(screen.getByLabelText('源码路径（Host 绝对路径）'), { target: { value: '/bench/case/vulnerable' } })
-  const objective = screen.getByLabelText<HTMLTextAreaElement>('任务文稿（自动生成，可编辑）')
-  expect(objective.value).toContain('/bench/case/vulnerable')
-  expect(objective.value).toContain('独立 buildTag')
+  expect(screen.getByLabelText(zh.miningSourcePath)).toBeDefined()
+  expect(screen.getByText(zh.miningSourcePathHint)).toBeDefined()
+  expect(screen.queryByRole('radio')).toBeNull()
 })
 
-it('switches the lead line with the mode and keeps start disabled without a target', () => {
-  mount()
-  fireEvent.click(screen.getByText('挖掘任务（实验）'))
-  const objective = () => screen.getByLabelText<HTMLTextAreaElement>('任务文稿（自动生成，可编辑）')
-  fireEvent.change(screen.getByLabelText('源码路径（Host 绝对路径）'), { target: { value: '/v' } })
-  fireEvent.change(screen.getByLabelText('补丁文件路径'), { target: { value: '/p.diff' } })
-  expect(objective().value).toContain('/p.diff')
-  fireEvent.click(screen.getByText('版本差分（提供两个版本，自行定位改动）'))
-  expect(objective().value).not.toContain('/p.diff')
-  fireEvent.change(screen.getByLabelText('对比版本路径'), { target: { value: '/f' } })
-  expect(objective().value).toContain('/f')
-  expect(objective().value).toContain('定位版本间的安全相关改动')
-  fireEvent.change(screen.getByLabelText('源码路径（Host 绝对路径）'), { target: { value: '' } })
-  expect(screen.getByRole<HTMLButtonElement>('button', { name: zh.startAnalysis }).disabled).toBe(true)
-})
-
-it('prepares the task with the path material and sends the objective', async () => {
-  const acts = mount()
-  fireEvent.click(screen.getByText('挖掘任务（实验）'))
-  fireEvent.change(screen.getByLabelText('源码路径（Host 绝对路径）'), { target: { value: 'D:/bench/case/vulnerable' } })
-  fireEvent.change(screen.getByLabelText('任务文稿（自动生成，可编辑）'), { target: { value: 'objective text' } })
-  const start = screen.getByRole<HTMLButtonElement>('button', { name: zh.startAnalysis })
+it('starts expanded with defaultOpen and drafts the objective from the directory alone', async () => {
+  const acts = mount({ defaultOpen: true })
+  expect(screen.getByText('挖掘任务（实验）').closest('details')!.open).toBe(true)
+  expect(screen.getByText(zh.miningNoTarget)).toBeDefined()
+  fireEvent.change(screen.getByLabelText(zh.miningSourcePath), { target: { value: 'D:/cve/ndpi/vulnerable' } })
+  const start = screen.getByRole<HTMLButtonElement>('button', { name: zh.miningStart })
   expect(start.disabled).toBe(false)
+  expect(screen.queryByText(zh.miningNoTarget)).toBeNull()
   await act(async () => { fireEvent.click(start) })
-  expect(acts.prepare).toHaveBeenCalledTimes(1)
   const input = acts.prepare.mock.calls[0]![0]
-  expect(input.material).toMatchObject({ kind: 'path', path: 'D:/bench/case/vulnerable' })
-  expect(input.objective).toBe('objective text')
-  expect(input.environmentId).toBe('mining')
-  expect(acts.send).toHaveBeenCalledWith('objective text')
+  expect(input.objective).toContain('D:/cve/ndpi/vulnerable')
+  expect(input.objective).toContain(zh.miningObjectiveAudit)
+  expect(input.objective).not.toContain(zh.miningObjectiveFix)
+  expect(acts.send).toHaveBeenCalledWith(input.objective)
+})
+
+it('names the optional fix reference in the objective without importing it', async () => {
+  const acts = mount({ defaultOpen: true })
+  fireEvent.change(screen.getByLabelText(zh.miningSourcePath), { target: { value: 'D:/cve/ndpi/vulnerable' } })
+  fireEvent.click(screen.getByText(zh.miningExtrasTitle))
+  fireEvent.change(screen.getByLabelText(zh.miningFixReference), { target: { value: 'D:/cve/ndpi/patch.diff' } })
+  fireEvent.change(screen.getByLabelText(zh.miningScopeNote), { target: { value: '重点关注 L2TP 解析' } })
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: zh.miningStart })) })
+  const input = acts.prepare.mock.calls[0]![0]
+  expect(input.material).toEqual({ kind: 'path', path: 'D:/cve/ndpi/vulnerable' })
+  expect(input).not.toHaveProperty('extraMaterial')
+  expect(input.objective).toContain(zh.miningObjectiveFix)
+  expect(input.objective).toContain('D:/cve/ndpi/patch.diff')
+  expect(input.objective).not.toContain(zh.miningObjectiveAudit)
+  expect(input.objective).toContain('重点关注 L2TP 解析')
+})
+
+it('explains a missing mining environment instead of silently disabling start', async () => {
+  mount({ defaultOpen: true, environments: [{ id: 'local', label: 'Local', kind: 'local' }] })
+  expect((await screen.findByRole('alert')).textContent).toBe(zh.miningNoEnvironment)
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: zh.miningStart }).disabled).toBe(true)
+})
+
+it('drafts a complete objective from every optional lead', () => {
+  const t = makeTranslate(zh, commonZh)
+  const objective = draftMiningObjective(t, { sourcePath: 'D:/src', fixReference: 'D:/fix', scopeNote: 'note' })
+  expect(objective.split('\n')).toEqual([zh.miningObjectiveIntro, `${zh.miningObjectiveSource} D:/src`,
+    `${zh.miningObjectiveFix} D:/fix`, `${zh.miningObjectiveScope} note`, zh.miningObjectiveConstraints])
+})
+
+it('states that the source is analyzed in place and names the container build constraint', () => {
+  mount({ defaultOpen: true })
+  expect(screen.getByText(zh.miningSourcePathHint)).toBeDefined()
+  expect(screen.getByText(zh.miningMiningRootHint)).toBeDefined()
+  expect(screen.queryByRole('button', { name: /上传|upload/iu })).toBeNull()
 })
