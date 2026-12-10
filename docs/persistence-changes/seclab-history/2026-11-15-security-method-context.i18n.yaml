@@ -1,13 +1,13 @@
 # Bilingual-pair consistency record for 2026-11-15-security-method-context.md (docs/i18n/README.md): per heading
 # section, a hash of its English and Chinese blocks outside code blocks and generated regions.
 # After editing either side, bring the other along and re-record with:
-#   pnpm run verify-translation-pairing --write docs/persistence-changes/2026-11-15-security-method-context.md
+#   pnpm run verify-translation-pairing --write docs/persistence-changes/seclab-history/2026-11-15-security-method-context.md
 /:
   en: 3d5a424ae7d7e46b
   zh: c22a8e4a62d8cc1a
 /2026-11-15-security-method-context:
-  en: bf690542e13593de
-  zh: eeea9257ee80e25f
+  en: 0718b620a594d7f3
+  zh: da76569f27c49a0c
 /2026-11-15-security-method-context/summary:
   en: fc4639ca1ebe2bd7
   zh: ca9b8eeb980419d6

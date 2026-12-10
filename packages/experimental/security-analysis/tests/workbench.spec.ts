@@ -530,6 +530,78 @@ describe('security workbench', () => {
     } finally { release.resolve(undefined); await rejected; await cleanup; reading.mockRestore() }
     expect(finished).toBe(true)
   })
+  it('binds a review delegation to the exact finding version and lets the reviewer omit the hash', async () => {
+    const { controller, send, assetId } = await harness()
+    const evidence = await controller.captureAnalysis('parent', assetId, ['bind-review'], Buffer.from('implementation'), new AbortController().signal)
+    if (evidence.kind !== 'evidence') throw new Error('Evidence required')
+    await send({ kind: 'finding', finding: { assetId, title: 'Unchecked index', explanation: 'Caller-controlled index without a bound',
+      conditions: 'External input reaches the call', evidenceIds: [evidence.value.id], status: 'suspected', review: '' } })
+    const finding = controller.view('parent').records.find(item => item.kind === 'finding')!
+    if (finding.kind !== 'finding') throw new Error('Finding required')
+    const assignment = await controller.admitDelegation('parent', 'bound-review', { assetId, role: 'reviewer', task: 'review',
+      question: 'Review the recorded finding', criterion: 'Persist a verdict', findingId: finding.value.id })
+    expect(assignment.finding).toEqual({ id: finding.value.id, hash: findingHash(finding.value), title: 'Unchecked index' })
+    await controller.bindDelegationChild(assignment.id, 'bound-reviewer')
+    // With the binding the admission hash answers for the child; the saved review pins that exact version.
+    const reviewed = await controller.review('bound-reviewer', { findingId: finding.value.id, basis: 'static', verdict: 'confirmed',
+      supportingEvidenceIds: [evidence.value.id], opposingEvidenceIds: [], explanation: 'Bound to the recorded version', uncertainty: '' })
+    const saved = reviewed.records.findLast(item => item.kind === 'review')!
+    expect(saved.kind === 'review' && saved.value.findingHash).toBe(findingHash(finding.value))
+    // Without a binding the reviewer must name the hash itself.
+    const withoutBinding = await controller.admitDelegation('parent', 'unbound-review', { assetId, role: 'reviewer', task: 'review',
+      question: 'Assess evidence only', criterion: 'Return uncertainty' })
+    await controller.bindDelegationChild(withoutBinding.id, 'unbound-reviewer')
+    await expect(controller.review('unbound-reviewer', { findingId: finding.value.id, basis: 'static', verdict: 'confirmed',
+      supportingEvidenceIds: [evidence.value.id], opposingEvidenceIds: [], explanation: 'No hash supplied', uncertainty: '' }))
+      .rejects.toThrow('Supply findingHash')
+    // A later finding revision invalidates the bound hash; the reviewer must not resubmit a new one.
+    await send({ kind: 'revise-finding', findingId: finding.value.id, title: 'Unchecked index', explanation: 'Narrower claim',
+      conditions: finding.value.conditions, evidenceIds: finding.value.evidenceIds })
+    await expect(controller.review('bound-reviewer', { findingId: finding.value.id, basis: 'static', verdict: 'confirmed',
+      supportingEvidenceIds: [evidence.value.id], opposingEvidenceIds: [], explanation: 'Stale bound version', uncertainty: '' }))
+      .rejects.toThrow('changed after this review was dispatched; do not submit a new hash')
+  })
+  it('binds findings only to review delegations inside the assigned asset', async () => {
+    const { controller, send, assetId, root } = await harness()
+    const evidence = await controller.captureAnalysis('parent', assetId, ['bind-guard'], Buffer.from('guard'), new AbortController().signal)
+    if (evidence.kind !== 'evidence') throw new Error('Evidence required')
+    await send({ kind: 'finding', finding: { assetId, title: 'Guard candidate', explanation: 'Missing check',
+      conditions: 'Reachable', evidenceIds: [evidence.value.id], status: 'suspected', review: '' } })
+    const finding = controller.view('parent').records.find(item => item.kind === 'finding')!
+    if (finding.kind !== 'finding') throw new Error('Finding required')
+    await expect(controller.admitDelegation('parent', 'non-review', { assetId, role: 'reverse-analyst', task: 'assessment',
+      question: 'Assess', criterion: 'Report', findingId: finding.value.id })).rejects.toThrow('Only a review delegation binds a finding')
+    await send({ kind: 'import', path: join(root, 'sample.exe'), label: 'other asset' })
+    const other = controller.view('parent').records.filter(item => item.kind === 'asset').at(-1)!
+    await expect(controller.admitDelegation('parent', 'foreign-finding', { assetId: other.value.id, role: 'reviewer', task: 'review',
+      question: 'Review', criterion: 'Persist', findingId: finding.value.id })).rejects.toThrow('outside the assigned asset')
+  })
+  it('records session-settled authority separately from an operator answer on saved plans', async () => {
+    const { controller, send, assetId, journal } = await harness(undefined, true)
+    const run = vi.fn(async () => ({ bytes: Buffer.from('{}'), mediaType: 'application/json', summary: '', incomplete: false, toolVersion: 'fixture' }))
+    controller.providers.register({ id: 'lifecycle', operations: ['request'], resolve: value => value, run })
+    await send({ kind: 'check', check: { assetId, title: 'Session approval', phase: 'validation', criterion: 'One response', dependencies: [], evidenceIds: [] } })
+    const check = controller.view('parent').records.find(item => item.kind === 'check')!
+    const operation: AnalysisOperation = { provider: 'lifecycle', operation: 'request', assetId,
+      environmentId: 'local', impact: 'observe', parameters: {} }
+    await send({ kind: 'plan', checkId: check.value.id, operation, hypothesis: 'Granted authority',
+      expectedObservation: 'One response', impact: 'Read', cleanup: 'None', durationMs: 1000 })
+    const plan = controller.view('parent').records.find(item => item.kind === 'plan')!
+    if (plan.kind !== 'plan') throw new Error('Missing plan')
+    // The model settles its own plan under deployment-granted self-service: authority the operator granted up front.
+    await send({ kind: 'approve', planId: plan.value.id })
+    const settled = controller.view('parent').records.find(item => item.kind === 'plan')!
+    expect(settled.kind === 'plan' && settled.value.decision).toMatchObject({ by: 'session', outcome: 'approved' })
+    // An operator-carried command may also report granted session authority explicitly.
+    await send({ kind: 'plan', checkId: check.value.id, operation, hypothesis: 'Granted again',
+      expectedObservation: 'One response', impact: 'Read', cleanup: 'None', durationMs: 1000 })
+    const second = controller.view('parent').records.filter(item => item.kind === 'plan').at(-1)!
+    if (second.kind !== 'plan') throw new Error('Missing second plan')
+    await controller.command('parent', { operationId: randomUUID(), expectedRevision: journal.view().revision,
+      action: { kind: 'approve', planId: second.value.id, settledBy: 'session', reason: 'Auto-approved by deployment' } }, true)
+    const carried = controller.view('parent').records.filter(item => item.kind === 'plan').at(-1)!
+    expect(carried.kind === 'plan' && carried.value.decision).toMatchObject({ by: 'session', outcome: 'approved', reason: 'Auto-approved by deployment' })
+  })
   it('admits explicit check inputs and rejects missing, foreign, damaged and changed references', async () => {
     const { controller, send, assetId, artifacts, root } = await harness()
     await send({ kind: 'check', check: { assetId, title: 'Read implementation', phase: 'assessment',
@@ -1392,12 +1464,20 @@ describe('security workbench', () => {
         environment.resolvedImageId = 'fixture-image@sha256:fixture'
         return 'fixture-container'
       },
+      ensureRunning: async (environment) => {
+        if (!environment.containerId) {
+          environment.containerId = 'fixture-container'
+          environment.resolvedImageId = 'fixture-image@sha256:fixture'
+        }
+        return environment.containerId
+      },
       stop: async () => {},
     } })
     const run = vi.fn(async () => ({ bytes: Buffer.from('built'), mediaType: 'application/json', summary: 'steps completed',
       incomplete: false, toolVersion: 'mining container fixture-image:latest', observationKind: 'implementation' as const }))
     controller.providers.register({ id: 'mining', operations: ['build'], resolve: request => request, run })
-    await send({ kind: 'create', title: 'Dig task', objective: 'Sanitizer build', environmentIds: ['dig'], maxAttempts: 3 }, true, 'digger')
+    await send({ kind: 'create', title: 'Dig task', objective: 'Sanitizer build', environmentIds: ['dig'], maxAttempts: 3,
+      moduleSelection: { mode: 'manual', modules: ['mining'], reason: 'Mining container test' } }, true, 'digger')
     await send({ kind: 'import', path: join(root, 'sample.exe'), label: 'dig sample' }, false, 'digger')
     const asset = controller.view('digger').records.find(item => item.kind === 'asset')!
     if (asset.kind !== 'asset') throw new Error('Fixture failed to import')
@@ -1418,6 +1498,28 @@ describe('security workbench', () => {
     await controller.execute('digger', plan.value.id, randomUUID(), journal.view().revision, 'dig-call', new AbortController().signal)
     expect(miningEnvironment.containerId).toBe('fixture-container')
     expect(run).toHaveBeenCalledTimes(1)
+  })
+
+  it('names the failing execution evidence in the thrown error and the execution record', async () => {
+    const { controller, send, assetId, journal } = await harness()
+    controller.providers.register({ id: 'failing', operations: ['request'], resolve: request => request,
+      run: async () => ({ bytes: Buffer.from('build log output'), mediaType: 'text/plain', summary: 'step failed', incomplete: true,
+        failure: 'Build step 1/2 failed: sh {"exitCode":2}', toolVersion: 'fixture' }) })
+    await send({ kind: 'check', check: { assetId, title: 'Failing build', phase: 'validation', criterion: 'Build settles', dependencies: [], evidenceIds: [] } })
+    const check = controller.view('parent').records.find(item => item.kind === 'check')!
+    if (check.kind !== 'check') throw new Error('Missing check')
+    await send({ kind: 'plan', checkId: check.value.id, operation: { provider: 'failing', operation: 'request', environmentId: 'local', assetId, parameters: {}, impact: 'observe' },
+      hypothesis: 'The build links', expectedObservation: 'Steps complete', impact: 'None', cleanup: 'None', durationMs: 100 })
+    const plan = controller.view('parent').records.find(item => item.kind === 'plan')!
+    if (plan.kind !== 'plan') throw new Error('Missing plan')
+    await send({ kind: 'approve', planId: plan.value.id }, true)
+    await expect(controller.execute('parent', plan.value.id, randomUUID(), journal.view().revision, 'fail-call', new AbortController().signal))
+      .rejects.toThrow(/evidenceId: /)
+    const execution = controller.view('parent').records.find(item => item.kind === 'execution')
+    const evidence = controller.view('parent').records.find(item => item.kind === 'evidence')
+    if (execution?.kind !== 'execution' || evidence?.kind !== 'evidence') throw new Error('Missing failure records')
+    expect(execution.value.status).toBe('failed')
+    expect(execution.value.detail).toContain(evidence.value.id)
   })
 
   it('does not complete checks without evidence or execute unapproved plans', async () => {
@@ -1880,8 +1982,19 @@ it('invalidates reviews when claim content changes and rejects forged review aut
   const { controller, send, review, finding } = await reviewedFixture()
   const reviewId = await review('confirmed')
   await expect(controller.review('parent', { findingId: finding.id, findingHash: findingHash(finding), basis: 'runtime', verdict: 'confirmed', supportingEvidenceIds: finding.evidenceIds, opposingEvidenceIds: [], explanation: 'self review', uncertainty: '' })).rejects.toThrow(/reviewer/)
-  await send({ kind: 'revise-finding', findingId: finding.id, title: 'Changed claim', explanation: finding.explanation, conditions: finding.conditions, evidenceIds: finding.evidenceIds })
+  await send({ kind: 'revise-finding', findingId: finding.id, title: 'Changed claim', explanation: finding.explanation, conditions: finding.conditions,
+    impact: 'A bounded heap overread of at most three bytes', evidenceIds: finding.evidenceIds })
+  const revised = controller.view('parent').records.find(item => item.kind === 'finding')
+  if (revised?.kind !== 'finding') throw new Error('Missing revised finding')
+  expect(revised.value.impact).toBe('A bounded heap overread of at most three bytes')
   await expect(send({ kind: 'conclude', reviewId })).rejects.toThrow(/changed/)
+})
+it('updates impact only when a revision supplies one', async () => {
+  const { send, finding, controller } = await reviewedFixture()
+  await send({ kind: 'revise-finding', findingId: finding.id, title: 'Changed claim', explanation: finding.explanation, conditions: finding.conditions, evidenceIds: finding.evidenceIds })
+  const untouched = controller.view('parent').records.find(item => item.kind === 'finding')
+  if (untouched?.kind !== 'finding') throw new Error('Missing finding')
+  expect(untouched.value.impact).toBe(finding.impact)
 })
 it.each([{ incomplete: true, phase: 'validation' as const }, { incomplete: false, phase: 'recon' as const }])('rejects a conclusive review without complete validation observations: %j', async ({ incomplete, phase }) => {
   const { send, review } = await reviewedFixture(incomplete, phase)
@@ -1941,8 +2054,8 @@ it('retains a bounded per-project checkpoint history through replacements, clear
   const save = async (engagementId: string, id: string, numbers?: number[]) => {
     const value = checkpointSchema.parse({
       engagementId, id, phase: 'recon', title: 'Inventory', reason: '', summary: '', next: '',
-      observations: numbers?.map(resultSeq => ({ callId: 'call-' + resultSeq, sessionId: 'archive-reader', resultSeq,
-        quote: 'page ' + resultSeq, scope: 'A single catalog page', unknown: 'Remaining pages' })),
+      observations: numbers?.map(resultSeq => ({ callId: `call-${String(resultSeq)}`, sessionId: 'archive-reader', resultSeq,
+        quote: `page ${String(resultSeq)}`, scope: 'A single catalog page', unknown: 'Remaining pages' })),
       findings: [], evidenceIds: [], createdAt: 1, updatedAt: 2,
     })
     return (await journal.commit(randomUUID(), undefined, value, () => [{ kind: 'checkpoint', value }])).revision

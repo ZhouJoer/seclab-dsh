@@ -26,7 +26,7 @@
   name: '@deepseek-ai/dsh-tool-jobs'
   config:
     waitMode: activity
-    maxWaitTimeoutMs: 60000
+    maxWaitTimeoutMs: 600000
 
 - id: command-goal
   name: '@deepseek-ai/dsh-command-goal'

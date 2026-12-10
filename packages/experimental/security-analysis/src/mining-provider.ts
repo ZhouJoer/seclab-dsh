@@ -186,7 +186,7 @@ export class MiningProvider implements AnalysisProvider {
       const steps: { tool: string; exitCode: number | null; signal: string | null; timedOut: boolean; truncated: boolean }[] = []
       let streams: ProcessResult = { stdout: '', stderr: '', exitCode: 0, signal: null, timedOut: false, cancelled: false, truncated: false }
       let failure: string | undefined
-      for (const step of args.steps) {
+      for (const [index, step] of args.steps.entries()) {
         context.signal.throwIfAborted()
         const remaining = deadline - Date.now()
         if (remaining <= 0) { failure = 'Mining build deadline exceeded'; break }
@@ -196,8 +196,11 @@ export class MiningProvider implements AnalysisProvider {
           timedOut: result.timedOut, truncated: result.truncated })
         streams = result
         if (result.exitCode !== 0 || result.signal !== null || result.timedOut || result.cancelled || result.truncated) {
-          failure = 'Build step failed: ' + step.tool + ' ' + JSON.stringify({ exitCode: result.exitCode, signal: result.signal,
-            timedOut: result.timedOut, cancelled: result.cancelled, truncated: result.truncated })
+          // The failing step's identity and stream tail make the cause actionable without a separate evidence read.
+          const tail = (result.stderr || result.stdout || '').replaceAll('\n', ' ').slice(-600)
+          failure = 'Build step ' + String(index + 1) + '/' + String(args.steps.length) + ' failed: ' + step.tool
+            + ' ' + JSON.stringify({ exitCode: result.exitCode, signal: result.signal, timedOut: result.timedOut,
+            cancelled: result.cancelled, truncated: result.truncated }) + ' ' + tail
           break
         }
       }

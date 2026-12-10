@@ -13,6 +13,6 @@ description: "自动 Advisor 记录需要能识别新增事件类型的读取器
 
 ## 迁移
 
-1. 启用 bundle 前同步升级会话读取器和 SDK 运行时。参见[持久化确认记录](../../../persistence-changes/2026-10-18-automatic-advisor-jev.zh.md)。
+1. 启用 bundle 前同步升级会话读取器和 SDK 运行时。原始[持久化确认记录](../../../persistence-changes/seclab-history/2026-10-18-automatic-advisor-jev.zh.md)保存在 Security 分支归档中，[集成确认记录](../../../persistence-changes/2026-12-10-security-workbench-integration.zh.md)延伸活动历史。
 2. `HelperState.calls` 消费方必须通过 `consultationId` 区分自动条目，不能假定每次咨询都有工具调用。
 3. 运行一次已配置的咨询，确认读取器能接受 `helper/auto-start` 和含已记录答案的 `helper/auto-end`。

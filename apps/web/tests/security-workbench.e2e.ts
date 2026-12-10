@@ -348,7 +348,7 @@ describe('web e2e: Security workbench', () => {
     await settings.getByRole('button', { name: 'Restore automatic selection', exact: true }).click()
     await settings.getByText('Applied to the next model request.', { exact: true }).waitFor()
     expect(await settings.getByRole('alert').count()).toBe(0)
-    const chinese = await browser.newPage({ viewport: { width: 480, height: 900 }, locale: 'zh-CN', colorScheme: 'dark' })
+    const chinese = await browser.newPage({ viewport: { width: 1440, height: 1000 }, locale: 'zh-CN', colorScheme: 'dark' })
     try {
       await chinese.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
       await chinese.getByRole('button', { name: '安全分析', exact: true }).click()
@@ -356,6 +356,7 @@ describe('web e2e: Security workbench', () => {
       await panel.getByRole('button', { name: '分析工具箱', exact: true }).click()
       await panel.getByText('tshark · 未检查', { exact: true }).waitFor()
       await panel.getByRole('button', { name: 'IoT', exact: true }).click()
+      await chinese.setViewportSize({ width: 480, height: 900 })
       await panel.screenshot({ path: '.dsh/analysis-toolbox-zh-dark-narrow.png' })
       await chinese.emulateMedia({ colorScheme: 'light' })
       await panel.screenshot({ path: '.dsh/analysis-toolbox-zh-light-narrow.png' })
@@ -552,12 +553,14 @@ describe('web e2e: Security workbench', () => {
     expect(await graph.locator('button[aria-label]').evaluateAll(nodes => nodes.some(node => /[0-9a-f]{8}-[0-9a-f-]{27}/i.test(node.getAttribute('aria-label') ?? '')))).toBe(false)
     await graph.getByRole('button', { name: 'Finding: Input requires validation', exact: true }).click()
     const graphDetails = graph.getByRole('complementary', { name: 'Investigation details' })
+    // The finding card owns its cited observations; its members list opens the original evidence.
     await graphDetails.getByRole('button', { name: new RegExp(observed.value.title) }).click()
     await graphDetails.getByText('Demo observation: input handling requires review', { exact: true }).waitFor()
     expect(await graphDetails.locator('details').getAttribute('open')).toBeNull()
     await graphDetails.getByRole('button', { name: 'Close', exact: true }).click()
     await graph.getByRole('button', { name: 'Expand observations', exact: true }).click()
-    await graph.getByRole('button', { name: 'Observation: source read', exact: true }).click()
+    // Expanded cards surface their folded observations as chips on the canvas.
+    await graph.getByRole('button', { name: 'source read', exact: true }).click()
     await graphDetails.getByRole('heading', { name: 'example.js', level: 4 }).waitFor()
     const sourcePreview = await graphDetails.locator('section pre').innerText()
     expect(sourcePreview).toBe('1: function name(input) { return input.name.trim() }')
@@ -611,8 +614,11 @@ describe('web e2e: Security workbench', () => {
     expect(await viewport.getAttribute('style')).toBe(position)
     for (let index = 0; index < 50; index++) await checkpoint(`long-direction-${index}`, 'assessment', `Additional question ${index}`)
     expect(await viewport.getAttribute('style')).toBe(position)
-    await graph.getByRole('searchbox', { name: 'Search questions or results' }).fill('Additional question 49')
-    await graph.getByRole('button', { name: 'Research direction: Additional question 49', exact: true }).waitFor()
+    // Research directions stay in the banner and never re-lay the cards out.
+    await graph.getByText('Additional question 49', { exact: true }).waitFor()
+    await graph.getByRole('searchbox', { name: 'Search questions or results' }).fill('source read')
+    // A folded observation surfaces through its owning card.
+    await graph.getByRole('button', { name: 'Finding: Input requires validation', exact: true }).waitFor()
     await graph.getByRole('searchbox', { name: 'Search questions or results' }).fill('')
     await dashboard.getByRole('button', { name: 'Findings', exact: true }).click()
     await dashboard.getByRole('heading', { name: 'Input requires validation' }).waitFor()

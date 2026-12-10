@@ -25,7 +25,7 @@ it.skipIf(!process.env.DSH_SECURITY_DOCKER_IMAGE)('pins and releases one Docker 
   }
   const manager = new LocalEnvironmentManager(ctx, {
     timeoutMs: 30000, maxOutputBytes: 65536, graceMs: 5000, memoryMb: 256, cpus: 1, pids: 64, temporaryMb: 32,
-  })
+  }, 'e2e-owner')
   try {
     await ctx.plugin(LocalSubprocess)
     const starting = manager.start(environment, new AbortController().signal)

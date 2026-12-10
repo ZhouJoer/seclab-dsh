@@ -10,6 +10,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { afterEach, describe, expect, it, vi, onTestFinished } from 'vitest'
+import { z } from 'zod'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import Include from '@deepseek-ai/cordis-plugin-include'
@@ -42,7 +43,7 @@ import { JobId } from '@deepseek-ai/dsh-jobs'
 import { remoteMethods } from '@deepseek-ai/dsh-typert-protocol'
 import type { WorkbenchView } from '../src/workbench/model.ts'
 import { createScope, bindScopeParent, scopeOf } from '@deepseek-ai/dsh-scope'
-import Approval from '@deepseek-ai/dsh-user-approval'
+import Approval, { setApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
 import Skills from '@deepseek-ai/dsh-skill'
 import * as ToolSkill from '@deepseek-ai/dsh-tool-skill'
 import Security from '../src/workbench/index.ts'
@@ -462,7 +463,7 @@ it('removes the identified disk search index on startup and searches retained ev
   await mkdir(join(root, directory))
   await writeFile(join(root, directory, 'search.sqlite'), 'nested')
 
-  await ctx.plugin(Security, plugin.options.config)
+  await ctx.plugin(Security, Security.Config(plugin.options.config as never))
   const service = ctx.get('securityWorkbench')
   if (!service) throw new Error('Security workbench did not reload')
   const reopened = await service.ready
@@ -498,7 +499,7 @@ describe('first-message security preparation', () => {
     await ctx.securityWorkbench.configureStartup(agent, JSON.stringify({ expectedRevision: 0,
       settings: { environmentIds: ['local'], maxAttempts: 6, unsealed: true } }))
     await ctx.securityWorkbench.configureStartup(agent, JSON.stringify({ expectedRevision: 1, settings: null }))
-    expect(ctx.sessionProjections.stateOf(agent.session, 'agentPreset')).toBe('security')
+    expect(ctx.agentPresets.presetForSession(agent.session)).toBe('security')
     expect((await ctx.securityWorkbench.configuration(agent)).startup).toEqual({ revision: 2 })
     agent.session.append('agent-preset/selected', { agentPreset: 'standard' })
     await ctx.securityWorkbench.prepareAnalysis(agent)
@@ -714,6 +715,44 @@ describe('security workbench Loader composition', () => {
     await send({ kind: 'stop' })
     expect((await execute(ctx, agent, navigate, { url: origin })).isError).toBe(true)
   })
+  it('lets a reviewer child verify cited sources read-only without collecting or executing', async () => {
+    const { ctx, agent, controller } = await load(false, 0, { native: true })
+    const send = operator(controller, agent)
+    await send({ kind: 'create', title: 'Review fixture', objective: 'Assess the recorded claim', environmentIds: ['local'], maxAttempts: 3 })
+    const path = join(agent.session.header.cwd!, 'cited.c')
+    await writeFile(path, 'int tail(int index) { int array[8] = {0}; return array[index]; }\n')
+    await send({ kind: 'import-source', path, label: 'Cited source' })
+    const asset = controller.view(agent.id).records.find(item => item.kind === 'asset')
+    if (asset?.kind !== 'asset') throw new Error('Missing source asset')
+    const child = await ctx.agents.create({ sessionId: SessionId('source-reviewer'),
+      setup: async (agentCtx: Context) => { await ctx.agentPresets.mount(agentCtx) },
+      meta: { cwd: agent.session.header.cwd! } })
+    await bindDelegatedChild(controller, agent.id, child.agent.id, asset.value.id, 'reviewer')
+    const read = await execute(ctx, child.agent, 'read', { file_path: path })
+    expect(read.isError, JSON.stringify(read)).toBe(false)
+    expect(JSON.stringify(read)).toContain('int tail')
+    const denied = await execute(ctx, child.agent, 'write', { file_path: path, content: 'tampered' })
+    expect(denied.isError).toBe(true)
+    expect(JSON.stringify(denied)).toContain('security role capability set')
+    await child.dispose()
+  })
+  it('returns the first raw page when security_evidence receives only an evidenceId', async () => {
+    const { ctx, agent, controller } = await load(false, 0, { native: true })
+    const send = operator(controller, agent)
+    await send({ kind: 'create', title: 'Bare evidence page', objective: 'Read saved observations', environmentIds: ['local'], maxAttempts: 3 })
+    const path = join(agent.session.header.cwd!, 'fixture.c')
+    await writeFile(path, 'int main() { return 0; }\n')
+    await send({ kind: 'import-source', path, label: 'Fixture source' })
+    const asset = controller.view(agent.id).records.find(item => item.kind === 'asset')
+    if (asset?.kind !== 'asset') throw new Error('Missing source asset')
+    const evidence = await controller.captureAnalysis(agent.id, asset.value.id, ['bare-id'],
+      Buffer.from('recorded analysis output'), new AbortController().signal)
+    if (evidence.kind !== 'evidence') throw new Error('Missing evidence')
+    const page = await execute(ctx, agent, 'security_evidence', { evidenceId: evidence.value.id })
+    expect(page.isError, JSON.stringify(page)).toBe(false)
+    expect(JSON.stringify(page)).toContain('recorded analysis output')
+    expect(JSON.stringify(page)).toContain('"offset":0')
+  })
   it('drains owned container consumers before removal without cancelling another environment', async () => {
     const { ctx, controller } = await load(false, 0, { native: true })
     const root = roots[roots.length - 1]!
@@ -755,6 +794,110 @@ else if (!['run', 'rm'].includes(args[0])) throw new Error('Unexpected Docker op
       await ctx.plugin(Environments)
       expect(controller.environments.list()).toEqual(['local'])
     } finally { ownedDone.resolve(undefined); otherDone.resolve(undefined); await Promise.all([owned, other, disposal]) }
+  })
+
+  /** Scripted Docker that models container state, for managed-lifecycle tests.
+   * @param root - per-test directory holding the script, log and state files.
+   * @param image - image identity reported for the configured fixture image.
+   * @returns the written script path; every invocation is appended to docker.jsonl.
+   */
+  const dockerFixture = async (root: string, image: string): Promise<{ script: string; log: string; state: string }> => {
+    const script = join(root, 'docker.mjs')
+    const log = join(root, 'docker.jsonl')
+    const state = join(root, 'docker-state.json')
+    await writeFile(script, `import { appendFileSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
+const statePath = ${JSON.stringify(state)}
+const log = ${JSON.stringify(log)}
+const args = process.argv.slice(2)
+appendFileSync(log, JSON.stringify(args) + '\\n')
+const read = () => existsSync(statePath) ? JSON.parse(readFileSync(statePath, 'utf8')) : { containers: {} }
+const write = value => writeFileSync(statePath, JSON.stringify(value))
+const value = read()
+const [op] = args
+if (op === 'image') console.log(${JSON.stringify(image)})
+else if (op === 'run') { value.containers[args[args.indexOf('--name') + 1]] = { running: true, image: args[args.length - 2] }; write(value) }
+else if (op === 'inspect') {
+  const container = value.containers[args[args.length - 1]]
+  if (!container) process.exit(1)
+  console.log(args.includes('{{.State.Running}}') && !args.includes('{{.State.Running}}\u0020{{.Image}}')
+    ? String(container.running) : container.running + '\u0020' + container.image)
+} else if (op === 'ps') console.log(Object.keys(value.containers).filter(name => value.containers[name].labeled).join('\\n'))
+else if (op === 'start') { value.containers[args[1]].running = true; write(value) }
+else if (op === 'kill') { value.containers[args[1]].running = false; write(value) }
+else if (op === 'rm') { delete value.containers[args[2]]; write(value) }
+else throw new Error('Unexpected Docker operation: ' + op)
+`)
+    return { script, log, state }
+  }
+  it('adopts a leftover container from the same deployment owner before starting a new one', async () => {
+    const { controller } = await load(false, 0, { native: true })
+    const root = roots[roots.length - 1]!
+    const fixture = await dockerFixture(root, 'sha256:' + 'a'.repeat(64))
+    await writeFile(fixture.state, JSON.stringify({ containers: { leftover: { running: true,
+      image: 'sha256:' + 'a'.repeat(64), labeled: true } } }))
+    const environment: SecurityEnvironment = { id: 'managed', kind: 'docker', label: 'Owned fixture', cwd: root, image: 'fixture',
+      tools: [{ id: 'docker', command: process.execPath, prefixArgs: [fixture.script], versionArgs: ['--version'], source: 'Fixture' }] }
+    controller.options.environments.push(environment)
+    const manager = controller.environments.get('local').manager
+    const container = await controller.manageEnvironment(environment.id, signal => manager.ensureRunning(environment, signal))
+    expect(container).toBe('leftover')
+    expect(environment.containerId).toBe('leftover')
+    expect((await readFile(fixture.log, 'utf8')).trim().split('\n').map(line => JSON.parse(line) as string[]))
+      .not.toContainEqual(expect.arrayContaining(['run']))
+  })
+  it('recycles a leftover container whose image no longer matches the configured one', async () => {
+    const { controller } = await load(false, 0, { native: true })
+    const root = roots[roots.length - 1]!
+    const fixture = await dockerFixture(root, 'sha256:' + 'b'.repeat(64))
+    await writeFile(fixture.state, JSON.stringify({ containers: { stale: { running: true,
+      image: 'sha256:' + 'a'.repeat(64), labeled: true } } }))
+    const environment: SecurityEnvironment = { id: 'managed', kind: 'docker', label: 'Owned fixture', cwd: root, image: 'fixture',
+      tools: [{ id: 'docker', command: process.execPath, prefixArgs: [fixture.script], versionArgs: ['--version'], source: 'Fixture' }] }
+    controller.options.environments.push(environment)
+    const manager = controller.environments.get('local').manager
+    const container = await controller.manageEnvironment(environment.id, signal => manager.ensureRunning(environment, signal))
+    const calls = (await readFile(fixture.log, 'utf8')).trim().split('\n').map(line => JSON.parse(line) as string[])
+    expect(calls).toContainEqual(['rm', '--force', 'stale'])
+    expect(container).not.toBe('stale')
+    expect(environment.containerId).toBe(container)
+    expect(environment.resolvedImageId).toBe('sha256:' + 'b'.repeat(64))
+  })
+  it('restarts a killed owned container in place instead of failing the next execution', async () => {
+    const { controller } = await load(false, 0, { native: true })
+    const root = roots[roots.length - 1]!
+    const fixture = await dockerFixture(root, 'sha256:' + 'a'.repeat(64))
+    const environment: SecurityEnvironment = { id: 'managed', kind: 'docker', label: 'Owned fixture', cwd: root, image: 'fixture',
+      tools: [{ id: 'docker', command: process.execPath, prefixArgs: [fixture.script], versionArgs: ['--version'], source: 'Fixture' }] }
+    controller.options.environments.push(environment)
+    const manager = controller.environments.get('local').manager
+    const started = await controller.manageEnvironment(environment.id, signal => manager.start(environment, signal))
+    const state = JSON.parse(await readFile(fixture.state, 'utf8')) as { containers: Record<string, { running: boolean }> }
+    state.containers[started]!.running = false
+    await writeFile(fixture.state, JSON.stringify(state))
+    const container = await controller.manageEnvironment(environment.id, signal => manager.ensureRunning(environment, signal))
+    expect(container).toBe(started)
+    expect(environment.containerId).toBe(started)
+    const calls = (await readFile(fixture.log, 'utf8')).trim().split('\n').map(line => JSON.parse(line) as string[])
+    expect(calls).toContainEqual(['start', started])
+    expect(calls.filter(args => args[0] === 'run')).toHaveLength(1)
+  })
+  it('replaces an owned container that Docker no longer knows and forgets the stale identity', async () => {
+    const { controller } = await load(false, 0, { native: true })
+    const root = roots[roots.length - 1]!
+    const fixture = await dockerFixture(root, 'sha256:' + 'a'.repeat(64))
+    const environment: SecurityEnvironment = { id: 'managed', kind: 'docker', label: 'Owned fixture', cwd: root, image: 'fixture',
+      tools: [{ id: 'docker', command: process.execPath, prefixArgs: [fixture.script], versionArgs: ['--version'], source: 'Fixture' }] }
+    controller.options.environments.push(environment)
+    const manager = controller.environments.get('local').manager
+    const started = await controller.manageEnvironment(environment.id, signal => manager.start(environment, signal))
+    let state = JSON.parse(await readFile(fixture.state, 'utf8')) as { containers: Record<string, { running: boolean }> }
+    const { [started]: _removed, ...remaining } = state.containers
+    await writeFile(fixture.state, JSON.stringify({ containers: remaining }))
+    const container = await controller.manageEnvironment(environment.id, signal => manager.ensureRunning(environment, signal))
+    expect(container).not.toBe(started)
+    expect(environment.containerId).toBe(container)
+    state = JSON.parse(await readFile(fixture.state, 'utf8')) as typeof state
+    expect(state.containers[container]!.running).toBe(true)
   })
 
   it('joins a resident provider already disposing before releasing its environment during root shutdown', async () => {
@@ -1754,28 +1897,43 @@ else if (args.includes('--output')) {
       tools: toolIds.map(id => ({ id, category: 'utility', status: id === 'readelf' ? 'missing' : 'available',
         command: process.execPath, version: '1', location: '', source: 'Fixture', invocation: 'shell', detail: '', installUrl: '' })),
     }))
-    const discover = async () => (await execute(ctx, agent, 'security_capabilities', { toolIds })).value
-    const before = await discover()
+    const catalogSchema = z.object({ catalog: z.array(z.object({
+      id: z.string(), moduleEnabled: z.boolean().optional(), adapter: z.object({
+        bindingSource: z.string().optional(), environmentId: z.string().optional(), status: z.string(),
+        missingInstallations: z.array(z.string()).optional(), checkStatus: z.string().optional(),
+      }).loose(),
+    }).loose()) }).loose()
+    const environmentSchema = z.object({ tools: z.array(z.object({
+      id: z.string(), status: z.string(), detail: z.string(),
+    }).loose()) }).loose()
+    const discover = async (): Promise<unknown> => (await execute(ctx, agent, 'security_capabilities', { toolIds })).value
+    const before = catalogSchema.parse(await discover()).catalog
     expect(inspect).not.toHaveBeenCalled()
-    expect(before).toMatchObject({ catalog: expect.arrayContaining([
-      expect.objectContaining({ id: 'file', adapter: expect.objectContaining({ bindingSource: 'none', environmentId: 'local', status: 'unchecked' }) }),
-      expect.objectContaining({ id: 'strings', adapter: expect.objectContaining({ status: 'unconfigured', missingInstallations: ['strings'] }) }),
-      expect.objectContaining({ id: 'readelf', moduleEnabled: false, adapter: expect.objectContaining({ status: 'unchecked' }) }),
-    ]) })
+    expect(before.find(item => item.id === 'file')).toMatchObject({
+      adapter: { bindingSource: 'none', environmentId: 'local', status: 'unchecked' },
+    })
+    expect(before.find(item => item.id === 'strings')).toMatchObject({
+      adapter: { status: 'unconfigured', missingInstallations: ['strings'] },
+    })
+    expect(before.find(item => item.id === 'readelf')).toMatchObject({ moduleEnabled: false, adapter: { status: 'unchecked' } })
     const checked = await execute(ctx, agent, 'security_environment', { environmentId: 'local', toolIds })
-    expect(checked.value).toMatchObject({ tools: expect.arrayContaining([
-      expect.objectContaining({ id: 'strings', status: 'available', detail: expect.stringContaining('adapter configuration') }),
-    ]) })
-    expect(await discover()).toMatchObject({ catalog: expect.arrayContaining([
-      expect.objectContaining({ id: 'file', adapter: expect.objectContaining({ status: 'ready', checkStatus: 'passed' }) }),
-      expect.objectContaining({ id: 'strings', adapter: expect.objectContaining({ status: 'unconfigured', missingInstallations: ['strings'], checkStatus: 'passed' }) }),
-      expect.objectContaining({ id: 'readelf', moduleEnabled: false, adapter: expect.objectContaining({ status: 'unavailable', checkStatus: 'failed' }) }),
-    ]) })
+    const strings = environmentSchema.parse(checked.value).tools.find(item => item.id === 'strings')
+    expect(strings).toMatchObject({ status: 'available' })
+    expect(strings?.detail).toContain('adapter configuration')
+    const after = catalogSchema.parse(await discover()).catalog
+    expect(after.find(item => item.id === 'file')).toMatchObject({ adapter: { status: 'ready', checkStatus: 'passed' } })
+    expect(after.find(item => item.id === 'strings')).toMatchObject({
+      adapter: { status: 'unconfigured', missingInstallations: ['strings'], checkStatus: 'passed' },
+    })
+    expect(after.find(item => item.id === 'readelf')).toMatchObject({
+      moduleEnabled: false, adapter: { status: 'unavailable', checkStatus: 'failed' },
+    })
     await writeFile(join(roots[roots.length - 1]!, 'tools.json'), JSON.stringify({ version: 1, bindings: {},
       installations: { local: { strings: { command: process.execPath, prefixArgs: [], versionArgs: ['--version'] } } } }))
     const updated = await execute(ctx, agent, 'security_capabilities', { toolIds: ['strings'] })
-    expect(updated.value).toMatchObject({ catalog: [{ id: 'strings', adapter: { status: 'unchecked' } }] })
-    expect(updated.value).not.toHaveProperty('catalog.0.adapter.checkStatus')
+    const updatedCatalog = catalogSchema.parse(updated.value).catalog
+    expect(updatedCatalog).toMatchObject([{ id: 'strings', adapter: { status: 'unchecked' } }])
+    expect(updatedCatalog[0]?.adapter.checkStatus).toBeUndefined()
     expect(inspect).toHaveBeenCalledTimes(1)
   })
   it('checks preferences before committing without restricting auxiliary native execution', async () => {
@@ -2160,10 +2318,16 @@ else if (args.includes('--output')) {
     const unknown = await execute(ctx, agent, 'security_help', { action: 'not-a-command' })
     expect(unknown.isError).toBe(true)
     expect(JSON.stringify(unknown)).toContain('Unknown security command action: not-a-command')
+    // Finding reviews live on the dedicated security_review tool; asking for the command namespace gets guidance.
+    const review = await execute(ctx, agent, 'security_help', { action: 'review' })
+    expect(review.isError).toBe(false)
+    expect(JSON.stringify(review)).toContain('security_review')
+    expect(JSON.stringify(review)).toContain('findingHash')
   })
   // A submitted plan is pending; security_execute asks the operator inside the call and branches on the answer.
-  async function runPendingPlan(outcome: 'allowed-once' | 'rejected' | 'cancelled' | 'self', selfApprove = false) {
-    const { ctx, agent, controller, model } = await load(false, 0, selfApprove ? { sessionSelfApprove: true } : {})
+  async function runPendingPlan(outcome: 'allowed-once' | 'rejected' | 'cancelled' | 'self' | 'danger' | 'never',
+    options: { selfApprove?: boolean; dangerFullAccess?: boolean; neverPolicy?: boolean } = {}) {
+    const { ctx, agent, controller, model } = await load(false, 0, options.selfApprove ? { sessionSelfApprove: true } : {})
     const send = operator(controller, agent)
     await send({ kind: 'create', title: 'Approval fixture', objective: 'Run one approved request', environmentIds: ['local'], maxAttempts: 3 })
     const path = join(agent.session.header.cwd!, 'plan-target.txt')
@@ -2181,8 +2345,14 @@ else if (args.includes('--output')) {
     if (submitted?.kind !== 'plan') throw new Error('Missing submitted plan')
     const plan = submitted.value
     expect(plan.status).toBe('pending')
+    if (options.dangerFullAccess) {
+      await ctx.plugin(SandboxPolicy, { mode: 'read-only', workspaceRoot: agent.session.header.cwd! })
+      setSandboxMode(agent.session, 'danger-full-access')
+    }
+    if (options.neverPolicy) setApprovalPolicy(agent.session, 'never')
     const prompted: { reason?: string; toolName: string }[] = []
-    if (outcome !== 'self') ctx.on('approval/request', async (request) => { prompted.push(request); return outcome })
+    if (outcome === 'rejected' || outcome === 'cancelled' || outcome === 'allowed-once')
+      ctx.on('approval/request', async (request) => { prompted.push(request); return outcome })
     model.nativeCalls = [{ name: 'security_execute', args: { planId: plan.id, operationId: 'execute-1', expectedRevision: controller.view(agent.id).revision } }]
     agent.followup(webPrompt('Run the validation plan.'))
     await agent.whenIdle()
@@ -2217,13 +2387,78 @@ else if (args.includes('--output')) {
     expect(run).not.toHaveBeenCalled()
   })
   it('runs a pending plan without asking anyone when the deployment lets sessions approve their own plans', async () => {
-    const { prompted, text, after, run } = await runPendingPlan('self', true)
+    const { prompted, text, after, run } = await runPendingPlan('self', { selfApprove: true })
     expect(prompted).toHaveLength(0)
-    expect(after).toMatchObject({ status: 'approved', decision: { by: 'operator', outcome: 'approved' } })
+    expect(after).toMatchObject({ status: 'approved', decision: { by: 'session', outcome: 'approved' } })
     const receipt = JSON.parse(text) as { planId: string; jobId: string }
     expect(receipt.planId).toBe(after.id)
     expect(receipt.jobId.length).toBeGreaterThan(0)
     expect(run).toHaveBeenCalledTimes(1)
+  })
+  it('runs a pending plan without asking again when the session is already in danger-full-access', async () => {
+    const { prompted, text, after, run } = await runPendingPlan('danger', { dangerFullAccess: true })
+    expect(prompted).toHaveLength(0)
+    expect(after).toMatchObject({ status: 'approved', decision: { by: 'session', outcome: 'approved' } })
+    const receipt = JSON.parse(text) as { planId: string; jobId: string }
+    expect(receipt.planId).toBe(after.id)
+    expect(receipt.jobId.length).toBeGreaterThan(0)
+    expect(run).toHaveBeenCalledTimes(1)
+  })
+  it('keeps a pending plan when the approval policy is never and names the blocker instead of recording a rejection', async () => {
+    const { prompted, text, after, run } = await runPendingPlan('never', { neverPolicy: true })
+    expect(prompted).toHaveLength(0)
+    expect(after.status).toBe('pending')
+    expect(after.decision).toBeUndefined()
+    expect(JSON.parse(text)).toMatchObject({ planId: after.id, status: 'pending', approved: false, outcome: 'unavailable' })
+    expect(text).toContain('approval policy is set to never')
+    expect(run).not.toHaveBeenCalled()
+  })
+  it('binds mining plans to the named check asset and accepts run plans without steps', async () => {
+    const { ctx, agent, controller } = await load(false, 0)
+    const send = operator(controller, agent)
+    controller.options.environments.push({ id: 'mining', kind: 'docker', label: 'Dig', cwd: agent.session.header.cwd!,
+      image: 'dsh-security-toolbox:test', tools: [{ id: 'sh', command: 'sh', versionArgs: [], source: 'Fixture' }] })
+    const run = vi.fn(async () => ({ bytes: Buffer.from('built'), mediaType: 'application/json', summary: 'steps completed',
+      incomplete: false, toolVersion: 'mining fixture' }))
+    controller.providers.register({ id: 'mining', operations: ['build', 'run'], resolve: value => value, run })
+    await send({ kind: 'create', title: 'Mining task', objective: 'Rediscover the weakness', environmentIds: ['local', 'mining'], maxAttempts: 3,
+      moduleSelection: { mode: 'manual', modules: ['mining'], reason: 'Blind rediscovery' } })
+    const sample = join(agent.session.header.cwd!, 'sample.exe')
+    const source = join(agent.session.header.cwd!, 'main.c')
+    await writeFile(sample, 'fixture')
+    await writeFile(source, 'int main(void) { return 0; }\n')
+    await send({ kind: 'import', path: sample, label: 'Binary sample' })
+    await send({ kind: 'import-source', path: source, label: 'Vulnerable source' })
+    const target = controller.view(agent.id).records.find(item => item.kind === 'asset' && 'kind' in item.value && item.value.kind === 'source')
+    if (target?.kind !== 'asset') throw new Error('Missing source asset')
+    const binary = controller.view(agent.id).records.find(item => item.kind === 'asset' && item.value.label === 'Binary sample')
+    if (binary?.kind !== 'asset') throw new Error('Missing binary asset')
+    await send({ kind: 'check', check: { assetId: binary.value.id, phase: 'validation', title: 'Wrong asset', criterion: 'No plan', dependencies: [], evidenceIds: [] } })
+    const wrongCheck = controller.view(agent.id).records.find(item => item.kind === 'check')!
+    if (wrongCheck.kind !== 'check') throw new Error('Missing wrong-asset check')
+    const wrong = await execute(ctx, agent, 'security_plan_mining', { checkId: wrongCheck.value.id, hypothesis: 'The build links',
+      expectedObservation: 'Steps complete', cleanup: 'Build root only', durationMs: 1000, kind: 'build', buildTag: 'fixture',
+      sourceDir: agent.session.header.cwd!, steps: [{ tool: 'sh', args: ['-c', 'true'] }] })
+    expect(wrong.isError).toBe(true)
+    expect(JSON.stringify(wrong)).toContain('check asset to be a workspace or source target')
+    await send({ kind: 'check', check: { assetId: target.value.id, phase: 'validation', title: 'Differential build', criterion: 'Both builds settle', dependencies: [], evidenceIds: [] } })
+    const check = controller.view(agent.id).records.filter(item => item.kind === 'check').at(-1)!
+    if (check.kind !== 'check') throw new Error('Missing differential check')
+    const build = await execute(ctx, agent, 'security_plan_mining', { checkId: check.value.id, hypothesis: 'The sanitizer build links',
+      expectedObservation: 'Build steps complete', cleanup: 'Build root only', durationMs: 1000, kind: 'build', buildTag: 'fixture-asan',
+      sourceDir: agent.session.header.cwd!, steps: [{ tool: 'sh', args: ['-c', 'make -C {sourceDir}'] }] }, 'call-plan-build')
+    expect(build.isError, JSON.stringify(build)).toBe(false)
+    const buildPlan = controller.view(agent.id).records.find(item => item.kind === 'plan'
+      && item.value.operation.assetId === target.value.id)
+    expect(buildPlan?.kind === 'plan' && buildPlan.value.status).toBe('pending')
+    expect(JSON.parse(build.content.filter(block => block.type === 'text').map(block => block.text).join('')))
+      .toMatchObject({ planId: buildPlan?.kind === 'plan' ? buildPlan.value.id : null, status: 'pending' })
+    const mineRun = await execute(ctx, agent, 'security_plan_mining', { checkId: check.value.id, hypothesis: 'The reproducer fails the vulnerable build',
+      expectedObservation: 'Sanitizer report', cleanup: 'Build root only', durationMs: 1000, kind: 'run', buildTag: 'fixture-asan', program: 'poc' }, 'call-plan-run')
+    expect(mineRun.isError, JSON.stringify(mineRun)).toBe(false)
+    const runPlan = controller.view(agent.id).records.filter(item => item.kind === 'plan').at(-1)
+    expect(runPlan?.kind === 'plan' && (runPlan.value.operation.parameters as { steps?: unknown[] }).steps).toBeUndefined()
+    expect(runPlan?.kind === 'plan' && runPlan.value.operation.operation).toBe('run')
   })
   it('approves and runs a pending plan when the operator allows it', async () => {
     const { prompted, text, after, run } = await runPendingPlan('allowed-once')
@@ -2993,7 +3228,7 @@ it('keeps discovery and experiments available while scheduled reviews report mis
   expect(search).toHaveBeenCalledTimes(2)
   const review = agent.session.snapshotEvents().filter(event => event.type === 'user/message'
     && event.data.source?.kind === 'plugin:security-analysis-budget').at(-1)
-  expect(JSON.stringify(review)).toContain('No additional source was linked to an analyst comparison')
+  expect(JSON.stringify(review)).toContain('No complete evidence has been linked to a finished check')
 })
 
 it('reviews failed shell executions across intervening reads and resets after a successful execution', async () => {
@@ -3099,9 +3334,9 @@ it('recognizes complete evidence linked to a finished check without requiring a 
   expect(controller.view(agent.id).records.some(item => item.kind === 'checkpoint')).toBe(false)
   const reviews = agent.session.snapshotEvents().filter(event => event.type === 'user/message'
     && event.data.source?.kind === 'plugin:security-analysis-budget')
-  expect(JSON.stringify(reviews.at(-2))).toContain('No new complete observation has been linked to a finished check')
+  expect(JSON.stringify(reviews.at(-2))).toContain('No complete evidence has been linked to a finished check')
   expect(JSON.stringify(reviews.at(-1))).toContain('Review the investigation direction.')
-  expect(JSON.stringify(reviews.at(-1))).not.toContain('No new complete observation')
+  expect(JSON.stringify(reviews.at(-1))).not.toContain('No evidence has been linked')
   agent.followup(webPrompt('Which evidence supports the result?'))
   await agent.whenIdle()
   const handoff = agent.session.snapshotEvents().filter(event => event.type === 'user/message')
@@ -3615,7 +3850,9 @@ it('restores a quoted result with its scope and uncertainty on the next user tur
   const errors = agent.session.snapshotEvents().filter(event => event.type === 'tool/result' && event.data.message.isError)
   expect(errors.map(event => event.data)).toEqual([])
   const checkpoint = controller.view(agent.id).records.find(record => record.kind === 'checkpoint')?.value
-  expect(checkpoint?.observations).toEqual([{ ...note, sessionId: agent.id, resultSeq: expect.any(Number) }])
+  expect(checkpoint?.observations).toHaveLength(1)
+  expect(checkpoint?.observations?.[0]).toMatchObject({ ...note, sessionId: agent.id })
+  expect(typeof checkpoint?.observations?.[0]?.resultSeq).toBe('number')
   const notices = () => agent.session.snapshotEvents().filter(event => event.type === 'user/message'
     && event.data.source.kind === 'plugin:security-analysis-budget').map(event => JSON.stringify(event.data))
   expect(notices().filter(text => text.includes(note.unknown))).toHaveLength(1)

@@ -1,80 +1,96 @@
-/** Graph references preserve the meaning and uncertainty of saved investigation records. @module */
+/** Investigation cards preserve the meaning and uncertainty of saved records. @module */
 import { expect, it } from 'vitest'
 import { recordSchema } from '@deepseek-ai/dsh-experimental-security-analysis/src/workbench/model.ts'
-import { investigation, visibleInvestigation } from '../src/client/investigation.ts'
+import { investigation } from '../src/client/investigation.ts'
 import { investigationFixture } from './investigation-fixture.client.ts'
 
-it('uses recorded dependencies, direction succession, support and opposition without deriving links from time or shared assets', () => {
+it('derives cards and structural edges from recorded references, not time or shared assets', () => {
   const graph = investigation(investigationFixture())
+  expect(graph.cards.map(card => card.id)).toEqual([
+    'asset:input', 'check:read', 'check:verify', 'finding:finding', 'checkpoint:first', 'checkpoint:second',
+  ])
+  expect(graph.cards.map(card => card.stage)).toEqual([
+    'material', 'assessment', 'assessment', 'conclusion', 'conclusion', 'conclusion',
+  ])
   expect(graph.edges).toEqual(expect.arrayContaining([
+    expect.objectContaining({ source: 'asset:input', target: 'check:read', relation: 'graphExamines' }),
+    expect.objectContaining({ source: 'asset:input', target: 'check:verify', relation: 'graphExamines' }),
     expect.objectContaining({ source: 'check:read', target: 'check:verify', relation: 'graphDepends' }),
-    expect.objectContaining({ source: 'evidence:partial', target: 'review:review', relation: 'graphOpposes' }),
-    expect.objectContaining({ source: 'asset:input', target: 'evidence:partial', relation: 'graphSubject' }),
-    expect.objectContaining({ source: 'checkpoint:first', target: 'checkpoint:second', relation: 'graphFollowup' }),
+    expect.objectContaining({ source: 'check:read', target: 'finding:finding', relation: 'graphBasis' }),
   ]))
-  expect(graph.edges.some(edge => edge.source === 'check:verify' && edge.target === 'evidence:partial')).toBe(false)
-  expect(graph.nodes.find(node => node.id === 'finding:finding')).toMatchObject({ title: 'Missing ownership check', state: 'suspected' })
-  expect(graph.nodes.find(node => node.id === 'review:review')?.state).toBeUndefined()
+  const finding = graph.cards.find(card => card.id === 'finding:finding')!
+  expect(finding).toMatchObject({ title: 'Missing ownership check', state: 'suspected' })
+  expect(finding.counts).toMatchObject({ reviews: 1, observations: 1 })
+  expect(graph.cards.find(card => card.id === 'check:verify')).toMatchObject({ attention: true, state: 'blocked' })
+  expect(graph.direction?.record.value).toMatchObject({ id: 'second' })
   expect(graph.missing.get('finding:finding')).toBe(1)
-  expect(graph.nodes.some(node => node.title === 'missing')).toBe(false)
 })
 
-it('folds linked observations while retaining orphan observations and explicitly labeling the projected references', () => {
+it('folds member assets, observations and reviews into their owning cards', () => {
+  const view = investigationFixture()
+  const artifact = { sha256: 'c'.repeat(64), size: 10, mediaType: 'text/plain' }
+  view.records.push(recordSchema.parse({ kind: 'asset', value: { id: 'member', engagementId: 'project', label: 'handler.c',
+    artifact, format: 'other', identity: 'measured', parentId: 'input' } }))
+  const graph = investigation(view)
+  expect(graph.cards.map(card => card.id)).toEqual([
+    'asset:input', 'check:read', 'check:verify', 'finding:finding', 'checkpoint:first', 'checkpoint:second',
+  ])
+  const material = graph.cards.find(card => card.id === 'asset:input')!
+  expect(material.members.map(member => member.id)).toEqual(['asset:member'])
+  expect(material.counts).toMatchObject({ members: 1 })
+  const read = graph.cards.find(card => card.id === 'check:read')!
+  expect(read.members.map(member => member.id)).toEqual(['evidence:source'])
+  expect(read.counts).toMatchObject({ observations: 1 })
+  const finding = graph.cards.find(card => card.id === 'finding:finding')!
+  expect(finding.members.map(member => member.id)).toEqual(['evidence:partial', 'review:review'])
+  const partial = finding.members.find(member => member.id === 'evidence:partial')!
+  expect(partial).toMatchObject({ attention: true, state: 'failed' })
+  expect(finding.attention).toBe(true)
+})
+
+it('keeps the current research direction as a banner while preserving checkpoint cards', () => {
   const graph = investigation(investigationFixture())
-  const folded = visibleInvestigation(graph, false)
-  expect(folded.nodes.some(node => node.id === 'evidence:source')).toBe(false)
-  expect(folded.nodes.find(node => node.id === 'evidence:partial')).toMatchObject({ attention: true, state: 'failed' })
-  expect(folded.edges).toContainEqual(expect.objectContaining({ source: 'check:read', target: 'finding:finding', relation: 'graphLinkedObservation' }))
-  expect(visibleInvestigation(graph, true)).toBe(graph)
-  expect(new Set(folded.edges.map(edge => edge.id)).size).toBe(folded.edges.length)
+  expect(graph.cards.filter(card => card.record.kind === 'checkpoint').map(card => card.id))
+    .toEqual(['checkpoint:first', 'checkpoint:second'])
+  expect(graph.direction?.title).toBe('Inspect authorization')
+  const updated = investigationFixture()
+  const later = updated.records.find(record => record.kind === 'checkpoint' && record.value.id === 'first')
+  if (later?.kind !== 'checkpoint') throw new Error('Fixture failed to expose the earlier checkpoint')
+  later.value.updatedAt = 5
+  expect(investigation(updated).direction?.title).toBe('Locate entry point')
 })
 
 it('retains separate identities for equal titles and does not mutate committed records', () => {
   const view = investigationFixture()
   const before = structuredClone(view)
   const graph = investigation(view)
-  expect(graph.nodes.find(node => node.id === 'check:verify')).toMatchObject({ attention: true, state: 'blocked' })
-  expect(graph.nodes.filter(node => node.title === 'Missing ownership check')).toHaveLength(2)
-  visibleInvestigation(graph, false)
+  const check = graph.cards.find(card => card.id === 'check:verify')
+  const finding = graph.cards.find(card => card.id === 'finding:finding')!
+  expect(check).toMatchObject({ attention: true, state: 'blocked' })
+  expect(finding.members.find(member => member.id === 'review:review')?.title).toBe(finding.title)
+  expect(graph.cards.find(card => card.id === 'finding:finding')?.members.find(member => member.id === 'review:review')?.title)
+    .toBe('Missing ownership check')
   expect(view).toEqual(before)
 })
 
-
-it('closes the recorded direction at its report without inventing missing research phases', () => {
+it('folds saved outcomes and reports into one conclusion card', () => {
   const view = investigationFixture()
   const artifact = { sha256: 'a'.repeat(64), size: 100, mediaType: 'text/plain' }
-  view.records.push(recordSchema.parse({ kind: 'report', value: { id: 'result', engagementId: 'project', revision: 5,
-    checkpointId: 'second', evidenceIds: ['source'], markdown: artifact, json: artifact, createdAt: 3 } }))
-  const graph = investigation(view)
-  expect(graph.nodes.find(node => node.id === 'report:result')).toMatchObject({ state: 'reportDelivered', running: false })
-  expect(graph.edges).toContainEqual(expect.objectContaining({ source: 'checkpoint:second', target: 'report:result' }))
-  expect(graph.edges).toContainEqual(expect.objectContaining({ source: 'evidence:source', target: 'report:result' }))
-  expect(graph.nodes.filter(node => node.record.kind === 'checkpoint')).toHaveLength(2)
-  const folded = visibleInvestigation(graph, false)
-  expect(folded.nodes.some(node => node.id === 'report:result')).toBe(true)
-  expect(folded.edges.some(edge => edge.target === 'report:result')).toBe(true)
-})
-
-it('keeps legacy reports unlinked when they have no saved direction references', () => {
-  const view = investigationFixture()
-  const artifact = { sha256: 'a'.repeat(64), size: 1, mediaType: 'text/plain' }
-  view.records.push(recordSchema.parse({ kind: 'report', value: { id: 'old', engagementId: 'project', revision: 1,
-    markdown: artifact, json: artifact, createdAt: 0 } }))
-  const graph = investigation(view)
-  expect(graph.nodes.some(node => node.id === 'report:old')).toBe(true)
-  expect(graph.edges.some(edge => edge.target === 'report:old')).toBe(false)
-})
-
-
-it('closes at saved outcomes before the user generates a report', () => {
-  const view = investigationFixture()
   view.records.push(recordSchema.parse({ kind: 'engagement', value: { id: 'project', title: 'Inspection', objective: 'Read the handler',
     environmentIds: ['local'], maxAttempts: 1, stopped: false, completion: { status: 'saved', detail: '', updatedAt: 3,
       summary: 'Handler inspected', results: [{ title: 'Behavior', result: 'Returns input', evidenceIds: ['source'] }],
       limitations: 'Caller unverified', checkpointId: 'second' } } }))
   const graph = investigation(view)
-  expect(graph.nodes.find(node => node.id === 'engagement:project')).toMatchObject({ summary: 'Handler inspected', state: 'completed' })
-  expect(graph.edges).toContainEqual(expect.objectContaining({ source: 'checkpoint:second', target: 'engagement:project' }))
-  expect(graph.edges).toContainEqual(expect.objectContaining({ source: 'evidence:source', target: 'engagement:project' }))
-  expect(graph.nodes.some(node => node.record.kind === 'report')).toBe(false)
+  const conclusion = graph.cards.find(card => card.id === 'engagement:project')!
+  expect(conclusion).toMatchObject({ summary: 'Handler inspected', state: 'completed', stage: 'conclusion' })
+  const withReport = investigationFixture()
+  withReport.records.push(view.records.find(record => record.kind === 'engagement')!)
+  withReport.records.push(recordSchema.parse({ kind: 'report', value: { id: 'result', engagementId: 'project', revision: 5,
+    checkpointId: 'second', evidenceIds: ['source'], markdown: artifact, json: artifact, createdAt: 3 } }))
+  const delivered = investigation(withReport)
+  const deliveredCard = delivered.cards.find(card => card.id === 'engagement:project')!
+  expect(deliveredCard.members.map(member => member.id)).toEqual(['report:result'])
+  const report = deliveredCard.members.find(member => member.id === 'report:result')!
+  expect(report).toMatchObject({ state: 'reportDelivered', running: false })
+  expect(delivered.cards.some(card => card.id === 'report:result')).toBe(false)
 })

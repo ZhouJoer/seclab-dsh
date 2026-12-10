@@ -240,6 +240,8 @@ export const SERVICE_WALK_EXEMPTIONS: Record<string, string> = {
   pluginNavigation: 'client-side bundle navigation — packages/client/ui-plugin-manager/README.md owns the API',
   pluginChanges: 'client-side read-only management activity — packages/client/ui-plugin-manager/README.md owns the API',
   accountSignIn: 'client-side account sign-in entry — packages/client/ui-settings-account/README.md owns the API',
+  contextMenus: 'client-side structured menu registry — packages/client/ui-context-menu/README.md owns the API',
+  fileActions: 'client-side file action registry — packages/client/ui-file-actions/README.md owns the API',
   locale: 'client-side interface-typed browser service — packages/client/locale/README.md owns the API',
   modelDirectories: 'client-side interface-typed browser service — packages/client/ui-model-selection/README.md owns the API',
   modules: 'client-side interface-typed browser service — packages/client/modules/README.md owns the API',
@@ -255,6 +257,8 @@ export const SERVICE_WALK_EXEMPTIONS: Record<string, string> = {
   sidebarRightTabs: 'client-side right-Sidebar tab-type registry — packages/client/ui-sidebar-right/README.md owns the API',
   forgeChanges: 'client-side changes view face for other plugins — docs/subsystems/forge.md#extension-api owns the API',
   documentPreviews: 'client-side document renderer registry — docs/subsystems/sidebar-right.md owns the API',
+  timeline: 'experimental timeline storage service — packages/experimental/timeline/README.md owns the API',
+  desktopFrameReceiver: 'launcher-provided shared-texture receiver path — packages/shared-texture/shared-texture/README.md owns the API',
   frameForwarding: 'experimental Desktop service whose package README is its only documentation until it stabilizes — packages/experimental/frame-forwarding/README.md owns the API',
 }
 
@@ -322,6 +326,9 @@ export const EVENT_SCOPE_PAGE: Record<string, string> = {
  * exemption cannot mask another declaration in that scope.
  */
 export const EVENT_WALK_EXEMPTIONS: Record<string, string> = {
+  'account-ui/change': 'client-face account state signal — packages/client/ui-settings-account/README.md owns the API',
+  'account-ui/refresh': 'client-face account refresh request — packages/client/ui-settings-account/README.md owns the API',
+  'agent/request': 'deprecated Agent request waterfall — packages/core/agent/README.md owns the API',
   'conversation/before-send': 'client-face composer preparation — packages/client/ui-conversation/README.md owns the API',
   'command/executed': 'client-face local command acknowledgment — packages/client/ui-commands/README.md owns the API',
   'connection/reset': 'client-face transport signal — packages/api/session-controller/README.md owns the API',
@@ -332,6 +339,9 @@ export const EVENT_WALK_EXEMPTIONS: Record<string, string> = {
   'slash/input-insert-text': 'client-face slash-input protocol — packages/client/ui-input-trigger/README.md owns the API',
   'slots/changed': 'client-face slot invalidation signal — packages/client/ui-renderer/README.md owns the API',
   'theme/change': 'client-face theme switch signal — packages/client/ui-theme/README.md owns the API',
+  'workspace/archive-followup-failed': 'client-face archive follow-up failure signal — packages/client/ui-workspace/README.md owns the API',
+  'workspace/archive-followup-settled': 'client-face archive follow-up completion signal — packages/client/ui-workspace/README.md owns the API',
+  'workspace/archive-notice': 'client-face archive notice waterfall — packages/client/ui-workspace/README.md owns the API',
 }
 
 /**
@@ -343,8 +353,34 @@ export const EVENT_WALK_EXEMPTIONS: Record<string, string> = {
 export const LINK_MAP: Readonly<Record<string, string>> = {
   ApiConsultationOptions: 'subagent.md',
   HelperSettings: 'subagent.md',
+  HelperState: 'subagent.md',
+  OutputRecoveryController: 'subagent.md',
+  OutputRecoveryOptions: 'subagent.md',
+  OutputRecoveryState: 'subagent.md',
   ConsultationId: 'subagent.md',
   ConsultationQuestion: 'subagent.md',
+  ActionCardDecision: 'boot.md',
+  ActionCardId: 'boot.md',
+  ActionCardKind: 'boot.md',
+  ActionCardResult: 'boot.md',
+  ActionCardView: 'boot.md',
+  AnyConnectorAccountView: 'boot.md',
+  CliAccountHandle: 'boot.md',
+  CliAccountRegistration: 'boot.md',
+  ConnectorAccountRegistration: 'boot.md',
+  ConnectorAccountsView: 'boot.md',
+  ConnectorOperationId: 'boot.md',
+  RecommendationDetails: 'boot.md',
+  AuthenticationProvider: 'web-server.md',
+  RemoteConnectionStatus: 'web-server.md',
+  RemoteLoginId: 'web-server.md',
+  RemoteLoginState: 'web-server.md',
+  RemoteLoginTicket: 'web-server.md',
+  SyncedConfig: 'client-modules.md',
+  DeepseekChatImportLimits: 'persistence.md',
+  AutomationCandidate: 'schedule.md',
+  UpstreamSkillsHandle: 'skills.md',
+  UpstreamSkillsRegistration: 'skills.md',
   Principal: 'typert.md',
   PrincipalMap: 'typert.md',
   RemoteAccessResource: 'typert.md',

@@ -12,35 +12,35 @@
   en: 06ae1b0d15e1ccc2
   zh: b524c17be8454ca7
 /deepseek-ai-dsh-experimental-security-analysis/table-of-contents:
-  en: 0667b3b5e98e5046
-  zh: 69847371cf9790b2
+  en: 5586349502c59bfd
+  zh: d3c3b49ccf71ac98
 /deepseek-ai-dsh-experimental-security-analysis/use-this-package:
-  en: ea9c044cc9ab32e7
-  zh: e5686fe945a9b8a7
+  en: ae19b58d777a66b1
+  zh: 785f1b9717303d43
 /deepseek-ai-dsh-experimental-security-analysis/use-this-package/configure-analysis-providers:
   en: e0731b48a84324b7
   zh: 57517e1a1036ed15
 /deepseek-ai-dsh-experimental-security-analysis/use-this-package/tool-inventory-and-acceptance:
-  en: 117be06fdcbc3a0f
-  zh: a9f29bff481fbddf
+  en: 44e66bfd351626ff
+  zh: 38a15df274efb672
 /deepseek-ai-dsh-experimental-security-analysis/use-this-package/roles-tasks-and-tool-management:
-  en: b96d9007856b930b
-  zh: 9c1488e3e6ca3130
+  en: d2c7d1ce95ae056e
+  zh: eb2391929108410d
 /deepseek-ai-dsh-experimental-security-analysis/use-this-package/unseal-direct-execution:
   en: 2c1ed63c88287683
   zh: e9c4877246881225
 /deepseek-ai-dsh-experimental-security-analysis/use-this-package/evidence-and-recovery:
-  en: 10f0564fc1b72ffb
-  zh: 199f9a0f82ebccc1
+  en: 872a378dc1a924b8
+  zh: e768ab5e87fe9e83
 /deepseek-ai-dsh-experimental-security-analysis/use-this-package/source-snapshots-and-offline-checks:
-  en: 637e4941435acdc3
-  zh: b823612a2adb0039
+  en: 2b5b6cd526f152fb
+  zh: 3b1d53d49a8884d3
 /deepseek-ai-dsh-experimental-security-analysis/understand-the-implementation:
   en: 97d3db7114978bed
   zh: 615a28110cc354e2
 /deepseek-ai-dsh-experimental-security-analysis/understand-the-implementation/provider-design:
-  en: f834ade7e682569e
-  zh: db43dc7b899f9b31
+  en: d9ee8f698be6021f
+  zh: b46ffa0a4581adc3
 /deepseek-ai-dsh-experimental-security-analysis/further-exploration:
   en: 306ee4a96e79a204
   zh: a63053e5c0f77dfd

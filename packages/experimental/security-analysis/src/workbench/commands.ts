@@ -75,7 +75,8 @@ const actions = z.discriminatedUnion('kind', [
     origin: text, pathPrefix: text, allowedAddresses: z.array(text).min(1) }).strict(),
   z.object({ kind: z.literal('finding-http-reference'), findingId: text, evidenceId: text, stepId: text,
     role: z.enum(['baseline', 'verification', 'supporting']) }).strict(),
-  z.object({ kind: z.literal('revise-finding'), findingId: text, title: text, explanation: text, conditions: text, ...references }).strict(),
+  z.object({ kind: z.literal('revise-finding'), findingId: text, title: text, explanation: text, conditions: text,
+    impact: z.string().trim().min(1).max(600).optional(), ...references }).strict(),
   z.object({ kind: z.literal('conclude'), reviewId: text }).strict(),
   z.object({ kind: z.literal('delegation-disposition'), delegationId: text,
     decision: z.enum(['accepted', 'needs-more', 'rejected']), reason: text }).strict(),
@@ -99,7 +100,9 @@ const actions = z.discriminatedUnion('kind', [
       durationMs: z.number().int().positive(),
     })
     .strict(),
-  z.object({ kind: z.literal('approve'), planId: text, reason: text.optional() }).strict(),
+  // settledBy marks an automatic approval by authority the operator granted up front, not a person's answer.
+  z.object({ kind: z.literal('approve'), planId: text, reason: text.optional(),
+    settledBy: z.literal('session').optional() }).strict(),
   z.object({ kind: z.literal('revoke'), planId: text, reason: text.optional() }).strict(),
   z.object({ kind: z.literal('stop') }).strict(),
   z.object({ kind: z.literal('resume') }).strict(),

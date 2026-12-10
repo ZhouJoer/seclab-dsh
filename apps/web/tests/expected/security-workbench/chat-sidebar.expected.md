@@ -7,6 +7,7 @@
   - heading "Security analysis" [level=1]
   - button "Refresh"
   - button "New analysis"
+  - button "New mining task"
   - region "Execution mode":
     - button "Unseal"
   - button "← Back to tasks"

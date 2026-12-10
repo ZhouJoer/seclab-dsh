@@ -26,7 +26,7 @@ it('projects the canonical recorded Session result with its saved relationships'
   const result = JSON.parse(recorded.data.message.content.map(block => block.text).join('')) as { restoredProject: WorkbenchView }
   result.restoredProject.records = result.restoredProject.records.map(record => recordSchema.parse(record))
   expect(investigation(result.restoredProject).edges.map(edge => edge.relation))
-    .toEqual(['graphContains', 'graphContains', 'graphContains', 'graphFollowup', 'graphFollowup'])
+    .toEqual([])
   vi.stubGlobal('matchMedia', () => ({ matches: true }))
   render(<InvestigationGraph renderFactorySlot={() => null} view={result.restoredProject} project="recorded" t={makeTranslate(en, common)}
     projectArtifact={vi.fn()} openChild={vi.fn()} openPlans={vi.fn()}
@@ -36,14 +36,11 @@ it('projects the canonical recorded Session result with its saved relationships'
       "Investigation",
       "List",
       "Expand observations",
-      "Reports · Task report published; open Reports to read itRevision 1Not yet linked",
-      "Materialhandler.js",
-      "Materialfirmware.elf",
-      "Materialtraffic.pcapng",
-      "Materialunknown.bin",
-      "Research direction材料侦察已导入混合材料，尚无安全结论。",
-      "Research direction证据评估已导入混合材料，尚无安全结论。",
-      "Research direction补充侦察已导入混合材料，尚无安全结论。",
+      "Materials · Materialhandler.js3 members",
+      "Conclusions · Task outcome · Task report published; open Reports to read it静态安全简报1 members",
+      "Conclusions · Research direction材料侦察已导入混合材料，尚无安全结论。",
+      "Conclusions · Research direction证据评估已导入混合材料，尚无安全结论。",
+      "Conclusions · Research direction补充侦察已导入混合材料，尚无安全结论。",
     ]
   `)
 })

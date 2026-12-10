@@ -13,6 +13,6 @@ Enabling the optional Jev bundle writes required automatic-consultation and asse
 
 ## Migration
 
-1. Upgrade session readers and SDK runtimes together before enabling the bundle. See the [persistence acknowledgement](../../../persistence-changes/2026-10-18-automatic-advisor-jev.md).
+1. Upgrade session readers and SDK runtimes together before enabling the bundle. The original [persistence acknowledgement](../../../persistence-changes/seclab-history/2026-10-18-automatic-advisor-jev.md) is preserved in the Security branch archive and the [integration acknowledgement](../../../persistence-changes/2026-12-10-security-workbench-integration.md) extends the active history.
 2. Consumers of `HelperState.calls` must distinguish automatic entries by `consultationId`; do not assume every consultation has a tool call.
 3. Run a configured consultation and confirm the reader accepts `helper/auto-start` and `helper/auto-end` with the recorded answer.

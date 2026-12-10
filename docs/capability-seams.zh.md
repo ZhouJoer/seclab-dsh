@@ -9,6 +9,15 @@
 
 ```mermaid
 flowchart LR
+  pkg_action_cards["action-cards"]
+  svc_actionCards["ctx.actionCards<br/>Durable user action cards"]
+  pkg_creation_recommendations["creation-recommendations"]
+  pkg_plugin_recommendations["plugin-recommendations"]
+  pkg_client_ui_action_cards["client-ui-action-cards"]
+  pkg_deepseek_chat_import["deepseek-chat-import"]
+  svc_deepseekChatImport["ctx.deepseekChatImport<br/>DeepSeek chat archive import"]
+  pkg_headless["headless"]
+  svc_headlessStartup["ctx.headlessStartup<br/>Headless launch inputs"]
   pkg_helper["helper"]
   svc_helper["ctx.helper<br/>Read-only Advisor consultations"]
   pkg_experimental_advisor_jev["experimental-advisor-jev"]
@@ -19,6 +28,13 @@ flowchart LR
   svc_cotTranslation["ctx.cotTranslation<br/>Reasoning translation Remote"]
   pkg_experimental_translator["experimental-translator"]
   svc_translator["ctx.translator<br/>Anonymous text translation"]
+  pkg_im["im"]
+  svc_im["ctx.im<br/>Instant-messaging accounts and transport"]
+  pkg_im_session_commands["im-session-commands"]
+  svc_pluginRecommendations["ctx.pluginRecommendations<br/>Plugin recommendations"]
+  pkg_client_ui_plugin_recommendations["client-ui-plugin-recommendations"]
+  pkg_remote_connection["remote-connection"]
+  svc_remoteConnection["ctx.remoteConnection<br/>Remote browser connection setup"]
   pkg_hmr["hmr"]
   svc_hmr["ctx.hmr<br/>Serialized module and configuration reloads"]
   pkg_app_boot["app-boot"]
@@ -144,7 +160,6 @@ flowchart LR
   svc_workspaceFiles["ctx.workspaceFiles<br/>Host workspace file Remote service"]
   pkg_experimental_research_workbench["experimental-research-workbench"]
   svc_researchFiles["ctx.researchFiles<br/>Host research file editor Remote service"]
-  pkg_workspace_changes["workspace-changes"]
   svc_workspaceChanges["ctx.workspaceChanges<br/>Host per-turn changed-file summaries"]
   svc_terminalController["ctx.terminalController<br/>Session interactive terminal Remote controller"]
   pkg_api_workspace_controller["api-workspace-controller"]
@@ -392,7 +407,6 @@ flowchart LR
   pkg_client_modules --> svc_clientModules
   pkg_client_modules --> svc_config
   pkg_client_product_analytics --> svc_productAnalytics
-  pkg_client_remote_connection --> svc_remoteConnection
   pkg_client_ui_connector_account --> svc_connectorAccounts
   pkg_client_ui_connectors --> svc_connectors
   pkg_client_ui_plugin_manager --> svc_pluginRegistryProbe
@@ -427,7 +441,10 @@ flowchart LR
   pkg_experimental_client_ui_forge --> svc_forgePanel
   pkg_experimental_computer_use_cua_driver_mcp --> svc_computerUse
   pkg_experimental_computer_use_cua_driver_native --> svc_computerUse
-  pkg_experimental_ptc_runtime_python --> svc_ptcRuntime
+  pkg_experimental_forge --> svc_forge
+  pkg_experimental_forge_github --> svc_forge
+  pkg_experimental_forge_session --> svc_forgeSession
+  pkg_experimental_liveshare --> svc_liveshareShares
   pkg_experimental_research_workbench --> svc_researchFiles
   pkg_experimental_security_analysis --> svc_securityExternalWeb
   pkg_experimental_security_analysis --> svc_securityToolInstallations
@@ -444,6 +461,7 @@ flowchart LR
   pkg_fs_sandbox --> svc_fs
   pkg_fs_ssh --> svc_fs
   pkg_goal --> svc_goals
+  pkg_headless --> svc_headlessStartup
   pkg_helper --> svc_helper
   pkg_hmr --> svc_hmr
   pkg_host_authentication_desktop --> svc_connection_authentication
@@ -482,6 +500,7 @@ flowchart LR
   pkg_ptc_runtime_node --> svc_ptcRuntime
   pkg_pwsh_local --> svc_shell
   pkg_read_aloud --> svc_readAloud
+  pkg_remote_connection --> svc_remoteConnection
   pkg_sandbox --> svc_sandbox
   pkg_sandbox_local --> svc_sandbox
   pkg_sandbox_policy --> svc_sandboxPolicy
@@ -555,6 +574,7 @@ flowchart LR
   pkg_workspace_changes --> svc_workspaceChanges
   svc_actionCards --> pkg_client_ui_action_cards
   svc_actionCards --> pkg_creation_recommendations
+  svc_actionCards --> pkg_plugin_recommendations
   svc_agentDefaultModel --> pkg_api_session_controller
   svc_agentDefaultModel --> pkg_headless
   svc_agentLoop --> pkg_base
@@ -605,6 +625,7 @@ flowchart LR
   svc_forge --> pkg_experimental_forge_session
   svc_forgeSession --> pkg_experimental_client_ui_forge
   svc_fs --> pkg_tool_fs
+  svc_headlessStartup --> pkg_headless
   svc_helper --> pkg_experimental_advisor_jev
   svc_helper --> pkg_ui_helper
   svc_hmr --> pkg_app_boot
@@ -640,6 +661,7 @@ flowchart LR
   svc_sandboxPolicy --> pkg_bash_sandbox
   svc_sandboxPolicy --> pkg_fs_sandbox
   svc_sandboxPolicy --> pkg_terminal_bash
+  svc_sandboxPolicy --> pkg_terminal_panel
   svc_securityExternalWeb --> pkg_experimental_security_analysis
   svc_securityExternalWeb --> pkg_experimental_security_profile
   svc_securityToolInstallations --> pkg_experimental_client_ui_security_analysis
@@ -748,10 +770,16 @@ flowchart LR
 
 | ctx 键 | 角色 | 所属包 | 实现 | 直接消费方 | 配套插件 | 说明 |
 | --- | --- | --- | --- | --- | --- | --- |
+| `ctx.actionCards` | `service` | [`action-cards`](../packages/interaction/action-cards) | - | [`creation-recommendations`](../packages/extensions/creation-recommendations), [`plugin-recommendations`](../packages/extensions/plugin-recommendations), [`client-ui-action-cards`](../packages/client/ui-action-cards) | - | 负责操作种类注册、Session 投影、状态记录和授权操作；推荐提供方提供种类，Client 绘制投影后的卡片。 |
+| `ctx.deepseekChatImport` | `service` | [`deepseek-chat-import`](../packages/experimental/deepseek-chat-import) | - | - | - | 校验有界归档上传，并通过包内 Client 将其中的对话导入持久化本地 Session。 |
+| `ctx.headlessStartup` | `core` | [`headless`](../packages/bundle/headless) | - | [`headless`](../packages/bundle/headless) | - | 受支持的无头启动器提供不可变的任务、输出和可写根目录输入，由 headless bundle 组合消费。 |
 | `ctx.helper` | `core` | [`helper`](../packages/subagent/helper) | - | [`experimental-advisor-jev`](../packages/experimental/advisor-jev), `ui-helper` | - | 负责模型工具与自动 Host 调用方的咨询策略、只读子代理执行及用量记录。 |
 | `ctx.codexConsultation` | `core` | [`subagent-codex`](../packages/subagent/subagent-codex) | - | [`helper`](../packages/subagent/helper) | - | 负责本机账号和模型发现，注册只读 Helper 提供方，不修改普通 Codex 偏好。 |
 | `ctx.cotTranslation` | `service` | [`experimental-client-ui-cot-translation`](../packages/experimental/client-ui-cot-translation) | - | - | - | 为展开的思考内容提供有界的 Session 翻译请求，不改变模型可见历史。 |
 | `ctx.translator` | `service` | [`experimental-translator`](../packages/experimental/translator) | - | [`experimental-client-ui-cot-translation`](../packages/experimental/client-ui-cot-translation) | - | 解析 Google 或 Bing 请求，并可选保留统一的实验性 Session 记录。 |
+| `ctx.im` | `service` | [`im`](../packages/experimental/im) | - | [`im-session-commands`](../packages/experimental/im-session-commands) | - | 负责已配置的 IM 来源、聊天 Session、入站投递和出站发布；Session 命令添加用户控制，但不实现传输。 |
+| `ctx.pluginRecommendations` | `service` | [`plugin-recommendations`](../packages/extensions/plugin-recommendations) | - | [`client-ui-plugin-recommendations`](../packages/client/ui-plugin-recommendations) | - | 通过操作卡投影可执行的插件推荐，并向 Client 推荐界面提供本地化详情。 |
+| `ctx.remoteConnection` | `service` | `remote-connection` | - | - | - | 负责远程登录票据、配对决定和有界状态流，供其 Client 设置页使用。 |
 | `ctx.hmr` | `core` | [`hmr`](../packages/boot/hmr) | - | [`app-boot`](../packages/boot/app-boot) | - | 负责模块和精确配置监听；应用修改共用其队列，自动重载等待应用文件锁。 |
 | `ctx.pluginRegistryProbe` | `core` | [`client-ui-plugin-manager`](../packages/client/ui-plugin-manager) | - | [`client-ui-plugin-manager`](../packages/client/ui-plugin-manager) | - | 在 Host 上并发比较公共安装源响应；初始安装源推荐由 Client 负责。 |
 | `ctx.pluginManager` | `core` | [`plugin-manager`](../packages/boot/plugin-manager) | - | [`plugin-manager`](../packages/boot/plugin-manager) | - | 与 CLI 共享 profile 包操作，并向 Web 和 Agent 调用方分别报告持久状态与运行状态。 |

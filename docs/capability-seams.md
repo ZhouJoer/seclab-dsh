@@ -7,6 +7,15 @@ A service can be a core spine service, a swappable capability seam, a bundle/com
 
 ```mermaid
 flowchart LR
+  pkg_action_cards["action-cards"]
+  svc_actionCards["ctx.actionCards<br/>Durable user action cards"]
+  pkg_creation_recommendations["creation-recommendations"]
+  pkg_plugin_recommendations["plugin-recommendations"]
+  pkg_client_ui_action_cards["client-ui-action-cards"]
+  pkg_deepseek_chat_import["deepseek-chat-import"]
+  svc_deepseekChatImport["ctx.deepseekChatImport<br/>DeepSeek chat archive import"]
+  pkg_headless["headless"]
+  svc_headlessStartup["ctx.headlessStartup<br/>Headless launch inputs"]
   pkg_helper["helper"]
   svc_helper["ctx.helper<br/>Read-only Advisor consultations"]
   pkg_experimental_advisor_jev["experimental-advisor-jev"]
@@ -17,6 +26,13 @@ flowchart LR
   svc_cotTranslation["ctx.cotTranslation<br/>Reasoning translation Remote"]
   pkg_experimental_translator["experimental-translator"]
   svc_translator["ctx.translator<br/>Anonymous text translation"]
+  pkg_im["im"]
+  svc_im["ctx.im<br/>Instant-messaging accounts and transport"]
+  pkg_im_session_commands["im-session-commands"]
+  svc_pluginRecommendations["ctx.pluginRecommendations<br/>Plugin recommendations"]
+  pkg_client_ui_plugin_recommendations["client-ui-plugin-recommendations"]
+  pkg_remote_connection["remote-connection"]
+  svc_remoteConnection["ctx.remoteConnection<br/>Remote browser connection setup"]
   pkg_hmr["hmr"]
   svc_hmr["ctx.hmr<br/>Serialized module and configuration reloads"]
   pkg_app_boot["app-boot"]
@@ -142,7 +158,6 @@ flowchart LR
   svc_workspaceFiles["ctx.workspaceFiles<br/>Host workspace file Remote service"]
   pkg_experimental_research_workbench["experimental-research-workbench"]
   svc_researchFiles["ctx.researchFiles<br/>Host research file editor Remote service"]
-  pkg_workspace_changes["workspace-changes"]
   svc_workspaceChanges["ctx.workspaceChanges<br/>Host per-turn changed-file summaries"]
   svc_terminalController["ctx.terminalController<br/>Session interactive terminal Remote controller"]
   pkg_api_workspace_controller["api-workspace-controller"]
@@ -390,7 +405,6 @@ flowchart LR
   pkg_client_modules --> svc_clientModules
   pkg_client_modules --> svc_config
   pkg_client_product_analytics --> svc_productAnalytics
-  pkg_client_remote_connection --> svc_remoteConnection
   pkg_client_ui_connector_account --> svc_connectorAccounts
   pkg_client_ui_connectors --> svc_connectors
   pkg_client_ui_plugin_manager --> svc_pluginRegistryProbe
@@ -425,7 +439,10 @@ flowchart LR
   pkg_experimental_client_ui_forge --> svc_forgePanel
   pkg_experimental_computer_use_cua_driver_mcp --> svc_computerUse
   pkg_experimental_computer_use_cua_driver_native --> svc_computerUse
-  pkg_experimental_ptc_runtime_python --> svc_ptcRuntime
+  pkg_experimental_forge --> svc_forge
+  pkg_experimental_forge_github --> svc_forge
+  pkg_experimental_forge_session --> svc_forgeSession
+  pkg_experimental_liveshare --> svc_liveshareShares
   pkg_experimental_research_workbench --> svc_researchFiles
   pkg_experimental_security_analysis --> svc_securityExternalWeb
   pkg_experimental_security_analysis --> svc_securityToolInstallations
@@ -442,6 +459,7 @@ flowchart LR
   pkg_fs_sandbox --> svc_fs
   pkg_fs_ssh --> svc_fs
   pkg_goal --> svc_goals
+  pkg_headless --> svc_headlessStartup
   pkg_helper --> svc_helper
   pkg_hmr --> svc_hmr
   pkg_host_authentication_desktop --> svc_connection_authentication
@@ -480,6 +498,7 @@ flowchart LR
   pkg_ptc_runtime_node --> svc_ptcRuntime
   pkg_pwsh_local --> svc_shell
   pkg_read_aloud --> svc_readAloud
+  pkg_remote_connection --> svc_remoteConnection
   pkg_sandbox --> svc_sandbox
   pkg_sandbox_local --> svc_sandbox
   pkg_sandbox_policy --> svc_sandboxPolicy
@@ -553,6 +572,7 @@ flowchart LR
   pkg_workspace_changes --> svc_workspaceChanges
   svc_actionCards --> pkg_client_ui_action_cards
   svc_actionCards --> pkg_creation_recommendations
+  svc_actionCards --> pkg_plugin_recommendations
   svc_agentDefaultModel --> pkg_api_session_controller
   svc_agentDefaultModel --> pkg_headless
   svc_agentLoop --> pkg_base
@@ -603,6 +623,7 @@ flowchart LR
   svc_forge --> pkg_experimental_forge_session
   svc_forgeSession --> pkg_experimental_client_ui_forge
   svc_fs --> pkg_tool_fs
+  svc_headlessStartup --> pkg_headless
   svc_helper --> pkg_experimental_advisor_jev
   svc_helper --> pkg_ui_helper
   svc_hmr --> pkg_app_boot
@@ -638,6 +659,7 @@ flowchart LR
   svc_sandboxPolicy --> pkg_bash_sandbox
   svc_sandboxPolicy --> pkg_fs_sandbox
   svc_sandboxPolicy --> pkg_terminal_bash
+  svc_sandboxPolicy --> pkg_terminal_panel
   svc_securityExternalWeb --> pkg_experimental_security_analysis
   svc_securityExternalWeb --> pkg_experimental_security_profile
   svc_securityToolInstallations --> pkg_experimental_client_ui_security_analysis
@@ -746,10 +768,16 @@ flowchart LR
 
 | ctx key | Role | Owner | Implementations | Direct consumers | Companion plugins | Note |
 | --- | --- | --- | --- | --- | --- | --- |
+| `ctx.actionCards` | `service` | [`action-cards`](../packages/interaction/action-cards) | - | [`creation-recommendations`](../packages/extensions/creation-recommendations), [`plugin-recommendations`](../packages/extensions/plugin-recommendations), [`client-ui-action-cards`](../packages/client/ui-action-cards) | - | Owns action-kind registration, Session projection, status recording and authorized actions; recommendation providers supply kinds and the Client renders the projected cards. |
+| `ctx.deepseekChatImport` | `service` | [`deepseek-chat-import`](../packages/experimental/deepseek-chat-import) | - | - | - | Validates bounded archive uploads and imports their conversations into durable local Sessions through the package Client. |
+| `ctx.headlessStartup` | `core` | [`headless`](../packages/bundle/headless) | - | [`headless`](../packages/bundle/headless) | - | The supported headless launcher provides immutable task, output and writable-root inputs consumed by the headless bundle composition. |
 | `ctx.helper` | `core` | [`helper`](../packages/subagent/helper) | - | [`experimental-advisor-jev`](../packages/experimental/advisor-jev), `ui-helper` | - | Owns consultation policy, read-only child execution and usage records for model tools and automatic Host callers. |
 | `ctx.codexConsultation` | `core` | [`subagent-codex`](../packages/subagent/subagent-codex) | - | [`helper`](../packages/subagent/helper) | - | Owns native account/model discovery and registers the read-only Helper provider without changing ordinary Codex preferences. |
 | `ctx.cotTranslation` | `service` | [`experimental-client-ui-cot-translation`](../packages/experimental/client-ui-cot-translation) | - | - | - | Serves reasoning translations, reuses saved results, and joins ordinary Session activation for uncached inactive Sessions. |
 | `ctx.translator` | `service` | [`experimental-translator`](../packages/experimental/translator) | - | [`experimental-client-ui-cot-translation`](../packages/experimental/client-ui-cot-translation) | - | Resolves Google or Bing requests and retains shared experimental records through the active Session writer. |
+| `ctx.im` | `service` | [`im`](../packages/experimental/im) | - | [`im-session-commands`](../packages/experimental/im-session-commands) | - | Owns configured IM sources, chat Sessions, inbound delivery and outbound publication; Session commands add user controls without implementing transport. |
+| `ctx.pluginRecommendations` | `service` | [`plugin-recommendations`](../packages/extensions/plugin-recommendations) | - | [`client-ui-plugin-recommendations`](../packages/client/ui-plugin-recommendations) | - | Projects actionable plugin recommendations through action cards and serves localized details to the Client recommendation surface. |
+| `ctx.remoteConnection` | `service` | `remote-connection` | - | - | - | Owns remote login tickets, pairing decisions and bounded status streams used by its Client setup page. |
 | `ctx.hmr` | `core` | [`hmr`](../packages/boot/hmr) | - | [`app-boot`](../packages/boot/app-boot) | - | Owns module and exact configuration watchers; application mutations share its queue and automatic reloads await the application file lock. |
 | `ctx.pluginRegistryProbe` | `core` | [`client-ui-plugin-manager`](../packages/client/ui-plugin-manager) | - | [`client-ui-plugin-manager`](../packages/client/ui-plugin-manager) | - | Races public registry responses on the Host; the Client owns the initial registry recommendation. |
 | `ctx.pluginManager` | `core` | [`plugin-manager`](../packages/boot/plugin-manager) | - | [`plugin-manager`](../packages/boot/plugin-manager) | - | Shares profile package operations with the CLI and reports persisted and running state to Web and agent callers. |

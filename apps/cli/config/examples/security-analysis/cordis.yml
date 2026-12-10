@@ -83,6 +83,10 @@
             command: pkg-config
             versionArgs: [--version]
             source: Toolbox image
+          - id: cppcheck
+            command: cppcheck
+            versionArgs: [--version]
+            source: Toolbox image
           # Firmware extraction tools shipped by the same toolbox recipe.
           - id: binwalk
             command: binwalk

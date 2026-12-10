@@ -59,9 +59,9 @@ export async function installTaskContext(ctx: Context,
     const state = projectionHandle.stateOf(agent.session)
     const current = resolve(agent)
     const context = resolveTaskContext(current.context, maxBytes)
-    if (!context && !state?.latest && !current.projectId) return undefined
+    if (!context && !state.latest && !current.projectId) return undefined
     const text = renderTaskContext(context, Date.now())
-    if (state?.retained !== null && state?.latest?.text === text && state.latest.projectId === current.projectId) return undefined
+    if (state.retained !== null && state.latest?.text === text && state.latest.projectId === current.projectId) return undefined
     return createUserMessage({ source: { kind: 'security-task-context', form: 'snapshot',
       sections: [{ name: 'security:task-context', text }], projectId: current.projectId, context: context ?? null },
     content: [{ type: 'text', text }] })

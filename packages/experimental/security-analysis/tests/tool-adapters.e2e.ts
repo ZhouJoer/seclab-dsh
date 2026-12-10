@@ -98,7 +98,7 @@ it.skipIf(!process.env.DSH_SECURITY_DOCKER_IMAGE)('queries ELF in a managed Dock
   }
   const manager = new LocalEnvironmentManager(ctx, {
     timeoutMs: 30000, maxOutputBytes: 65536, graceMs: 5000, memoryMb: 256, cpus: 1, pids: 64, temporaryMb: 32,
-  })
+  }, 'e2e-owner')
   onTestFinished(async () => {
     try {
       if (environment.containerId) await manager.stop(environment, new AbortController().signal)

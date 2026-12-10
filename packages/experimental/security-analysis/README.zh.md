@@ -21,7 +21,7 @@ kind: "package-reference"
 
 经认证的操作者可导入粘贴的 UTF-8 文字、上传的文件或文件夹，以及明确选择的主机文件或目录。主机路径选择仅授权本次导入，模型导入仅允许已配置的导入根目录及当前任务的工作区。协调者可用 `import` 操作导入工作区中的确切二进制文件，交由专用适配器分析；其他任务的工作区及解析后超出这些目录的路径仍不允许导入。所有材料保存为不可变工件，并遵守配置的字节数和条目数上限。操作者导入 Remote 也接受不含材料的初始任务和明确选择的已配置环境 ID；创建任务不会保存工作区默认配置。操作者二次确认永久删除后，提交已删除任务的 ID 和所显示的修订号。它从历史提交中清除任务记录，并删除调用记录和非共享的存储工件。中断的清理会在重新打开时继续。共享工件引用、原始素材、工作区文件和独立聊天保留。所属靶场必须先停止或重置，再永久删除。摘要和报告使用简体中文，标识和路径保持原样。项目移除可恢复：移除会停止执行、停用项目关联并从活动列表隐藏；恢复后仍保持停止状态，且不会自动重新关联会话。 仅供操作员使用的 projectSessions 返回有效协调会话引用，客户端按可访问且未归档的 Session 目录筛选。projectArtifact 先根据所选项目校验归属，再执行现有摘要校验和输出限长读取。projectMaterial 分页列出快照目录的直接子项，并将所选文件预览为文本、位图或二进制文件头。每次读取都校验材料所属项目，预览路径不用于访问实时文件系统。这些读取不打开 Session，也不修改绑定或持久记录。
 
-任务通过可选 `moduleSelection` 保存 `mode`、`modules` 和 `reason`。缺省为自动模式，先提供公共调查能力。协调者通过带修订检查的 `modules` 动作选择 `reverse.android`、`reverse.native`、`web`、`iot` 或 `pentest`；手动选择只由操作者修改。`web` 与 `pentest` 都会启用 `security-kali` 渗透测试方法；逆向模块不新增任何 Kali 关联。活动专用技能按 Agent 注册。第一次任务请求前，Host 提供 security-investigation；选中模块后，其入口方法在下一次请求前提供。其他方法仍按需加载。已记录的 security-method 指令复用仍保留的显式加载或成功工具加载，可从日志重放恢复，正文被压缩移除后才重新加载。模块选择同时约束专用工具和通用 provider 观察，不授予角色或执行审批。未知文件先使用公共身份检查，再选择模块。 使用 `security_scope` 的 `asset` 类型读取已导入材料，使用 `engagement` 读取任务；未知类型会报错，不会返回空页。
+任务通过可选 `moduleSelection` 保存 `mode`、`modules` 和 `reason`。缺省为自动模式，先提供公共调查能力。协调者通过带修订检查的 `modules` 动作选择 `reverse.android`、`reverse.native`、`web`、`iot`、`pentest` 或 `mining`；手动选择只由操作者修改。`web` 与 `pentest` 都会启用 `security-kali` 渗透测试方法；逆向模块不新增任何 Kali 关联。仅选择 `mining` 时会禁用外部联网检索，让盲挖始终基于登记源码；同时选择 `web` 或 `pentest` 则恢复检索。活动专用技能按 Agent 注册。第一次任务请求前，Host 提供 security-investigation；选中模块后，其入口方法在下一次请求前提供。其他方法仍按需加载。已记录的 security-method 指令复用仍保留的显式加载或成功工具加载，可从日志重放恢复，正文被压缩移除后才重新加载。模块选择同时约束专用工具和通用 provider 观察，不授予角色或执行审批。未知文件先使用公共身份检查，再选择模块。 使用 `security_scope` 的 `asset` 类型读取已导入材料，使用 `engagement` 读取任务；未知类型会报错，不会返回空页。
 
 `security_apk inventory` 返回有界 APK 成员清单；`security_jadx manifest` 解析 JADX 解码后的普通 XML。`security_analysis` 对同一资产已保存的适配器证据执行固定的 Android 指纹、API、Kotlin 名称及原生分诊分析，接收证据 ID，不接收可执行文件路径。健康适配器直接调用；缺少依赖时在原环境中配置后回到适配器。未覆盖操作可在既有角色、模块、任务、沙箱和审批规则下使用既有脚本或 Shell。Kotlin 候选不会重命名样本，部分反编译保留失败和不完整状态。上游固定版本及排除项见[适配审查](resources/skills/sources.md)。
 
@@ -90,7 +90,7 @@ kind: "package-reference"
 
 重新开始会归档当前轮次，并创建新的项目和 Session 标识。保留当前任务的目标、上下文、材料、环境、尝试上限、手动模块选择、封印模式、实际预设、模型、Advisor 开关与模式及持久化工具偏好，不继承对话历史、证据、发现、报告、派生知识与执行审批。不应用工作区默认值的修改，也不延长授权有效期。缺失环境时在停止旧任务前拒绝重启。已记录来源的本地材料重新读取，上传材料沿用已保存字节。旧材料必须明确确认复用已保存内容或提供替代路径，不根据文件名推测原始路径。目录导入排除 `.dsh/analysis`。既有工作区文件和历史记录保留。新会话等待用户发送消息；重复请求同一次重启返回已预留的目标。受管理靶场目标需要重新创建后再开始。
 
-托管 Docker 检测和静态适配调用在环境租约内启动已配置的本地镜像，不拉取镜像。Docker 安装项填写容器内可执行文件，docker 填写 Host 启动程序。输入和生成文件使用挂载到 /dsh-inputs 的私有运行目录，执行后清理。这些静态适配器不支持外部容器、Android 设备或 SSH；ADB 使用自己的设备路由。配置和检测不安装或更新软件。
+托管 Docker 检测、静态适配调用和挖掘计划执行都先确认环境就绪：本数据根上一次 Host 生命周期遗留且仍运行所配置镜像的容器会被接管；镜像不一致的遗留容器被移除；被 kill 的自有容器原地重启，不阻断下一次执行；Docker 已不认识的自有容器则被新容器替换。容器带有 `dsh.security.environment` 与 `dsh.security.owner` 标签；owner 标签把接管范围限定在本部署内，不会碰其他安装的容器，无标签的遗留容器仍归操作者处理。全程不拉取镜像。Docker 安装项填写容器内可执行文件，docker 填写 Host 启动程序。输入和生成文件使用挂载到 /dsh-inputs 的私有运行目录，执行后清理。步骤取消仍会 kill 自有容器；下一次获准执行会重新启动它。停止操作删除自有容器；已被外部删除的容器只遗忘记录不报错。这些静态适配器不支持外部容器、Android 设备或 SSH；ADB 使用自己的设备路由。配置和检测不安装或更新软件。
 
 toolAdapters 的 maxItems、maxInstructions、maxPackets 和 graceMs 默认分别为 1000、200、1000 和 3000。采集还受 maxDurationMs 和 maxOutputBytes 限制，modelResultBytes 限制每次完整响应。输出保留语义条目、地址或源码位置、有界原始输出、诊断和完整性。security_evidence(evidenceId, itemOffset, itemLimit) 读取已保存条目，不重新执行工具；字节分页可读取保留的原始诊断。达到数据包上限或使用显示过滤器时保守标记不完整。成功的空结果、解析失败、部分反编译、截断、超时和取消分别保留。
 
@@ -164,6 +164,7 @@ Host 与 CLI 的工具检查共用可执行文件发现、依赖排序和探测�
 | binwalk / ubi_reader / unsquashfs | 固件签名扫描，UBI/UBIFS 与 SquashFS 提取 | 经环境已注册工具执行原生命令；切出产物为不可信派生数据 | 已内置目录定义与工具箱镜像配方；提取组合未验证 |
 | adb | 所选设备状态、包列表/详情、base APK 身份读取 | 固定 argv 子进程调用；不接受任意 shell 命令 | 没有连接的 Android 设备；未验证 |
 | fastboot / john | 版本登记；受管工具箱内进行固定 John yescrypt 验收 | 操作者查询与隔离测试向量检测 | 设备写入与密码审计 provider 尚不可用 |
+| cppcheck | 作为已批准构建步骤对挖掘源码执行一次有界静态分析 | 挖掘 provider 构建步骤；告警只是线索，不是发现 | 已内置工具箱镜像配方；组合未验证 |
 
 <a id="roles-tasks-and-tool-management"></a>
 ### 角色、任务和工具管理
@@ -177,9 +178,9 @@ Host 与 CLI 的工具检查共用可执行文件发现、依赖排序和探测�
 | `reverse-analyst` | `surface`、`assessment`、`mining` | 原生脚本、二进制检查、只读 Ghidra 查询、JADX 和固定 adb 查询、环境检查、证据检索与公开资料研究 |
 | `web-analyst` | `surface`、`assessment` | 原生脚本、已分配的 HTTP 证据、不可变源码读取/搜索、环境检查与公开资料研究 |
 | `researcher` | `assessment` | 项目证据、已审核知识、公开网页搜索与读取；不能执行样本或调用静态 provider |
-| `reviewer` | `review` | 指定资产的证据与知识检索；不能采集、访问网页或执行验证 |
+| `reviewer` | `review` | 指定资产的证据、知识检索与只读原生核查被引用的工作区源码；不能采集、访问网页、执行脚本或执行验证 |
 
-角色过滤在子 preset 初始化后执行，涵盖继承的原生工具和子会话局部的 `structured_output` 报告工具。Reviewer Session 保留专属 `security_review` 工具。
+角色过滤在子 preset 初始化后执行，涵盖继承的原生工具和子会话局部的 `structured_output` 报告工具。Reviewer Session 保留专属 `security_review` 工具及只读 `read`、`grep`、`glob` 工具，可直接核验被引用的函数与行号，不依赖记录的摘录；`canObserve` 仍禁止其采集工作台证据，写入、Shell 和作业工具仍被排除。
 
 每个子 agent 使用 fresh Session，接收角色提示词及兼容任务。[提示词与权限定义](src/workbench/roles.ts) 要求明确单一资产、问题、完成条件、时间/输出限额、证据引用、不确定性及下一步。每次工具执行都会检查角色，领域静态采集入口再次检查；仅隐藏 schema 不构成授权。子 agent 不能继续委派、执行计划、批准或共享。协调者依据报告提交候选记录。研究提示词禁止将私有样本内容发送到公共查询；尚未实现网络数据防泄漏机制。
 
@@ -187,7 +188,7 @@ Host 与 CLI 的工具检查共用可执行文件发现、依赖排序和探测�
 
 Job 负责取消并等待子任务清理。成功取得 job ID 只代表已派出，不代表完成；有效且未超限的报告在清理结束后才记为完成。停止或归档会取消活动委派并等待终结。Host 重启后，未完成委派标记为中断，不自动重跑。原始 Session 日志和证据仍可访问。历史 `binding.report` 摘要保持可读，不补造派工元数据；新报告归属于委派记录。
 
-尚无发现记录时，reviewer 可以检查已有证据，并返回包含证据引用和不确定性的结构化报告。该报告既不创建发现，也不记录对发现的正式裁决。需要正式裁决时，协调者先保存带证据的疑似发现，再由 reviewer 使用真实发现 ID 和当前哈希调用 `security_review`。
+尚无发现记录时，reviewer 可以检查已有证据，并返回包含证据引用和不确定性的结构化报告。该报告既不创建发现，也不记录对发现的正式裁决。需要正式裁决时，协调者先保存带证据的疑似发现，再委派评审并传入 `findingId`；委派记录绑定该发现版本，子会话在任务数据中直接拿到发现 ID、哈希和标题，无需自行查找哈希。`security_review` 省略 `findingHash` 即评审绑定版本；若发现自派发后已变更，评审员不换哈希重试，而是用 `structured_output` 返回已核实的内容。未绑定发现的评审仍按 `security_scope` 读取的当前哈希提交。判定一经得出即先持久化评审，再写最终说明。`basis: runtime` 需要已完成的批准验证计划；`basis: static` 需要 `security_static` 采集的完整实现证据——原生 read 核验辅助判断，但不产生这类证据。临近委派截止时，Host 会插话提醒子会话先持久化再返回。`revise-finding` 接受可选的 `impact` 字段，仅在提供时更新；未提供时保留原值。
 
 内置 `binary` provider 不需要外部安装。调用 `security_static`，设置 `provider: "binary"`、指定资产/环境及 `operation: "identity"`、`"hex"` 或 `"strings"`。身份查询接受 parameters "{}"，返回实测 SHA-256 和部分 PE/ELF 头字段。通过 assetId 选择已导入的单文件；源码快照和 parameters.path 在采集前被拒绝。协调者使用 security_help(action: "import") 和 action.kind 为 "import" 的 security_command 导入授权范围内的绝对文件路径；子分析者需向协调者请求导入。十六进制与字符串参数接受字节 `offset` 和 `length`；字符串还接受 `minLength` 与 `encoding`（`ascii` 或 `utf16le`，仅提取可打印 ASCII 字符）。省略长度时取输出预算的八分之一。分页结果保留偏移和不完整标记；跨页字符串需重叠查询。这些观察不能证明文件完全有效、入口可达或存在漏洞。
 
@@ -205,7 +206,7 @@ Windows 私有配方将工具本体及私有运行时放在所选根目录下。
 
 ### 证据与恢复
 
-连续两个工具步骤全部报错，或前台 Bash/PowerShell 连续两次执行失败，都会触发有日志记录的方向复核。Shell 失败依据退出码、信号、超时和中止判定。中间的读取或编辑不会清零，成功执行会清零。每隔 `analysisReviewSteps` 个工具步骤（默认 12）也会复核。复核分别报告分析者新引用的比较来源和已完成检查关联的完整证据。同一轮反复改写同一来源的判断不会增加比较来源。提醒不阻断实验，也不会自动咨询。部署如需强制复核，应使用工具策略。预算收尾限制仍适用。
+连续两个工具步骤全部报错，或连续 `analysisReviewFailures` 次前台 Bash/PowerShell 执行失败，会触发记录在会话中的方向复查。Shell 失败根据工具的结构化退出码、信号、超时及中止字段判断；中间的读取或编辑不重置计数，成功的前台执行会重置计数。每经过 `analysisReviewSteps` 个工具步骤（默认 12）也会定期提醒。两次提醒之间，新关联到已完成检查的完整证据、新记录的发现、新提交的计划或分析判断新引用的对照来源均计为进展；反复改写同一来源的判断不增加进展。所属作业仍在运行时视为待产出观察，无进展提醒等待其结果。复查文案将仍在淘汰或收敛候选的系统性静态审计视为正当进展，仅当当前机制连续受阻或不再消除不确定性时才要求切换机制。保存或改写检查点不代表完成检查。缺少进展时，提醒要求执行最小区分性检查并保留不确定性。这些提醒既不阻断实验，也不调用顾问；探索期间保存检查点仍是可选操作，token 收尾限制继续生效。要求在采用前提之前复核的部署，必须通过所配置的工具策略约束该决定。
 
 编写解析器、解码器或插桩配置前，先发现相关已有能力与方法；自定义代码用于填补已明确的缺口，且须进行独立比对。从用户要求的交付物出发，明确可观测的验收条件。用能区分竞争解释的实验决定下一步，校准自制测量方法，并用满足判据的证据完成检查。后续轮次开始时，协调者会收到已有的调查方向、一个已获支持的检查及其证据引用，以及一个待检查事项 ID（若存在）。先前分析者的解释仍需用引用的观测核验。
 
@@ -254,7 +255,7 @@ Host 运行期间，配置成对的 `knowledgeProvider` 和 `knowledgeModel` 后
 
 `./native` 插件直接在 Host（包括 Windows）执行已审批的 `native/python` 计划。选择验证检查项和本机环境，提交完整 Python 脚本，参数为 `{}` 或环境工作区内的 `{cwd: 绝对目录}`。准备阶段发现已配置或可用的 Python，固定程序路径、版本、操作系统和已存在的工作目录。执行前重新核对这些值，通过标准输入和 `-I -u -B` 运行已保存脚本，不另行加载可变脚本包装器。输入和依赖仍为本机当前文件，应使用绝对路径并在结果中记录其身份。本机执行具有 Host 当前用户的文件、网络和设备权限，不提供 Docker 隔离；计划须说明影响和清理方式。审批、时长与输出上限、项目停止和子进程清理仍生效。脚本生成的文件保留；`graceMs` 配置进程清理宽限期。Windows DLL 需要 Windows 和兼容的 Python 架构。应新建本机计划，不能复用离线审批。
 
-`./mining` 插件在受管 Docker 环境内重编译导入的 C/C++ 源码并执行复现程序，用于盲测漏洞再发现。该能力为实验性且仅限手动：`security-cve-mining` 方法以 `modelInvocable: false` 注册，普通对话不会发现或启动它；只有用户显式手势或操作员启动的基准任务才会加载，任务提示词内联了方法约束。它注册 `mining` provider 的两个受计划约束的操作。`build` 接收 `sourceDir`（环境工作区内的绝对目录）、唯一 `buildTag` 和有序 `steps`；每个 step 选择该环境已注册的工具（`cmake`、`make`、`gcc`、`python`）并给出字面量 argv，其中 `{sourceDir}` 与 `{buildRoot}` 占位符会解析为映射进容器挂载点的 Host 路径。每棵构建树隔离在环境的交换挂载之下，漏洞版本与修复版本的产物不会混用。`run` 从对应构建根执行程序，argv 有界，可选标准输入文本（`maxInputBytes` 默认 262,144）；sanitizer 崩溃或非零退出记录为观察结果而非 provider 失败，超时和取消才是失败。两个操作均为 `analysis-write`，始终处于一次性审批计划内并受部署的 `maxDurationMs` 约束；完整 sanitizer 构建需要上调该时限。源码树保持只读，autotools 项目通过 `sh configure` 配置，二进制 PoC 文件通过构建步骤写入构建根而非标准输入。[工具箱镜像配方](resources/toolbox/Dockerfile) 安装构建工具链与固件提取工具（binwalk、squashfs-tools、ubi_reader）；[security-cve-bench](../../../scripts/security-cve-bench.ts) 准备带固定漏洞/修复 commit 的盲测案例，并按每个 [案例](resources/cve-cases/) 记录的补丁文件与崩溃特征对导出报告评分。
+`./mining` 插件在受管 Docker 环境内重编译导入的 C/C++ 源码并执行复现程序，用于盲测漏洞再发现。该能力为实验性。`mining` 模块选择 `security-cve-mining` 方法：模块选中时方法可被模型调用并随首个请求提供；mining provider、`security_plan_mining` 工具与已注册的步骤工具（`git`、`cmake`、`make`、`gcc`、`clang`、`sh`、`pkg-config`、`cppcheck`、`python`）与其他专用能力一样受该模块门控。该方法以静态优先：先测绘攻击面，再用 cppcheck 或 clang 分析器扫描加完整函数阅读审查候选队列，随后用最小复现器做 sanitizer 构建并与修复版本做差分验证；覆盖率引导的模糊测试是审计之后的受控补充，不是开局手段。仅选择 `mining` 时还禁用外部联网检索，让再发现始终基于登记源码。provider 注册两个受计划约束的操作。`build` 接收 `sourceDir`（环境工作区内的绝对目录）、唯一 `buildTag` 和有序 `steps`；每个 step 选择该环境已注册的工具并给出字面量 argv，其中 `{sourceDir}` 与 `{buildRoot}` 占位符会解析为容器自身看到的路径，包括 `sh -c` 字符串内部。每棵构建树隔离在环境的交换挂载之下，漏洞版本与修复版本的产物不会混用。`run` 从对应构建根执行程序，argv 有界，可选标准输入文本（`maxInputBytes` 默认 262,144）；sanitizer 崩溃或非零退出记录为观察结果而非 provider 失败，超时和取消才是失败。`security_plan_mining` 将每个计划绑定到所指定 check 的资产，建在导入源码树上的检查即针对该树提出计划。两个操作均为 `analysis-write`，始终处于一次性审批计划内并受部署的 `maxDurationMs` 约束；完整 sanitizer 构建需要上调该时限。源码树保持只读，autotools 项目通过 `sh configure` 配置，二进制 PoC 文件通过构建步骤写入构建根而非标准输入。构建步骤失败会报告其 1 起始的步骤序号与有界的 stderr 尾部，抛出的错误和执行记录都会点名保存完整输出的证据 ID。[工具箱镜像配方](resources/toolbox/Dockerfile) 安装构建工具链、匹配版本的 clang sanitizer 运行时、`llvm`、`cppcheck`、`libpcap-dev` 及固件提取工具（binwalk、squashfs-tools、ubi_reader）；[检测脚本](resources/toolbox/inspect.py) 在地址消毒探针程序、`llvm-symbolizer`、`cppcheck` 或 `diffcheck.py` 不可用时使镜像构建失败。[security-cve-bench](../../../scripts/security-cve-bench.ts) 准备带固定漏洞/修复 commit 的盲测案例，并按每个 [案例](resources/cve-cases/) 记录的补丁文件与崩溃特征对导出报告评分。
 
 `./offline` 插件仅通过已审批的不可变计划接收 Python 或浏览器脚本。配置本地 `docker` 和包含 Python、Node、Playwright、Chromium 的现有镜像；[镜像配方](resources/offline/Dockerfile) 与[浏览器运行器](resources/offline/browser.mjs) 定义运行时布局。准备阶段固定已安装镜像 ID，provider 不拉取镜像。计划提交完整脚本代码，不是宿主脚本路径；导入源码位于 /input/source（DSH_SOURCE_ROOT），临时文件放入 /tmp。给宿主路径加上 /tmp 前缀不会挂载该路径。可配置限制为 `image`、`memoryMb`、`cpus`、`pids`、`temporaryMb` 和 `graceMs`。这种 Linux 模拟不能读取 Host 磁盘路径或原生加载 Windows DLL；此类检查应选择 `native/python`。
 
@@ -304,11 +305,15 @@ flowchart LR
   Q[Plan request] --> V[AnalysisProvider.prepare]
   V --> N[Pending plan]
   N --> X[security_execute]
-  X --> H[Operator approval inside the call]
-  H -->|allowed| A2[Approved plan]
+  X --> G{danger-full-access or self-approve}
+  G -->|granted| A2[Approved plan]
+  G -->|ask| H[Operator approval inside the call]
+  H -->|allowed| A2
   H -->|declined| D[Revoked plan]
   A2 --> R
 ```
+
+操作者已将会话置于 `danger-full-access` 时，待定计划无需再次询问直接执行；配置了 `approval.sessionSelfApprove` 的部署同样如此。这两条路径都不记录“有人应答”：保存的决策以 `by: session` 标注既有授权并写明来源，而每次真实应答记录 `by: operator`；计划审批界面会显示批准来源。会话的审批策略为 `never` 时无法应答任何提示，计划保持待定并明确说明阻塞原因，而不是被记录为拒绝。
 
 与原生 Grep 一样，模型提供问题和查询范围，实现选择后端并组织参数。例如，`security_ghidra_headless` 接收 `assetId`、`operation: functions` 和 `limit`；其 provider 使用所选 Java 可执行文件和 Ghidra 发行版分析导入的样本。`security_adb` 接收包查询，由环境选择设备。`security_packet_capture` 接收已导入抓包及 Wi-Fi/BLE 参数，由配置选择 Python 和 TShark。服务凭据、可执行文件路径、启动前缀和容器设置不是模型参数。
 

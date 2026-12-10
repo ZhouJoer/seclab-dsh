@@ -1,13 +1,13 @@
 # Bilingual-pair consistency record for 2026-10-18-automatic-advisor-jev.md (docs/i18n/README.md): per heading
 # section, a hash of its English and Chinese blocks outside code blocks and generated regions.
 # After editing either side, bring the other along and re-record with:
-#   pnpm run verify-translation-pairing --write docs/persistence-changes/2026-10-18-automatic-advisor-jev.md
+#   pnpm run verify-translation-pairing --write docs/persistence-changes/seclab-history/2026-10-18-automatic-advisor-jev.md
 /:
   en: 3d5a424ae7d7e46b
   zh: c22a8e4a62d8cc1a
 /2026-10-18-automatic-advisor-jev:
-  en: 2b11f3c25db3d6e0
-  zh: 6e67974fa61fe543
+  en: c5678ecf857d310b
+  zh: fa154600d572f63e
 /2026-10-18-automatic-advisor-jev/summary:
   en: 765a5d0e78c17234
   zh: 9b87207d8e27493c

@@ -1,13 +1,13 @@
 # Bilingual-pair consistency record for 2026-11-07-helper-output-recovery.md (docs/i18n/README.md): per heading
 # section, a hash of its English and Chinese blocks outside code blocks and generated regions.
 # After editing either side, bring the other along and re-record with:
-#   pnpm run verify-translation-pairing --write docs/persistence-changes/2026-11-07-helper-output-recovery.md
+#   pnpm run verify-translation-pairing --write docs/persistence-changes/seclab-history/2026-11-07-helper-output-recovery.md
 /:
   en: 3d5a424ae7d7e46b
   zh: c22a8e4a62d8cc1a
 /2026-11-07-helper-output-recovery:
-  en: e0340b1ab873ba11
-  zh: f882d55004b33307
+  en: 605e0071fb93189b
+  zh: 433db1fbe81d1c4f
 /2026-11-07-helper-output-recovery/summary:
   en: d502157f72048ce5
   zh: 8d2686498dc30999

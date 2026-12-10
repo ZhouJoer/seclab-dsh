@@ -57,7 +57,7 @@ export async function installModuleRuntime(ctx: Context, controller: SecurityCon
   ctx.on('agent/disposed', ({ agent }) => { views.get(agent)?.dispose(); views.delete(agent) })
   ctx.systemPrompt.context({ name: 'security:modules', order: ctx.systemPrompt.getContextOrder('SANDBOX_POLICY'),
     text: ({ agent }) => agent ? 'Active analysis modules: ' + JSON.stringify(resolveModuleSelection(controller.moduleSelection(agent.id)))
-      + '. In auto mode the coordinator selects relevant modules with security_command action modules before specialist analysis. Manual mode requires an operator change. A module grants no additional permission.'
+      + '. In auto mode the coordinator selects relevant modules with security_command action modules before specialist analysis. Manual mode requires an operator change. A module grants no additional permission; a mining-only selection also disables external web research, keeping rediscovery grounded in the registered source.'
       + (skillsAvailable ? ' Investigation and selected entry methods are supplied as skill_content instructions before work. Use retained bodies without another skill call; load other applicable methods on demand.' : '') : '' })
   for (const agent of ctx.agents.list()) refresh(agent)
 }

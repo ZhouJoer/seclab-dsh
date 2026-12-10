@@ -1,0 +1,28 @@
+# Bilingual-pair consistency record for 2026-12-10-security-delegation-reminder.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/persistence-changes/2026-12-10-security-delegation-reminder.md
+/:
+  en: 3d5a424ae7d7e46b
+  zh: c22a8e4a62d8cc1a
+/2026-12-10-security-delegation-reminder:
+  en: 28e6f437ff58efbf
+  zh: 7daf5d0a30071f22
+/2026-12-10-security-delegation-reminder/summary:
+  en: d9f228a05749edc2
+  zh: 8eae581c64e5294e
+/2026-12-10-security-delegation-reminder/table-of-contents:
+  en: 6cf314a069ceb451
+  zh: 9adff678e9ecab3b
+/2026-12-10-security-delegation-reminder/declaration:
+  en: 6907136f28e48c90
+  zh: 02f8298485f3d8e7
+/2026-12-10-security-delegation-reminder/compatibility:
+  en: a2d7f6de9be30c1e
+  zh: ee0ee5ab1b2e4d0f
+/2026-12-10-security-delegation-reminder/verification:
+  en: fca0519a8b60b2cd
+  zh: 082c69738f5f8506
+/2026-12-10-security-delegation-reminder/dev-note:
+  en: b75c8458928b72b9
+  zh: 003ba4e17b4b5269

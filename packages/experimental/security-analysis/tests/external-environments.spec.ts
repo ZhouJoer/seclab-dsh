@@ -85,7 +85,7 @@ it('uses a selected private temporary directory only for a local child process',
 it('rejects external lifecycle mutations before launching Docker', async () => {
   const { ctx, subprocess } = fixture()
   const manager = new LocalEnvironmentManager(ctx, { timeoutMs: 30000, maxOutputBytes: 8192, graceMs: 3000,
-    memoryMb: 256, cpus: 1, pids: 64, temporaryMb: 32 })
+    memoryMb: 256, cpus: 1, pids: 64, temporaryMb: 32 }, 'e2e-owner')
   await expect(manager.start(environment, new AbortController().signal)).rejects.toThrow('managed outside DSH')
   await expect(manager.stop(environment, new AbortController().signal)).rejects.toThrow('managed outside DSH')
   expect(subprocess.spawn).not.toHaveBeenCalled()

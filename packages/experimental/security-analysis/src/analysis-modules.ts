@@ -45,9 +45,9 @@ export const analysisModules: readonly AnalysisModule[] = [
   { id: 'pentest', description: 'Authorized penetration testing through operator-managed Kali environments: network, Web/API, password and wireless scenarios.',
     entrySkill: 'security-kali',
     skills: ['security-kali', 'security-web'], tools: [], scripts: [] },
-  { id: 'mining', description: 'Vulnerability rediscovery in C/C++ source: sanitizer builds and differential reproducers in the mining environment.',
+  { id: 'mining', description: 'Vulnerability rediscovery in C/C++ source: systematic static audit, sanitizer builds and differential reproducers in the mining environment.',
     entrySkill: 'security-cve-mining',
-    skills: ['security-cve-mining'], tools: [], scripts: [] },
+    skills: ['security-cve-mining'], tools: ['plan-mining'], scripts: [] },
 ]
 
 /** Resolve absent historical selections without rewriting their records.
@@ -66,6 +66,15 @@ export function moduleSkills(selection?: ModuleSelection): string[] {
   return [...new Set(analysisModules.filter(module => selection?.modules.includes(module.id)).flatMap(module => module.skills))]
 }
 
+/** A blind mining task rediscovers weaknesses from the registered source without external research.
+ * @param selection - committed task selection.
+ * @returns whether mining is active without web or pentest research modules.
+ */
+export function blindMining(selection?: ModuleSelection): boolean {
+  const selected = selection?.modules ?? []
+  return selected.includes('mining') && !selected.includes('web') && !selected.includes('pentest')
+}
+
 /** Restrict dedicated tool discovery; common identity and workspace tools remain available.
  * @param name - registered tool name.
  * @param selection - committed task selection.
@@ -73,6 +82,8 @@ export function moduleSkills(selection?: ModuleSelection): string[] {
  */
 export function moduleAllowsTool(name: string, selection?: ModuleSelection): boolean {
   if (isSecurityBrowserTool(name)) return selection?.modules.includes('web') === true
+  // A blind mining selection keeps rediscovery grounded in the registered source; external research needs web or pentest.
+  if (name === 'web_search' || name === 'web_fetch') return !blindMining(selection)
   const owners = analysisModules.filter(module => module.tools.some(id => name.replaceAll('-', '_') === 'security_' + id.replaceAll('-', '_')))
   return !owners.length || owners.some(module => selection?.modules.includes(module.id))
 }
@@ -105,5 +116,6 @@ export function moduleAllowsOperation(provider: string, operation: string, selec
   if (provider === 'frida' || provider === 'debugger') return enabled('reverse.native')
   if (provider === 'web' || provider === 'external-web') return enabled('web')
   if (provider === 'packet-capture' || provider === 'offline') return enabled('iot')
+  if (provider === 'mining') return enabled('mining')
   return true
 }

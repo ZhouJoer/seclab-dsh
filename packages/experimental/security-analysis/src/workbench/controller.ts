@@ -375,11 +375,12 @@ export class SecurityController {
    * @returns the committed assignment; a repeated call retains its original identity.
    */
   async admitDelegation(sessionId: string, callId: string, input: Pick<SecurityDelegation,
-    'assetId' | 'role' | 'task' | 'question' | 'criterion'> & { reason?: string; retryOf?: string; checkId?: string; inputEvidenceIds?: string[] }): Promise<SecurityDelegation> {
+    'assetId' | 'role' | 'task' | 'question' | 'criterion'> & { reason?: string; retryOf?: string; checkId?: string; inputEvidenceIds?: string[]; findingId?: string }): Promise<SecurityDelegation> {
     const snapshot = this.journal.view()
     const binding = this.requireBinding(snapshot, sessionId)
     if (binding.role !== 'coordinator') throw new Error('Coordinator role required')
-    const assignment = delegationSchema.parse({ ...input, id: randomUUID(), engagementId: binding.engagementId,
+    const { findingId, ...admitted } = input
+    const assignment = delegationSchema.parse({ ...admitted, id: randomUUID(), engagementId: binding.engagementId,
       checkpointId: this.checkpointId(sessionId), parentSessionId: sessionId, callId, createdAt: Date.now(), status: 'pending' })
     resolveTask(assignment.role, assignment.task)
     await this.journal.commit('delegation:' + JSON.stringify([sessionId, callId]), undefined, { sessionId, callId, input }, async (view) => {
@@ -403,6 +404,14 @@ export class SecurityController {
           || previous.value.assetId !== assignment.assetId) throw new Error('Retry must reference an assignment for the same project asset')
         if (previous.value.status === 'pending' || previous.value.status === 'running')
           throw new Error('Wait for the previous assignment to settle before retrying')
+      }
+      // A bound finding pins the exact revision under review; the reviewer receives id, hash and title in task data.
+      if (findingId !== undefined) {
+        if (assignment.role !== 'reviewer' || assignment.task !== 'review') throw new Error('Only a review delegation binds a finding')
+        const finding = view.records.find(item => item.kind === 'finding' && item.value.id === findingId)
+        if (finding?.kind !== 'finding' || finding.value.engagementId !== assignment.engagementId
+          || finding.value.assetId !== assignment.assetId) throw new Error('Bound finding is outside the assigned asset')
+        assignment.finding = { id: finding.value.id, hash: findingHash(finding.value), title: finding.value.title }
       }
       return [{ kind: 'delegation', value: assignment }]
     })
@@ -1112,6 +1121,7 @@ export class SecurityController {
             const cited = await this.citedEvidence(view, sessionId, item.value.assetId, action.evidenceIds, action.citations, signal)
             return [...cited.records, { kind: 'finding', value: { ...item.value, title: action.title, explanation: action.explanation,
               conditions: action.conditions, evidenceIds: cited.ids,
+              ...(action.impact !== undefined ? { impact: action.impact } : {}),
               ...(item.value.httpReferences ? { httpReferences: item.value.httpReferences.filter(reference =>
                 action.evidenceIds.includes(reference.evidenceId)) } : {}),
               status: 'suspected', review: '' } }]
@@ -1428,6 +1438,9 @@ export class SecurityController {
             if (action.kind === 'approve' && item.value.status !== 'pending') throw new Error('Only a pending plan can be approved')
             if (action.kind === 'revoke' && item.value.status !== 'pending' && item.value.status !== 'approved') throw new Error('Only a pending or approved plan can be revoked')
             const approved = action.kind === 'approve'
+            // A granted auto-approval (settledBy) and a session settling itself under sessionSelfApprove both
+            // record session authority; every other settle records the person who answered.
+            const sessionSettled = action.kind === 'approve' && (action.settledBy === 'session' || (!operator && selfServe))
             return [
               {
                 kind: 'plan',
@@ -1436,7 +1449,8 @@ export class SecurityController {
                   status: approved ? 'approved' : 'revoked',
                   approvedUntil: approved ? Date.now() + this.options.approvalTtlMs : 0,
                   // Revoking a pending plan is the operator declining it; revoking an approved one withdraws consent.
-                  decision: { by: 'operator', outcome: approved ? 'approved' : item.value.status === 'pending' ? 'declined' : 'approved',
+                  decision: { by: sessionSettled ? 'session' : 'operator',
+                    outcome: approved ? 'approved' : item.value.status === 'pending' ? 'declined' : 'approved',
                     at: Date.now(), ...(action.reason ? { reason: action.reason } : {}) },
                 }),
               },
@@ -1650,26 +1664,34 @@ export class SecurityController {
   }
   /** Persist a reviewer-authored conclusion without granting execution authority.
    * @param sessionId - independently bound reviewer Session.
-   * @param input - review fields supplied by the reviewer tool.
+   * @param input - review fields supplied by the reviewer tool; findingHash may default to the admission-bound finding.
    * @returns committed review visible to the reviewer. */
   async review(sessionId: string, input: unknown): Promise<WorkbenchView> {
     const schema = reviewSchema.omit({ id: true, engagementId: true, assetId: true, reviewerSessionId: true, createdAt: true })
-      .extend({ basis: reviewSchema.shape.basis.unwrap() })
+      .extend({ basis: reviewSchema.shape.basis.unwrap(), findingHash: reviewSchema.shape.findingHash.optional() })
     const proposal = schema.parse(input)
     await this.journal.commit(randomUUID(), undefined, { sessionId, proposal }, (view) => {
       const binding = this.requireBinding(view, sessionId)
       if (binding.role !== 'reviewer') throw new Error('An independently bound reviewer is required')
       if (this.project(view, binding.engagementId).stopped) throw new Error('Project is stopped')
+      const assignment = view.records.filter(item => item.kind === 'delegation'
+        && item.value.child?.childSessionId === sessionId && item.value.finding).at(-1)
+      const bound = assignment?.kind === 'delegation' && assignment.value.finding?.id === proposal.findingId
+        ? assignment.value.finding : undefined
+      const expectedHash = proposal.findingHash ?? bound?.hash
+      if (!expectedHash) throw new Error('Supply findingHash, or review the finding named in your task data')
       const finding = this.view(sessionId).records.find(item => item.kind === 'finding' && item.value.id === proposal.findingId)
-      if (finding?.kind !== 'finding' || findingHash(finding.value) !== proposal.findingHash)
-        throw new Error('Finding is unavailable or changed')
+      if (finding?.kind !== 'finding' || findingHash(finding.value) !== expectedHash)
+        throw new Error(bound !== undefined && proposal.findingHash === undefined
+          ? 'The finding changed after this review was dispatched; do not submit a new hash. Return the verified analysis through structured_output'
+          : 'Finding is unavailable or changed')
       for (const id of [...proposal.supportingEvidenceIds, ...proposal.opposingEvidenceIds]) {
         const observation = view.records.find(item => item.kind === 'evidence' && item.value.id === id)
         if (observation?.kind !== 'evidence' || observation.value.engagementId !== binding.engagementId || observation.value.assetId !== finding.value.assetId)
           throw new Error('Review evidence belongs to another asset')
         if (observation.value.source.sessionId === sessionId) throw new Error('Reviewer must be independent of evidence collection')
       }
-      return [{ kind: 'review', value: reviewSchema.parse({ ...proposal, id: randomUUID(),
+      return [{ kind: 'review', value: reviewSchema.parse({ ...proposal, findingHash: expectedHash, id: randomUUID(),
         engagementId: binding.engagementId, assetId: finding.value.assetId, reviewerSessionId: sessionId, createdAt: Date.now() }) }]
     })
     return this.view(sessionId)
@@ -1925,13 +1947,13 @@ export class SecurityController {
       })
       state = 'running'
       combined.throwIfAborted()
-      // Executing an approved mining plan may start its configured managed
+      // Executing an approved mining plan may start or revive its configured managed
       // container; containerId is excluded from the environment hash, so the
-      // recorded plan stays valid across the start (same precedent as the
+      // recorded plan stays valid across the lifecycle action (same precedent as the
       // tool-adapter observation path).
       if (plan.operation.provider === 'mining' && environment.kind === 'docker'
-        && !environment.externalContainer && !environment.containerId) {
-        await this.environments.get('local').manager.start(environment, combined)
+        && !environment.externalContainer) {
+        await this.environments.get('local').manager.ensureRunning(environment, combined)
       }
       const context = {
         environment,
@@ -1993,19 +2015,20 @@ export class SecurityController {
               assetId: sample.value.id,
               planId,
               status: combined.aborted ? 'interrupted' : failure !== undefined ? 'failed' : 'completed',
-              detail: JSON.stringify({ failure, cleanup: result.cleanup, cancelled: combined.aborted }),
+              detail: JSON.stringify({ failure, evidenceId, cleanup: result.cleanup, cancelled: combined.aborted }),
             },
           },
         ]
       })
       state = 'settled'
       await this.activity?.attachEvidence(binding.engagementId, sessionId, [callId], evidenceId)
-      if (failure !== undefined) throw new Error(failure)
+      if (failure !== undefined) throw new Error(failure + ' (evidenceId: ' + evidenceId + ')')
       return this.view(sessionId)
     } catch (error) {
       if (state === 'running') {
         const detail = error instanceof Error ? error.message : String(error)
         const failure = await this.artifacts.put(Buffer.from(detail), 'text/plain')
+        const failureEvidenceId = randomUUID()
         const committed = await this.journal.commit(operationId + ':failed', undefined, { operationId, detail }, (view) => {
           const item = view.records.find(item => item.kind === 'check' && item.value.id === plan.checkId)
           if (item?.kind !== 'check') throw new Error('Executing check disappeared')
@@ -2013,7 +2036,7 @@ export class SecurityController {
             {
               kind: 'evidence',
               value: evidenceSchema.parse({
-                id: randomUUID(),
+                id: failureEvidenceId,
                 engagementId: binding.engagementId,
                 assetId: item.value.assetId,
                 checkId: plan.checkId,
@@ -2043,7 +2066,7 @@ export class SecurityController {
                 assetId: item.value.assetId,
                 planId,
                 status: combined.aborted ? 'interrupted' : 'failed',
-                detail,
+                detail: detail + ' (evidenceId: ' + failureEvidenceId + ')',
               },
             },
           ]
@@ -2155,8 +2178,9 @@ export class SecurityController {
       if (resolved.impact !== 'observe') throw new Error('Static observations cannot modify analysis state or targets')
       let result: AnalysisResult
       try { result = await this.runObserved(sessionId, callId, provider, resolved, context, async () => {
-        if (operation.provider === 'tool-adapter' && operation.operation !== 'apk.inventory' && environment.kind === 'docker' && !environment.containerId) {
-          await this.environments.get('local').manager.start(environment, combined)
+        if (operation.provider === 'tool-adapter' && operation.operation !== 'apk.inventory'
+          && environment.kind === 'docker' && !environment.externalContainer) {
+          await this.environments.get('local').manager.ensureRunning(environment, combined)
           if (environment.containerId) snapshot.containerId = environment.containerId
           if (environment.resolvedImageId) snapshot.resolvedImageId = environment.resolvedImageId
         }

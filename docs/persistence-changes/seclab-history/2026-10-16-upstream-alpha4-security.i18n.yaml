@@ -1,13 +1,13 @@
 # Bilingual-pair consistency record for 2026-10-16-upstream-alpha4-security.md (docs/i18n/README.md): per heading
 # section, a hash of its English and Chinese blocks outside code blocks and generated regions.
 # After editing either side, bring the other along and re-record with:
-#   pnpm run verify-translation-pairing --write docs/persistence-changes/2026-10-16-upstream-alpha4-security.md
+#   pnpm run verify-translation-pairing --write docs/persistence-changes/seclab-history/2026-10-16-upstream-alpha4-security.md
 /:
   en: 3d5a424ae7d7e46b
   zh: c22a8e4a62d8cc1a
 /2026-10-16-upstream-alpha4-security:
-  en: c595c8ec575b002e
-  zh: 21c0a128e5e97741
+  en: a0954450ae4e19c0
+  zh: da2c25e784a44151
 /2026-10-16-upstream-alpha4-security/summary:
   en: 9cf1dfe1369e1b50
   zh: 23f2d12147abeaf4

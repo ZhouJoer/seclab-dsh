@@ -63,7 +63,8 @@ export function PlanReview(props: PropsLocale<typeof NS> & {
       {execution.value.detail && <details><summary>{t('planExecutionDetails')}</summary><pre>{execution.value.detail}</pre></details>}
     </section>}
     {plan.decision && <section className={css.planNotice} role="status">
-      <strong>{t(plan.decision.outcome === 'approved' ? 'planDecidedApproved' : 'planDecidedDeclined')}</strong>
+      <strong>{t(plan.decision.outcome === 'approved' ? 'planDecidedApproved' : 'planDecidedDeclined')}
+        {' '}· {t(plan.decision.by === 'session' ? 'planDecisionBySession' : 'planDecisionByOperator')}</strong>
       {plan.decision.reason && <p>{t('planDecisionReason')}: {plan.decision.reason}</p>}
     </section>}
     <div className={css.taskActions}>

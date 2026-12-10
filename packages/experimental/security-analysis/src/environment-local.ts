@@ -45,7 +45,16 @@ export class LocalEnvironmentManager {
   constructor(
     private readonly ctx: Context,
     private readonly config: Config,
+    /** Deployment identity written on DSH-owned container labels, distinguishing this data root from other installations. */
+    private readonly ownerTag: string,
   ) {}
+
+  /** Shared subprocess limits for Docker lifecycle commands.
+   * @param signal - caller cancellation.
+   */
+  private dockerLimits(signal: AbortSignal) {
+    return { signal, durationMs: this.config.timeoutMs, maxOutputBytes: this.config.maxOutputBytes, graceMs: this.config.graceMs }
+  }
   /** Identify containers created by this provider activation.
    * @param environmentId - configured environment identity.
    * @returns whether this activation owns its live container.
@@ -128,12 +137,7 @@ export class LocalEnvironmentManager {
       throw new Error('Environment already owns a container or is starting')
     this.starting.add(environment.id)
     const container = 'dsh-security-' + randomUUID()
-    const limits = {
-      signal,
-      durationMs: this.config.timeoutMs,
-      maxOutputBytes: this.config.maxOutputBytes,
-      graceMs: this.config.graceMs,
-    }
+    const limits = this.dockerLimits(signal)
     let attempted = false
     try {
       const inspected = await runProcess(this.ctx, environment, 'docker', ['image', 'inspect', '--format', '{{.Id}}', environment.image], limits)
@@ -155,6 +159,8 @@ export class LocalEnvironmentManager {
           container,
           '--label',
           'dsh.security.environment=' + environment.id,
+          '--label',
+          'dsh.security.owner=' + this.ownerTag,
           '--network=none',
           '--cap-drop=ALL',
           '--security-opt=no-new-privileges',
@@ -201,23 +207,78 @@ export class LocalEnvironmentManager {
     }
   }
   /**
+   * Admit one execution: adopt this deployment's leftover container, restart a stopped owned one, or start fresh.
+   * @param environment - Docker environment whose image already exists locally.
+   * @param signal - cancellation lifetime.
+   * @returns the owned, running container identity.
+   */
+  async ensureRunning(environment: SecurityEnvironment, signal: AbortSignal): Promise<string> {
+    if (environment.externalContainer) throw new Error('External containers are managed outside DSH; start the container through its Docker endpoint')
+    if (environment.kind !== 'docker' || !environment.image)
+      throw new Error('A Docker environment and explicit image are required')
+    if (this.starting.has(environment.id)) throw new Error('Environment is starting')
+    const limits = this.dockerLimits(signal)
+    const held = this.containers.get(environment.id)
+    if (held) {
+      const state = await runProcess(this.ctx, environment, 'docker', ['inspect', '--format', '{{.State.Running}}', held], limits)
+      if (state.exitCode === 0 && state.stdout.trim() === 'true') {
+        environment.containerId = held
+        return held
+      }
+      if (state.exitCode === 0 && state.stdout.trim() === 'false') {
+        // A killed container still exists; its contents are disposable, so restart it in place.
+        const restarted = await runProcess(this.ctx, environment, 'docker', ['start', held], limits)
+        requireProcessSuccess(restarted)
+        environment.containerId = held
+        return held
+      }
+      // Docker no longer knows the recorded container; forget it before adoption or a fresh start.
+      this.containers.delete(environment.id)
+      delete environment.containerId
+    }
+    const inspected = await runProcess(this.ctx, environment, 'docker', ['image', 'inspect', '--format', '{{.Id}}', environment.image], limits)
+    requireProcessSuccess(inspected)
+    const imageId = inspected.stdout.trim()
+    if (inspected.truncated || !/^sha256:[a-f0-9]{64}$/u.test(imageId)) throw new Error('Docker did not return an immutable image identity')
+    const leftovers = await runProcess(this.ctx, environment, 'docker',
+      ['ps', '-a', '--filter', 'label.dsh.security.environment=' + environment.id,
+        '--filter', 'label.dsh.security.owner=' + this.ownerTag,
+        '--format', '{{.Names}}'], limits)
+    requireProcessSuccess(leftovers)
+    for (const name of leftovers.stdout.split('\n').map(line => line.trim()).filter(Boolean)) {
+      const state = await runProcess(this.ctx, environment, 'docker', ['inspect', '--format', '{{.State.Running}} {{.Image}}', name], limits)
+      requireProcessSuccess(state)
+      const [running, image] = state.stdout.trim().split(' ')
+      if (running === 'true' && image === imageId) {
+        // A previous Host lifetime left a matching running container for this deployment; take it over.
+        this.containers.set(environment.id, name)
+        environment.containerId = name
+        environment.resolvedImageId = imageId
+        return name
+      }
+      const removed = await runProcess(this.ctx, environment, 'docker', ['rm', '--force', name], limits)
+      requireProcessSuccess(removed)
+    }
+    return await this.start(environment, signal)
+  }
+  /**
    * Stop only the container created by this manager.
    * @param environment - configured owner.
    * @param signal - cancellation lifetime.
-   * @returns completion after Docker confirms removal.
+   * @returns completion after Docker confirms removal, or after an externally removed container is forgotten.
    */
   async stop(environment: SecurityEnvironment, signal: AbortSignal): Promise<void> {
     if (environment.externalContainer) throw new Error('External containers are managed outside DSH; stop the container through its Docker endpoint')
     if (this.starting.has(environment.id) && !this.containers.has(environment.id)) throw new Error('Environment is starting')
     const container = this.containers.get(environment.id)
     if (!container) throw new Error('This activation does not own the environment container')
-    const result = await runProcess(this.ctx, environment, 'docker', ['rm', '--force', container], {
-      signal,
-      durationMs: this.config.timeoutMs,
-      maxOutputBytes: this.config.maxOutputBytes,
-      graceMs: this.config.graceMs,
-    })
-    requireProcessSuccess(result)
+    const limits = this.dockerLimits(signal)
+    const result = await runProcess(this.ctx, environment, 'docker', ['rm', '--force', container], limits)
+    if (result.exitCode !== 0 || result.signal !== null || result.timedOut || result.cancelled) {
+      const state = await runProcess(this.ctx, environment, 'docker', ['inspect', '--format', '{{.Id}}', container], limits)
+      // Docker already lost the container: the removal goal holds, so forget the record; a still-present container is a real failure.
+      if (state.exitCode === 0) requireProcessSuccess(result)
+    }
     this.containers.delete(environment.id)
     delete environment.containerId
   }
@@ -229,7 +290,7 @@ export class LocalEnvironmentManager {
  */
 export async function apply(ctx: Context, config: Config): Promise<void> {
   const controller = await ctx.securityWorkbench.ready
-  const manager = new LocalEnvironmentManager(ctx, config)
+  const manager = new LocalEnvironmentManager(ctx, config, ctx.securityWorkbench.ownerTag())
   const lifetime = new AbortController()
   const pending = new Set<Promise<unknown>>()
   const run = async <T>(signal: AbortSignal, action: (signal: AbortSignal) => Promise<T>, cleanup = false): Promise<T> => {
@@ -244,6 +305,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       inventory: (environment, signal, tools) => run(signal, bounded => manager.inventory(environment, bounded, tools)),
       inspect: (environment, signal) => run(signal, bounded => manager.inspect(environment, bounded)),
       start: (environment, signal) => run(signal, bounded => manager.start(environment, bounded)),
+      ensureRunning: (environment, signal) => run(signal, bounded => manager.ensureRunning(environment, bounded)),
       stop: (environment, signal) => run(signal, bounded => manager.stop(environment, bounded), true),
     } }))
     yield ctx.effect(() => async () => {

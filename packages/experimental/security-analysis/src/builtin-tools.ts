@@ -940,6 +940,19 @@ On reuse, verify saved file hashes, reread the recipe's applicability, bind the 
       'guide': 'Resolve dependency compile and link flags inside mining build steps. A missing package is an environment limitation to record; do not silently drop the flags.',
       'skills': ['security-cve-mining'],
     },
+    {
+      'id': 'cppcheck',
+      'label': 'cppcheck',
+      'description': 'Static analyzer for C/C++ source / 漏洞挖掘 静态分析',
+      'category': 'utility',
+      'tags': ['mining', 'static'],
+      'commands': ['cppcheck'],
+      'args': ['--version'],
+      'url': 'https://cppcheck.sourceforge.io/',
+      'provider': 'mining',
+      'guide': 'Run one bounded static scan over the mining source as a build step, for example sh -c "cppcheck --enable=warning,portability --inline-suppr {sourceDir}/src 2>&1 | tail -200". Read the report as soon as the step finishes; never leave it for a later turn. A report dominated by preprocessor or configuration errors (for example #error lines from missing platform defines) is a failed run, not evidence: rerun with the project\'s configure defines or compile database before triaging. Triage each warning by reading the cited function with its callers; an unsuppressed warning is a lead, not a finding. Record excluded warnings with reasons.',
+      'skills': ['security-cve-mining'],
+    },
   ].map(managedToolDefinition),
   'collections': [
     {
@@ -950,7 +963,7 @@ On reuse, verify saved file hashes, reread the recipe's applicability, bind the 
     {
       'id': 'mining',
       'label': 'Vulnerability mining / 漏洞挖掘',
-      'toolIds': ['git', 'cmake', 'make', 'gcc', 'clang', 'pkg-config', 'sh', 'python'],
+      'toolIds': ['git', 'cmake', 'make', 'gcc', 'clang', 'pkg-config', 'sh', 'python', 'cppcheck'],
     },
     {
       'id': 'iot',

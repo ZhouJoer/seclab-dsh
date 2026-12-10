@@ -268,6 +268,11 @@ async saveAnalysisCheckpoint(agent: Agent, checkpoint: Omit<Extract<SecurityComm
  * @returns bounded field content. */
 @Remote('httpExchange') async httpExchange(projectId: string, evidenceId: string, stepId: string, part: 'request' | 'headers' | 'body', offset: number): Promise<HttpExchangePage>
 
+/** Stable deployment identity for DSH-owned container labels.
+ * @returns 16 hex characters unique to this workbench data root.
+ */
+ownerTag(): string
+
 /** Read current definitions without probing installations.
  * @returns the catalog with legacy installation definitions and import revision.
  */
@@ -453,7 +458,8 @@ async saveAnalysisCheckpoint(agent: Agent, checkpoint: Omit<Extract<SecurityComm
 
 /** Create an associated task and blank native conversation without sending a message.
  * @param workspaceId - explicitly selected native workspace.
- * @param input - stable operation and Session identities, localized initial title and selected environments.
+ * @param input - stable operation and Session identities, localized initial title, selected environments
+ *   and an optional module selection.
  * @returns durable identities; repeating the same request recovers the existing task. */
 @Remote('startAnalysis') async startAnalysis(workspaceId: string, input: string): Promise<{ sessionId: SessionId; projectId: string }>
 

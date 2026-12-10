@@ -48,7 +48,7 @@ export function JudgmentList({ view, openEvidence, t }: PropsLocale<typeof NS> &
     if (item.kind === 'evidence') references.set('evidence:' + item.value.id, item.value.title)
     if (item.kind === 'judgment') references.set('judgment:' + item.value.id, t(judgmentStates[item.value.status]) + ' · ' + item.value.title)
   }
-  return <details className={css.judgments} onToggle={event => setOpen(event.currentTarget.open)}>
+  return <details className={css.judgments} onToggle={(event) => { setOpen(event.currentTarget.open) }}>
     <summary>{t('judgments')}</summary>
     {open && judgments.map(({ value }) => <details key={value.id}>
       <summary>{t(judgmentStates[value.status])} · {value.title}</summary>
@@ -57,7 +57,7 @@ export function JudgmentList({ view, openEvidence, t }: PropsLocale<typeof NS> &
         const key = link.kind + ':' + link.id
         const title = references.get(key)
         return <p key={link.relation + key}>{t(relativeRelation(link.relation, link.outgoing))} · {title && link.kind === 'evidence' && openEvidence
-          ? <button onClick={() => openEvidence(link.id)}>{title}</button> : title ?? t('unavailableReference')}</p>
+          ? <button onClick={() => { openEvidence(link.id) }}>{title}</button> : title ?? t('unavailableReference')}</p>
       })}
     </details>)}
   </details>

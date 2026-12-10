@@ -54,7 +54,7 @@ it.skipIf(!process.env.DSH_SECURITY_DEBUG_IMAGE && !process.env.DSH_SECURITY_CDB
       tools: cdb ? [{ id: 'cdb', command: cdb, versionArgs: ['-version'], source: 'Selected installed debugger' }]
         : ['docker', 'gdb', 'python3'].map(id => ({ id, command: id, versionArgs: ['--version'], source: 'Pinned image' })) }
     const manager = new LocalEnvironmentManager(ctx, { timeoutMs: 30000, maxOutputBytes: 65536, graceMs: 5000,
-      memoryMb: 1024, cpus: 1, pids: 64, temporaryMb: 64 })
+      memoryMb: 1024, cpus: 1, pids: 64, temporaryMb: 64 }, 'e2e-owner')
     try {
       await ctx.plugin(LocalSubprocess)
       await mkdir(join(root, 'runs'))

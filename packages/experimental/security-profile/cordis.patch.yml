@@ -43,8 +43,10 @@
       name: '@deepseek-ai/dsh-experimental-security-analysis'
       config:
         analysisTurnTokens: 360000
+        analysisReviewSteps: 24
         analysisWrapUpSteps: 5
         maxDurationMs: 1800000
+        delegationTimeoutMs: 600000
         maxDerivedAssets: 1024
         evolution:
           auto: true
@@ -59,7 +61,7 @@
         taskIntake:
           workspaces: []
           defaultEnvironmentIds: [local]
-          maxAttempts: 3
+          maxAttempts: 12
         environments:
           - id: local
             kind: local
@@ -125,6 +127,10 @@
               - id: sh
                 command: sh
                 versionArgs: [-c, 'echo ready']
+                source: Toolbox image
+              - id: cppcheck
+                command: cppcheck
+                versionArgs: [--version]
                 source: Toolbox image
     - id: security-environments
       name: '@deepseek-ai/dsh-experimental-security-analysis/environment'

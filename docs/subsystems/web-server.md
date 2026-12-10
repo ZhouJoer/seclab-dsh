@@ -184,8 +184,6 @@ register(provider: AuthenticationProvider): () => Promise<void>
 authenticate(request: ConnectionTrustRequest): PeerAdmission
 ```
 
-Types: [AuthenticationProvider](../../packages/client/connection/README.md#browser-authentication-and-request-trust)
-
 Source: [`packages/client/connection/src/authentication.ts`](../../packages/client/connection/src/authentication.ts)
 
 <a id="ctxremoteconnection--remoteconnection"></a>

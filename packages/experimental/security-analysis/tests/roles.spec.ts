@@ -27,8 +27,10 @@ describe('security role assignments', () => {
       for (const tool of ['bash', 'pwsh', 'write', 'edit', 'read', 'glob', 'grep', 'job_output', 'job_kill', 'security_capture_analysis'])
         expect(toolsForRole(role)).toContain(tool)
     for (const role of ['researcher', 'reviewer'] as const)
-      for (const tool of ['bash', 'pwsh', 'write', 'security_capture_analysis']) expect(toolsForRole(role)).not.toContain(tool)
-    expect(toolsForRole('reviewer')).toContain('security_review')
+      for (const tool of ['bash', 'pwsh', 'write', 'edit', 'security_capture_analysis']) expect(toolsForRole(role)).not.toContain(tool)
+    // Reviewers verify cited code with read-only native tools and cannot execute anything.
+    for (const tool of ['read', 'grep', 'glob', 'security_review']) expect(toolsForRole('reviewer')).toContain(tool)
+    for (const tool of ['job_output', 'job_kill', 'security_execute']) expect(toolsForRole('reviewer')).not.toContain(tool)
   })
   it('lets analysts resolve public knowledge gaps and confines reviewers to existing evidence', () => {
     for (const role of ['coordinator', 'reverse-analyst', 'web-analyst', 'researcher'] as const) {
@@ -77,7 +79,21 @@ describe('security role assignments', () => {
     expect(prompt).toContain('Assigned asset: sample')
     expect(prompt).toContain('"completionCriterion":"Cite contrary evidence"')
     expect(prompt).toContain('not additional authority')
+    expect(prompt).toContain('dedicated tool and not a security_command action')
+    expect(prompt).toContain('Verify the cited functions and lines with the native read tool')
+    expect(prompt).toContain('Reviewers read assigned workspace sources with the native read, grep and glob tools')
     expect(prompt).toContain('Without a recorded finding, return the evidence assessment through structured_output')
     expect(prompt).toContain('Never invent finding IDs or hashes')
+    expect(prompt).toContain('Choose basis runtime only when the task record holds a completed approved validation')
+    expect(prompt).not.toContain('"finding"')
+  })
+  it('hands a bound review its exact finding version instead of leaving the hash to the child', () => {
+    const hash = 'c'.repeat(64)
+    const prompt = delegationPrompt({ role: 'reviewer', task: 'review', assetId: 'sample', question: 'Confirm?',
+      criterion: 'Cite contrary evidence', durationMs: 3000, maxOutputBytes: 4096,
+      finding: { id: 'f1', hash, title: 'Unchecked index' } })
+    expect(prompt).toContain(`"finding":{"id":"f1","hash":"${hash}","title":"Unchecked index"}`)
+    expect(prompt).toContain('use that identity and hash directly')
+    expect(prompt).toContain('omit findingHash when the task data carries the bound hash')
   })
 })

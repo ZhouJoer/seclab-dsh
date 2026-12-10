@@ -124,7 +124,7 @@ class PreparationTests(unittest.TestCase):
         output = io.StringIO()
         handlers = {sig: common.signal.getsignal(sig) for sig in (common.signal.SIGTERM, common.signal.SIGINT)}
         try:
-            with patch.dict(sys.modules, {"frida": frida}), patch("sys.stdin", io.StringIO(json.dumps(request))), redirect_stdout(output), redirect_stderr(io.StringIO()):
+            with patch.dict(sys.modules, {"frida": frida}), patch("sys.stdin", types.SimpleNamespace(buffer=io.BytesIO(json.dumps(request).encode()))), redirect_stdout(output), redirect_stderr(io.StringIO()):
                 runpy.run_path(str(ROOT.parent / "frida_runner.py"))
         finally:
             for sig, handler in handlers.items():

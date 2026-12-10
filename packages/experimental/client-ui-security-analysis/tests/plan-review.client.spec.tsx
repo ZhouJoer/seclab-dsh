@@ -72,8 +72,21 @@ it('shows the operator decision and reason once a plan is settled and offers no 
   render(<PlanReview t={makeTranslate(zh, common)} plan={declined} view={{ revision: 2, records: [] }}
     environment="Local reverse analysis" busy={false} disabled={false}
     approve={vi.fn()} revoke={vi.fn()} execute={vi.fn()} preview={vi.fn()} />)
-  expect(screen.getByText(zh.planDecidedDeclined)).toBeDefined()
+  const notice = screen.getByRole('status')
+  expect(notice.textContent).toContain(zh.planDecidedDeclined)
+  expect(notice.textContent).toContain(zh.planDecisionByOperator)
   expect(screen.getByText(zh.planDecisionReason + ': Too intrusive for this scope')).toBeDefined()
   expect(screen.getByRole<HTMLButtonElement>('button', { name: zh.approve }).disabled).toBe(true)
   expect(screen.queryByRole('button', { name: zh.decline })).toBeNull()
+})
+it('records auto-approval by previously granted session authority separately from an operator answer', () => {
+  const autoApproved = validationPlanSchema.parse({ ...plan, status: 'approved', approvedUntil: 3,
+    decision: { by: 'session', outcome: 'approved', reason: 'Auto-approved: this session runs in danger-full-access execution mode', at: 2 } })
+  render(<PlanReview t={makeTranslate(zh, common)} plan={autoApproved} view={{ revision: 2, records: [] }}
+    environment="Local reverse analysis" busy={false} disabled={false}
+    approve={vi.fn()} revoke={vi.fn()} execute={vi.fn()} preview={vi.fn()} />)
+  const notice = screen.getByRole('status')
+  expect(notice.textContent).toContain(zh.planDecidedApproved)
+  expect(notice.textContent).toContain(zh.planDecisionBySession)
+  expect(notice.textContent).not.toContain(zh.planDecisionByOperator)
 })

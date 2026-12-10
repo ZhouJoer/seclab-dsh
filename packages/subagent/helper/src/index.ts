@@ -179,11 +179,10 @@ export class Helper extends TypertRemoteService {
             ] }
           }, { prepend: true })
           childCtx.on('llm/stream', (request, next) => {
-            if (request.sessionId === agent.id && request.purpose === undefined
-              && this.ctx.agents.currentInitiator() === agent) {
+            if (request.sessionId === agent.id && this.ctx.agents.currentInitiator() === agent) {
               let roleActive = false
               for (const message of request.messages) {
-                if (message.role !== 'system' || message.source.kind !== 'system-prompt') continue
+                if (message.role !== 'system') continue
                 if (message.source.reset === true || message.source.complete === true) roleActive = false
                 const role = message.source.sections?.find(section => section.name === 'helper:tool-free-advisor-role')
                 if (role !== undefined) {
@@ -235,12 +234,20 @@ export class Helper extends TypertRemoteService {
     for (const agent of this.ctx.agents.list()) this.reconcile(agent)
   }
 
-  /** Read the committed Advisor state for one live Agent. */
+  /**
+   * Read the committed Advisor state for one live Agent.
+   * @param agent Agent whose Session supplies the projection state.
+   * @returns Committed Advisor state for the Agent.
+   */
   state(agent: Agent): HelperState {
     return this.helperProjectionHandle.stateOf(agent.session)
   }
 
-  /** Read the committed response-delivery state for one Session. */
+  /**
+   * Read the committed response-delivery state for one Session.
+   * @param session Session that supplies the projection state.
+   * @returns Committed response-delivery state for the Session.
+   */
   outputRecoveryState(session: Session): OutputRecoveryState {
     return this.outputRecoveryProjectionHandle.stateOf(session)
   }

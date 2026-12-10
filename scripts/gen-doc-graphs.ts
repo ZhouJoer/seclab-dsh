@@ -108,6 +108,29 @@ const GROUP_ORDER = [
 
 const SERVICE_ROLES: ServiceRole[] = [
   {
+    key: 'actionCards',
+    pkg: 'action-cards',
+    title: 'Durable user action cards',
+    mode: 'service',
+    consumers: ['creation-recommendations', 'plugin-recommendations', 'client-ui-action-cards'],
+    note: 'Owns action-kind registration, Session projection, status recording and authorized actions; recommendation providers supply kinds and the Client renders the projected cards.',
+  },
+  {
+    key: 'deepseekChatImport',
+    pkg: 'deepseek-chat-import',
+    title: 'DeepSeek chat archive import',
+    mode: 'service',
+    note: 'Validates bounded archive uploads and imports their conversations into durable local Sessions through the package Client.',
+  },
+  {
+    key: 'headlessStartup',
+    pkg: 'headless',
+    title: 'Headless launch inputs',
+    mode: 'core',
+    consumers: ['headless'],
+    note: 'The supported headless launcher provides immutable task, output and writable-root inputs consumed by the headless bundle composition.',
+  },
+  {
     key: 'helper',
     pkg: 'helper',
     title: 'Read-only Advisor consultations',
@@ -137,6 +160,29 @@ const SERVICE_ROLES: ServiceRole[] = [
     mode: 'service',
     consumers: ['experimental-client-ui-cot-translation'],
     note: 'Resolves Google or Bing requests and retains shared experimental records through the active Session writer.',
+  },
+  {
+    key: 'im',
+    pkg: 'im',
+    title: 'Instant-messaging accounts and transport',
+    mode: 'service',
+    consumers: ['im-session-commands'],
+    note: 'Owns configured IM sources, chat Sessions, inbound delivery and outbound publication; Session commands add user controls without implementing transport.',
+  },
+  {
+    key: 'pluginRecommendations',
+    pkg: 'plugin-recommendations',
+    title: 'Plugin recommendations',
+    mode: 'service',
+    consumers: ['client-ui-plugin-recommendations'],
+    note: 'Projects actionable plugin recommendations through action cards and serves localized details to the Client recommendation surface.',
+  },
+  {
+    key: 'remoteConnection',
+    pkg: 'remote-connection',
+    title: 'Remote browser connection setup',
+    mode: 'service',
+    note: 'Owns remote login tickets, pairing decisions and bounded status streams used by its Client setup page.',
   },
   {
     key: 'hmr',

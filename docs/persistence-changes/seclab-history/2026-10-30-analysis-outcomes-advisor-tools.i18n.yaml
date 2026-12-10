@@ -1,13 +1,13 @@
 # Bilingual-pair consistency record for 2026-10-30-analysis-outcomes-advisor-tools.md (docs/i18n/README.md): per heading
 # section, a hash of its English and Chinese blocks outside code blocks and generated regions.
 # After editing either side, bring the other along and re-record with:
-#   pnpm run verify-translation-pairing --write docs/persistence-changes/2026-10-30-analysis-outcomes-advisor-tools.md
+#   pnpm run verify-translation-pairing --write docs/persistence-changes/seclab-history/2026-10-30-analysis-outcomes-advisor-tools.md
 /:
   en: 3d5a424ae7d7e46b
   zh: c22a8e4a62d8cc1a
 /2026-10-30-analysis-outcomes-advisor-tools:
-  en: a4f6bbc4d2f80119
-  zh: 0ce51706f93e92d3
+  en: a637e375b054bd7a
+  zh: f6d4434e73a12082
 /2026-10-30-analysis-outcomes-advisor-tools/summary:
   en: dfc9e336d1ac20d8
   zh: 0cdd6edcb40fb4d3

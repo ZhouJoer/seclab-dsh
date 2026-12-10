@@ -33,11 +33,11 @@
   en: 107f9e2cf4e4d94a
   zh: a0982d3570219583
 /security-analysis-workbench/3-collect-and-evaluate-evidence:
-  en: 74c3a37142484da2
-  zh: 327c9f7ade68075b
+  en: 4bfe5bccce6f7054
+  zh: 9afda3086dd36e4d
 /security-analysis-workbench/4-approve-and-stop-validation:
-  en: c66e53b498ca0549
-  zh: 0ce0bcd9741dae6e
+  en: c75545da35d6817c
+  zh: 2f552b052525f694
 /security-analysis-workbench/verify-without-an-android-device:
   en: 704bac7a22e3eeb2
   zh: 3d77b9fda9293b30
@@ -45,11 +45,11 @@
   en: de33cf662fdc020d
   zh: 2aef9228ece1c8bd
 /security-analysis-workbench/local-web-laboratory:
-  en: 2264e0eb9dda89ce
-  zh: c95db23c2a99e42b
+  en: 097cb3d0c7723419
+  zh: 599a2536c7830384
 /security-analysis-workbench/cve-blind-rediscovery-benchmark:
-  en: 040fdafe2098ee08
-  zh: e9cb81fc3091505f
+  en: 502972842fa1b659
+  zh: 3670a940d482fa70
 /security-analysis-workbench/source-and-static-frontend-projects:
   en: a6d24d35f960e337
   zh: dc3dbd9161cfa6ee

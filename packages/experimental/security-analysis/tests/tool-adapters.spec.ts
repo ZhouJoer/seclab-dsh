@@ -237,7 +237,7 @@ it('starts one managed container from a local image and mounts the shared run di
   const environment = { ...context.environment, kind: 'docker' as const, image: 'owned-image', exchangeRoot: join(context.environment.cwd, 'runs') }
   const image = Promise.withResolvers<typeof success>()
   const manager = new LocalEnvironmentManager(new Context(), { timeoutMs: 1000, maxOutputBytes: 8192, graceMs: 100,
-    memoryMb: 256, cpus: 1, pids: 64, temporaryMb: 32 })
+    memoryMb: 256, cpus: 1, pids: 64, temporaryMb: 32 }, 'e2e-owner')
   vi.mocked(runProcess).mockImplementation(async (_ctx, _env, _tool, args) => args[0] === 'image' ? image.promise
     : { ...success, stdout: args[0] === 'inspect' ? 'true' : '' })
   const starting = manager.start(environment, context.signal)

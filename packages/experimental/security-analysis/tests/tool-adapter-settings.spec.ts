@@ -130,9 +130,9 @@ it('describes the same routes available to a task without exposing bindings outs
   })
   expect(localOnly.find(adapter => adapter.id === 'adb')).toMatchObject({ status: 'unconfigured', prerequisite: 'device' })
   expect(localOnly.find(adapter => adapter.id === 'apk')).toMatchObject({ environmentId: 'local', status: 'unchecked' })
-  expect(settings.taskAdapters(['local', 'box']).find(adapter => adapter.id === 'file')).toMatchObject({
-    environmentIds: ['local', 'box'], status: 'unconfigured', detail: expect.stringContaining('Select environmentId'),
-  })
+  const file = settings.taskAdapters(['local', 'box']).find(adapter => adapter.id === 'file')
+  expect(file).toMatchObject({ environmentIds: ['local', 'box'], status: 'unconfigured' })
+  expect(file?.detail).toContain('Select environmentId')
   expect(settings.taskAdapters([]).find(adapter => adapter.id === 'file')).toMatchObject({ environmentIds: [], status: 'unavailable' })
   expect(() => settings.route('radare2', [])).toThrow('outside the task')
 })

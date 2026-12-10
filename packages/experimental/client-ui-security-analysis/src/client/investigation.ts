@@ -1,8 +1,8 @@
-/** Read-only investigation relationships derived from committed domain references. @module */
+/** Read-only investigation cards and structural relations derived from committed domain references. @module */
 import type { SecurityRecord, WorkbenchView } from '@deepseek-ai/dsh-experimental-security-analysis/client'
 import type { SecurityKey } from './locales.ts'
 
-type GraphRecord = Extract<SecurityRecord, { kind: 'engagement' | 'asset' | 'check' | 'checkpoint' | 'judgment' | 'delegation' | 'evidence' | 'finding' | 'plan' | 'review' | 'report' }>
+type GraphRecord = Extract<SecurityRecord, { kind: 'engagement' | 'asset' | 'check' | 'checkpoint' | 'judgment' | 'delegation' | 'evidence' | 'execution' | 'finding' | 'plan' | 'review' | 'report' }>
 /** A saved interpretation and the references recorded with it. */
 export type Judgment = Extract<GraphRecord, { kind: 'judgment' }>['value']
 /** Status labels describe the life of a judgment independently of the analyst's comparison. */
@@ -47,7 +47,7 @@ export function relativeRelation(relation: SecurityKey, outgoing: boolean): Secu
   return relation
 }
 /** A readable domain record; its stable identity is never used as display text. */
-export interface InvestigationNode {
+export interface InvestigationItem {
   id: string
   record: GraphRecord
   title: string
@@ -56,7 +56,22 @@ export interface InvestigationNode {
   attention: boolean
   running: boolean
 }
-/** Directed references retain their meaning rather than claiming causation. */
+/** A card owns the records that answer one material, check, finding or saved conclusion. */
+export interface InvestigationCard extends InvestigationItem {
+  stage: 'material' | 'assessment' | 'validation' | 'conclusion'
+  /** Records folded into this card, in creation order; each stays directly selectable. */
+  members: InvestigationItem[]
+  /** Per-class folded counts rendered on the card. */
+  counts: {
+    members: number
+    plans: number
+    executions: number
+    observations: number
+    reviews: number
+    delegations: number
+  }
+}
+/** Directed references between cards retain their meaning rather than claiming causation. */
 export interface InvestigationEdge {
   id: string
   source: string
@@ -65,174 +80,296 @@ export interface InvestigationEdge {
 }
 /** Complete project projection, including unresolved references for detail readers. */
 export interface Investigation {
-  nodes: InvestigationNode[]
+  cards: InvestigationCard[]
   edges: InvestigationEdge[]
   missing: Map<string, number>
+  /** Latest saved research direction, rendered as a banner instead of a card. */
+  direction: InvestigationItem | undefined
 }
 
-/** Project references to readable nodes without deriving relationships from order.
+const key = (kind: string, id: string) => `${kind}:${id}`
+
+/** Read one record's display fields without deriving relationships from order.
+ * @param record - committed domain record.
+ * @param view - project revision the record belongs to.
+ * @returns display fields, or undefined for records that never appear alone.
+ */
+function itemOf(record: GraphRecord, view: WorkbenchView): InvestigationItem | undefined {
+  let title: string
+  let summary: string
+  let state: SecurityKey | undefined
+  let running = false
+  let attention = false
+  switch (record.kind) {
+    case 'engagement': {
+      const outcome = record.value.completion
+      if (!outcome) return undefined
+      title = record.value.title; summary = outcome.summary ?? outcome.results.map(result => result.result).join('\n')
+      state = 'completed'
+      break
+    }
+    case 'asset': title = record.value.label; summary = 'kind' in record.value && (record.value.kind === 'web' || record.value.kind === 'external-web') ? record.value.origin : ''; break
+    case 'checkpoint': title = record.value.title; summary = record.value.summary; break
+    case 'judgment':
+      title = record.value.title
+      summary = record.value.reason ?? record.value.comparison?.result ?? ''
+      state = judgmentStates[record.value.status]
+      attention = record.value.status === 'stale'
+      break
+    case 'check': {
+      const value = record.value
+      title = value.title; summary = value.rationale || value.criterion
+      state = value.status; running = value.status === 'running'
+      attention = value.status === 'blocked' || value.status === 'interrupted'
+      break
+    }
+    case 'delegation': {
+      const value = record.value
+      title = value.question; summary = value.report?.summary || value.criterion
+      state = value.status === 'completed' ? 'delegationReturned' : value.status === 'pending' ? 'delegationPending'
+        : value.status === 'cancelled' ? 'activityCancelled' : value.status === 'interrupted' ? 'delegationInterrupted' : value.status
+      running = value.status === 'running' || value.status === 'pending'
+      attention = value.status === 'failed' || value.status === 'interrupted' || value.disposition?.decision === 'needs-more'
+      break
+    }
+    case 'evidence': {
+      const value = record.value
+      title = value.title; summary = value.summary
+      state = value.failure ? 'failed' : value.incomplete ? 'incomplete' : undefined
+      attention = Boolean(value.failure || value.incomplete)
+      break
+    }
+    case 'finding': title = record.value.title; summary = record.value.explanation; state = record.value.status; attention = state === 'inconclusive'; break
+    case 'plan': title = record.value.hypothesis; summary = record.value.expectedObservation; state = record.value.status; attention = state === 'draft'; break
+    case 'execution': {
+      const plan = view.records.find(item => item.kind === 'plan' && item.value.id === record.value.planId)
+      title = plan?.kind === 'plan' ? plan.value.hypothesis : record.value.id
+      summary = record.value.detail
+      state = record.value.status === 'running' ? 'running' : record.value.status === 'failed' ? 'failed'
+        : record.value.status === 'interrupted' ? 'delegationInterrupted' : undefined
+      running = record.value.status === 'running'
+      attention = record.value.status === 'failed' || record.value.status === 'interrupted'
+      break
+    }
+    case 'report': title = ''; summary = ''; state = 'reportDelivered'; break
+    case 'review': {
+      const finding = view.records.find(item => item.kind === 'finding' && item.value.id === record.value.findingId)
+      title = finding?.kind === 'finding' ? finding.value.title : ''
+      summary = record.value.explanation
+      // A saved review may belong to an earlier finding revision; only finding records carry the current verdict.
+      break
+    }
+    default: return undefined
+  }
+  return { id: key(record.kind, record.value.id), record, title, summary, state, running, attention }
+}
+
+/** Project one committed revision onto cards, their folded records and structural relations.
  * @param view - one committed project revision.
- * @returns stable nodes, explicit references and missing-reference counts.
+ * @returns stable cards, card-level references, missing-reference counts and the current research direction.
  */
 export function investigation(view: WorkbenchView): Investigation {
-  const nodes: InvestigationNode[] = []
-  const edges: InvestigationEdge[] = []
-  const missing = new Map<string, number>()
-  const key = (kind: string, id: string) => `${kind}:${id}`
+  const items = new Map<string, InvestigationItem>()
+  let direction: InvestigationItem | undefined
   for (const record of view.records) {
-    let title: string
-    let summary: string
-    let state: SecurityKey | undefined
-    let running = false
-    let attention = false
-    switch (record.kind) {
-      case 'engagement': {
-        const outcome = record.value.completion
-        if (!outcome) continue
-        title = record.value.title; summary = outcome.summary ?? outcome.results.map(result => result.result).join('\n')
-        state = 'completed'
-        break
+    if (record.kind !== 'asset' && record.kind !== 'engagement' && record.kind !== 'check' && record.kind !== 'checkpoint' && record.kind !== 'judgment'
+      && record.kind !== 'delegation' && record.kind !== 'evidence' && record.kind !== 'finding' && record.kind !== 'plan'
+      && record.kind !== 'review' && record.kind !== 'report' && record.kind !== 'execution') continue
+    const item = itemOf(record, view)
+    if (!item) {
+      // A published report is the project's saved conclusion even without a completion record.
+      if (record.kind === 'engagement' && !record.value.completion
+        && view.records.some(other => other.kind === 'report' && other.value.engagementId === record.value.id)) {
+        items.set(key('engagement', record.value.id), {
+          id: key('engagement', record.value.id), record, title: record.value.title,
+          summary: '', state: 'reportDelivered', running: false, attention: false,
+        })
       }
-      case 'asset': title = record.value.label; summary = 'kind' in record.value && (record.value.kind === 'web' || record.value.kind === 'external-web') ? record.value.origin : ''; break
-      case 'checkpoint': title = record.value.title; summary = record.value.summary; break
-      case 'judgment':
-        title = record.value.title
-        summary = record.value.reason ?? record.value.comparison?.result ?? ''
-        state = judgmentStates[record.value.status]
-        attention = record.value.status === 'stale'
-        break
-      case 'check': {
-        const value = record.value
-        title = value.title; summary = value.rationale || value.criterion
-        state = value.status; running = value.status === 'running'
-        attention = value.status === 'blocked' || value.status === 'interrupted'
-        break
-      }
-      case 'delegation': {
-        const value = record.value
-        title = value.question; summary = value.report?.summary || value.criterion
-        state = value.status === 'completed' ? 'delegationReturned' : value.status === 'pending' ? 'delegationPending'
-          : value.status === 'cancelled' ? 'activityCancelled' : value.status === 'interrupted' ? 'delegationInterrupted' : value.status
-        running = value.status === 'running' || value.status === 'pending'
-        attention = value.status === 'failed' || value.status === 'interrupted' || value.disposition?.decision === 'needs-more'
-        break
-      }
-      case 'evidence': {
-        const value = record.value
-        title = value.title; summary = value.summary
-        state = value.failure ? 'failed' : value.incomplete ? 'incomplete' : undefined
-        attention = Boolean(value.failure || value.incomplete)
-        break
-      }
-      case 'finding': title = record.value.title; summary = record.value.explanation; state = record.value.status; attention = state === 'inconclusive'; break
-      case 'plan': title = record.value.hypothesis; summary = record.value.expectedObservation; state = record.value.status; attention = state === 'draft'; break
-      case 'report': title = ''; summary = ''; state = 'reportDelivered'; break
-      case 'review': {
-        const finding = view.records.find(item => item.kind === 'finding' && item.value.id === record.value.findingId)
-        title = finding?.kind === 'finding' ? finding.value.title : ''
-        summary = record.value.explanation
-        // A saved review may belong to an earlier finding revision; only finding records carry the current verdict.
-        break
-      }
-      default: continue
+      continue
     }
-    nodes.push({ id: key(record.kind, record.value.id), record, title, summary, state, running, attention })
+    items.set(item.id, item)
+    if (record.kind === 'checkpoint') {
+      const current = direction?.record
+      const later = current === undefined || current.kind !== 'checkpoint'
+        || record.value.updatedAt > current.value.updatedAt
+        || (record.value.updatedAt === current.value.updatedAt && record.value.createdAt > current.value.createdAt)
+      if (later) direction = item
+    }
   }
-  const ids = new Set(nodes.map(node => node.id))
+  const planCheck = new Map<string, string>()
+  for (const record of view.records) if (record.kind === 'plan') planCheck.set(record.value.id, record.value.checkId)
+  const topAsset = (assetId: string): string => {
+    let id = assetId
+    for (;;) {
+      const record = view.records.find(item => item.kind === 'asset' && item.value.id === id)
+      const parentId = record?.kind === 'asset' && 'parentId' in record.value ? record.value.parentId : undefined
+      if (!parentId) return id
+      id = parentId
+    }
+  }
+  // Each folded record names the card that owns it. Two passes keep the assignment
+  // independent of record order: evidence consults delegation owners resolved first.
+  const ownerOf = new Map<string, string>()
+  const has = (id: string) => items.has(id)
+  for (const record of view.records) {
+    if (record.kind !== 'asset' && record.kind !== 'check' && record.kind !== 'checkpoint' && record.kind !== 'judgment' && record.kind !== 'delegation' && record.kind !== 'finding' && record.kind !== 'plan'
+      && record.kind !== 'review' && record.kind !== 'report' && record.kind !== 'execution'
+      && record.kind !== 'engagement') continue
+    const id = key(record.kind, record.value.id)
+    if (!items.has(id)) continue
+    switch (record.kind) {
+      case 'asset':
+        ownerOf.set(id, key('asset', topAsset(record.value.id)))
+        break
+      case 'check':
+      case 'checkpoint':
+      case 'finding':
+      case 'judgment':
+        ownerOf.set(id, id)
+        break
+      case 'engagement':
+        if (items.has(id)) ownerOf.set(id, id)
+        break
+      case 'delegation': {
+        const checkId = record.value.checkId
+        const findingId = record.value.finding?.id
+        ownerOf.set(id, checkId !== undefined && has(key('check', checkId)) ? key('check', checkId)
+          : findingId !== undefined && has(key('finding', findingId)) ? key('finding', findingId)
+            : key('asset', topAsset(record.value.assetId)))
+        break
+      }
+      case 'plan':
+        ownerOf.set(id, key('check', record.value.checkId))
+        break
+      case 'review':
+        ownerOf.set(id, key('finding', record.value.findingId))
+        break
+      case 'report':
+        ownerOf.set(id, key('engagement', record.value.engagementId))
+        break
+      case 'execution': {
+        const checkId = planCheck.get(record.value.planId)
+        ownerOf.set(id, checkId !== undefined ? key('check', checkId) : key('asset', topAsset(record.value.assetId)))
+        break
+      }
+    }
+  }
+  for (const record of view.records) {
+    if (record.kind !== 'evidence') continue
+    const id = key('evidence', record.value.id)
+    if (!items.has(id)) continue
+    if (view.records.some(item => item.kind === 'judgment' && item.value.evidenceIds.includes(record.value.id))) {
+      ownerOf.set(id, id)
+      continue
+    }
+    const owner = evidenceOwner(view, record.value, planCheck, ownerOf, topAsset)
+    if (owner) ownerOf.set(id, owner)
+  }
+  const cards: InvestigationCard[] = []
+  const cardOf = new Map<string, InvestigationCard>()
+  for (const [id, item] of items) {
+    if (ownerOf.get(id) !== id) continue
+    const record = item.record
+    const stage = record.kind === 'asset' ? 'material'
+      : record.kind === 'check' && record.value.phase === 'validation' ? 'validation'
+        : record.kind === 'check' ? 'assessment' : 'conclusion'
+    const card: InvestigationCard = { ...item, stage, members: [],
+      counts: { members: 0, plans: 0, executions: 0, observations: 0, reviews: 0, delegations: 0 } }
+    cards.push(card)
+    cardOf.set(id, card)
+  }
+  const missing = new Map<string, number>()
+  const createdAtOf = (item: InvestigationItem): number =>
+    item.record.kind === 'checkpoint' ? 0 : (item.record.value as { createdAt?: number }).createdAt ?? view.records.length
+  for (const [id, item] of items) {
+    const owner = ownerOf.get(id)
+    if (owner === undefined) continue
+    const card = cardOf.get(owner)
+    if (!card) { missing.set(id, (missing.get(id) ?? 0) + 1); continue }
+    if (owner === id) continue
+    card.members.push(item)
+    card.counts.members++
+    if (item.record.kind === 'plan') card.counts.plans++
+    else if (item.record.kind === 'execution') card.counts.executions++
+    else if (item.record.kind === 'evidence') card.counts.observations++
+    else if (item.record.kind === 'review') card.counts.reviews++
+    else if (item.record.kind === 'delegation') card.counts.delegations++
+    card.attention = card.attention || item.attention
+    card.running = card.running || item.running
+  }
+  for (const card of cards) card.members.sort((a, b) => createdAtOf(a) - createdAtOf(b) || a.id.localeCompare(b.id))
   const seen = new Set<string>()
+  const edges: InvestigationEdge[] = []
   const link = (owner: string, source: string, target: string, relation: SecurityKey) => {
-    if (!ids.has(source) || !ids.has(target)) { missing.set(owner, (missing.get(owner) ?? 0) + 1); return }
+    const from = cardOf.get(source)
+    const to = cardOf.get(target)
+    if (!from || !to) { missing.set(owner, (missing.get(owner) ?? 0) + 1); return }
     const id = JSON.stringify([source, target, relation])
     if (source === target || seen.has(id)) return
     seen.add(id); edges.push({ id, source, target, relation })
   }
-  for (const node of nodes) {
-    const record = node.record
-    const from = (kind: string, id: string, relation: SecurityKey) =>{  link(node.id, key(kind, id), node.id, relation) }
-    const to = (kind: string, id: string, relation: SecurityKey) =>{  link(node.id, node.id, key(kind, id), relation) }
-    switch (record.kind) {
-      case 'engagement': {
-        const outcome = record.value.completion
-        if (!outcome) break
-        if (outcome.checkpointId) from('checkpoint', outcome.checkpointId, 'graphFollowup')
-        for (const id of new Set(outcome.results.flatMap(result => result.evidenceIds))) from('evidence', id, 'graphBasis')
-        if (outcome.reportId) to('report', outcome.reportId, 'graphFollowup')
-        break
+  const evidenceCheck = (evidenceId: string): string | undefined => {
+    const record = view.records.find(item => item.kind === 'evidence' && item.value.id === evidenceId)
+    if (record?.kind !== 'evidence') return undefined
+    const checkId = record.value.checkId ?? (record.value.planId !== undefined ? planCheck.get(record.value.planId) : undefined)
+    if (checkId !== undefined) return checkId
+    const listing = view.records.find(item => item.kind === 'check' && item.value.evidenceIds.includes(evidenceId))
+    return listing?.kind === 'check' ? listing.value.id : undefined
+  }
+  for (const card of cards) {
+    const record = card.record
+    if (record.kind === 'check') {
+      link(card.id, key('asset', topAsset(record.value.assetId)), card.id, 'graphExamines')
+      for (const id of record.value.dependencies) link(card.id, key('check', id), card.id, 'graphDepends')
+    } else if (record.kind === 'judgment') {
+      if (record.value.checkpoint && citedDirection(view, record.value)) {
+        link(card.id, key('checkpoint', record.value.checkpoint.id), card.id, 'graphBasis')
       }
-      case 'asset': if ('parentId' in record.value && record.value.parentId) from('asset', record.value.parentId, 'graphContains'); break
-      case 'check':
-        from('asset', record.value.assetId, 'graphExamines')
-        for (const id of record.value.dependencies) from('check', id, 'graphDepends')
-        for (const id of record.value.evidenceIds) to('evidence', id, 'graphObservation')
-        break
-      case 'checkpoint':
-        if (record.value.previousCheckpointId) from('checkpoint', record.value.previousCheckpointId, 'graphFollowup')
-        for (const id of record.value.evidenceIds) to('evidence', id, 'graphReferences')
-        for (const item of record.value.findings) to('finding', item.id, 'graphReferences')
-        break
-      case 'judgment':
-        if (record.value.checkpoint && citedDirection(view, record.value)) from('checkpoint', record.value.checkpoint.id, 'graphBasis')
-        for (const link of judgmentReferences(record.value)) {
-          if (link.outgoing) to(link.kind, link.id, link.relation)
-          else from(link.kind, link.id, link.relation)
-        }
-        break
-      case 'delegation':
-        from('asset', record.value.assetId, 'graphExamines')
-        if (record.value.checkId) from('check', record.value.checkId, 'graphAssignment')
-        for (const id of record.value.inputEvidenceIds ?? []) from('evidence', id, 'graphBasis')
-        if (record.value.checkpointId) from('checkpoint', record.value.checkpointId, 'graphAssignment')
-        if (record.value.retryOf) from('delegation', record.value.retryOf, 'graphFollowup')
-        for (const id of record.value.report?.evidenceIds ?? []) to('evidence', id, 'graphReferences')
-        break
-      case 'evidence':
-        if ((!record.value.checkId || !ids.has(key('check', record.value.checkId)))
-          && (!record.value.planId || !ids.has(key('plan', record.value.planId)))
-          && !view.records.some(item => item.kind === 'check' && item.value.evidenceIds.includes(record.value.id))) from('asset', record.value.assetId, 'graphSubject')
-        if (record.value.checkId) from('check', record.value.checkId, 'graphObservation')
-        if (record.value.planId) from('plan', record.value.planId, 'graphObservation')
-        break
-      case 'finding':
-        if (!record.value.evidenceIds.some(id => ids.has(key('evidence', id)))) from('asset', record.value.assetId, 'graphSubject')
-        for (const id of record.value.evidenceIds) from('evidence', id, 'graphBasis')
-        break
-      case 'plan': from('check', record.value.checkId, 'graphValidation'); break
-      case 'report':
-        if (record.value.checkpointId) from('checkpoint', record.value.checkpointId, 'graphFollowup')
-        for (const id of record.value.evidenceIds ?? []) from('evidence', id, 'graphBasis')
-        break
-      case 'review':
-        from('finding', record.value.findingId, 'graphReviewRelation')
-        for (const id of record.value.supportingEvidenceIds) from('evidence', id, 'graphSupports')
-        for (const id of record.value.opposingEvidenceIds) from('evidence', id, 'graphOpposes')
-        break
+      for (const reference of judgmentReferences(record.value)) {
+        const related = ownerOf.get(key(reference.kind, reference.id)) ?? key(reference.kind, reference.id)
+        if (reference.outgoing) link(card.id, card.id, related, reference.relation)
+        else link(card.id, related, card.id, reference.relation)
+      }
+    } else if (record.kind === 'finding') {
+      const checks = [...new Set(record.value.evidenceIds.flatMap((id) => {
+        const checkId = evidenceCheck(id)
+        return checkId !== undefined ? [checkId] : []
+      }))]
+      if (checks.length) for (const id of checks) link(card.id, key('check', id), card.id, 'graphBasis')
+      else link(card.id, key('asset', topAsset(record.value.assetId)), card.id, 'graphSubject')
+      for (const id of record.value.evidenceIds)
+        if (evidenceCheck(id) === undefined && !view.records.some(item => item.kind === 'evidence' && item.value.id === id))
+          missing.set(card.id, (missing.get(card.id) ?? 0) + 1)
     }
   }
-  return { nodes, edges, missing }
+  return { cards, edges, missing, direction }
 }
 
-/** Fold linked observations while retaining direct access to all original records.
- * @param graph - complete project graph.
- * @param expanded - whether observation nodes are expanded.
- * @returns a display projection; folded edges explicitly represent referenced observations.
+/** Resolve the card that owns one observation, by its strongest recorded association.
+ * @param view - project revision holding the observation.
+ * @param evidence - committed observation.
+ * @param planCheck - validation-plan identities mapped to their checks.
+ * @param ownerOf - already-resolved owners, consulted for delegation-cited observations.
+ * @param topAsset - resolver for a member asset's top-level material card.
+ * @returns owning card identity, or undefined when nothing can own the observation.
  */
-export function visibleInvestigation(graph: Investigation, expanded: boolean): Investigation {
-  if (expanded) return graph
-  const linked = new Set(graph.edges.map(edge => edge.target))
-  const folded = new Set(graph.nodes.filter(node => node.record.kind === 'evidence' && !node.attention && linked.has(node.id)).map(node => node.id))
-  const edges = graph.edges.filter(edge => !folded.has(edge.source) && !folded.has(edge.target))
-  const seen = new Set(edges.map(edge => JSON.stringify([edge.source, edge.target, edge.relation])))
-  for (const id of folded) {
-    const incoming = graph.edges.filter(edge => edge.target === id)
-    const outgoing = graph.edges.filter(edge => edge.source === id)
-    for (const before of incoming) for (const after of outgoing) {
-      const relation = after.relation === 'graphSupports' || after.relation === 'graphOpposes' ? after.relation : 'graphLinkedObservation'
-      if (relation === 'graphLinkedObservation' && edges.some(edge => edge.source === before.source && edge.target === after.target)) continue
-      const identity = JSON.stringify([before.source, after.target, relation])
-      if (before.source === after.target || seen.has(identity)) continue
-      seen.add(identity)
-      edges.push({ id: `fold:${identity}`, source: before.source, target: after.target, relation })
-    }
-  }
-  return { ...graph, nodes: graph.nodes.filter(node => !folded.has(node.id)), edges }
+function evidenceOwner(view: WorkbenchView, evidence: Extract<SecurityRecord, { kind: 'evidence' }>['value'],
+  planCheck: Map<string, string>, ownerOf: Map<string, string>, topAsset: (id: string) => string): string | undefined {
+  const listing = view.records.find(item => item.kind === 'check' && item.value.evidenceIds.includes(evidence.id))
+  const checkId = evidence.checkId ?? (evidence.planId !== undefined ? planCheck.get(evidence.planId) : undefined)
+    ?? (listing?.kind === 'check' ? listing.value.id : undefined)
+  if (checkId !== undefined) return key('check', checkId)
+  const citingFinding = view.records.find(item => item.kind === 'finding' && item.value.evidenceIds.includes(evidence.id))
+  if (citingFinding?.kind === 'finding') return key('finding', citingFinding.value.id)
+  const citingReview = view.records.find(item => item.kind === 'review'
+    && [...item.value.supportingEvidenceIds, ...item.value.opposingEvidenceIds].includes(evidence.id))
+  if (citingReview?.kind === 'review') return key('finding', citingReview.value.findingId)
+  const citingDelegation = view.records.find(item => item.kind === 'delegation'
+    && (item.value.report?.evidenceIds ?? []).includes(evidence.id))
+  if (citingDelegation?.kind === 'delegation')
+    return ownerOf.get(key('delegation', citingDelegation.value.id)) ?? key('asset', topAsset(evidence.assetId))
+  const citingCompletion = view.records.find(item => item.kind === 'engagement'
+    && item.value.completion?.results.some(result => result.evidenceIds.includes(evidence.id)))
+  if (citingCompletion?.kind === 'engagement') return key('engagement', citingCompletion.value.id)
+  return key('asset', topAsset(evidence.assetId))
 }

@@ -11037,9 +11037,6 @@ importers:
 
   packages/experimental/client-ui-security-analysis:
     devDependencies:
-      '@dagrejs/dagre':
-        specifier: ^3.1.1
-        version: 3.1.1
       '@deepseek-ai/cordis':
         specifier: workspace:~
         version: link:../../../vendor/cordis

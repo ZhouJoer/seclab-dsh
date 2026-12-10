@@ -513,6 +513,28 @@ Helper runtime, authenticated native-account methods and scoped tool ownership.
 
 ```ts cordis-catalog
 /**
+ * Read the committed Advisor state for one live Agent.
+ * @param agent Agent whose Session supplies the projection state.
+ * @returns Committed Advisor state for the Agent.
+ */
+state(agent: Agent): HelperState
+
+/**
+ * Read the committed response-delivery state for one Session.
+ * @param session Session that supplies the projection state.
+ * @returns Committed response-delivery state for the Session.
+ */
+outputRecoveryState(session: Session): OutputRecoveryState
+
+/**
+ * Install response-delivery recovery with this service's projection reader.
+ * @param agent Agent that owns the recovery turn.
+ * @param options Explicit recovery controls and allowance scope.
+ * @returns Observation of the logged attempt and an idempotent disposer.
+ */
+installOutputRecovery(agent: Agent, options: OutputRecoveryOptions): OutputRecoveryController
+
+/**
  * Read the currently configured helper selection.
  * @returns Detached settings without credentials.
  */
@@ -561,7 +583,7 @@ Helper runtime, authenticated native-account methods and scoped tool ownership.
 consultAutomatically(args: ConsultationQuestion, agent: Agent, signal: AbortSignal, consultationId: ConsultationId, apiOptions?: ApiConsultationOptions): Promise<string>
 ```
 
-Types: [Agent](core.md)
+Types: [Agent](core.md) · [Session](session.md)
 
 Source: [`packages/subagent/helper/src/index.ts`](../../packages/subagent/helper/src/index.ts)
 

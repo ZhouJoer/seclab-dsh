@@ -4,7 +4,7 @@ import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { WorkbenchConfiguration } from '@deepseek-ai/dsh-experimental-security-analysis/client'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { MiningStart } from './MiningStart.tsx'
 import type { AnalysisCreationActions } from './AnalysisCreation.tsx'
 import { WorkspaceResources } from './WorkspaceResources.tsx'
@@ -35,7 +35,7 @@ export function MiningCreation(props: MiningCreationActions & PropsLocale<typeof
   const generation = useRef(0)
   // One stable identity per submitted directory: retries reuse the same workspace, task and conversation.
   const attempts = useRef(new Map<string, { operationId: string; sessionId: SessionId; workspaceId: WorkspaceId }>())
-  const started = useRef<SessionId>()
+  const started = useRef<SessionId | undefined>(undefined)
   const run = async (action: () => Promise<WorkbenchConfiguration>) => {
     const current = generation.current
     setBusy(true); setError('')

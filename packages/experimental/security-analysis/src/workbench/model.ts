@@ -276,7 +276,8 @@ export const operationSchema = z
   .strict()
 /** Who settled a pending plan and why; absent while the plan still waits or was never submitted. */
 export const planDecisionSchema = z.object({
-  by: z.literal('operator'),
+  /** `operator` records a person's answer; `session` records authority the operator granted up front. */
+  by: z.enum(['operator', 'session']),
   outcome: z.enum(['approved', 'declined']),
   reason: z.string().optional(),
   at: z.number().int().nonnegative(),
@@ -319,6 +320,8 @@ export const delegationSchema = z.object({
   question: text, criterion: text, reason: text.optional(), retryOf: id.transform(brandString<SecurityDelegationId>).optional(),
   checkId: id.transform(brandString<CheckId>).optional(),
   inputEvidenceIds: z.array(id.transform(brandString<EvidenceId>)).optional(),
+  /** Finding under review captured at admission; the hash pins the exact version the reviewer must judge. */
+  finding: z.object({ id: id, hash: digest, title: text }).strict().optional(),
   createdAt: z.number().int().nonnegative(), startedAt: z.number().int().nonnegative().optional(),
   settledAt: z.number().int().nonnegative().optional(), jobId: id.transform(brandString<JobId>).optional(),
   child: z.object({ parentSessionId: id.transform(brandString<SessionId>), childSessionId: id.transform(brandString<SessionId>),

@@ -235,6 +235,10 @@ export interface EnvironmentManager {
   inspect(environment: SecurityEnvironment, signal: AbortSignal): Promise<EnvironmentStatus>
   /** @param environment - configured world. @param signal - cancellation. @returns owned runtime identity. */
   start(environment: SecurityEnvironment, signal: AbortSignal): Promise<string>
+  /** Admit one execution: adopt this deployment's leftover container, restart a stopped one, or start fresh.
+   * @param environment - configured world. @param signal - cancellation.
+   * @returns owned runtime identity, running for the caller. */
+  ensureRunning(environment: SecurityEnvironment, signal: AbortSignal): Promise<string>
   /** @param environment - configured world. @param signal - cancellation. @returns completion after release. */
   stop(environment: SecurityEnvironment, signal: AbortSignal): Promise<void>
 }

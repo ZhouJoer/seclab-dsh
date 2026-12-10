@@ -13,7 +13,8 @@ import { JobId } from '@deepseek-ai/dsh-jobs'
 /** Current exploration permission for a user-requested analysis and its internal continuations. */
 export type AnalysisPhase = 'exploring' | 'closing' | 'finalizing'
 
-type BudgetConfig = Pick<WorkbenchConfig, 'analysisTurnTokens' | 'analysisCountCacheReads' | 'analysisReviewSteps' | 'analysisWrapUpSteps'>
+type BudgetConfig = Pick<WorkbenchConfig, 'analysisTurnTokens' | 'analysisCountCacheReads' | 'analysisReviewSteps'
+  | 'analysisReviewFailures' | 'analysisWrapUpSteps'>
 interface AnalysisBudget {
   phase: (agent: Agent) => AnalysisPhase
   prepareDelivery: (agent: Agent, message: UserMessage) => boolean
@@ -47,7 +48,7 @@ interface TurnBudget {
 
 /** Read the analyst's saved direction and observations explicitly used to finish project checks.
  * @param view - records visible to the coordinator at one committed revision.
- * @returns handoff data and evidence identities for comparison between reviews.
+ * @returns handoff data and recorded-advance identities for comparison between reviews.
  */
 function investigationProgress(view: WorkbenchView) {
   const current = view.records.filter(item => item.kind === 'checkpoint').at(-1)?.value
@@ -57,11 +58,13 @@ function investigationProgress(view: WorkbenchView) {
   const complete = new Set<string>(view.records.flatMap(item => item.kind === 'evidence'
     && !item.value.incomplete && !item.value.failure ? [item.value.id] : []))
   const supported = new Set([...cited.keys()].filter(id => complete.has(id)))
+  const recorded = new Set([...supported, ...view.records.flatMap(item =>
+    item.kind === 'finding' || item.kind === 'plan' ? [item.value.id] : [])])
   const evidenceId = supported.values().next().value
   const judgments = view.records.flatMap(item => item.kind === 'judgment' ? [item.value] : [])
   const compared = new Set(judgments.flatMap(row => row.status === 'active' && row.comparison
     ? [...row.evidenceIds, ...row.observations.map(note => JSON.stringify([note.sessionId, note.resultSeq]))] : []))
-  return { current, history: view.observationHistory, supported, complete, judgments, compared, hasChecks: checks.length > 0,
+  return { current, history: view.observationHistory, supported, recorded, complete, judgments, compared, hasChecks: checks.length > 0,
     resolvedExample: evidenceId ? { checkId: cited.get(evidenceId), evidenceId } : undefined,
     openCheckId: checks.find(check => check.status === 'planned')?.id }
 }
@@ -120,10 +123,15 @@ function savedNotes(progress: InvestigationProgress): string {
       historyTruncated: history?.omitted || undefined })
 }
 
+function hasProgress(current: InvestigationProgress, baseline: Set<string> | undefined): boolean {
+  return [...current.recorded].some(id => !baseline?.has(id))
+}
+
 const cleanupTools = new Set(['job_list', 'job_output', 'job_kill'])
 const cleanupArguments = z.object({ job_id: z.string() })
 const collectedJob = z.object({ job: z.object({ status: z.enum(['completed', 'killed', 'failed']) }) })
-const closingTools = new Set(['structured_output', 'security_scope', 'security_evidence', 'security_help', 'security_command', 'security_checkpoint', 'security_complete', 'premise_check'])
+// security_review stays admitted so a reviewer in wrap-up can still persist its verdict.
+const closingTools = new Set(['structured_output', 'security_scope', 'security_evidence', 'security_help', 'security_review', 'security_command', 'security_checkpoint', 'security_complete', 'premise_check'])
 const closingCommand = z.object({ action: z.object({ kind: z.enum(['checkpoint', 'complete-task', 'report', 'judge', 'withdraw-judgment']) }) })
 const closingPremise = z.object({ action: z.enum(['inspect', 'prepare', 'save']) })
 const savedPremise = z.object({ status: z.literal('saved') })
@@ -179,7 +187,7 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig, roleOf
     state.closingHistory = text
     return text
   }
-  const noProgressInstruction = 'No additional source was linked to an analyst comparison since the last review. A saved or rewritten checkpoint does not establish that a premise was tested. '
+  const noProgressInstruction = 'No complete evidence has been linked to a finished check, no finding or plan has been recorded, and no additional source has been linked to an analyst comparison since the last scheduled review. A saved or rewritten checkpoint does not establish that a premise was tested. If existing evidence resolves a planned criterion, finish that check with its evidence. Otherwise execute the smallest check that distinguishes the remaining explanations before using a premise to exclude candidates or expand a search. Keep unresolved claims and failed or incomplete checks explicit. Save a checkpoint when handing off unfinished work; saving is not a prerequisite for an informative experiment. If the required observation is unavailable, report that limit and the next check. Treat advice as a hypothesis until verified.'
   function stateFor(id: SessionId): TurnBudget {
     let state = turns.get(id)
     if (!state) {
@@ -236,7 +244,7 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig, roleOf
     if (message.source.kind !== 'user') return
     const boundary = ctx.agents.turnBoundaryOf(agent.session)
     // Inbox claims reset the allowance before the new user's first request.
-    if (boundary?.openTurnStartSeq !== null && boundary !== undefined
+    if (boundary.openTurnStartSeq !== null
       && (boundary.lastStepStartSeq === null || boundary.lastStepStartSeq < boundary.openTurnStartSeq)) {
       turns.delete(agent.id)
       showTools(agent)
@@ -317,7 +325,8 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig, roleOf
       }
       const review = turns.get(agent.id)
       if (!review || review.batchFailed === undefined || !roleOf(agent.id)) return decision
-      const repeatedFailure = (review.previousBatchFailed && review.batchFailed) || review.failedShellExecutions >= 2
+      const repeatedFailure = (review.previousBatchFailed && review.batchFailed)
+        || review.failedShellExecutions >= config.analysisReviewFailures
       review.previousBatchFailed = review.batchFailed
       delete review.batchFailed
       const scheduled = ++review.stepsSinceReview >= config.analysisReviewSteps
@@ -328,7 +337,10 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig, roleOf
         const current = progress(agent.id)
         const baseline = review.baseline
         const newComparison = review.compared && [...current.compared].some(id => !review.compared?.has(id))
-        const noFormalChange = baseline && ![...current.supported].some(id => !baseline.has(id))
+        // Owned jobs still in flight are pending observations, so the no-progress variant waits for their results.
+        const busy = ctx.jobs.list(agent.id).some(job => job.owner === agent.id
+          && (job.status === 'running' || job.status === 'stopping'))
+        const noFormalChange = baseline && !busy && !hasProgress(current, baseline)
         if (noFormalChange || current.judgments.length) {
           progressNotice = newComparison ? 'A recorded comparison cites an additional source. Review its outcome and limitations. Formal checks retain separate completion criteria. '
             : noFormalChange ? noProgressInstruction : ''
@@ -339,7 +351,7 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig, roleOf
           notes = (saved === review.lastReviewNotes ? '' : saved) + laterCalls(agent.id, current)
           review.lastReviewNotes = saved
         }
-        review.baseline = current.supported
+        review.baseline = current.recorded
         review.compared ??= new Set()
         for (const source of current.compared) review.compared.add(source)
       }
@@ -352,11 +364,14 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig, roleOf
           source: { kind: 'plugin:security-analysis-budget' },
           content: [{ type: 'text', text: progressNotice
             + (repeatedFailure ? 'Repeated tool or foreground shell failures require a method review. ' : 'Review the investigation direction. ')
-            + 'Compare the prediction with the actual observation and name an alternative that predicts a different result. '
-            + 'Before repeating a failing method, inspect relevant security_capabilities, its skill and any missing prerequisites. '
-            + 'Validate custom measurements against the original data. Test filters on known valid and invalid inputs before excluding candidates. '
+            + 'Compare the last planned experiment or audit step with its actual result; an unperformed experiment or a rewritten summary is not evidence for its prediction. '
+            + 'Systematic static audit is legitimate progress while each step still eliminates or sharpens candidates: continue it while coverage grows, and record what was covered and excluded. '
+            + 'Before repairing another custom parser or expanding a search, inspect relevant security_capabilities and load its skill. Use security_environment for the selected dependency when needed. '
+            + 'Identify the observation supporting the current assumption and one alternative that predicts a different result. State a prediction for each mechanism and compare both with the original data before expanding this branch. '
+            + 'Switch mechanism rather than adjusting another parameter only when the current mechanism is blocked twice with the same failure or no longer eliminates uncertainty. '
+            + 'Validate custom measurements against the original data. Test filters on known valid and invalid inputs before using zero matches to exclude candidates. '
             + 'Use security_command judge for consequential interpretations and their tests. Link dependencies. Correct with replaces or withdraw-judgment when a premise fails. Use security_checkpoint for handoff. '
-            + 'If no distinguishing check is available, state the uncertainty and what would resolve it.'
+            + 'If a control fails, fix the measurement and revisit earlier exclusions. If no distinguishing check is available, state the uncertainty and what would resolve it.'
             + notes }],
         })],
       }

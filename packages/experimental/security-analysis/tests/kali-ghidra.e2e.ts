@@ -52,7 +52,7 @@ it.skipIf(!process.env.DSH_KALI_REVERSE_ENV_FILE)(
     const ctx = new Context()
     const environment: SecurityEnvironment = { ...selected, id: basename(root), image, cwd: root, exchangeRoot: join(root, 'runs') }
     const manager = new LocalEnvironmentManager(ctx, { timeoutMs: 60_000, maxOutputBytes: 65_536, graceMs: 5000,
-      memoryMb: 3072, cpus: 2, pids: 512, temporaryMb: 1024 })
+      memoryMb: 3072, cpus: 2, pids: 512, temporaryMb: 1024 }, 'e2e-owner')
     const ghidraHeadless = { cacheDirectory: 'dsh-ghidra-cache', maxHeapMb: 1024, maxCpu: 2, analysisTimeoutSeconds: 90,
       decompileTimeoutSeconds: 15, sessionIdleTimeoutMs: 120_000, maxSessions: 1, protocolPollIntervalMs: 50 }
     const provider = () => new ToolAdapterProvider(ctx, {

@@ -33,7 +33,7 @@ export async function apply(ctx: Context, input: Config): Promise<() => Promise<
   const active = new Map<Agent, AbortController>()
   const available = (agent: Agent): boolean => {
     const helper = ctx.helper.state(agent)
-    return agent.session.header.origin !== 'subagent' && helper?.enabled === true && helper.mode === 'proactive'
+    return agent.session.header.origin !== 'subagent' && helper.enabled === true && helper.mode === 'proactive'
       && !helper.calls.some(call => call.status === 'running')
   }
   ctx.on('session/event', (session, event) => {
