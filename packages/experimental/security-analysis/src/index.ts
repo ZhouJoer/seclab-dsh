@@ -1,7 +1,7 @@
 import { projectSkillUsage, type SecuritySkillUsagePage } from './skill-usage.ts'
 import { readProjectMaterial } from './material-browser.ts'
 import { readMaterialDocument } from './material-document.ts'
-import type {} from '@deepseek-ai/dsh-office-to-pdf'
+import type {} from '@deepseek-ai/dsh-office-kit'
 import type { MaterialBrowserView, MaterialDocument } from './material-browser-types.ts'
 /** Host service exposing the security workbench to tools and generated Remote clients. @module */
 import { resolveCitation } from './citations.ts'
@@ -94,7 +94,7 @@ import { SecurityController, commandSchema, type SecurityCommand } from './workb
 import { removeLegacySearchIndex, searchRecords } from './workbench/search.ts'
 import type { SecurityEnvironment } from './workbench/providers.ts'
 import { resolveEnvironmentConfiguration, securityEnvironmentSchema, validateSecurityEnvironments } from './security-environment-config.ts'
-import type { ToolboxDirectory, ToolboxInventory, ToolboxConfiguration, ToolboxConfigurationResult, ToolboxFiles } from './toolbox-types.ts'
+import type { ToolboxAdapter, ToolboxDirectory, ToolboxInventory, ToolboxConfiguration, ToolboxConfigurationResult, ToolboxFiles } from './toolbox-types.ts'
 import { operationSchema, childReportSchema, recordSchema, phaseSchema, type WorkbenchView, type SecurityDelegation, type SecurityDelegationId } from './workbench/model.ts'
 import { refineKnowledge, refinementPrompt } from './workbench/knowledge.ts'
 import { synthesize } from './synthesis.ts'
@@ -585,9 +585,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
           const limit = z.number().int().positive().max(config.toolDiscoveryPageSize).parse(args.limit ?? config.toolDiscoveryPageSize)
           const page = matches.slice(offset, offset + limit)
           const project = controller.view(exec.agent.id).records.find(item => item.kind === 'engagement' && item.value.id === binding?.engagementId)
-          const configurationEnvironment = config.environments.find(env => env.kind !== 'android' && !env.externalContainer
-            && project?.kind === 'engagement' && project.value.environmentIds.includes(env.id))
-          const adapters = configurationEnvironment ? this.toolboxConfiguration(configurationEnvironment.id).adapters : undefined
+          const adapters = project?.kind === 'engagement' ? this.toolConfiguration.taskAdapters(project.value.environmentIds) : []
           const response = {
             role: binding?.role ?? null,
             analysisDirectory: analysisDirectory(exec.agent.session.header.cwd, binding),
@@ -601,13 +599,13 @@ export default class SecurityWorkbench extends TypertRemoteService {
               .map(({ id, kind }) => ({ id, kind })),
             catalogRevision: catalog.revision,
             total: matches.length, nextOffset: offset + page.length < matches.length ? offset + page.length : null,
-            catalog: page.map(tool => ({ ...modelToolDefinition(tool, args.details ?? false, args.native ?? false),
-              moduleEnabled: moduleAllowsDefinition(tool, selection),
-              ...(!moduleAllowsDefinition(tool, selection) ? { prerequisite: 'Enable an associated analysis module before execution; manual selections require the operator.' } : {}),
-              ...(adapters?.some(adapter => adapter.id === tool.id)
-                ? { adapter: { ...adapters.find(adapter => adapter.id === tool.id),
-                  environmentIds: adapters.find(adapter => adapter.id === tool.id)?.environmentIds?.filter(id =>
-                    project?.kind === 'engagement' && project.value.environmentIds.includes(id)) } } : {}) })),
+            catalog: page.map((tool) => {
+              const adapter = adapters.find(item => item.id === tool.id)
+              const moduleEnabled = moduleAllowsDefinition(tool, selection)
+              return { ...modelToolDefinition(tool, args.details ?? false, args.native ?? false), moduleEnabled,
+                ...(!moduleEnabled ? { prerequisite: 'Enable an associated analysis module before execution; manual selections require the operator.' } : {}),
+                ...(adapter ? { adapter: { ...adapter, ...this.adapterHealth(adapter) } } : {}) }
+            }),
             collections: catalog.collections.slice(offset, offset + limit).map(({ id, label }) => ({ id, label })),
             preferences: this.preferences.get(exec.agent.id) ?? null,
             providers: controller.providers.list().map(id => ({ id,
@@ -617,9 +615,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
                 observationAllowed: binding !== undefined && canObserve(binding.role, id, operation)
                   && moduleAllowsOperation(id, operation, selection) })),
             })),
-            readiness: this.hasToolPreferences(exec.agent.id)
-              ? 'Selected adapters were checked at preference save. Enable the required automatic modules before calling an adapter marked moduleEnabled: false; manual changes require the operator. Sample and device access are checked during the operation.'
-              : 'Use security_environment when allowed, otherwise ask the coordinator for health results, and use the exact provider request; configured installations do not establish readiness. Binary inspection needs no external executable. Other providers require operator configuration.',
+            readiness: 'Check moduleEnabled and adapter.status separately. Resolve missing configuration before retrying. checkStatus reports cached environment and installation checks when known. Use security_environment for measurements when allowed. Task permissions and target access still apply.',
           }
           while (response.catalog.length && Buffer.byteLength(JSON.stringify(response)) > config.modelResultBytes) {
             response.catalog.pop()
@@ -633,7 +629,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
     ctx.tools.register(
       defineTool({
         name: 'security_environment',
-        description: 'Check tool versions and runtime readiness in one project environment, saving unique verified local installations for adapters. Multiple installations require operator selection; existing pins are preserved. Optionally select toolId to narrow inventory. Does not install software, start containers or change devices. Health is not sample evidence.',
+        description: 'Check tool versions and runtime health in one project environment. Checks leave installation settings unchanged. See security_capabilities for adapter configuration. Health is not sample evidence.',
         parameters: { environmentId: { type: 'string', required: true }, toolId: { type: 'string' }, toolIds: { type: 'array', items: { type: 'string' } },
           native: { type: 'boolean', description: 'Include measured launch configuration for advanced native workflows. External-container inventory always retains it.' },
           cached: { type: 'boolean', description: 'Read existing observations only, without probes or starting containers. Missing observations remain unchecked.' },
@@ -698,6 +694,14 @@ export default class SecurityWorkbench extends TypertRemoteService {
           reason: { type: 'string', required: true, description: 'Why this direction is warranted, at most 300 characters.' },
           summary: { type: 'string', required: true, description: 'One short sentence: established result and uncertainty, at most 300 characters. Keep detailed traces in artifacts.' },
           next: { type: 'string', required: true, description: 'Next distinguishing experiment or blocker, at most 300 characters.' },
+          observations: { type: 'array', description: 'Up to four quoted observations, including values whose meaning is unknown. Omit to keep this direction’s notes, or supply the replacement list.',
+            items: { type: 'object', properties: {
+              quote: { type: 'string', required: true, description: 'Exact visible text from a native result, security_static or a registered analysis adapter in this task, up to 240 characters.' },
+              callId: { type: 'string', description: 'Supply the original call ID when several results contain the text.' },
+              wholeLine: { type: 'boolean', description: 'Save the full line containing quote. The line must be unique and at most 240 characters.' },
+              scope: { type: 'string', required: true, description: 'What was actually inspected, up to 160 characters.' },
+              unknown: { type: 'string', required: true, description: 'What the observation leaves unresolved, up to 160 characters.' },
+            }, additionalProperties: false } },
           evidenceIds: { type: 'array', items: { type: 'string' }, required: true, description: 'Saved evidence IDs; use [] when none. Paths and tool call IDs are not evidence IDs.' },
           findingIds: { type: 'array', items: { type: 'string' }, required: true, description: 'Saved finding IDs; use [] when none.' },
         },
@@ -747,7 +751,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
       defineTool({
         name: 'security_command',
         description:
-          'Submit a JSON security command with operationId, expectedRevision and action. Use the latest returned revision from security_static, security_command or security_scope; concurrent changes can still require a fresh revision. Request security_help with the needed action for its exact fields. Actions: modules, import, import-source, import-member, checkpoint, template, check, finish, reopen, reconcile, finding, revise-finding, finding-http-reference, conclude, plan, stop, revoke, remember, complete-task, report. Use complete-task only when the requested objective is achieved: submit verdict (plain-sentence answer to the objective), results with title, exact result and evidenceIds, limitations describing the validation actually performed, and noFindingReason when a vulnerability-oriented task records no finding. It saves outcomes only. Report generation is a separate user-triggered action. Use report to generate or retry the same official report when asked; do not use write for a report unless the user explicitly requests an additional file. Use conclude with reviewId to apply a persisted independent review to its finding. Use reconcile only for interrupted checks. Use import-source for an absolute source file or directory; import only the selection authorized by the user. For a member already captured in a source asset, use import-member with source assetId, exact relative path and label. This reuses the immutable snapshot without Host import permissions. Returns committed revision and changed record IDs; read full records with security_scope. Use remember for concise structured retrospectives or reusable experience without reasoning traces or evidence. Plans require checkId, operation, hypothesis, expectedObservation, impact, cleanup and durationMs. Operator approval is separate.',
+          'Submit a JSON security command with operationId, expectedRevision and action. Use the latest returned revision from security_static, security_command or security_scope; concurrent changes can still require a fresh revision. Request security_help with the needed action for its exact fields. Use judge to record an interpretation, its sources, dependencies and optional test comparison independently of a checkpoint. Correct it with replaces or use withdraw-judgment. Both mark dependent judgments stale. Read kind judgment with security_scope. Reserve check and finish for planned criteria. Actions: modules, import, import-source, import-member, checkpoint, judge, withdraw-judgment, template, check, finish, reopen, reconcile, finding, revise-finding, finding-http-reference, conclude, plan, stop, revoke, remember, complete-task, report. Use complete-task only when the requested objective is achieved: submit verdict (plain-sentence answer to the objective), results with title, exact result and evidenceIds, limitations describing the validation actually performed, and noFindingReason when a vulnerability-oriented task records no finding. It saves outcomes only. Report generation is a separate user-triggered action. Use report to generate or retry the same official report when asked; do not use write for a report unless the user explicitly requests an additional file. Use conclude with reviewId to apply a persisted independent review to its finding. Use reconcile only for interrupted checks. Use import-source for an absolute source file or directory; import only the selection authorized by the user. For a member already captured in a source asset, use import-member with source assetId, exact relative path and label. This reuses the immutable snapshot without Host import permissions. Returns committed revision and changed record IDs; read full records with security_scope. Use remember for concise structured retrospectives or reusable experience without reasoning traces or evidence. Plans require checkId, operation, hypothesis, expectedObservation, impact, cleanup and durationMs. Operator approval is separate.',
         parameters: {
           command: {
             type: 'string',
@@ -1181,7 +1185,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
     this.analysisBudget = installAnalysisBudget(ctx, config, id => this.controller?.binding(id)?.role, (id) => {
       assert(this.controller, 'Investigation progress requires a bound security task')
       return this.controller.view(id)
-    })
+    }, (id, checkpoint) => this.activity?.progress(checkpoint.engagementId, id, checkpoint))
 
     ctx.systemPrompt.context({ name: 'security:research-progress', order: ctx.systemPrompt.getContextOrder('SANDBOX_POLICY'),
       text: ({ agent }) => {
@@ -1197,9 +1201,9 @@ export default class SecurityWorkbench extends TypertRemoteService {
           + ' analysis invocations are not covered by the latest checkpoint. At the next useful stopping point, use security_checkpoint to save what changed, remaining uncertainty and the next distinguishing experiment. Do not interrupt an informative experiment or delay the requested answer for bookkeeping. '
           + 'Keep the current phase when the evidence does not justify a change; invocation counts do not establish a new phase or a successful result. '
           + 'Keep the title and phase to update the current direction. Keep summaries concise and do not create a checkpoint for every call. '
-          + 'Budget wrap-up restrictions take precedence. Current saved direction: '
-          + JSON.stringify(checkpoint ? { id: checkpoint.id, phase: checkpoint.phase, title: checkpoint.title,
-            summary: checkpoint.summary, next: checkpoint.next } : null)
+          + 'Budget wrap-up restrictions take precedence. '
+          + (checkpoint ? 'Reconcile this earlier direction with later results. '
+            + JSON.stringify({ id: checkpoint.id, phase: checkpoint.phase, title: checkpoint.title }) : 'No checkpoint is saved.')
       },
     })
     const projectTaskContext = installTaskContext(ctx, (agent) => {
@@ -1220,7 +1224,8 @@ export default class SecurityWorkbench extends TypertRemoteService {
       const message = messages.find(item => item.source.kind === 'user' && 'rpcId' in item.source
         && item.content.some(part => part.type === 'text' && part.text.trim() !== '')
         && decision.messages.some(admitted => admitted.id === item.id))
-      if (message && this.ctx.sessionProjections.stateOf(agent.session, 'agentPreset') === undefined
+      const selectedPreset = this.ctx.get('agentPresets')?.presetForSession(agent.session)
+      if (message && (selectedPreset === undefined || selectedPreset === null)
         && !this.intakeCandidates.get(agent.id)?.committed) {
         assert(this.journal, 'Task intake requires initialized storage')
         const action = resolveWorkspaceTaskAdmission({ message, cwd: agent.session.header.cwd,
@@ -1232,7 +1237,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
         if (action) this.intakeCandidates.set(agent.id, { message, committed: false,
           action: { ...action, taskContext: this.defaultTaskContext(agent) ?? null } })
       }
-      const context = projectTaskContext(agent)
+      const context = (await projectTaskContext)(agent)
       return context ? { ...decision, messages: [...decision.messages, context] } : decision
     })
     ctx.systemPrompt.section({
@@ -1273,7 +1278,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
         const cwd = agent.session.header.cwd
         const startup = cwd === undefined ? undefined : this.workspaceIntake?.task(agent.id, cwd)?.settings
         const environmentIds = project?.kind === 'engagement' ? project.value.environmentIds
-          : startup?.environmentIds ?? resolveTaskIntakeResources(this.intakeConfig(cwd), cwd)?.environmentIds ?? []
+          : startup?.environmentIds ?? resolveTaskIntakeResources(this.intakeConfig(cwd), cwd)?.environmentIds
         const adapters = (missing.length ? [] : discoverTools(catalog.tools, catalog.collections, preferences)).flatMap((tool) => {
           const adapter = toolAdapters.find(item => item.id === tool.id)
           if (!adapter) return []
@@ -1353,9 +1358,6 @@ export default class SecurityWorkbench extends TypertRemoteService {
   async saveAnalysisCheckpoint(agent: Agent,
     checkpoint: Omit<Extract<SecurityCommand['action'], { kind: 'checkpoint' }>, 'kind' | 'id'>,
     callId: ToolCallId, signal: AbortSignal): Promise<CommandReceipt> {
-    for (const [field, limit] of [['title', 100], ['reason', 300], ['summary', 300], ['next', 300]] as const) {
-      if (checkpoint[field].length > limit) throw new Error(`${field} has ${checkpoint[field].length} characters; maximum ${limit}. Rewrite it as one sentence under ${Math.floor(limit / 2)} characters rather than trimming a few characters. Keep detailed traces in an artifact and reference its path. Nothing was saved.`)
-    }
     const controller = await this.ready
     const before = controller.view(agent.id)
     const after = await controller.command(agent.id, {
@@ -1496,15 +1498,14 @@ export default class SecurityWorkbench extends TypertRemoteService {
               this.creating.set(parent.id, { delegationId: captured.id, preferences })
               try {
                 return await this.ctx.subagents.startActivation({ provider: 'spawn', signal, label: input.question, delivery: 'caller',
-                  request: { parent, maxDepth: 1,
-                    prompt: [{ type: 'text', text: delegationPrompt({ ...input,
-                      ...(check?.kind === 'check' ? { check: { id: check.value.id, title: check.value.title, criterion: check.value.criterion } } : {}),
-                      durationMs: this.config.delegationTimeoutMs, maxOutputBytes: this.config.maxOutputBytes }) }],
-                    outputSchema: { type: 'object', additionalProperties: false,
-                      properties: { summary: { type: 'string' }, evidenceIds: { type: 'array', items: { type: 'string' } },
-                        uncertainty: { type: 'string' }, nextSteps: { type: 'array', items: { type: 'string' } } },
-                      required: ['summary', 'evidenceIds', 'uncertainty', 'nextSteps'] },
-                  },
+                  parent, maxDepth: 1,
+                  prompt: [{ type: 'text', text: delegationPrompt({ ...input,
+                    ...(check?.kind === 'check' ? { check: { id: check.value.id, title: check.value.title, criterion: check.value.criterion } } : {}),
+                    durationMs: this.config.delegationTimeoutMs, maxOutputBytes: this.config.maxOutputBytes }) }],
+                  outputSchema: { type: 'object', additionalProperties: false,
+                    properties: { summary: { type: 'string' }, evidenceIds: { type: 'array', items: { type: 'string' } },
+                      uncertainty: { type: 'string' }, nextSteps: { type: 'array', items: { type: 'string' } } },
+                    required: ['summary', 'evidenceIds', 'uncertainty', 'nextSteps'] },
                 })
               } finally { this.creating.delete(parent.id) }
             })
@@ -1663,7 +1664,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
         timer.unref()
         return () =>{  clearInterval(timer) }
       })
-      installModuleRuntime(this.ctx, controller, this.journal)
+      await installModuleRuntime(this.ctx, controller, this.journal)
       return controller
     } catch (error) {
       try { await this.evolution?.close() } finally { await this.closeStorage() }
@@ -1842,15 +1843,14 @@ export default class SecurityWorkbench extends TypertRemoteService {
     const workspace = workspaces.list().find(item => item.sessionIds.includes(agent.id))
     const cwd = agent.session.header.cwd
     assert(cwd, 'Restart requires a workspace directory')
-    const agentPreset = this.ctx.sessionProjections.stateOf(agent.session, 'agentPreset')
+    const agentPreset = this.ctx.get('agentPresets')?.presetForSession(agent.session)
     const result = await sessions.create({ sessionId: receipt.sessionId,
       ...(workspace ? { workspaceId: workspace.id } : { cwd }),
       ...(agentPreset ? { agentPreset } : {}) })
     if (result.sessionId !== receipt.sessionId) throw new Error('Restart destination is no longer blank; reload the task')
-    const selection = this.ctx.sessionProjections.stateOf(agent.session, 'modelSelection')
-    const model = selection?.pending ?? selection?.lastUsed
+    const model = agent.model.current()
     if (model) await sessions.selectModel({ ...model, sessionId: receipt.sessionId })
-    const advisor = this.ctx.sessionProjections.stateOf(agent.session, 'helper')
+    const advisor = this.ctx.get('helper')?.state(agent)
     if (advisor?.enabled !== undefined && advisor.enabled !== null) {
       const destination = this.ctx.agents.get(receipt.sessionId)
       const commands = this.ctx.get('commands')
@@ -2078,10 +2078,6 @@ export default class SecurityWorkbench extends TypertRemoteService {
     if (!pack) throw new Error('Unknown tool pack: ' + id)
     return JSON.stringify(pack, null, 2) + '\n'
   }
-  private hasToolPreferences(id: SessionId): boolean {
-    const preferences = this.preferences.get(id)
-    return !!preferences && !!(preferences.toolIds.length + preferences.tags.length + preferences.collectionIds.length)
-  }
   /** List session-specific preference choices without executing installation probes.
    * @param agent - authenticated active session defining the authorized environments.
    * @returns tools with unavailable reasons and collections containing only configured, checkable adapters.
@@ -2094,7 +2090,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
     const cwd = agent.session.header.cwd
     const startup = cwd === undefined ? undefined : this.workspaceIntake?.task(agent.id, cwd)?.settings
     const environments = project?.kind === 'engagement' ? project.value.environmentIds
-      : startup?.environmentIds ?? resolveTaskIntakeResources(this.intakeConfig(cwd), cwd)?.environmentIds ?? []
+      : startup?.environmentIds ?? resolveTaskIntakeResources(this.intakeConfig(cwd), cwd)?.environmentIds
     const tools = catalog.tools.map((tool): ToolPreferenceOptions['tools'][number] => {
       const choice = { id: tool.id, label: tool.label, tags: tool.tags }
       const adapter = toolAdapters.find(item => item.id === tool.id)
@@ -2128,7 +2124,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
         const cwd = agent.session.header.cwd
         const startup = cwd === undefined ? undefined : this.workspaceIntake?.task(agent.id, cwd)?.settings
         const environments = project?.kind === 'engagement' ? project.value.environmentIds
-          : startup?.environmentIds ?? resolveTaskIntakeResources(this.intakeConfig(cwd), cwd)?.environmentIds ?? []
+          : startup?.environmentIds ?? resolveTaskIntakeResources(this.intakeConfig(cwd), cwd)?.environmentIds
         const revision = JSON.stringify([catalog.revision,
           this.toolConfiguration.path === undefined ? null : this.toolConfiguration.read().revision])
         const probes = new Map<string, Set<string>>()
@@ -2272,23 +2268,34 @@ export default class SecurityWorkbench extends TypertRemoteService {
       return { editable: false, revision: '', tools: [] }
     const configuration = this.toolConfiguration.read(environmentId)
     for (const adapter of configuration.adapters ?? []) {
-      const definition = toolAdapters.find(item => item.id === adapter.id)
-      assert(definition, 'Tool configuration must reference a declared adapter')
-      if (!this.controller?.providers.list().includes(definition.provider)) {
-        adapter.status = 'unavailable'; adapter.prerequisite = 'provider'; continue
-      }
-      if (adapter.status === 'unconfigured') continue
-      const target = this.config.environments.find(item => item.id === adapter.environmentId)
-      if (!target) continue
-      const measured = this.toolObservations.get(target.id)
-      if (!measured || measured.key !== this.toolObservationKey(target)) continue
-      const rows = definition.probeIds.map(id => measured.inventory.tools.find(tool => tool.id === id))
-      adapter.status = measured.inventory.runtime === 'stopped' || measured.inventory.runtime === 'unavailable'
-        || rows.some(row => row?.status === 'missing' || row?.status === 'error') ? 'unavailable'
-        : !definition.requiresDevice && rows.length > 0 && measured.inventory.runtime === 'ready'
-          && rows.every(row => row?.status === 'available') ? 'ready' : 'unchecked'
+      const health = this.adapterHealth(adapter)
+      adapter.status = health.status
+      if (health.prerequisite) adapter.prerequisite = health.prerequisite
     }
     return configuration
+  }
+  private adapterHealth(adapter: ToolboxAdapter) {
+    const definition = toolAdapters.find(item => item.id === adapter.id)
+    assert(definition, 'Tool configuration must reference a declared adapter')
+    const health: Pick<ToolboxAdapter, 'status' | 'prerequisite'> & { checkStatus?: 'passed' | 'failed' } = { status: adapter.status }
+    if (!this.controller?.providers.list().includes(definition.provider)) {
+      health.status = 'unavailable'
+      health.prerequisite = 'provider'
+    }
+    const target = this.config.environments.find(item => item.id === adapter.environmentId)
+    if (!target) return health
+    const measured = this.toolObservations.get(target.id)
+    if (!measured || measured.key !== this.toolObservationKey(target)) return health
+    const rows = definition.probeIds.map(id => measured.inventory.tools.find(tool => tool.id === id))
+    if (measured.inventory.runtime === 'stopped' || measured.inventory.runtime === 'unavailable'
+      || rows.some(row => row?.status === 'missing' || row?.status === 'error')) {
+      health.checkStatus = 'failed'
+      if (health.status === 'unchecked') health.status = 'unavailable'
+    } else if (rows.length && measured.inventory.runtime === 'ready' && rows.every(row => row?.status === 'available')) {
+      health.checkStatus = 'passed'
+      if (health.status === 'unchecked' && !definition.requiresDevice) health.status = 'ready'
+    }
+    return health
   }
   /** Probe or save a tool selected by the authenticated operator.
    * @param environmentId - configured local environment.
@@ -2423,14 +2430,15 @@ export default class SecurityWorkbench extends TypertRemoteService {
   @Remote('command')
   async command(agent: Agent, command: string): Promise<WorkbenchView> {
     const controller = await this.ready
-    const input = commandSchema.parse(JSON.parse(command))
-    let owners: Agent[] = []
-    const result = await controller.command(agent.id, input, true, this.shutdown.signal, (project) => {
+    let owners: Agent[] | undefined
+    const result = await controller.command(agent.id, JSON.parse(command), true, this.shutdown.signal, (project) => {
       owners = this.ctx.agents.list().filter(owner => controller.binding(owner.id)?.engagementId === project)
       for (const owner of owners) owner.cancel({ kind: 'user' })
     }, this.defaultTaskContext(agent))
-    await Promise.all(owners.map(owner => owner.whenIdle()))
-    if (input.action.kind === 'stop') await this.activity?.flush()
+    if (owners) {
+      await Promise.all(owners.map(owner => owner.whenIdle()))
+      await this.activity?.flush()
+    }
     return result
   }
   /** Follow committed activity and research directions for an authenticated operator.
@@ -2613,7 +2621,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
   }
 
   private async prepareAnalysisImpl(agent: Agent): Promise<void> {
-    const preset = this.ctx.sessionProjections.stateOf(agent.session, 'agentPreset')
+    const preset = this.ctx.get('agentPresets')?.presetForSession(agent.session)
     if (preset !== 'security' || agent.session.header.origin === 'subagent') return
     const controller = await this.ready
     if (controller.binding(agent.id)) { await controller.ensureWorkspaceTarget(agent.id); return }
@@ -2826,7 +2834,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
     const controller = await this.ready
     combined.throwIfAborted()
     const pending = readMaterialDocument(controller.projectView(projectId).records, controller.artifacts,
-      input, this.config.maxOutputBytes, this.ctx.get('officeToPdf'), combined)
+      input, this.config.maxOutputBytes, this.ctx.get('officeKit'), combined)
     this.pending.add(pending)
     try { return await pending } finally { this.pending.delete(pending) }
   }

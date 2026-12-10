@@ -6,9 +6,74 @@ import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import { en as common } from '@deepseek-ai/dsh-client-locale/src/locales/en.ts'
 import { InvestigationGraph, investigationPositions } from '../src/client/InvestigationGraph.tsx'
 import { en } from '../src/client/locales.ts'
-import { investigationFixture } from './investigation-fixture.client.ts'
+import { archiveCheckpointFixture, archiveJudgmentFixture, investigationFixture } from './investigation-fixture.client.ts'
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+
+it('keeps the checkpoint summary in the inspector when the closing brief is only a heading', () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: true }))
+  render(<InvestigationGraph renderFactorySlot={() => null} view={archiveCheckpointFixture()} project="project"
+    t={makeTranslate(en, common)} projectArtifact={vi.fn()} openChild={vi.fn()} openPlans={vi.fn()}
+    activity={{ usage: [], connected: true, error: '', retry: vi.fn(), briefs: [
+      { projectId: 'project', checkpointId: 'directory', updatedAt: 3, text: '## Closing notes', next: '' },
+    ] }} />)
+  fireEvent.click(screen.getByRole('button', { name: /Read archive directory/u }))
+  const detail = within(screen.getByRole('complementary'))
+  expect(detail.getByText('The directory lists an appendix.')).toBeTruthy()
+  expect(detail.getByText('## Closing notes')).toBeTruthy()
+  fireEvent.click(detail.getByText('Saved observations'))
+  expect(detail.getByText('The four pages have not been read.')).toBeTruthy()
+})
+
+it('follows replacements, dependencies and evidence while keeping past dispositions visible', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: true }))
+  const read = vi.fn(async () => JSON.stringify({ text: 'Archive entry details', truncated: false }))
+  render(<InvestigationGraph renderFactorySlot={() => null} view={archiveJudgmentFixture()} project="project"
+    t={makeTranslate(en, common)} projectArtifact={read} openChild={vi.fn()} openPlans={vi.fn()}
+    activity={{ usage: [], briefs: [], connected: true, error: '', retry: vi.fn() }} />)
+  fireEvent.click(screen.getByRole('button', { name: /Superseded.*appendix is missing/u }))
+  const detail = within(screen.getByRole('complementary'))
+  fireEvent.click(detail.getByRole('button', { name: /Replaced by.*Current judgment/u }))
+  expect(detail.getByText('Analyst comparison')).toBeTruthy()
+  expect(detail.getByText('Look for the exact entry name.')).toBeTruthy()
+  expect(detail.getByText('The listing contains appendix.txt.')).toBeTruthy()
+  expect(detail.getByText('Supports this judgment')).toBeTruthy()
+  expect(detail.getAllByRole('button', { name: /Replaces.*Superseded/u })).toHaveLength(1)
+  fireEvent.click(detail.getByText('Saved observations'))
+  expect(detail.getByText('Unverified at the time')).toBeTruthy()
+  fireEvent.click(detail.getByText('Original result #18'))
+  expect(detail.getByText('archive-session / archive-directory-reader')).toBeTruthy()
+  fireEvent.click(detail.getByRole('button', { name: /Basis.*Directory listing/u }))
+  await detail.findByText('Archive entry details')
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'attention' } })
+  fireEvent.click(screen.getByRole('button', { name: /review needed.*archive is complete/u }))
+  fireEvent.click(detail.getByRole('button', { name: /Depends on.*Withdrawn/u }))
+  expect(detail.getByText('Reason for withdrawal')).toBeTruthy()
+  expect(detail.getByText('Only the directory was read.')).toBeTruthy()
+  expect(detail.getByRole('button', { name: /Relied on by.*review needed/u })).toBeTruthy()
+})
+
+it('links the cited direction version and keeps the original excerpt when that direction changes', () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: true }))
+  const view = archiveJudgmentFixture()
+  const graph = () => <InvestigationGraph renderFactorySlot={() => null} view={{ ...view }} project="project"
+    t={makeTranslate(en, common)} projectArtifact={vi.fn()} openChild={vi.fn()} openPlans={vi.fn()}
+    activity={{ usage: [], briefs: [], connected: true, error: '', retry: vi.fn() }} />
+  const panel = render(graph())
+  fireEvent.click(screen.getByRole('button', { name: /Progress at the time.*Read archive directory/u }))
+  const detail = within(screen.getByRole('complementary'))
+  expect(detail.getByText(en.judgmentStageHint)).toBeTruthy()
+  fireEvent.click(detail.getByRole('button', { name: /Current judgment.*directory lists/u }))
+  expect(detail.getByRole('button', { name: /Read archive directory/u })).toBeTruthy()
+  const checkpoint = view.records.find(item => item.kind === 'checkpoint')!.value
+  checkpoint.updatedAt++
+  checkpoint.observations = []
+  panel.rerender(graph())
+  expect(detail.queryByRole('button', { name: /Read archive directory/u })).toBeNull()
+  expect(detail.getByText(/Cites an earlier direction/u)).toBeTruthy()
+  fireEvent.click(detail.getByText('Saved observations'))
+  expect(detail.getByText('The four pages have not been read.')).toBeTruthy()
+})
 
 it('wraps a crowded graph rank into bounded-height columns', () => {
   const evidence = Array.from({ length: 10 }, (_, index) => `evidence:${index}`)

@@ -4,7 +4,7 @@ import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { WorkbenchConfiguration } from '@deepseek-ai/dsh-experimental-security-analysis/client'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { WorkspaceResources } from './WorkspaceResources.tsx'
 import type { NS } from './locales.ts'
 import css from './Dashboard.module.css'
@@ -27,7 +27,7 @@ export function AnalysisCreation(props: AnalysisCreationActions & PropsLocale<ty
   const [error, setError] = useState('')
   const attempt = useRef({ operationId: randomUUID(), sessionId: randomUUID(), title: t('newAnalysisName') })
   const generation = useRef(0)
-  const request = useRef<string>()
+  const request = useRef<string | undefined>(undefined)
   const create = async (config: WorkbenchConfiguration, current: number) => {
     const workspace = config.workspace
     if (!workspace?.environmentIds.length || workspace.maxAttempts === undefined) return

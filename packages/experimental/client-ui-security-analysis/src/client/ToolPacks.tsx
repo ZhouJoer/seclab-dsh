@@ -1,7 +1,7 @@
 /** Tool definition forms and reviewed JSON imports; probes are separate gestures. @module */
 import { useEffect, useRef, useState } from 'react'
 import type { ToolCatalogSnapshot, ToolDefinition, ToolPackPreview } from '@deepseek-ai/dsh-experimental-security-analysis/client'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { NS } from './locales.ts'
 import css from './Workbench.module.css'
 /** Authenticated definition management independent of execution authority. */

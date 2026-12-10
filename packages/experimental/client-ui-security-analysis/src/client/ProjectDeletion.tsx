@@ -1,6 +1,6 @@
 /** Inline confirmation for reversible and permanent task deletion. @module */
 import { useRef, useState } from 'react'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { NS } from './locales.ts'
 import css from './ProjectDeletion.module.css'
 

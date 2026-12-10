@@ -2,8 +2,7 @@
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
 import type { SessionSeq } from '@deepseek-ai/dsh-session/types'
-import type { TokenUsage } from '@deepseek-ai/dsh-llm/types'
-import type { ToolCallId } from '@deepseek-ai/dsh-llm/brand'
+import type { TokenUsage, ToolCallId } from '@deepseek-ai/dsh-llm/types'
 import type { Branded } from '@deepseek-ai/dsh-brand'
 
 /** Identity of a consultation initiated by a Host plugin. */

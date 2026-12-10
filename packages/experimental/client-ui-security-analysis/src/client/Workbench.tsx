@@ -3,8 +3,8 @@ import { TaskReportStatus } from './TaskReportStatus.tsx'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import { useEffect, useRef, useState } from 'react'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-import { MarkdownText } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { MarkdownText } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { SecurityCommand, WorkbenchView, WorkbenchConfiguration } from '@deepseek-ai/dsh-experimental-security-analysis/client'
 import type { NS, SecurityKey } from './locales.ts'
@@ -77,7 +77,7 @@ export function Workbench(props: WorkbenchProps) {
   const priorActivity = useRef({ sessionId, running, open })
   const refreshPending = useRef(false)
   const checkElements = useRef(new Map<string, HTMLElement>())
-  const focusedCheck = useRef<string>()
+  const focusedCheck = useRef<string | undefined>(undefined)
   activeSession.current = sessionId
   useEffect(() => {
     generation.current++

@@ -57,7 +57,6 @@
     "@deepseek-ai/dsh-compaction-basic": "workspace:*",
     "@deepseek-ai/dsh-command-compact": "workspace:*",
     "@deepseek-ai/dsh-compaction-tool-result-pruner": "workspace:*",
-    "js-yaml": "^4.2.0",
     "@deepseek-ai/cordis-plugin-include": "workspace:~"
   },
   "peerDependencies": {
@@ -65,8 +64,7 @@
   },
   "devDependencies": {
     "@deepseek-ai/cordis-plugin-include": "workspace:~",
-    "@deepseek-ai/cordis": "workspace:~",
-    "js-yaml": "^4.2.0"
+    "@deepseek-ai/cordis": "workspace:~"
   },
   "icon": "./icon.svg"
 }

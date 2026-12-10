@@ -1,7 +1,7 @@
 /** Current check facts and explicit gaps, independent of finding counts. @module */
 import { useState } from 'react'
 import type { ProjectCoverage, SecurityRecord } from '@deepseek-ai/dsh-experimental-security-analysis/client'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { NS } from './locales.ts'
 import css from './Dashboard.module.css'
 

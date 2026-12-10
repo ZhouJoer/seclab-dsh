@@ -63,22 +63,6 @@
       }
     },
     {
-      "name": "exit_plan_mode",
-      "description": "Use only in plan mode. Present your plan for the user's review and, on approval, leave plan mode. The user may approve (carry out the plan from your next step) or keep planning — their feedback comes back in the tool result; revise and present again.",
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "plan": {
-            "type": "string",
-            "description": "The complete plan, as markdown, starting with a # heading that names it."
-          }
-        },
-        "required": [
-          "plan"
-        ]
-      }
-    },
-    {
       "name": "get_goal",
       "description": "Read the current session goal, including the id and revision that update_goal requires.",
       "parameters": {
@@ -179,51 +163,6 @@
         },
         "required": [
           "job_id"
-        ]
-      }
-    },
-    {
-      "name": "pwsh",
-      "description": "Execute a PowerShell command (`pwsh -Command`) and return its stdout/stderr. Each call runs in a fresh pwsh process; pass `workdir` instead of using `cd`. Paths use native Windows form (`C:\\...`); read environment variables with `$env:NAME`. Managed `$env:DSH_*` variables expose current harness environment facts. Long output is truncated to its tail; the full output is saved to a file whose path is reported when available. On Windows a force-killed command settles as `[exit code: 1]` without a signal marker — treat it as an interruption, not a command failure. Provide `description` before `command` in the arguments. Before any delete or move, verify that the resolved absolute target path is the intended one; never run it against a computed path you have not checked. Do not assign to automatic variables such as `$HOME`; variable names are case-insensitive, so `$home` is the same read-only variable. Commands may run under a file sandbox; a blocked file operation is reported as `[sandbox: file access denied under <mode> mode]`, a policy denial: do not retry another way. Under the Windows sandbox, read-only pwsh runs in PowerShell ConstrainedLanguage mode, while workspace-write stays in FullLanguage unless host policy says otherwise. In read-only, prefer cmdlets and core types (`[string]`, `[datetime]`, `[regex]`, `[guid]`); .NET static calls (`[System.IO.*]::`, `[math]::`), `Add-Type`, COM objects, and reflection fail with \"only core types\" errors. `-f` formatting, property access, and core cmdlets work. In both confined modes, programs cannot open named pipes, so a command that captures another program's output through piped stdio (Node.js `child_process.spawn`/`exec` with the default `stdio: 'pipe'`) fails with EPERM, while `stdio: 'inherit'` and `stdio: 'ignore'` spawns work and PowerShell's own pipelines are unaffected. That EPERM is the documented boundary: do not retry the command another way — escalate the exact command once or restructure it to avoid capturing output.",
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "description": {
-            "type": "string",
-            "description": "Clear, concise description of what this command does in active voice, 5-10 words (shown in the UI). Examples: \"ls\" → \"List files in current directory\"; \"git status\" → \"Show working tree status\"; \"Get-Process\" → \"List running processes\"."
-          },
-          "command": {
-            "type": "string",
-            "description": "The PowerShell command to execute."
-          },
-          "timeoutMs": {
-            "type": "number",
-            "description": "Timeout in milliseconds. The executor applies its configured default and cap; on expiry the command moves to the background as a job instead of being killed."
-          },
-          "workdir": {
-            "type": "string",
-            "description": "Working directory for this command. Defaults to the session workspace; a relative path is resolved against it."
-          },
-          "run_in_background": {
-            "type": "boolean",
-            "description": "Run in the background and return a job id immediately (collect with job_output, stop with job_kill). No timeout applies."
-          },
-          "sandbox_permissions": {
-            "type": "string",
-            "description": "The narrowest wider sandbox mode for a one-shot retry of the exact command the sandbox just denied; the retry asks the user for approval.",
-            "enum": [
-              "workspace-write",
-              "danger-full-access"
-            ]
-          },
-          "justification": {
-            "type": "string",
-            "description": "Required with sandbox_permissions: one sentence for the user explaining why this exact command needs the wider access. Use the language of the user’s current request."
-          }
-        },
-        "required": [
-          "description",
-          "command"
         ]
       }
     },
@@ -387,6 +326,41 @@
             "type": "string",
             "description": "Next distinguishing experiment or blocker, at most 300 characters."
           },
+          "observations": {
+            "type": "array",
+            "description": "Up to four quoted observations, including values whose meaning is unknown. Omit to keep this direction’s notes, or supply the replacement list.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "quote": {
+                  "type": "string",
+                  "description": "Exact visible text from a native result, security_static or a registered analysis adapter in this task, up to 240 characters."
+                },
+                "callId": {
+                  "type": "string",
+                  "description": "Supply the original call ID when several results contain the text."
+                },
+                "wholeLine": {
+                  "type": "boolean",
+                  "description": "Save the full line containing quote. The line must be unique and at most 240 characters."
+                },
+                "scope": {
+                  "type": "string",
+                  "description": "What was actually inspected, up to 160 characters."
+                },
+                "unknown": {
+                  "type": "string",
+                  "description": "What the observation leaves unresolved, up to 160 characters."
+                }
+              },
+              "required": [
+                "quote",
+                "scope",
+                "unknown"
+              ]
+            }
+          },
           "evidenceIds": {
             "type": "array",
             "description": "Saved evidence IDs; use [] when none. Paths and tool call IDs are not evidence IDs.",
@@ -415,7 +389,7 @@
     },
     {
       "name": "security_command",
-      "description": "Submit a JSON security command with operationId, expectedRevision and action. Use the latest returned revision from security_static, security_command or security_scope; concurrent changes can still require a fresh revision. Request security_help with the needed action for its exact fields. Actions: modules, import, import-source, import-member, checkpoint, template, check, finish, reopen, reconcile, finding, revise-finding, finding-http-reference, conclude, plan, stop, revoke, remember, complete-task, report. Use complete-task only when the requested objective is achieved: submit results with title, exact result and evidenceIds, plus limitations describing the validation actually performed. It saves outcomes only. Report generation is a separate user-triggered action. Use report to generate or retry the same official report when asked; do not use write for a report unless the user explicitly requests an additional file. Use conclude with reviewId to apply a persisted independent review to its finding. Use reconcile only for interrupted checks. Use import-source for an absolute source file or directory; import only the selection authorized by the user. For a member already captured in a source asset, use import-member with source assetId, exact relative path and label. This reuses the immutable snapshot without Host import permissions. Returns committed revision and changed record IDs; read full records with security_scope. Use remember for concise structured retrospectives or reusable experience without reasoning traces or evidence. Plans require checkId, operation, hypothesis, expectedObservation, impact, cleanup and durationMs. Operator approval is separate.",
+      "description": "Submit a JSON security command with operationId, expectedRevision and action. Use the latest returned revision from security_static, security_command or security_scope; concurrent changes can still require a fresh revision. Request security_help with the needed action for its exact fields. Use judge to record an interpretation, its sources, dependencies and optional test comparison independently of a checkpoint. Correct it with replaces or use withdraw-judgment. Both mark dependent judgments stale. Read kind judgment with security_scope. Reserve check and finish for planned criteria. Actions: modules, import, import-source, import-member, checkpoint, judge, withdraw-judgment, template, check, finish, reopen, reconcile, finding, revise-finding, finding-http-reference, conclude, plan, stop, revoke, remember, complete-task, report. Use complete-task only when the requested objective is achieved: submit results with title, exact result and evidenceIds, plus limitations describing the validation actually performed. It saves outcomes only. Report generation is a separate user-triggered action. Use report to generate or retry the same official report when asked; do not use write for a report unless the user explicitly requests an additional file. Use conclude with reviewId to apply a persisted independent review to its finding. Use reconcile only for interrupted checks. Use import-source for an absolute source file or directory; import only the selection authorized by the user. For a member already captured in a source asset, use import-member with source assetId, exact relative path and label. This reuses the immutable snapshot without Host import permissions. Returns committed revision and changed record IDs; read full records with security_scope. Use remember for concise structured retrospectives or reusable experience without reasoning traces or evidence. Plans require checkId, operation, hypothesis, expectedObservation, impact, cleanup and durationMs. Operator approval is separate.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -554,7 +528,7 @@
     },
     {
       "name": "security_environment",
-      "description": "Check tool versions and runtime readiness in one project environment, saving unique verified local installations for adapters. Multiple installations require operator selection; existing pins are preserved. Optionally select toolId to narrow inventory. Does not install software, start containers or change devices. Health is not sample evidence.",
+      "description": "Check tool versions and runtime health in one project environment. Checks leave installation settings unchanged. See security_capabilities for adapter configuration. Health is not sample evidence.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -726,6 +700,7 @@
               "legacy",
               "execution",
               "engagement",
+              "judgment",
               "asset",
               "check",
               "evidence",
@@ -991,7 +966,7 @@
         "properties": {
           "queries": {
             "type": "array",
-            "description": "1–4 search queries; their results are merged.",
+            "description": "1–10 search queries; their results are merged.",
             "items": {
               "type": "string"
             }
@@ -1000,19 +975,6 @@
         "required": [
           "queries"
         ]
-      }
-    },
-    {
-      "name": "working_directory",
-      "description": "Read the current working directory, or change it with cd. Relative paths use the current directory. Existing shells and running processes keep their own directories.",
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "cd": {
-            "type": "string",
-            "description": "Existing directory to enter. Omit to read the current directory."
-          }
-        }
       }
     },
     {
@@ -1110,22 +1072,6 @@
             "file_path",
             "old_string",
             "new_string"
-          ]
-        }
-      },
-      {
-        "name": "exit_plan_mode",
-        "description": "Use only in plan mode. Present your plan for the user's review and, on approval, leave plan mode. The user may approve (carry out the plan from your next step) or keep planning — their feedback comes back in the tool result; revise and present again.",
-        "parameters": {
-          "type": "object",
-          "properties": {
-            "plan": {
-              "type": "string",
-              "description": "The complete plan, as markdown, starting with a # heading that names it."
-            }
-          },
-          "required": [
-            "plan"
           ]
         }
       },
@@ -1230,51 +1176,6 @@
           },
           "required": [
             "job_id"
-          ]
-        }
-      },
-      {
-        "name": "pwsh",
-        "description": "Execute a PowerShell command (`pwsh -Command`) and return its stdout/stderr. Each call runs in a fresh pwsh process; pass `workdir` instead of using `cd`. Paths use native Windows form (`C:\\...`); read environment variables with `$env:NAME`. Managed `$env:DSH_*` variables expose current harness environment facts. Long output is truncated to its tail; the full output is saved to a file whose path is reported when available. On Windows a force-killed command settles as `[exit code: 1]` without a signal marker — treat it as an interruption, not a command failure. Provide `description` before `command` in the arguments. Before any delete or move, verify that the resolved absolute target path is the intended one; never run it against a computed path you have not checked. Do not assign to automatic variables such as `$HOME`; variable names are case-insensitive, so `$home` is the same read-only variable. Commands may run under a file sandbox; a blocked file operation is reported as `[sandbox: file access denied under <mode> mode]`, a policy denial: do not retry another way. Under the Windows sandbox, read-only pwsh runs in PowerShell ConstrainedLanguage mode, while workspace-write stays in FullLanguage unless host policy says otherwise. In read-only, prefer cmdlets and core types (`[string]`, `[datetime]`, `[regex]`, `[guid]`); .NET static calls (`[System.IO.*]::`, `[math]::`), `Add-Type`, COM objects, and reflection fail with \"only core types\" errors. `-f` formatting, property access, and core cmdlets work. In both confined modes, programs cannot open named pipes, so a command that captures another program's output through piped stdio (Node.js `child_process.spawn`/`exec` with the default `stdio: 'pipe'`) fails with EPERM, while `stdio: 'inherit'` and `stdio: 'ignore'` spawns work and PowerShell's own pipelines are unaffected. That EPERM is the documented boundary: do not retry the command another way — escalate the exact command once or restructure it to avoid capturing output.",
-        "parameters": {
-          "type": "object",
-          "properties": {
-            "description": {
-              "type": "string",
-              "description": "Clear, concise description of what this command does in active voice, 5-10 words (shown in the UI). Examples: \"ls\" → \"List files in current directory\"; \"git status\" → \"Show working tree status\"; \"Get-Process\" → \"List running processes\"."
-            },
-            "command": {
-              "type": "string",
-              "description": "The PowerShell command to execute."
-            },
-            "timeoutMs": {
-              "type": "number",
-              "description": "Timeout in milliseconds. The executor applies its configured default and cap; on expiry the command moves to the background as a job instead of being killed."
-            },
-            "workdir": {
-              "type": "string",
-              "description": "Working directory for this command. Defaults to the session workspace; a relative path is resolved against it."
-            },
-            "run_in_background": {
-              "type": "boolean",
-              "description": "Run in the background and return a job id immediately (collect with job_output, stop with job_kill). No timeout applies."
-            },
-            "sandbox_permissions": {
-              "type": "string",
-              "description": "The narrowest wider sandbox mode for a one-shot retry of the exact command the sandbox just denied; the retry asks the user for approval.",
-              "enum": [
-                "workspace-write",
-                "danger-full-access"
-              ]
-            },
-            "justification": {
-              "type": "string",
-              "description": "Required with sandbox_permissions: one sentence for the user explaining why this exact command needs the wider access. Use the language of the user’s current request."
-            }
-          },
-          "required": [
-            "description",
-            "command"
           ]
         }
       },
@@ -1438,6 +1339,41 @@
               "type": "string",
               "description": "Next distinguishing experiment or blocker, at most 300 characters."
             },
+            "observations": {
+              "type": "array",
+              "description": "Up to four quoted observations, including values whose meaning is unknown. Omit to keep this direction’s notes, or supply the replacement list.",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "quote": {
+                    "type": "string",
+                    "description": "Exact visible text from a native result, security_static or a registered analysis adapter in this task, up to 240 characters."
+                  },
+                  "callId": {
+                    "type": "string",
+                    "description": "Supply the original call ID when several results contain the text."
+                  },
+                  "wholeLine": {
+                    "type": "boolean",
+                    "description": "Save the full line containing quote. The line must be unique and at most 240 characters."
+                  },
+                  "scope": {
+                    "type": "string",
+                    "description": "What was actually inspected, up to 160 characters."
+                  },
+                  "unknown": {
+                    "type": "string",
+                    "description": "What the observation leaves unresolved, up to 160 characters."
+                  }
+                },
+                "required": [
+                  "quote",
+                  "scope",
+                  "unknown"
+                ]
+              }
+            },
             "evidenceIds": {
               "type": "array",
               "description": "Saved evidence IDs; use [] when none. Paths and tool call IDs are not evidence IDs.",
@@ -1466,7 +1402,7 @@
       },
       {
         "name": "security_command",
-        "description": "Submit a JSON security command with operationId, expectedRevision and action. Use the latest returned revision from security_static, security_command or security_scope; concurrent changes can still require a fresh revision. Request security_help with the needed action for its exact fields. Actions: modules, import, import-source, import-member, checkpoint, template, check, finish, reopen, reconcile, finding, revise-finding, finding-http-reference, conclude, plan, stop, revoke, remember, complete-task, report. Use complete-task only when the requested objective is achieved: submit results with title, exact result and evidenceIds, plus limitations describing the validation actually performed. It saves outcomes only. Report generation is a separate user-triggered action. Use report to generate or retry the same official report when asked; do not use write for a report unless the user explicitly requests an additional file. Use conclude with reviewId to apply a persisted independent review to its finding. Use reconcile only for interrupted checks. Use import-source for an absolute source file or directory; import only the selection authorized by the user. For a member already captured in a source asset, use import-member with source assetId, exact relative path and label. This reuses the immutable snapshot without Host import permissions. Returns committed revision and changed record IDs; read full records with security_scope. Use remember for concise structured retrospectives or reusable experience without reasoning traces or evidence. Plans require checkId, operation, hypothesis, expectedObservation, impact, cleanup and durationMs. Operator approval is separate.",
+        "description": "Submit a JSON security command with operationId, expectedRevision and action. Use the latest returned revision from security_static, security_command or security_scope; concurrent changes can still require a fresh revision. Request security_help with the needed action for its exact fields. Use judge to record an interpretation, its sources, dependencies and optional test comparison independently of a checkpoint. Correct it with replaces or use withdraw-judgment. Both mark dependent judgments stale. Read kind judgment with security_scope. Reserve check and finish for planned criteria. Actions: modules, import, import-source, import-member, checkpoint, judge, withdraw-judgment, template, check, finish, reopen, reconcile, finding, revise-finding, finding-http-reference, conclude, plan, stop, revoke, remember, complete-task, report. Use complete-task only when the requested objective is achieved: submit results with title, exact result and evidenceIds, plus limitations describing the validation actually performed. It saves outcomes only. Report generation is a separate user-triggered action. Use report to generate or retry the same official report when asked; do not use write for a report unless the user explicitly requests an additional file. Use conclude with reviewId to apply a persisted independent review to its finding. Use reconcile only for interrupted checks. Use import-source for an absolute source file or directory; import only the selection authorized by the user. For a member already captured in a source asset, use import-member with source assetId, exact relative path and label. This reuses the immutable snapshot without Host import permissions. Returns committed revision and changed record IDs; read full records with security_scope. Use remember for concise structured retrospectives or reusable experience without reasoning traces or evidence. Plans require checkId, operation, hypothesis, expectedObservation, impact, cleanup and durationMs. Operator approval is separate.",
         "parameters": {
           "type": "object",
           "properties": {
@@ -1605,7 +1541,7 @@
       },
       {
         "name": "security_environment",
-        "description": "Check tool versions and runtime readiness in one project environment, saving unique verified local installations for adapters. Multiple installations require operator selection; existing pins are preserved. Optionally select toolId to narrow inventory. Does not install software, start containers or change devices. Health is not sample evidence.",
+        "description": "Check tool versions and runtime health in one project environment. Checks leave installation settings unchanged. See security_capabilities for adapter configuration. Health is not sample evidence.",
         "parameters": {
           "type": "object",
           "properties": {
@@ -1823,6 +1759,7 @@
                 "legacy",
                 "execution",
                 "engagement",
+                "judgment",
                 "asset",
                 "check",
                 "evidence",
@@ -2131,7 +2068,7 @@
           "properties": {
             "queries": {
               "type": "array",
-              "description": "1–4 search queries; their results are merged.",
+              "description": "1–10 search queries; their results are merged.",
               "items": {
                 "type": "string"
               }
@@ -2140,19 +2077,6 @@
           "required": [
             "queries"
           ]
-        }
-      },
-      {
-        "name": "working_directory",
-        "description": "Read the current working directory, or change it with cd. Relative paths use the current directory. Existing shells and running processes keep their own directories.",
-        "parameters": {
-          "type": "object",
-          "properties": {
-            "cd": {
-              "type": "string",
-              "description": "Existing directory to enter. Omit to read the current directory."
-            }
-          }
         }
       },
       {

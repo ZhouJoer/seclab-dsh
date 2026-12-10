@@ -1,4 +1,5 @@
 import { queryObjects } from 'node:v8'
+import { runInNewContext } from 'node:vm'
 import { RemoteError, typertOwnedValue } from '@deepseek-ai/dsh-typert-protocol'
 import { Context, Service } from '@deepseek-ai/cordis'
 import type { Fiber } from '@deepseek-ai/cordis'
@@ -37,6 +38,12 @@ import { parseRemoteStreamClientMessage } from '../src/stream-protocol.ts'
 
 type FixtureApprovalOutcome = 'allowed' | 'unavailable'
 const fixtureContextTag = Symbol('fixture-context-tag')
+
+/** Connection's synced Config with fixed recovery timing; omission models a value the Host did not send. */
+type ConnectionSyncedConfig = Parameters<typeof applyConnection>[1]
+function connectionConfig(recovery?: ReturnType<ConnectionSyncedConfig['recovery']['get']>): ConnectionSyncedConfig {
+  return { recovery: { get: () => recovery, getSnapshot: () => recovery, subscribe: () => () => {} } }
+}
 type AgentWireId = TypertContextWire<TypertContextMap['agent']>
 const agentId = (value: string): AgentWireId => value as AgentWireId
 
@@ -655,9 +662,6 @@ describe('Client Remote transport readiness', () => {
   it.each([false, true])('replaces a stalled carrier and restores events (socket opened: %s)', async (autoOpen) => {
     await withFakeWebSocket('https://harness.example', async () => {
       vi.useFakeTimers()
-      vi.stubGlobal('__DSH_CONNECTION_RECOVERY__', {
-        backoffBaseMs: 10, backoffMaxMs: 10, generationReadyTimeoutMs: 100,
-      })
       Object.assign(globalThis.location, { hostname: 'harness.example', search: '' })
       const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
       FakeWebSocket.autoOpen = autoOpen
@@ -666,7 +670,9 @@ describe('Client Remote transport readiness', () => {
       ctx.on('connection/reset', reset)
       try {
         await ctx.plugin(TypertRegistry)
-        await ctx.plugin({ inject: [], apply: applyConnection })
+        await ctx.plugin({ inject: [], apply: applyConnection }, connectionConfig({
+          backoffBaseMs: 10, backoffMaxMs: 10, generationReadyTimeoutMs: 100,
+        }))
         await ctx.plugin({ inject, apply })
         await vi.advanceTimersByTimeAsync(0)
         const connection = ctx.get('connection') as ConnectionHandle
@@ -866,7 +872,7 @@ describe('Client Typert API', () => {
     const ctx = await bench(call)
     const agentCtx = ctx.extend({ fixtureId: 'agent-2' }) as FixtureContext
     ctx.typert.contexts.registerClient('fixture', {
-      identity: candidate => (candidate as Context & { fixtureId?: string }).fixtureId,
+      identity: candidate => 'fixtureId' in candidate ? (candidate as Context & { fixtureId?: string }).fixtureId : undefined,
       resolve: id => id === 'agent-2' ? agentCtx : undefined,
     })
     const assembly = ctx.plugin(Object.assign(
@@ -897,7 +903,7 @@ describe('Client Typert API', () => {
     const ctx = await bench(call)
     const agentCtx = ctx.extend({ fixtureId: 'agent-2' }) as FixtureContext
     ctx.typert.contexts.registerClient('fixture', {
-      identity: candidate => (candidate as Context & { fixtureId?: string }).fixtureId,
+      identity: candidate => 'fixtureId' in candidate ? (candidate as Context & { fixtureId?: string }).fixtureId : undefined,
       resolve: id => id === 'agent-2' ? agentCtx : undefined,
     })
     const assembly = ctx.plugin(Object.assign(
@@ -943,7 +949,7 @@ describe('Client Typert API', () => {
     const ctx = await bench(call)
     const agentCtx = ctx.extend({ fixtureId: 'agent-remounted' }) as FixtureContext
     ctx.typert.contexts.registerClient('fixture', {
-      identity: candidate => (candidate as Context & { fixtureId?: string }).fixtureId,
+      identity: candidate => 'fixtureId' in candidate ? (candidate as Context & { fixtureId?: string }).fixtureId : undefined,
       resolve: id => id === 'agent-remounted' ? agentCtx : undefined,
     })
     const direct = directDescriptor()
@@ -1686,6 +1692,38 @@ describe('Client Typert API', () => {
     await client.dispose()
   })
 
+  it('accepts frames and listener results built by another realm', async () => {
+    const { ctx, client, carrier, call } = await eventBench()
+    const target = ctx.extend()
+    ctx.typert.contexts.registerClient('agent', {
+      identity: candidate => candidate === target ? agentId('agent-realm') : undefined,
+      resolve: id => id === 'agent-realm' ? target : undefined,
+    })
+    const seen: string[] = []
+    ctx.remote.$on('fixture/changed', (namespace) => { seen.push(namespace) })
+    // An isolated Client plugin's iframe builds its records with that realm's Object and Array.
+    target.remote.$on('fixture/approval', async () => runInNewContext('({ choices: ["ship"], note: { text: "ok" } })') as FixtureApprovalOutcome)
+
+    carrier.emit(runInNewContext('({ type: "emit", event: "fixture/changed", args: ["other realm"] })'))
+    carrier.emit(approvalFrame('event-realm', 'agent-realm', 'realm'))
+
+    await vi.waitFor(() => { expect(call).toHaveBeenCalledTimes(1) })
+    expect(seen).toEqual(['other realm'])
+    expect(call).toHaveBeenCalledWith(
+      '/api',
+      '$events/result',
+      {
+        args: {
+          clientId: 'event-client-1',
+          eventId: 'event-realm',
+          outcome: { kind: 'result', value: { choices: ['ship'], note: { text: 'ok' } } },
+        },
+      },
+      expect.any(AbortSignal),
+    )
+    await client.dispose()
+  })
+
   it('holds an owned Context through handler and reply settlement', async () => {
     const replyEntered = Promise.withResolvers<undefined>()
     const reply = Promise.withResolvers<Awaited<ReturnType<ConnectionHandle['rpc']['call']>>>()
@@ -2116,7 +2154,7 @@ describe('Client Typert API', () => {
     const ctx = new Context()
     try {
       await ctx.plugin(TypertRegistry)
-      await ctx.plugin({ inject: [], apply: applyConnection })
+      await ctx.plugin({ inject: [], apply: applyConnection }, connectionConfig())
       await ctx.plugin({ inject, apply })
       const connection = ctx.get('connection') as ConnectionHandle | undefined
       if (connection === undefined) throw new Error('injected Connection service is unavailable')

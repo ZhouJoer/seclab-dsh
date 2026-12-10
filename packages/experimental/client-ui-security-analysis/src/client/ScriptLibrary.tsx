@@ -1,8 +1,8 @@
 /** Read-only discovery of packaged analysis scripts, independent of environment probes. @module */
 import { useEffect, useState } from 'react'
 import type { AnalysisScript } from '@deepseek-ai/dsh-experimental-security-analysis/client'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
-import { Button, IconRefreshOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { Button, IconRefreshOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { NS } from './locales.ts'
 import css from './ScriptLibrary.module.css'
 

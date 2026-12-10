@@ -3,7 +3,7 @@ import { z } from 'zod'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { JobId } from '@deepseek-ai/dsh-jobs/brand'
+import type { JobId } from '@deepseek-ai/dsh-jobs/types'
 import { httpSummarySchema } from '../http-model.ts'
 import { moduleSelectionSchema } from '../analysis-modules.ts'
 import { taskContextSchema } from '../task-context.ts'
@@ -18,6 +18,8 @@ export type EnvironmentId = Branded<'SecurityEnvironment'>
 export type CheckId = Branded<'SecurityCheck'>
 /** Identifies a chronological research direction across repeated analysis turns. */
 export type SecurityCheckpointId = Branded<'SecurityCheckpoint'>
+/** One version of an analyst interpretation within a project. */
+export type JudgmentId = Branded<'SecurityJudgment'>
 /** Identifies an immutable evidence record. */
 export type EvidenceId = Branded<'SecurityEvidence'>
 /** Identifies one immutable validation plan. */
@@ -36,6 +38,18 @@ export const materialSourceSchema = z.discriminatedUnion('kind', [
 ])
 /** Four assessment stages, independent for each check. */
 export const phaseSchema = z.enum(['recon', 'surface', 'assessment', 'validation'])
+/** Maximum observations in one checkpoint. */
+export const checkpointObservationLimit = 4
+/** Maximum UTF-16 code units in the stored verbatim text of one observation. */
+export const checkpointQuoteLimit = 240
+const observationExcerpt = z.object({
+  callId: id, quote: z.string().max(checkpointQuoteLimit).regex(/\S/u), scope: text.max(160), unknown: text.max(160),
+}).strict()
+/** An excerpt or a literal selecting one source line from a committed result. */
+export const checkpointObservationInput = observationExcerpt.partial({ callId: true }).extend({ wholeLine: z.boolean().optional() })
+const checkpointObservation = observationExcerpt.extend({
+  sessionId: id.transform(brandString<SessionId>), resultSeq: z.number().int().nonnegative(),
+})
 /** A research direction may span turns and recur after other phases. */
 export const checkpointSchema = z.object({
   id: z.string().min(1).transform(brandString<SecurityCheckpointId>), engagementId: z.string().min(1),
@@ -43,6 +57,7 @@ export const checkpointSchema = z.object({
   activityCursor: z.number().int().nonnegative().optional(),
   phase: phaseSchema, title: z.string().trim().min(1).max(100),
   reason: z.string().max(300), summary: z.string().max(300), next: z.string().max(300),
+  observations: z.array(checkpointObservation).max(checkpointObservationLimit).optional(),
   evidenceIds: z.array(z.string()),
   findings: z.array(z.object({ id: z.string(), title: z.string(),
     status: z.enum(['suspected', 'confirmed', 'refuted', 'inconclusive']) }).strict()),
@@ -50,6 +65,22 @@ export const checkpointSchema = z.object({
 }).strict()
 /** Saved concise progress at a particular research direction. */
 export type SecurityCheckpoint = z.infer<typeof checkpointSchema>
+/** A comparison is the analyst's reading of a test against a stated criterion. */
+export const judgmentComparison = z.object({
+  criterion: text.max(300), result: text.max(300), outcome: z.enum(['supports', 'contradicts', 'inconclusive']),
+}).strict()
+const judgmentId = id.transform(brandString<JudgmentId>)
+/** Each revision keeps its own sources and dependencies. Only its disposition can change. */
+export const judgmentSchema = z.object({
+  id: judgmentId, engagementId: id, title: text.max(300),
+  status: z.enum(['active', 'withdrawn', 'superseded', 'stale']),
+  dependsOn: z.array(judgmentId), replaces: judgmentId.optional(), replacedBy: judgmentId.optional(), reason: text.max(300).optional(),
+  evidenceIds: z.array(id), observations: z.array(checkpointObservation).max(checkpointObservationLimit),
+  checkpoint: z.object({ id, updatedAt: z.number().int().nonnegative() }).strict().optional(),
+  comparison: judgmentComparison.optional(),
+}).strict()
+/** A source-linked interpretation with its current disposition. */
+export type Judgment = z.infer<typeof judgmentSchema>
 /** Session roles are granted by the coordinator, never inferred from ancestry. */
 export const roleSchema = z.enum(['coordinator', 'reconnaissance', 'reverse-analyst', 'web-analyst', 'researcher', 'reviewer'])
 /** Content-addressed immutable file metadata. */
@@ -382,6 +413,7 @@ export const recordSchema = z.discriminatedUnion('kind', [
     })
     .strict(),
   z.object({ kind: z.literal('engagement'), value: engagementSchema }).strict(),
+  z.object({ kind: z.literal('judgment'), value: judgmentSchema }).strict(),
   z.object({ kind: z.literal('asset'), value: assetSchema }).strict(),
   z.object({ kind: z.literal('check'), value: checkSchema }).strict(),
   z.object({ kind: z.literal('evidence'), value: evidenceSchema }).strict(),
@@ -424,10 +456,21 @@ export type Artifact = z.infer<typeof artifactSchema>
 export type ValidationPlan = z.infer<typeof validationPlanSchema>
 /** Session selection and authority, controlled by the host. */
 export type SessionBinding = z.infer<typeof bindingSchema>
+/** Earliest and most recent saved notes, including uncertainty as described at that revision. */
+export interface CheckpointObservationHistory {
+  observations: {
+    revision: number
+    checkpointId: SecurityCheckpoint['id']
+    observation: NonNullable<SecurityCheckpoint['observations']>[number]
+  }[]
+  omitted: boolean
+}
 /** Snapshot returned after committed mutations. */
 export interface WorkbenchView {
   revision: number
   records: SecurityRecord[]
+  /** Bounded observation history for a single authorized project. */
+  observationHistory?: CheckpointObservationHistory
 }
 
 /** One owned laboratory generation. */

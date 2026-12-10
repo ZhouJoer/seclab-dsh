@@ -15,7 +15,7 @@ export interface ResearchInject {
   openChat(resource: ResearchResource): void
 }
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap { 'research-workbench': keyof typeof en }
   interface ResourceProtocolMap { research: ResearchContent; 'research-directory': ResearchDirectory }
   interface SlotMap {

@@ -5,14 +5,15 @@ import type {
   AssistantBlock, AssistantMessageNode, ConvViewProps, MessageImageLoader,
   ToolCallBlock,
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type { InjectFace, PropsLocale, PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace, PropsLocale, PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
-import type { JsonTreeProps } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { JsonTreeProps } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import {
   TrajectoryTable,
   type TrajectoryRequestNumber,
   type TrajectoryUsage,
 } from './TrajectoryTable.tsx'
+import type { WatchToolResult } from './watch-tool-result.ts'
 import { TrajectoryToolbar } from './TrajectoryToolbar.tsx'
 import { TrajectoryTimeline } from './TrajectoryTimeline.tsx'
 import {
@@ -83,6 +84,7 @@ export interface TrajectoryViewInjected {
   loadOlder: () => Promise<boolean>
   loadImage: MessageImageLoader
   setActualDuration: (actualDuration: boolean) => void
+  watchToolResult?: WatchToolResult
 }
 
 interface UsageLike {
@@ -129,8 +131,21 @@ function addUsage(
   }
 }
 
+/**
+ * Find the first resident node of one model request. A request that failed
+ * before any output has no Assistant node, so its start event decides.
+ */
+function requestNodeIndex(snapshot: TrajectorySnapshot, focus: { readonly turn: number; readonly step: number }): number {
+  const assistant = snapshot.eventNodes.findIndex(node => node.kind === 'assistant'
+    && node.turn === focus.turn && node.step === focus.step)
+  if (assistant >= 0) return assistant
+  const request = snapshot.requests.find(candidate => candidate.purpose === 'assistant'
+    && candidate.turn === focus.turn && candidate.step === focus.step)
+  return request === undefined ? -1 : snapshot.eventNodes.findLastIndex(node => node.seq <= request.startSeq)
+}
+
 export function TrajectoryView({
-  useSession, useTrajectory, useDuration, loadOlder, loadImage, setActualDuration,
+  useSession, useTrajectory, useDuration, watchToolResult, loadOlder, loadImage, setActualDuration,
   viewRequest, completeViewRequest, renderSlot, t, jsonStringWrapping,
 }: ConvViewProps
   & Pick<PropsRenderSlots<'conversation.trajectory.images'>, 'renderSlot'>
@@ -139,6 +154,7 @@ export function TrajectoryView({
   const [collapsedTurns, setCollapsedTurns] = useState<ReadonlySet<number>>(EMPTY_TURN_IDS)
   const [collapsedAssistants, setCollapsedAssistants] =
     useState<ReadonlySet<string>>(EMPTY_RECORD_IDS)
+  const [collapsedTools, setCollapsedTools] = useState<ReadonlySet<string>>(EMPTY_RECORD_IDS)
   const [timelineSelection, setTimelineSelection] = useState<TrajectoryTimeRange | null>(null)
   const actualDuration = useDuration(value => value)
   const [actualTime, setActualTime] = useState(false)
@@ -195,13 +211,18 @@ export function TrajectoryView({
   const runningCalls = inspection.runningCalls
   const requests = inspection.requests
   const callSchemas = inspection.callSchemas
-  const inspectCallId = viewRequest?.view === 'trajectory' ? viewRequest.focus : null
-  const inspectNodeIndex = useMemo(() => inspectCallId === null
-    ? -1
-    : completeInspection.eventNodes.findIndex(node => node.kind === 'assistant'
-      ? node.blocks.some(block => block.kind === 'tool-call' && block.callId === inspectCallId)
-      : node.kind === 'tool-result' && containsCall([node], inspectCallId)),
-  [completeInspection.eventNodes, inspectCallId])
+  const focus = viewRequest?.view === 'trajectory' ? viewRequest.focus : null
+  // Focus kinds are merge-extensible; kinds this View does not accept reveal nothing.
+  const inspectRequestFocus = useMemo(() => focus?.kind === 'request' ? { turn: focus.turn, step: focus.step } : null, [focus])
+  const inspectCallId = focus?.kind === 'tool-call' ? focus.callId : null
+  const inspectNodeIndex = useMemo(() => inspectRequestFocus !== null
+    ? requestNodeIndex(completeInspection, inspectRequestFocus)
+    : inspectCallId === null
+      ? -1
+      : completeInspection.eventNodes.findIndex(node => node.kind === 'assistant'
+        ? node.blocks.some(block => block.kind === 'tool-call' && block.callId === inspectCallId)
+        : node.kind === 'tool-result' && containsCall([node], inspectCallId)),
+  [completeInspection, inspectCallId, inspectRequestFocus])
   useEffect(() => {
     if (inspectNodeIndex < 0 || inspectNodeIndex >= historyStartIndex) return
     setHistoryNodeLimit(limit => limit + historyStartIndex - inspectNodeIndex)
@@ -460,6 +481,14 @@ export function TrajectoryView({
   }, [timelineTurns])
   const allAssistantsCollapsed = collapsibleAssistantIds.length > 0
     && collapsibleAssistantIds.every(index => collapsedAssistants.has(index))
+  const collapsibleToolIds = useMemo(() => timelineTurns.flatMap(turn =>
+    turn.groups.flatMap(group => group.cells.flatMap((cell, index) =>
+      cell.kind === 'tool' && group.cells[index + 1]?.kind === 'subtool'
+        ? [trajectoryRecordId(cell)]
+        : []))),
+  [timelineTurns])
+  const allSubCallsCollapsed = collapsibleToolIds.length > 0
+    && collapsibleToolIds.every(id => collapsedTools.has(id))
 
   const toggleTurn = (turn: number) => {
     setCollapsedTurns((current) => {
@@ -503,6 +532,27 @@ export function TrajectoryView({
     })
   }
 
+  const toggleTool = (id: string) => {
+    setCollapsedTools((current) => {
+      const collapsed = new Set(current)
+      if (collapsed.has(id)) collapsed.delete(id)
+      else collapsed.add(id)
+      return collapsed
+    })
+  }
+
+  const toggleAllSubCalls = () => {
+    setCollapsedTools((current) => {
+      const collapsed = new Set(current)
+      if (allSubCallsCollapsed) {
+        for (const id of collapsibleToolIds) collapsed.delete(id)
+      } else {
+        for (const id of collapsibleToolIds) collapsed.add(id)
+      }
+      return collapsed
+    })
+  }
+
   const loadEarlierHistory = useCallback(async () => {
     if (!hasResidentOlderHistory && !await loadOlder()) return false
     setHistoryNodeLimit(limit => limit + HISTORY_PAGE_NODES)
@@ -526,6 +576,8 @@ export function TrajectoryView({
         onToggleAllTurns={toggleAllTurns}
         allAssistantsCollapsed={allAssistantsCollapsed}
         onToggleAllAssistants={toggleAllAssistants}
+        allSubCallsCollapsed={allSubCallsCollapsed}
+        onToggleAllSubCalls={toggleAllSubCalls}
         searchQuery={searchQuery}
         onSearchQueryChange={setSearchQuery}
         t={t}
@@ -546,6 +598,7 @@ export function TrajectoryView({
       <div className={css.ledger}>
         <TrajectoryTable
           t={t}
+          watchToolResult={watchToolResult}
           stringWrapping={jsonStringWrapping === undefined ? undefined : {
             ...jsonStringWrapping,
             label: t('record.wrapLines'),
@@ -571,7 +624,10 @@ export function TrajectoryView({
           onToggleTurn={toggleTurn}
           collapsedAssistants={collapsedAssistants}
           onToggleAssistant={toggleAssistant}
+          collapsedTools={collapsedTools}
+          onToggleTool={toggleTool}
           inspectCallId={inspectCallId}
+          inspectRequest={inspectRequestFocus}
           onInspectApplied={completeViewRequest}
         />
       </div>

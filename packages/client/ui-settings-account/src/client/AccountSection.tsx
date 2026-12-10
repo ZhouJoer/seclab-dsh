@@ -1,23 +1,18 @@
 /** Account settings renders safe Host state and explicit login actions. */
 import { Big } from 'big.js'
 import { useEffect, useRef, useState, type MouseEvent } from 'react'
-import { Button, IconRightUpOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconRightUpOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { AccountDetails, AccountView, SignInAttemptId } from '@deepseek-ai/dsh-deepseek-account/types'
-import type { PropsRuntime, PropsLocale, InjectFace, HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
-import type { ThemeSnapshot } from '@deepseek-ai/dsh-client-ui-theme/client'
+import type { PropsRuntime, PropsLocale, InjectFace, HostObservable } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { PlatformPage, PlatformPages } from './platform-pages.ts'
 import { formatBalance } from './formatBalance.ts'
 import { AccountAvatar } from './AccountAvatar.tsx'
 import type { AccountAvatarSnapshot } from './account-avatar.ts'
 import { authorizeUrlWithTheme } from './authorize-url.ts'
-import type { BonusNotice } from './bonus-notices.ts'
 import css from './AccountSection.module.css'
 
 /** Safe account snapshot shared by the settings page and launcher. */
 export interface AccountSnapshot {
-  /** Server-authored notices in front-to-back order, absent when none are available. */
-  notices?: readonly BonusNotice[]
-
   /** Latest Host state, absent until the stream responds. */
   view: AccountView | undefined
   /** Sanitized profile and balance query outcomes, absent while loading. */
@@ -30,7 +25,7 @@ export interface AccountSnapshot {
   loginVisible?: boolean
   /** Latest explicit start request failed before a Host state was available. */
   loginFailed?: boolean
-  /** Model credential onboarding owns the login dialog and delays bonus notices while mounted. */
+  /** Model credential onboarding owns the login dialog and delays account notifications while mounted. */
   onboarding?: boolean
   /** Desktop introduction covers the workspace during loading, saving, and exit animation.
    * True on Desktop until shell.overlay reports visibility, false in browsers; Desktop layouts must render that slot.
@@ -55,14 +50,12 @@ export interface AccountSectionInjected {
   /** Desktop-only: show one page in the account feature's shared native host; absent in ordinary browsers. */
   openPlatformPage?: PlatformPages['open']
 
-  /** Account stream owned by the Host and theme snapshots published by the renderer, observed through framework hooks. */
+  /** Account stream owned by the Host, observed through a framework hook. */
   hooks: {
     account: HostObservable<AccountSnapshot>
-    /** Palette the Platform login pages follow. */
-    theme: HostObservable<ThemeSnapshot>
   }
   /**
-   * Retry a failed avatar and read the profile, balance, bonus wallets and unnotified bonus once. The Settings launcher
+   * Retry a failed avatar, read the profile and balances, and notify account refresh extensions. The Settings launcher
    * calls it on each entry, and a page opener on return from top-up.
    * @returns after the account queries settle; image loading completes independently.
    */
@@ -73,10 +66,6 @@ export interface AccountSectionInjected {
   showLogin: (visible: boolean) => void
   /** Claim dialog ownership for the onboarding step. */
   setOnboarding: (active: boolean) => void
-  /** @param orderId - notice whose card finished a presented frame while visible. */
-  bonusNoticeShown: (orderId: BonusNotice['orderId']) => void
-  /** @param orderId - notice the user closed. */
-  bonusNoticeDismissed: (orderId: BonusNotice['orderId']) => void
   /** @returns after the login attempt is created. */
   start: () => Promise<void>
   /** @param id - attempt to cancel. @returns after cancellation or an already-admitted commit. */

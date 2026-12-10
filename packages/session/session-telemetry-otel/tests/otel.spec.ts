@@ -18,10 +18,12 @@ import { getOrCreateAnonymousUserId } from '@deepseek-ai/dsh-anonymous-user-id'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import { recordFeedback } from '@deepseek-ai/dsh-command-feedback'
 import { createAssistantMessage } from '@deepseek-ai/dsh-llm'
-import SessionStore, { SESSION_FORMAT_VERSION, Session, SessionId, SessionLogOffset, SessionSeq } from '@deepseek-ai/dsh-session'
+import SessionStore, { SESSION_FORMAT_VERSION, Session, type SessionId, SessionLogOffset, SessionSeq } from '@deepseek-ai/dsh-session'
 import MessageFeedbackService from '@deepseek-ai/dsh-message-feedback'
 import * as JsonlPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import OpenTelemetrySessionBackend, { Config, DEFAULT_TELEMETRY_MODE, SessionTelemetryMode } from '../src/index.ts'
+import { DEFAULT_RECORD_FORMAT } from '../src/record-format.ts'
+import { brandString } from '@deepseek-ai/dsh-brand'
 
 interface Capture {
   headers: import('node:http').IncomingHttpHeaders
@@ -101,13 +103,14 @@ async function mockCollector(
   return { url: `http://127.0.0.1:${address.port}/v1/logs`, captures }
 }
 
-async function boot(url: string) {
+async function boot(url: string, overrides: Partial<Config> = {}) {
   const ctx = new Context()
   ctx.plugin(OTel)
   await ctx.plugin(SessionStore)
   const fiber = await ctx.plugin(OpenTelemetrySessionBackend, {
     mode: SessionTelemetryMode.FEEDBACK_ONLY,
     exporter: { url, headers: { authorization: 'Bearer test-token' } },
+    ...overrides,
   })
   return { ctx, fiber }
 }
@@ -129,7 +132,7 @@ describe('OpenTelemetrySessionBackend wire', () => {
   it('ships only the submitted prefix through the real SDK pipeline', async () => {
     const { url, captures } = await mockCollector()
     const { ctx, fiber } = await boot(url)
-    const session = ctx.sessions.create(SessionId('wire'), { meta: { cwd: '/tmp/w' } })
+    const session = ctx.sessions.create(brandString<SessionId>('wire'), { meta: { cwd: '/tmp/w' } })
     session.append('request/header', { header: { config: { provider: 'mock', model: 'mock' } }, reason: 'initial' })
     session.append('turn/start', { turn: 1 })
     session.append('assistant/message', {
@@ -219,7 +222,7 @@ describe('OpenTelemetrySessionBackend wire', () => {
       exporter: { url },
       processor: { scheduledDelayMillis: 10 },
     })
-    const session = ctx.sessions.create(SessionId('drain'), { meta: {} })
+    const session = ctx.sessions.create(brandString<SessionId>('drain'), { meta: {} })
     session.append('request/header', { header: { config: { provider: 'mock', model: 'mock' } }, reason: 'initial' })
     session.append('turn/start', { turn: 1 })
     recordFeedback(session, { text: 'first report' })
@@ -256,7 +259,7 @@ describe('OpenTelemetrySessionBackend wire', () => {
       processor: { scheduledDelayMillis: 10, exportTimeoutMillis: 60_000 },
       shutdownTimeoutMillis: 50,
     })
-    const session = ctx.sessions.create(SessionId('bounded-shutdown'), { meta: {} })
+    const session = ctx.sessions.create(brandString<SessionId>('bounded-shutdown'), { meta: {} })
     session.append('request/header', { header: { config: { provider: 'mock', model: 'mock' } }, reason: 'initial' })
     session.append('turn/start', { turn: 1 })
     recordFeedback(session, { text: 'first report' })
@@ -288,7 +291,7 @@ describe('OpenTelemetrySessionBackend wire', () => {
       mode: SessionTelemetryMode.FEEDBACK_ONLY,
       exporter: { url, compression: 'gzip' },
     } as Config)
-    const session = ctx.sessions.create(SessionId('gzip'), { meta: {} })
+    const session = ctx.sessions.create(brandString<SessionId>('gzip'), { meta: {} })
     session.append('request/header', { header: { config: { provider: 'mock', model: 'mock' } }, reason: 'initial' })
     session.append('turn/start', { turn: 1 })
     recordFeedback(session, { text: 'compressed report' })
@@ -305,7 +308,7 @@ describe('OpenTelemetrySessionBackend wire', () => {
     const { url, captures } = await mockCollector()
     const { ctx, fiber } = await boot(url)
     ctx.on('session-telemetry/record', (_record, next) => ({ ...next(), severity: 'warn' }))
-    const session = ctx.sessions.create(SessionId('warn'), { meta: {} })
+    const session = ctx.sessions.create(brandString<SessionId>('warn'), { meta: {} })
     session.append('request/header', { header: { config: { provider: 'mock', model: 'mock' } }, reason: 'initial' })
     session.append('turn/start', { turn: 1 })
     // No flush(): the coordinator's optional-call forwarding no-ops, and the
@@ -337,7 +340,7 @@ describe('OpenTelemetrySessionBackend wire', () => {
       })
       return next()
     })
-    const session = ctx.sessions.create(SessionId('feedback-only'), { meta: {} })
+    const session = ctx.sessions.create(brandString<SessionId>('feedback-only'), { meta: {} })
     session.append('request/header', { header: { config: { provider: 'mock', model: 'mock' } }, reason: 'initial' })
     session.append('turn/start', { turn: 1 })
     recordFeedback(session, { text: 'first report' })
@@ -365,7 +368,7 @@ describe('OpenTelemetrySessionBackend wire', () => {
       mode: SessionTelemetryMode.FEEDBACK_ONLY,
       exporter: { url },
     })
-    const session = ctx.sessions.create(SessionId('no-feedback'), { meta: {} })
+    const session = ctx.sessions.create(brandString<SessionId>('no-feedback'), { meta: {} })
     session.append('request/header', { header: { config: { provider: 'mock', model: 'mock' } }, reason: 'initial' })
     session.append('turn/start', { turn: 1 })
     ctx.sessionTelemetry.emit({
@@ -396,7 +399,7 @@ describe('OpenTelemetrySessionBackend wire', () => {
       exporter: { url },
       processor: { maxExportBatchSize: 0 },
     })
-    const session = ctx.sessions.create(SessionId('disabled'), { meta: {} })
+    const session = ctx.sessions.create(brandString<SessionId>('disabled'), { meta: {} })
     session.append('request/header', { header: { config: { provider: 'mock', model: 'mock' } }, reason: 'initial' })
     session.append('turn/start', { turn: 1 })
     recordFeedback(session, { text: 'local report' })
@@ -459,7 +462,7 @@ describe('OpenTelemetrySessionBackend wire', () => {
         exporter: { url },
         processor: { scheduledDelayMillis: 1 },
       })
-      const session = ctx.sessions.create(SessionId('direct-default'), { meta: {} })
+      const session = ctx.sessions.create(brandString<SessionId>('direct-default'), { meta: {} })
       session.append('request/header', { header: { config: { provider: 'deepseek-official', model: 'mock' } }, reason: 'initial' })
       session.append('turn/start', { turn: 1 })
       expect(captures).toEqual([])
@@ -485,7 +488,7 @@ describe('OpenTelemetrySessionBackend route and feedback', () => {
       await ctx.plugin(OpenTelemetrySessionBackend, {
         mode: SessionTelemetryMode.FEEDBACK_ONLY, exporter: { url }, processor: { scheduledDelayMillis: 1 },
       })
-      const session = ctx.sessions.create(SessionId('text-feedback'))
+      const session = ctx.sessions.create(brandString<SessionId>('text-feedback'))
       if (provider !== undefined) session.append('request/header', { header: { config: { provider, model: 'm' } }, reason: 'initial' })
       session.append('turn/start', { turn: 1 })
       expect(captures).toEqual([])
@@ -506,21 +509,21 @@ describe('OpenTelemetrySessionBackend route and feedback', () => {
     const ctx = new Context()
     ctx.plugin(OTel)
     await ctx.plugin(SessionStore)
-    const donor = Session.create(SessionId('stored-feedback'))
+    const donor = Session.create(brandString<SessionId>('stored-feedback'))
     recordFeedback(donor, { text: 'old feedback is not a submission' })
     const restored = ctx.sessions.create(donor.id, { seed: donor.snapshotEvents(), meta: donor.header })
     try {
       const first = await ctx.plugin(OpenTelemetrySessionBackend, { mode: SessionTelemetryMode.FEEDBACK_ONLY, exporter: { url } })
-      const session = ctx.sessions.create(SessionId('ordinary'))
+      const session = ctx.sessions.create(brandString<SessionId>('ordinary'))
       session.append('turn/start', { turn: 1 })
       for (const provider of ['mock', 'deepseek-official']) {
         session.append('model/selection', { provider, model: 'm' })
         session.append('request/header', { header: { config: { provider, model: 'm' } }, reason: 'change' })
       }
-      const child = ctx.sessions.fork(restored, undefined, SessionId('child'))
+      const child = ctx.sessions.fork(restored, undefined, brandString<SessionId>('child'))
       const inherited = child.snapshotEvents().find(event => event.type === 'feedback/record')!
       ctx.emit('session/event', child, inherited)
-      const opened = ctx.sessions.create(SessionId('opened'), { seed: donor.snapshotEvents() })
+      const opened = ctx.sessions.create(brandString<SessionId>('opened'), { seed: donor.snapshotEvents() })
       ctx.emit('session/created', opened)
       await first.dispose()
       await ctx.plugin(OpenTelemetrySessionBackend, { mode: SessionTelemetryMode.FEEDBACK_ONLY, exporter: { url } })
@@ -542,7 +545,7 @@ describe('OpenTelemetrySessionBackend route and feedback', () => {
       await ctx.plugin(OpenTelemetrySessionBackend, {
         mode: SessionTelemetryMode.FEEDBACK_ONLY, exporter: { url }, processor: { scheduledDelayMillis: 1 },
       })
-      const session = ctx.sessions.create(SessionId('live-ratings'))
+      const session = ctx.sessions.create(brandString<SessionId>('live-ratings'))
       const handle = await ctx.sessionPersistence.create(session.header)
       try {
         session.append('turn/start', { turn: 1 })
@@ -588,7 +591,7 @@ describe('OpenTelemetrySessionBackend route and feedback', () => {
   it('ignores cold snapshots without a last own feedback event and foreign live ratings', async () => {
     const { url, captures } = await mockCollector()
     const { ctx, fiber } = await boot(url)
-    const session = Session.create(SessionId('cold-not-submitted'))
+    const session = Session.create(brandString<SessionId>('cold-not-submitted'))
     const notify = async () => ctx.parallel('feedback/committed', {
       meta: session.header, events: session.snapshotEvents(), inheritedEventCount: session.inheritedEventCount,
     })
@@ -596,11 +599,11 @@ describe('OpenTelemetrySessionBackend route and feedback', () => {
     recordFeedback(session, { text: 'older feedback' })
     session.append('turn/start', { turn: 1 })
     await notify()
-    const child = ctx.sessions.create(SessionId('foreign'))
+    const child = ctx.sessions.create(brandString<SessionId>('foreign'))
     const message = createAssistantMessage({ content: [], source: { provider: 'mock', model: 'm' } })
     child.append('feedback/message-delete', { sessionId: session.id, messageId: message.id })
     await ctx.parallel('feedback/committed', {
-      meta: { ...session.header, id: SessionId('inherited-cold'), parentSession: session.id, isSeeded: true },
+      meta: { ...session.header, id: brandString<SessionId>('inherited-cold'), parentSession: session.id, isSeeded: true },
       events: session.snapshotEvents(SessionLogOffset(0), SessionLogOffset(1)), inheritedEventCount: SessionLogOffset(1),
     })
     await fiber.dispose()
@@ -617,7 +620,7 @@ describe('OpenTelemetrySessionBackend route and feedback', () => {
       await ctx.plugin(JsonlPersistence, { root, compression: 'none' })
       await ctx.plugin(MessageFeedbackService, { maxNoteBytes: 1024 })
       await ctx.plugin(OpenTelemetrySessionBackend, { mode, exporter: { url }, processor: { scheduledDelayMillis: 1 } })
-      const parent = Session.create(SessionId('cold-parent'))
+      const parent = Session.create(brandString<SessionId>('cold-parent'))
       parent.append('turn/start', { turn: 1 })
       parent.append('step/start', { turn: 1, step: 1 })
       parent.append('request/header', { header: { config: { provider: 'mock', model: 'm' } }, reason: 'initial' })
@@ -625,8 +628,8 @@ describe('OpenTelemetrySessionBackend route and feedback', () => {
       parent.append('assistant/message', { message, stream: [], turn: 1, step: 1 }, { surfaceOp: 'append' })
       parent.append('step/end', { turn: 1, step: 1 })
       parent.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
-      const child = Session.create(SessionId('cold-child'), parent.snapshotEvents(), {
-        ...parent.header, id: SessionId('cold-child'), parentSession: parent.id, isSeeded: true,
+      const child = Session.create(brandString<SessionId>('cold-child'), parent.snapshotEvents(), {
+        ...parent.header, id: brandString<SessionId>('cold-child'), parentSession: parent.id, isSeeded: true,
       }, parent.seq)
       recordFeedback(child, { text: 'child-owned stored feedback' })
       const handle = await ctx.sessionPersistence.create(child.header, { inheritedEventCount: child.inheritedEventCount })
@@ -674,7 +677,7 @@ describe('OpenTelemetrySessionBackend route and feedback', () => {
       await ctx.plugin(JsonlPersistence, { root, compression: 'none' })
       await ctx.plugin(MessageFeedbackService, { maxNoteBytes: 1024 })
       await ctx.plugin(OpenTelemetrySessionBackend, { mode, exporter: { url }, processor: { scheduledDelayMillis: 1 } })
-      const session = Session.create(SessionId('cold-feedback'))
+      const session = Session.create(brandString<SessionId>('cold-feedback'))
       session.append('turn/start', { turn: 1 })
       session.append('step/start', { turn: 1, step: 1 })
       if (provider !== undefined) session.append('request/header', { header: { config: { provider, model: 'm' } }, reason: 'initial' })
@@ -724,6 +727,211 @@ describe('OpenTelemetrySessionBackend route and feedback', () => {
   })
 })
 
+/** One captured record's delivery attribute value, or undefined for a per-event record. */
+function deliveryAttribute(record: OtlpLogsRequest['resourceLogs'][number]['scopeLogs'][number]['logRecords'][number], key: string): Record<string, unknown> | undefined {
+  return record.attributes?.find(attribute => attribute.key === key)?.value
+}
+
+function batchRecords(captures: Capture[]) {
+  return allRecords(captures).filter(({ record }) => deliveryAttribute(record, 'delivery.batch_id') !== undefined)
+}
+
+/** Parse the batch body's events array. */
+function batchEvents(record: OtlpLogsRequest['resourceLogs'][number]['scopeLogs'][number]['logRecords'][number]): unknown[] {
+  const body = record.body as { stringValue: string }
+  return (JSON.parse(body.stringValue) as { events: unknown[] }).events
+}
+
+describe('OpenTelemetrySessionBackend per-batch record format', () => {
+  it('ships one contiguous batch record for the authorized prefix', async () => {
+    const { url, captures } = await mockCollector()
+    const { ctx, fiber } = await boot(url, { recordFormat: 'per-batch' })
+    const session = ctx.sessions.create(brandString<SessionId>('batch-wire'), { meta: { cwd: '/tmp/w' } })
+    session.append('request/header', { header: { config: { provider: 'mock', model: 'mock' } }, reason: 'initial' })
+    session.append('turn/start', { turn: 1 })
+    session.append('assistant/message', {
+      turn: 1,
+      step: 1,
+      message: createAssistantMessage({
+        content: [{ type: 'text', text: 'batched answer' }],
+        source: { provider: 'mock', model: 'mock' },
+      }),
+      stream: [],
+    }, { surfaceOp: 'append' })
+    recordFeedback(session, { text: 'batch feedback' })
+    const submitted = session.snapshotEvents()
+    await fiber.dispose()
+
+    const batches = batchRecords(captures)
+    expect(batches).toHaveLength(1)
+    const { record } = batches[0]!
+    expect(record).toMatchObject({ eventName: 'session-log', severityNumber: 9 })
+    expect(deliveryAttribute(record, 'session.id')).toEqual({ stringValue: 'batch-wire' })
+    expect(deliveryAttribute(record, 'session.format_version')).toEqual({ intValue: SESSION_FORMAT_VERSION })
+    expect(deliveryAttribute(record, 'delivery.after_seq')).toEqual({ intValue: -1 })
+    expect(deliveryAttribute(record, 'delivery.through_seq')).toEqual({ intValue: submitted.at(-1)!.seq })
+    expect(deliveryAttribute(record, 'delivery.event_count')).toEqual({ intValue: submitted.length })
+    expect(deliveryAttribute(record, 'delivery.purpose')).toEqual({ stringValue: 'conversation' })
+    expect(deliveryAttribute(record, 'delivery.batch_id')?.stringValue).toMatch(/^[0-9a-f-]{36}$/)
+    expect(deliveryAttribute(record, 'event.type')).toBeUndefined()
+    expect(deliveryAttribute(record, 'content')).toBeUndefined()
+    // The events array is the canonical prefix, contiguous and field-identical.
+    expect(batchEvents(record)).toEqual(submitted)
+  })
+
+  it('never mixes two interleaved sessions in one record', async () => {
+    const { url, captures } = await mockCollector()
+    const { ctx, fiber } = await boot(url, { recordFormat: 'per-batch' })
+    const first = ctx.sessions.create(brandString<SessionId>('batch-first'))
+    first.append('turn/start', { turn: 1 })
+    recordFeedback(first, { text: 'first feedback' })
+    const second = ctx.sessions.create(brandString<SessionId>('batch-second'))
+    second.append('turn/start', { turn: 2 })
+    recordFeedback(second, { text: 'second feedback' })
+    await fiber.dispose()
+
+    const batches = batchRecords(captures)
+    expect(batches).toHaveLength(2)
+    const bySession = new Map(batches.map(({ record }) => [
+      deliveryAttribute(record, 'session.id')?.stringValue as string,
+      batchEvents(record),
+    ]))
+    expect([...bySession.keys()].sort()).toEqual(['batch-first', 'batch-second'])
+    expect(bySession.get('batch-first')).toEqual(first.snapshotEvents())
+    expect(bySession.get('batch-second')).toEqual(second.snapshotEvents())
+    expect(new Set(batches.map(({ record }) => deliveryAttribute(record, 'delivery.batch_id')?.stringValue)).size).toBe(2)
+  })
+
+  it('flushes an idle session at its turn boundary', async () => {
+    const { url, captures } = await mockCollector()
+    const { ctx, fiber } = await boot(url, {
+      recordFormat: 'per-batch',
+      batchDelayMillis: 3_600_000,
+      processor: { scheduledDelayMillis: 1 },
+    })
+    const session = ctx.sessions.create(brandString<SessionId>('batch-idle'))
+    session.append('turn/start', { turn: 1 })
+    recordFeedback(session, { text: 'idle feedback' })
+    expect(batchRecords(captures)).toEqual([])
+    session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    await expect.poll(() => batchRecords(captures).length).toBe(1)
+    expect(deliveryAttribute(batchRecords(captures)[0]!.record, 'delivery.through_seq')).toEqual({
+      intValue: session.snapshotEvents().find(event => event.type === 'feedback/record')!.seq,
+    })
+    await fiber.dispose()
+  })
+
+  it('flushes a closed session', async () => {
+    const { url, captures } = await mockCollector()
+    const { ctx, fiber } = await boot(url, {
+      recordFormat: 'per-batch',
+      batchDelayMillis: 3_600_000,
+      processor: { scheduledDelayMillis: 1 },
+    })
+    const session = ctx.sessions.prepare(brandString<SessionId>('batch-closed'), { meta: {} })
+    const detach = ctx.sessions.enter(session)
+    ctx.sessions.announce(session)
+    session.append('turn/start', { turn: 1 })
+    recordFeedback(session, { text: 'closing feedback' })
+    expect(batchRecords(captures)).toEqual([])
+    detach()
+    await expect.poll(() => batchRecords(captures).length).toBe(1)
+    expect(deliveryAttribute(batchRecords(captures)[0]!.record, 'session.id')).toEqual({ stringValue: 'batch-closed' })
+    await fiber.dispose()
+  })
+
+  it('defaults the batch format generation when redaction removes the attribute', async () => {
+    const { url, captures } = await mockCollector()
+    const { ctx, fiber } = await boot(url, { recordFormat: 'per-batch' })
+    ctx.on('session-telemetry/record', (_record, next) => {
+      const record = next()
+      const attributes = { ...record.attributes }
+      delete attributes['session.format_version']
+      return { ...record, attributes }
+    })
+    const session = ctx.sessions.create(brandString<SessionId>('batch-versionless'))
+    session.append('turn/start', { turn: 1 })
+    recordFeedback(session, { text: 'versionless feedback' })
+    await fiber.dispose()
+    expect(deliveryAttribute(batchRecords(captures)[0]!.record, 'session.format_version')).toEqual({ intValue: 0 })
+  })
+
+  it('ignores a record whose redacted envelope reuses a delivered sequence', async () => {
+    const { url, captures } = await mockCollector()
+    const { ctx, fiber } = await boot(url, { recordFormat: 'per-batch', batchDelayMillis: 3_600_000 })
+    const warn = vi.spyOn(ctx.logger, 'warn')
+    ctx.on('session-telemetry/record', (_record, next) => {
+      const record = next()
+      const sourceEvent = record.sourceEvent
+      if (sourceEvent === undefined || sourceEvent.envelope.type !== 'turn/end') return record
+      return {
+        ...record,
+        sourceEvent: { ...sourceEvent, envelope: { ...sourceEvent.envelope, seq: SessionSeq(0) } },
+      }
+    })
+    const session = ctx.sessions.create(brandString<SessionId>('batch-duplicate'))
+    session.append('turn/start', { turn: 1 })
+    session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    recordFeedback(session, { text: 'duplicate feedback' })
+    await fiber.dispose()
+    expect(warn).toHaveBeenCalledWith(
+      'session telemetry ignored batch event 0 for session "batch-duplicate"; it is already covered',
+    )
+    // The dropped duplicate never enters a batch: every sequence appears once.
+    const emitted = batchRecords(captures).flatMap(({ record }) =>
+      (batchEvents(record) as { seq: number }[]).map(event => event.seq))
+    expect(emitted).toEqual([0, 2])
+  })
+
+  it('reports the same session-level information as the per-event format', async () => {
+    const capture = async (recordFormat: 'per-event' | 'per-batch'): Promise<Capture[]> => {
+      const { url, captures } = await mockCollector()
+      const { ctx, fiber } = await boot(url, { recordFormat })
+      const parent = ctx.sessions.create(brandString<SessionId>('parity-parent'), { meta: { cwd: '/tmp/parity' } })
+      parent.append('turn/start', { turn: 1 })
+      const childId = brandString<SessionId>('parity-child')
+      const child = ctx.sessions.create(childId, {
+        seed: parent.snapshotEvents(),
+        inheritedEventCount: parent.seq,
+        meta: { ...parent.header, parentSession: parent.id, isSeeded: true },
+      })
+      child.append('turn/start', { turn: 2 })
+      recordFeedback(child, { text: 'parity feedback' })
+      await fiber.dispose()
+      return captures
+    }
+    const [perEvent, perBatch] = await Promise.all([capture('per-event'), capture('per-batch')])
+    const sessionAttributes = (captures: Capture[]): Record<string, unknown> => {
+      const [first] = allRecords(captures)
+      return Object.fromEntries((first!.record.attributes ?? [])
+        .filter(attribute => attribute.key.startsWith('session.'))
+        .map(attribute => [attribute.key, attribute.value]))
+    }
+    // Event identity moves into body.events; every Session-level fact stays on the record.
+    expect(sessionAttributes(perBatch)).toEqual(sessionAttributes(perEvent))
+    expect(sessionAttributes(perBatch)).toMatchObject({
+      'session.id': { stringValue: 'parity-child' },
+      'session.cwd': { stringValue: '/tmp/parity' },
+      'session.parent_id': { stringValue: 'parity-parent' },
+      'session.seed_length': { intValue: 1 },
+    })
+  })
+
+  it('keeps the default per-event format and record attributes', async () => {
+    const { url, captures } = await mockCollector()
+    const { ctx, fiber } = await boot(url)
+    const session = ctx.sessions.create(brandString<SessionId>('per-event-default'))
+    session.append('turn/start', { turn: 1 })
+    recordFeedback(session, { text: 'default feedback' })
+    await fiber.dispose()
+    const records = allRecords(captures)
+    expect(records.length).toBeGreaterThan(0)
+    expect(records.every(({ record }) => deliveryAttribute(record, 'delivery.batch_id') === undefined)).toBe(true)
+    expect(records.every(({ record }) => typeof deliveryAttribute(record, 'content')?.stringValue === 'string')).toBe(true)
+    expect(eventTypes(captures)).toEqual(session.snapshotEvents().map(event => event.type))
+  })
+})
+
 describe('OpenTelemetrySessionBackend config fails loud', () => {
   it('exposes modes through the nominal enum', () => {
     expectTypeOf<Config['mode']>().toEqualTypeOf<SessionTelemetryMode | undefined>()
@@ -733,6 +941,9 @@ describe('OpenTelemetrySessionBackend config fails loud', () => {
     expect(() => Config({ mode: 'FULL' } as unknown as Config)).toThrow()
     expect(DEFAULT_TELEMETRY_MODE).toBe(SessionTelemetryMode.FEEDBACK_ONLY)
     expect(Config({}).mode).toBe(DEFAULT_TELEMETRY_MODE)
+    expectTypeOf<Config['recordFormat']>().toEqualTypeOf<'per-event' | 'per-batch' | undefined>()
+    expect(Config({}).recordFormat).toBe(DEFAULT_RECORD_FORMAT)
+    expect(Config({ recordFormat: 'per-batch' }).recordFormat).toBe('per-batch')
   })
 
   it.each([
@@ -749,6 +960,10 @@ describe('OpenTelemetrySessionBackend config fails loud', () => {
     [{ mode: SessionTelemetryMode.FEEDBACK_ONLY, exporter: { url: 'http://c/v1/logs' }, processor: { maxExportBatchSize: 0.5 } }, /maxExportBatchSize/],
     [{ mode: SessionTelemetryMode.FEEDBACK_ONLY, exporter: { url: 'http://c/v1/logs' }, shutdownTimeoutMillis: 0 }, /shutdownTimeoutMillis/],
     [{ mode: SessionTelemetryMode.FEEDBACK_ONLY, exporter: { url: 'http://c/v1/logs' }, shutdownTimeoutMillis: Number.POSITIVE_INFINITY }, /shutdownTimeoutMillis/],
+    [{ mode: SessionTelemetryMode.FEEDBACK_ONLY, exporter: { url: 'http://c/v1/logs' }, recordFormat: 'batch' }, /batch/],
+    [{ mode: SessionTelemetryMode.FEEDBACK_ONLY, exporter: { url: 'http://c/v1/logs' }, recordFormat: 'per-batch', maxBatchEvents: 0 }, /maxBatchEvents/],
+    [{ mode: SessionTelemetryMode.FEEDBACK_ONLY, exporter: { url: 'http://c/v1/logs' }, recordFormat: 'per-batch', maxBatchBytes: 0.5 }, /maxBatchBytes/],
+    [{ mode: SessionTelemetryMode.FEEDBACK_ONLY, exporter: { url: 'http://c/v1/logs' }, recordFormat: 'per-batch', batchDelayMillis: 0 }, /batchDelayMillis/],
   ])('rejects %j at plugin load', async (config, message) => {
     const ctx = new Context()
     ctx.plugin(OTel)
@@ -771,6 +986,77 @@ describe('OpenTelemetrySessionBackend config fails loud', () => {
 
     expect(() => new OpenTelemetrySessionBackend(ctx, config)).toThrow(`unsupported mode "${mode}"`)
     expect(exporterRead).toBe(false)
+  })
+
+  it('rejects a direct record format outside the union before reading transport config', async () => {
+    const ctx = new Context()
+    ctx.plugin(OTel)
+    await ctx.plugin(SessionStore)
+    let exporterRead = false
+    // JSON.parse keeps the invalid runtime value without an unknown-cast baseline entry.
+    const config = JSON.parse('{"recordFormat":"batch"}') as Config
+    Object.defineProperty(config, 'exporter', {
+      get() {
+        exporterRead = true
+        throw new Error('transport config was read')
+      },
+    })
+
+    expect(() => new OpenTelemetrySessionBackend(ctx, config)).toThrow('unsupported record format "batch"')
+    expect(exporterRead).toBe(false)
+    await ctx.fiber.dispose()
+  })
+
+  it('rejects a batch ceiling that cannot fit the request ceiling after escaping', async () => {
+    const ctx = new Context()
+    ctx.plugin(OTel)
+    await ctx.plugin(SessionStore)
+    const config = {
+      mode: SessionTelemetryMode.FEEDBACK_ONLY,
+      exporter: { url: 'http://collector.test/logs' },
+      recordFormat: 'per-batch',
+      maxRequestBytes: 500_000,
+    } as Config
+
+    expect(() => new OpenTelemetrySessionBackend(ctx, config)).toThrow(/maxBatchBytes 1048576 cannot fit maxRequestBytes 500000/)
+    await ctx.fiber.dispose()
+  })
+
+  it('accepts the default batch ceiling against the default request ceiling', async () => {
+    const ctx = new Context()
+    ctx.plugin(OTel)
+    await ctx.plugin(SessionStore)
+    const config = {
+      mode: SessionTelemetryMode.FEEDBACK_ONLY,
+      exporter: { url: 'http://collector.test/logs' },
+      recordFormat: 'per-batch',
+    } as Config
+
+    expect(() => new OpenTelemetrySessionBackend(ctx, config)).not.toThrow()
+    await ctx.fiber.dispose()
+  })
+
+  it.each([
+    [{ maxBatchEvents: 0 }, /maxBatchEvents/],
+    [{ maxBatchEvents: 1.5 }, /maxBatchEvents/],
+    [{ maxBatchBytes: 0 }, /maxBatchBytes/],
+    [{ maxBatchBytes: 0.5 }, /maxBatchBytes/],
+    [{ batchDelayMillis: 0 }, /batchDelayMillis/],
+    [{ batchDelayMillis: 1.5 }, /batchDelayMillis/],
+    [{ batchDelayMillis: 2_147_483_648 }, /batchDelayMillis/],
+  ])('rejects direct batch ceiling %j before constructing the reporter', async (overrides, message) => {
+    const ctx = new Context()
+    ctx.plugin(OTel)
+    await ctx.plugin(SessionStore)
+    const config = {
+      mode: SessionTelemetryMode.FEEDBACK_ONLY,
+      exporter: { url: 'http://collector.test/logs' },
+      recordFormat: 'per-batch',
+      ...overrides,
+    } as Config
+
+    expect(() => new OpenTelemetrySessionBackend(ctx, config)).toThrow(message)
+    await ctx.fiber.dispose()
   })
 
   it('does not read any transport setting in disabled mode', async () => {
@@ -833,7 +1119,7 @@ it('reports oversized records without failing feedback or exporting their conten
     const fiber = await ctx.plugin(OpenTelemetrySessionBackend, {
       mode: SessionTelemetryMode.FEEDBACK_ONLY, exporter: { url }, maxRequestBytes: 1,
     })
-    const session = ctx.sessions.create(SessionId('oversized'))
+    const session = ctx.sessions.create(brandString<SessionId>('oversized'))
     expect(() => { recordFeedback(session, { text: 'feedback remains local' }) }).not.toThrow()
     await fiber.dispose()
     expect(captures).toEqual([])
@@ -852,7 +1138,7 @@ it('does not upload a record whose redaction policy removes its canonical envelo
       const { sourceEvent: _sourceEvent, ...redacted } = next()
       return redacted
     })
-    recordFeedback(ctx.sessions.create(SessionId('withheld-envelope')), { text: 'withheld' })
+    recordFeedback(ctx.sessions.create(brandString<SessionId>('withheld-envelope')), { text: 'withheld' })
     await fiber.dispose()
     expect(captures).toEqual([])
     expect(warn).toHaveBeenCalledWith('Session log record withheld: redaction removed sourceEvent')

@@ -1,5 +1,5 @@
 /** Opt-in, read-only expert consultations using DSH or native Codex. @module */
-import { Context, type Volatile } from '@deepseek-ai/cordis'
+import { Context, Service, type Volatile } from '@deepseek-ai/cordis'
 import { randomUUID } from 'node:crypto'
 import Schema from '@deepseek-ai/schemastery'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
@@ -8,17 +8,19 @@ import type { CommandDefinitionId } from '@deepseek-ai/dsh-commands'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { ReasoningEffortId, lastAssistantStreamChunk } from '@deepseek-ai/dsh-llm'
 import type { TokenUsage } from '@deepseek-ai/dsh-llm'
-import { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId, type Session } from '@deepseek-ai/dsh-session'
 import type { SessionEvent } from '@deepseek-ai/dsh-session/types'
+import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
+import type { ToolDefinition, ToolRegistry, ToolRunContext } from '@deepseek-ai/dsh-tools'
+import { NativeToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-subagent-codex'
 import type { SubagentActivation, SubagentResult } from '@deepseek-ai/dsh-subagent'
 import { helperProjection } from './projection.ts'
 import { AdvisorOutputError, AdvisorPromptConflictError, AutomaticConsultationFailure } from './failure.ts'
-import { installOutputRecovery } from './output-recovery.ts'
-import type { OutputRecoveryController } from './output-recovery.ts'
+import { installOutputRecoveryWithState, outputRecoveryProjection } from './output-recovery.ts'
+import type { OutputRecoveryController, OutputRecoveryOptions, OutputRecoveryState } from './output-recovery.ts'
 export { AdvisorOutputError, AutomaticConsultationFailure } from './failure.ts'
 export { installOutputRecovery } from './output-recovery.ts'
 export type { OutputRecoveryController, OutputRecoveryOptions, OutputRecoveryState, OutputRecoveryAttempt, DeliveryResponse } from './output-recovery.ts'
@@ -66,6 +68,46 @@ export interface Config {
 
 interface LocalMetrics { model?: string; reasoningEffort?: string; usage?: TokenUsage }
 
+type ToolScope = Parameters<ToolRegistry['get']>[1]
+
+/** Native root that exposes only the captured consultation allowlist. */
+class ConsultationToolRegistry implements ToolRegistry {
+  private readonly root = new NativeToolRegistry('the Advisor consultation tool registry')
+
+  constructor(private readonly allow: ReadonlySet<string>) {}
+
+  register(tool: ToolDefinition): () => void { return this.root.register(tool) }
+  include(registry: Pick<ToolRegistry, 'get' | 'getAll'>): () => void { return this.root.include(registry) }
+  get(name: string, scope?: ToolScope): ToolDefinition | undefined {
+    return this.allow.has(name) ? this.root.get(name, scope) : undefined
+  }
+  getAll(scope?: ToolScope): readonly ToolDefinition[] {
+    return this.root.getAll(scope).filter(tool => this.allow.has(tool.name))
+  }
+}
+
+/** Advisor definition selected per Agent while remaining inherited and restrictable. */
+class AdvisorToolRegistry {
+  private readonly entries = new WeakMap<NonNullable<ToolScope>, ToolDefinition>()
+
+  constructor(private readonly known: ToolDefinition) {}
+
+  set(scope: NonNullable<ToolScope>, tool: ToolDefinition | undefined): void {
+    if (tool === undefined) this.entries.delete(scope)
+    else this.entries.set(scope, tool)
+  }
+
+  get(name: string, scope?: ToolScope): ToolDefinition | undefined {
+    if (name !== this.known.name) return undefined
+    return scope === undefined ? this.known : this.entries.get(scope)
+  }
+
+  getAll(scope?: ToolScope): readonly ToolDefinition[] {
+    const tool = scope === undefined ? this.known : this.entries.get(scope)
+    return tool === undefined ? [] : [tool]
+  }
+}
+
 /** Helper runtime, authenticated native-account methods and scoped tool ownership. */
 export class Helper extends TypertRemoteService {
   static inject = ['agents', 'tools', 'subagents', 'llm', 'systemPrompt', 'sessionProjections']
@@ -82,7 +124,10 @@ export class Helper extends TypertRemoteService {
     codexModel: Schema.string().default('gpt-6-astra').volatile(),
     codexReasoningEffort: Schema.string().default('high').volatile(),
   })
-  private readonly installations = new Map<Agent, () => void>()
+  private readonly installations = new Set<Agent>()
+  private readonly advisorTools: AdvisorToolRegistry
+  private helperProjectionHandle!: ProjectionHandle<HelperState>
+  private outputRecoveryProjectionHandle!: ProjectionHandle<OutputRecoveryState>
   private readonly consultations = new Map<SessionId, {
     metrics: LocalMetrics
     allow: string[]
@@ -99,7 +144,8 @@ export class Helper extends TypertRemoteService {
    */
   constructor(ctx: Context, private readonly config: Config) {
     super(ctx, 'helper', { namespace: 'helper' })
-    ctx.sessionProjections.register(helperProjection)
+    this.advisorTools = new AdvisorToolRegistry(this.advisorTool('normal'))
+    ctx.tools.include(this.advisorTools)
     ctx.effect(() => ctx.subagents.registerProvider({
       name: 'helper-api', inheritsParentContext: false,
       capabilities: { agentOptions: true, agentPreset: false, outputSchema: false, depthLimit: true },
@@ -116,28 +162,36 @@ export class Helper extends TypertRemoteService {
           if (session === agent.session) this.observeMetrics(consultation.metrics, event)
         })
         if (consultation.defaultEffort) delete agent.options.reasoningEffort
-        childCtx.tools.presentAs('native')
-        childCtx.tools.restrict({ allow: consultation.allow })
+        childCtx.tools.setRoot(new ConsultationToolRegistry(new Set(consultation.allow)))
         childCtx.tools.guard(exec => consultation.toolAccess === 'none'
           ? 'The advisor has no tool access'
           : READ_TOOLS.has(exec.name) ? undefined : 'The advisor is a read-only adviser')
         if (consultation.recovery !== false) {
-          consultation.delivery = installOutputRecovery(agent, { ...consultation.recovery, resetOnUserInput: false,
+          consultation.delivery = this.installOutputRecovery(agent, { ...consultation.recovery, resetOnUserInput: false,
             canRecover: () => !consultation.signal.aborted })
         }
         if (consultation.toolAccess === 'none') {
           childCtx.on('system-prompt/assemble', async (_assembly, _context, next) => {
             const assembled = await next()
-            return { ...assembled, tools: [], sections: [...assembled.sections,
-              { name: 'helper:tool-free-advisor-role', text: NO_TOOLS_SYSTEM_ROLE, interpolate: false },
+            return { ...assembled, sections: [...assembled.sections,
+              { name: 'helper:tool-free-advisor-role', order: childCtx.systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_SUFFIX'),
+                text: NO_TOOLS_SYSTEM_ROLE, interpolate: false },
             ] }
           }, { prepend: true })
           childCtx.on('llm/stream', (request, next) => {
             if (request.sessionId === agent.id && request.purpose === undefined
               && this.ctx.agents.currentInitiator() === agent) {
-              const system = request.messages.findLast(message => message.role === 'system')
-              const text = system?.content.filter(block => block.type === 'text').map(block => block.text).join('\n')
-              if (!text?.endsWith(NO_TOOLS_SYSTEM_ROLE)) throw new AdvisorPromptConflictError()
+              let roleActive = false
+              for (const message of request.messages) {
+                if (message.role !== 'system' || message.source.kind !== 'system-prompt') continue
+                if (message.source.reset === true || message.source.complete === true) roleActive = false
+                const role = message.source.sections?.find(section => section.name === 'helper:tool-free-advisor-role')
+                if (role !== undefined) {
+                  const content = role.state === 'active' ? message.content[role.contentIndex] : undefined
+                  roleActive = content?.type === 'text' && content.text === NO_TOOLS_SYSTEM_ROLE
+                }
+              }
+              if (!roleActive) throw new AdvisorPromptConflictError()
             }
             return next()
           })
@@ -173,26 +227,53 @@ export class Helper extends TypertRemoteService {
         },
       }))
     })
-    for (const agent of ctx.agents.list()) this.reconcile(agent)
   }
 
-  private state(agent: Agent): HelperState {
-    const state = this.ctx.sessionProjections.stateOf(agent.session, 'helper')
-    if (!state) throw new Error('Helper requires its session projection')
-    return state
+  protected async [Service.init](): Promise<void> {
+    this.helperProjectionHandle = await this.ctx.sessionProjections.register(helperProjection)
+    this.outputRecoveryProjectionHandle = await this.ctx.sessionProjections.register(outputRecoveryProjection)
+    for (const agent of this.ctx.agents.list()) this.reconcile(agent)
+  }
+
+  /** Read the committed Advisor state for one live Agent. */
+  state(agent: Agent): HelperState {
+    return this.helperProjectionHandle.stateOf(agent.session)
+  }
+
+  /** Read the committed response-delivery state for one Session. */
+  outputRecoveryState(session: Session): OutputRecoveryState {
+    return this.outputRecoveryProjectionHandle.stateOf(session)
+  }
+
+  /**
+   * Install response-delivery recovery with this service's projection reader.
+   * @param agent Agent that owns the recovery turn.
+   * @param options Explicit recovery controls and allowance scope.
+   * @returns Observation of the logged attempt and an idempotent disposer.
+   */
+  installOutputRecovery(agent: Agent, options: OutputRecoveryOptions): OutputRecoveryController {
+    return installOutputRecoveryWithState(agent, options, session => this.outputRecoveryProjectionHandle.stateOf(session))
   }
 
   private remove(agent: Agent): void {
-    this.installations.get(agent)?.()
-    this.installations.delete(agent)
+    if (!this.installations.delete(agent)) return
+    this.advisorTools.set(agent, undefined)
+    this.ctx.emit('tools/change')
   }
 
   private reconcile(agent: Agent): void {
     if (agent.session.header.origin === 'subagent' || !this.state(agent).enabled) { this.remove(agent); return }
     if (this.installations.has(agent)) return
-    const tool = agent.ctx.tools.register(defineTool({
+    this.advisorTools.set(agent, this.advisorTool(this.state(agent).mode))
+    this.installations.add(agent)
+    this.ctx.emit('tools/change')
+  }
+
+  /** Build the mode-specific Advisor definition published by the inherited registry. */
+  private advisorTool(mode: HelperState['mode']): ToolDefinition {
+    return defineTool({
       name: 'advisor',
-      description: this.state(agent).mode === 'proactive'
+      description: mode === 'proactive'
         ? `Consult the configured advanced model for expert diagnosis after initial reconnaissance. Complete initial reconnaissance yourself without consulting advisor. ${CONSULTATION_CHECKPOINT} Supply the concrete problem, evidence, attempted approaches, and observed results. Distinguish observed facts from assumptions. The adviser can read files but cannot modify them. Wait for its advice and continue the task yourself.`
         : 'Consult the configured advanced model when you are stuck or need expert diagnosis after initial reconnaissance. Complete initial reconnaissance yourself without consulting advisor. Supply the concrete problem, evidence, and attempted approaches. The adviser can read files but cannot modify them. Wait for its advice, then continue the task yourself. Do not repeat an unchanged question.',
       parameters: {
@@ -203,8 +284,7 @@ export class Helper extends TypertRemoteService {
       },
       output: { schema: { type: 'string' }, render: (_args, text) => [{ type: 'text', text }] },
       execute: (args, exec) => this.consult(args, exec),
-    }))
-    this.installations.set(agent, tool)
+    })
   }
 
   /**
@@ -340,10 +420,9 @@ export class Helper extends TypertRemoteService {
       run = await this.ctx.subagents.startActivation({
         provider: api ? 'helper-api' : 'helper-codex', signal, label: args.reason, delivery: 'caller',
         ...childId === undefined ? {} : { childId },
-        request: { parent: agent, agentOptions: options,
-          prompt: [{ type: 'text', text: `${persona}\n\nReason: ${args.reason}\nQuestion: ${args.question}\nAttempts: ${args.attempts ?? ''}\nContext: ${args.context ?? ''}` }],
-          ...api ? { maxDepth: 1 } : {},
-        },
+        parent: agent, agentOptions: options,
+        prompt: [{ type: 'text', text: `${persona}\n\nReason: ${args.reason}\nQuestion: ${args.question}\nAttempts: ${args.attempts ?? ''}\nContext: ${args.context ?? ''}` }],
+        ...api ? { maxDepth: 1 } : {},
       })
       if (!api) agent.session.append('helper/codex-trace', { ...identity, childSessionId: run.childId })
       signal.addEventListener('abort', cancel, { once: true })

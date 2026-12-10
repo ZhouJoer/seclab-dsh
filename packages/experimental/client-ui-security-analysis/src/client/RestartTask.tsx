@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { ToolPreferences, type ToolPreferenceActions } from './ToolPreferences.tsx'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { WorkbenchView } from '@deepseek-ai/dsh-experimental-security-analysis/client'
 import type { NS } from './locales.ts'
 import css from './Dashboard.module.css'

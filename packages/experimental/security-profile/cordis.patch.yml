@@ -1,6 +1,4 @@
 - id: tools
-  config:
-    mode: native
 
 - id: tool-subagent
   disabled: true

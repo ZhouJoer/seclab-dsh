@@ -176,6 +176,7 @@ export async function apply(ctx) {
       if (exec.callId === 'identity-corrected') return commandIO.run({ identifier: 2000 }, next)
       if (exec.callId === 'save-research-progress') return commandIO.run({ identifier: 0 }, next)
       if (exec.callId === 'save-native-progress') return commandIO.run({ identifier: 100 }, next)
+      if (exec.callId === 'compare-native-result') return commandIO.run({ identifier: 150 }, next)
       if (exec.callId === 'save-budget-checkpoint') return commandIO.run({ identifier: 3000 }, next)
       if (process.env.DSH_SECURITY_NATIVE_CITATIONS === '1') {
         const service = securityCtx.securityWorkbench
@@ -203,6 +204,12 @@ export async function apply(ctx) {
           assert.equal(JSON.parse(result.content[0].text).report, undefined)
           assert.equal(modelRequests, requests, 'report publication requests no model')
           const submitted = await service.view(exec.agent)
+          const notes = submitted.records.find(record => record.kind === 'checkpoint').value.observations
+          assert.equal(notes.length, 1)
+          assert.equal(notes[0].quote, '1: export const read = request => request.query;')
+          assert.equal(notes[0].callId, 'native-source-read')
+          assert.equal(notes[0].sessionId, exec.agent.id)
+          assert(Number.isInteger(notes[0].resultSeq))
           assert.equal(submitted.records.find(record => record.kind === 'engagement').value.completion.status, 'saved')
           assert.deepEqual(submitted.records.filter(record => record.kind === 'report'), [previousReport])
           await commandIO.run({ identifier: 200 }, () => controller.command(exec.agent.id, {

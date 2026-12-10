@@ -1,9 +1,9 @@
 /** Saved model selections and official ChatGPT account controls. */
-import type { PropsRuntime, PropsLocale, InjectFace } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsRuntime, PropsLocale, InjectFace } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { useState } from 'react'
 import type { WorkspaceSnapshot } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
-import { SettingsForm } from '@deepseek-ai/dsh-client-ui-primitives'
+import { SettingsForm } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { HelperFace } from './controller.ts'
 import css from './Helper.module.css'
 

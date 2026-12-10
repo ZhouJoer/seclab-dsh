@@ -26,6 +26,7 @@ it.each([
       const { appendFileSync } = require('node:fs')
       const phase = process.argv.includes('tsconfig.host.json') ? 'host' : 'client'
       appendFileSync('phases.txt', phase + '\\n')
+      if (phase === 'host') appendFileSync('host-heap.txt', process.execArgv.join('\\n'))
       if (process.env.DSH_TEST_FAIL_PHASE === phase) process.exit(37)
     `)
     write('node_modules/tsdown/package.json', JSON.stringify({
@@ -48,6 +49,7 @@ it.each([
     expect(result.signal).toBeNull()
     expect(result.status, result.stderr).toBe(status)
     expect(readFileSync(join(root, 'phases.txt'), 'utf8').trim().split('\n')).toEqual(phases)
+    expect(readFileSync(join(root, 'host-heap.txt'), 'utf8')).toContain('--max-old-space-size=8192')
   } finally {
     rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 })
   }

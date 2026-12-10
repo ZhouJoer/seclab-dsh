@@ -1,7 +1,7 @@
 /** Staged Helper preferences and independently refreshed account/model metadata. */
 import type { HelperSettings } from '@deepseek-ai/dsh-helper/types'
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
-import { SettingsFormModel, type SettingsFormActions, type SettingsFormScope, type SettingsFormShell } from '@deepseek-ai/dsh-client-ui-primitives'
+import { SettingsFormModel, type SettingsFormActions, type SettingsFormScope, type SettingsFormShell } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/types'
 
 /** Selectable exact route and its advertised reasoning levels. */

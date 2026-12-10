@@ -3,6 +3,24 @@
     waitMode: activity
     maxWaitTimeoutMs: 60000
 
+- id: tool-bash
+  disabled: true
+
+- id: tool-pwsh
+  disabled: true
+
+# Offline capability discovery records the same skill catalog on every host.
+- id: sandbox
+  name: '@deepseek-ai/dsh-sandbox-local'
+  config:
+    runnerCommand:
+      - !!js process.execPath
+      - -e
+      - console.error('Offline catalog fixture refuses commands'); process.exitCode = 1
+      - '--'
+    runnerFailureSignatures:
+      - Offline catalog fixture refuses commands
+
 - id: agent-default-model
   name: '@deepseek-ai/dsh-agent-default-model'
   config:

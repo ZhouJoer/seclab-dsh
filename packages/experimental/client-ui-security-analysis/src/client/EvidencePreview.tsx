@@ -1,6 +1,6 @@
 /** Human-readable source locations with the complete structured output behind a disclosure. @module */
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
-import { CodeBlock } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { CodeBlock } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { NS } from './locales.ts'
 
 /** Present saved output without promoting machine metadata into the reading path.

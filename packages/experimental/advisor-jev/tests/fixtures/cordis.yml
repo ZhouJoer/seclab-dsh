@@ -3,6 +3,7 @@
 - name: cordis:projections
 - name: cordis:system-prompt
 - name: cordis:tools
+- name: cordis:tool-registry-native
 - name: cordis:agents
 - name: cordis:fs
 - name: cordis:working-directory

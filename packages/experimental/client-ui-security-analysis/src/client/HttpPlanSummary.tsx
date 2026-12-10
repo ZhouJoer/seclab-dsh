@@ -1,5 +1,5 @@
 /** Read-only prepared login and testing requests shown before approval. @module */
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { HttpSequence, HttpStep } from '@deepseek-ai/dsh-experimental-security-analysis/client'
 import type { NS } from './locales.ts'
 import css from './Workbench.module.css'

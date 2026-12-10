@@ -30,11 +30,10 @@ export async function synthesize(ctx: Context, request: SynthesisRequest): Promi
   const handle = await ctx.agents.create({
     sessionId: brandString<SessionId>(request.sessionId ?? randomUUID()),
     meta: { cwd: request.cwd ?? process.cwd() },
-    agentOptions: { provider, model, maxTokens: request.maxTokens }, signal,
+    agentOptions: { provider, model, maxTokens: request.maxTokens,
+      ...reasoningEffort === undefined ? {} : { reasoningEffort } }, signal,
     setup: (scoped, agent) => {
-      installModelSelection(scoped, { current: { provider, model,
-        ...reasoningEffort === undefined ? {} : { reasoningEffort } }, assembled: undefined })
-      scoped.effect(() => scoped.tools.presentAs('native'))
+      installModelSelection(scoped)
       scoped.effect(() => scoped.tools.restrict({ allow: [] }))
       scoped.tools.guard(() => 'Tools are unavailable in a synthesis Session')
       scoped.systemPrompt.section({ name: 'security:workbench',

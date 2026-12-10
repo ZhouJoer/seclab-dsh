@@ -1,6 +1,6 @@
 /** User-selected materials shared by task overview and asset details. @module */
 import { useState } from 'react'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { NS } from './locales.ts'
 import css from './Workbench.module.css'
 

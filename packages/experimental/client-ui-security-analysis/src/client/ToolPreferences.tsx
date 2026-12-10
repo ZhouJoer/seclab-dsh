@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ToolPreferenceOptions, ToolPreferences as Preferences } from '@deepseek-ai/dsh-experimental-security-analysis/client'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { NS } from './locales.ts'
 import css from './Workbench.module.css'
 /** Carrier-authenticated session preference actions. */

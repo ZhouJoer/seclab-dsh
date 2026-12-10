@@ -1,9 +1,9 @@
 /** Shared terminal Factory for independently positioned session surfaces. @module */
-import type { FactoryComponentPropsOf } from '@deepseek-ai/dsh-client-ui-slots'
+import type { FactoryComponentPropsOf } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { TerminalBodyInjected } from './face.ts'
 import { LazyTerminalViewport } from './LazyTerminalBody.tsx'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface SlotFactoryMap {
     'terminal.viewport': {
       scope: 'session'

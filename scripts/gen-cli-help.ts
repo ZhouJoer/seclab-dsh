@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync 
 import { availableParallelism, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
-import { PROFILE_TEMPLATES } from '@deepseek-ai/dsh-app-boot'
+import { PROFILE_TEMPLATES } from '@deepseek-ai/dsh-official-bundles'
 import {
   computeTranslationPairingRecord,
   renderTranslationPairingRecord,
@@ -64,6 +64,39 @@ function addAlias(page: HelpPage, invocation: string, path: ReadonlySet<HelpPage
  */
 export function topLevelHelpArgs(profiles: readonly string[]): string[][] {
   return [[], ['plugin'], ...[...profiles].sort().flatMap(profile => [[profile], ['--profile', profile]])]
+}
+
+/**
+ * Resolve the child-process allowance before any help invocation starts.
+ * @param input - optional direct override, or the environment containing help and aggregate budgets.
+ * @param fallback - worker or CPU budget for an invocation without an explicit allowance.
+ * @returns the maximum number of help children in flight.
+ * @throws when a supplied override is not a positive decimal integer.
+ */
+export function cliHelpConcurrency(raw: string | undefined, fallback: number): number
+export function cliHelpConcurrency(env?: NodeJS.ProcessEnv, cpus?: number): number
+export function cliHelpConcurrency(input?: string | NodeJS.ProcessEnv, fallback = availableParallelism()): number {
+  if (arguments.length === 0) input = process.env
+  if (typeof input !== 'object') {
+    if (input === undefined || input === '') return fallback
+    return parseConcurrency('DSH_CLI_HELP_CONCURRENCY', input)
+  }
+  const explicit = input.DSH_CLI_HELP_CONCURRENCY
+  const aggregate = input.DSH_GATE_CONCURRENCY
+  const concurrency = explicit !== undefined
+    ? parseConcurrency('DSH_CLI_HELP_CONCURRENCY', explicit)
+    : aggregate !== undefined
+      ? parseConcurrency('DSH_GATE_CONCURRENCY', aggregate)
+      : defaultParallelism(input, fallback)
+  return explicit === undefined ? Math.min(2, concurrency) : concurrency
+}
+
+function parseConcurrency(name: 'DSH_CLI_HELP_CONCURRENCY' | 'DSH_GATE_CONCURRENCY', raw: string): number {
+  const parsed = Number.parseInt(raw, 10)
+  if (!Number.isSafeInteger(parsed) || parsed < 1 || String(parsed) !== raw) {
+    throw new Error(`gen-cli-help: ${name} must be a positive integer, got ${JSON.stringify(raw)}.`)
+  }
+  return parsed
 }
 
 /** Help reads started ahead of an in-order consumer. */
@@ -176,26 +209,11 @@ export async function collectCliHelp(
   return [...pages.values()]
 }
 
-/**
- * Bound concurrent profile boots, respecting a lower aggregate budget.
- * @param env - Help-specific override and aggregate worker budget.
- * @param cpus - CPU count available to this process.
- * @returns Positive invocation count; explicit help concurrency takes precedence.
- */
-export function cliHelpConcurrency(env: NodeJS.ProcessEnv = process.env, cpus = availableParallelism()): number {
-  const explicit = env.DSH_CLI_HELP_CONCURRENCY
-  const concurrency = Number(explicit ?? env.DSH_GATE_CONCURRENCY ?? defaultParallelism(env, cpus))
-  if (!Number.isSafeInteger(concurrency) || concurrency < 1) {
-    throw new Error(`${explicit === undefined ? 'DSH_GATE_CONCURRENCY' : 'DSH_CLI_HELP_CONCURRENCY'} must be a positive integer`)
-  }
-  return explicit === undefined ? Math.min(2, concurrency) : concurrency
-}
-
 async function collectHelp(): Promise<HelpPage[]> {
   const concurrency = cliHelpConcurrency()
   const directory = mkdtempSync(join(tmpdir(), 'dsh-cli-help-'))
   const profiles = Object.keys(PROFILE_TEMPLATES)
-  // Concurrent profile boots share the repository worker budget.
+  // Aggregate callers allocate this leaf's children separately from the other running gates.
   const reader = prefetchHelp(async (args, signal) => {
     // Each invocation boots against its own empty Harness and agents homes.
     const home = mkdtempSync(join(directory, 'invocation-'))

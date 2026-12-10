@@ -40,7 +40,7 @@ export function retainStorageConsumers(ctx: Context, service: string): () => Pro
   const consumers = new Set<Fiber>()
   const observe = (fiber: Fiber) => {
     if (fiber === ctx.fiber) return
-    if (fiber.store?.[service]?.fiber === ctx.fiber) consumers.add(fiber)
+    if (fiber.committed?.[service]?.ctx.fiber === ctx.fiber) consumers.add(fiber)
     else if (!fiber.inertia) consumers.delete(fiber)
   }
   for (const runtime of ctx.registry.values()) {

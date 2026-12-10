@@ -87,6 +87,7 @@ function collidingCommitBodies(tree: string, length: number): [string, string] {
   for (let index = 0; ; index += 1) {
     const body = `tree ${tree}\nauthor T <t@example.invalid> 0 +0000\ncommitter T <t@example.invalid> 0 +0000\n\ncollision ${String(index)}\n`
     const prefix = createHash(algorithm).update(`commit ${String(Buffer.byteLength(body))}\0${body}`).digest('hex').slice(0, length)
+    if (!/[a-f]/.test(prefix)) continue
     const previous = seen.get(prefix)
     if (previous !== undefined) return [previous, body]
     seen.set(prefix, body)
@@ -109,10 +110,11 @@ describe('unique object-name prefix search', () => {
 
 describe('maintained repository reference policy', () => {
   it('accepts an artifact byte count in a lockfile while checking its revision references', () => {
-    const identifier = '7'.repeat(7)
-    const commits = new Set([identifier])
-    expect(findRepositoryReferences('uv.lock', `{ size = ${identifier} }`, commits)).toEqual([])
-    expect(findRepositoryReferences('uv.lock', `{ size = ${identifier}, rev = "${identifier}" }`, commits))
+    const byteCount = '7'.repeat(7)
+    const identifier = `${'7'.repeat(6)}a`
+    const commits = new Set([byteCount, identifier])
+    expect(findRepositoryReferences('uv.lock', `{ size = ${byteCount} }`, commits)).toEqual([])
+    expect(findRepositoryReferences('uv.lock', `{ size = ${byteCount}, rev = "${identifier}" }`, commits))
       .toEqual([{ file: 'uv.lock', line: 1, kind: 'commit-hash' }])
     expect(findRepositoryReferences('guide.md', `size = ${identifier}`, commits))
       .toEqual([{ file: 'guide.md', line: 1, kind: 'commit-hash' }])
@@ -129,9 +131,10 @@ describe('maintained repository reference policy', () => {
   it('rejects complete and abbreviated commit identifiers in tracked, staged, and new files', (test) => {
     const fixture = repository(test)
     fixture.write('tracked.md', `release\n${fixture.commit}\n${fixture.commit.toUpperCase()}\n`)
-    fixture.write('staged.md', fixture.commit.slice(0, 7))
+    const firstLetterEnd = fixture.commit.search(/[a-f]/) + 1
+    fixture.write('staged.md', fixture.commit.slice(0, Math.max(7, firstLetterEnd)))
     fixture.git(['add', 'staged.md'])
-    fixture.write('new.md', `\0${fixture.commit.slice(0, 12)}`)
+    fixture.write('new.md', `\0${fixture.commit.slice(0, Math.max(12, firstLetterEnd))}`)
 
     expect(scanRepositoryReferences(fixture.root)).toEqual(expect.arrayContaining([
       { file: 'tracked.md', line: 2, kind: 'commit-hash' },
@@ -293,7 +296,7 @@ describe('maintained repository reference policy', () => {
 
   it('resolves absent original objects through replacement refs and hexadecimal branches', (test) => {
     const fixture = repository(test)
-    const missing = '1234567890abcdef1234567890abcdef12345678'
+    const missing = '123456a890abcdef1234567890abcdef12345678'
     fixture.git(['replace', '-f', missing, fixture.commit])
     fixture.write('replacement.md', `${missing}\n${missing.slice(0, 7)}`)
     expect(scanRepositoryReferences(fixture.root)).toEqual([

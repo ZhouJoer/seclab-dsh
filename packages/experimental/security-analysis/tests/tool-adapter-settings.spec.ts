@@ -118,6 +118,25 @@ it('inherits a unique task environment and reports missing dependencies together
   expect(() => pinned.route('radare2', ['box'])).toThrow('outside the task')
 })
 
+it('describes the same routes available to a task without exposing bindings outside its scope', () => {
+  const { local, docker } = fixture()
+  const settings = new LocalToolConfiguration(undefined, local, undefined, [local, docker], { radare2: 'box' })
+  const localOnly = settings.taskAdapters(['local'])
+  const outside = localOnly.find(adapter => adapter.id === 'r2ghidra')
+  expect(outside).toMatchObject({ bindingSource: 'deployment', status: 'unavailable', environmentIds: ['local'] })
+  expect(JSON.stringify(outside)).not.toContain('box')
+  expect(localOnly.find(adapter => adapter.id === 'packet-capture')).toMatchObject({
+    environmentId: 'local', status: 'unconfigured', missingInstallations: ['python', 'tshark'],
+  })
+  expect(localOnly.find(adapter => adapter.id === 'adb')).toMatchObject({ status: 'unconfigured', prerequisite: 'device' })
+  expect(localOnly.find(adapter => adapter.id === 'apk')).toMatchObject({ environmentId: 'local', status: 'unchecked' })
+  expect(settings.taskAdapters(['local', 'box']).find(adapter => adapter.id === 'file')).toMatchObject({
+    environmentIds: ['local', 'box'], status: 'unconfigured', detail: expect.stringContaining('Select environmentId'),
+  })
+  expect(settings.taskAdapters([]).find(adapter => adapter.id === 'file')).toMatchObject({ environmentIds: [], status: 'unavailable' })
+  expect(() => settings.route('radare2', [])).toThrow('outside the task')
+})
+
 it('routes builtin, device and multiple-installation adapters without making builtins executable installations', async () => {
   const { path, local, docker } = fixture()
   const device: SecurityEnvironment = { ...local, id: 'phone', kind: 'android', deviceId: 'operator-device',

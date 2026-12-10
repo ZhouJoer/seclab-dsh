@@ -1,7 +1,7 @@
 /** Saved task outcomes and report delivery feedback. @module */
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { WorkbenchView } from '@deepseek-ai/dsh-experimental-security-analysis/client'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { NS } from './locales.ts'
 
 type Completion = Extract<WorkbenchView['records'][number], { kind: 'engagement' }>['value']['completion']

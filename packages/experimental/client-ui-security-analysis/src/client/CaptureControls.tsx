@@ -1,6 +1,6 @@
 /** Fixed offline capture operations for imported assets. @module */
 import { useState } from 'react'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { DeviceDirectory } from '@deepseek-ai/dsh-experimental-security-analysis/client'
 import type { NS } from './locales.ts'
 import css from './Workbench.module.css'

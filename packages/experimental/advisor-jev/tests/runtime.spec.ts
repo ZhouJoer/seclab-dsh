@@ -13,7 +13,9 @@ import Sessions, { SessionId } from '@deepseek-ai/dsh-session'
 import Projections from '@deepseek-ai/dsh-session-projection'
 import Llm, { createUserMessage } from '@deepseek-ai/dsh-llm'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import Tools, { defineContentToolFixture } from '@deepseek-ai/dsh-tools'
+import Tools from '@deepseek-ai/dsh-tools'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
+import { defineContentToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import Fs from '@deepseek-ai/dsh-fs-local'
 import WorkingDirectory from '@deepseek-ai/dsh-working-directory'
 import Subagents from '@deepseek-ai/dsh-subagent'
@@ -42,7 +44,7 @@ async function setup(script: ConstructorParameters<typeof MockAdapter>[0], respo
   await ctx.plugin(Loader)
   ctx.loader.builtins.include = Include
   const modules = { llm: Llm, sessions: Sessions, projections: Projections, 'system-prompt': SystemPrompt,
-    tools: Tools, agents: Agents, fs: Fs, 'working-directory': WorkingDirectory, subagents: Subagents,
+    tools: Tools, 'tool-registry-native': NativeToolRegistry, agents: Agents, fs: Fs, 'working-directory': WorkingDirectory, subagents: Subagents,
     helper: Helper, 'agent-loop': AgentLoop, jev: Jev }
   for (const [key, value] of Object.entries(modules)) ctx.loader.builtins[key] = value
   const fixture = await readFile(new URL('./fixtures/cordis.yml', import.meta.url), 'utf8')
@@ -67,7 +69,7 @@ describe('automatic Advisor through Loader composition', () => {
     fixture.start()
     await fixture.agent.whenIdle()
     expect(fixture.requests).toHaveLength(1)
-    const state = fixture.ctx.sessionProjections.stateOf(fixture.agent.session, 'helper')!
+    const state = fixture.ctx.helper.state(fixture.agent)
     expect(state.calls).toMatchObject([{ status: 'completed', answer: 'Verify the original input bytes.', backend: 'api' }])
     expect(state.calls[0]?.callId).toBeUndefined()
     expect(fixture.adapter.requests.map(request => request.model)).toEqual(['main', 'main', 'main', 'expert', 'main'])
@@ -80,7 +82,7 @@ describe('automatic Advisor through Loader composition', () => {
     const fixture = await setup([...attempts(), textResponse('Continue.')], reply(choice))
     fixture.start(); await fixture.agent.whenIdle()
     expect(fixture.requests).toHaveLength(1)
-    expect(fixture.ctx.sessionProjections.stateOf(fixture.agent.session, 'helper')?.calls).toEqual([])
+    expect(fixture.ctx.helper.state(fixture.agent).calls).toEqual([])
   })
 
   it('leaves disabled installations inert', async () => {
@@ -92,7 +94,7 @@ describe('automatic Advisor through Loader composition', () => {
   it('does not consult on low confidence', async () => {
     const fixture = await setup([...attempts(), textResponse('Continue.')], reply('consult_advisor', 0.2))
     fixture.start(); await fixture.agent.whenIdle()
-    expect(fixture.ctx.sessionProjections.stateOf(fixture.agent.session, 'helper')?.calls).toEqual([])
+    expect(fixture.ctx.helper.state(fixture.agent).calls).toEqual([])
   })
 
   it('requires the consultation probability threshold independently of confidence', async () => {
@@ -100,7 +102,7 @@ describe('automatic Advisor through Loader composition', () => {
     response.answers.route.probabilities = { continue: 0.3, consult_advisor: 0.4, insufficient_evidence: 0.2, external_blocker: 0.1 }
     const fixture = await setup([...attempts(), textResponse('Continue.')], response)
     fixture.start(); await fixture.agent.whenIdle()
-    expect(fixture.ctx.sessionProjections.stateOf(fixture.agent.session, 'helper')?.calls).toEqual([])
+    expect(fixture.ctx.helper.state(fixture.agent).calls).toEqual([])
   })
 
   it('rejects invalid probability totals before routing', async () => {
@@ -109,7 +111,7 @@ describe('automatic Advisor through Loader composition', () => {
     const fixture = await setup([...attempts(), textResponse('Continue.')], response)
     fixture.start(); await fixture.agent.whenIdle()
     expect(fixture.agent.session.snapshotEvents().find(event => event.type === 'advisor-jev/end')?.data).toMatchObject({ status: 'error', code: 'invalid-response' })
-    expect(fixture.ctx.sessionProjections.stateOf(fixture.agent.session, 'helper')?.calls).toEqual([])
+    expect(fixture.ctx.helper.state(fixture.agent).calls).toEqual([])
   })
 
   it('bounds the response body before parsing', async () => {
@@ -121,7 +123,7 @@ describe('automatic Advisor through Loader composition', () => {
   it('logs Advisor failure and continues after child cleanup', async () => {
     const fixture = await setup([...attempts(), () => { throw new Error('Expert unavailable') }, textResponse('Continue manually.')])
     fixture.start(); await fixture.agent.whenIdle()
-    expect(fixture.ctx.sessionProjections.stateOf(fixture.agent.session, 'helper')?.calls).toMatchObject([{ status: 'error' }])
+    expect(fixture.ctx.helper.state(fixture.agent).calls).toMatchObject([{ status: 'error' }])
     expect(JSON.stringify(fixture.adapter.requests.at(-1)?.messages)).toContain('Automatic Advisor consultation failed')
     expect(fixture.adapter.requests.at(-1)?.model).toBe('main')
   })
@@ -131,13 +133,13 @@ describe('automatic Advisor through Loader composition', () => {
       ...[4, 5, 6].map(index => toolCallResponse(`probe-${index}`, 'probe', {})), textResponse('Continue.')])
     fixture.start(); await fixture.agent.whenIdle()
     expect(fixture.requests).toHaveLength(1)
-    expect(fixture.ctx.sessionProjections.stateOf(fixture.agent.session, 'helper')?.calls).toHaveLength(1)
+    expect(fixture.ctx.helper.state(fixture.agent).calls).toHaveLength(1)
   })
 
   it('times out a pending request and reports that the assessment is unavailable', async () => {
     const fixture = await setup([...attempts(), textResponse('Continue manually.')], 'wait', { timeoutMs: 50 })
     fixture.start(); await fixture.agent.whenIdle()
-    expect(fixture.ctx.sessionProjections.stateOf(fixture.agent.session, 'helper')?.calls).toEqual([])
+    expect(fixture.ctx.helper.state(fixture.agent).calls).toEqual([])
     expect(fixture.agent.session.snapshotEvents().find(event => event.type === 'advisor-jev/end')?.data).toMatchObject({ status: 'error', code: 'timeout' })
   })
 
@@ -154,7 +156,7 @@ describe('automatic Advisor through Loader composition', () => {
     fixture.start(); await fixture.received.promise
     fixture.agent.steer(createUserMessage({ content: [{ type: 'text', text: 'The failure was expected; stop investigating it.' }], source: { kind: 'user' } }))
     fixture.release.resolve(undefined); await fixture.agent.whenIdle()
-    expect(fixture.ctx.sessionProjections.stateOf(fixture.agent.session, 'helper')?.calls).toEqual([])
+    expect(fixture.ctx.helper.state(fixture.agent).calls).toEqual([])
     expect(fixture.agent.session.snapshotEvents().find(event => event.type === 'advisor-jev/end')?.data).toMatchObject({ status: 'superseded' })
   })
 
@@ -163,14 +165,14 @@ describe('automatic Advisor through Loader composition', () => {
     fixture.start(); await fixture.received.promise
     fixture.agent.session.append('helper/policy', { enabled: false, mode: 'normal' })
     await fixture.agent.whenIdle()
-    expect(fixture.ctx.sessionProjections.stateOf(fixture.agent.session, 'helper')?.calls).toEqual([])
+    expect(fixture.ctx.helper.state(fixture.agent).calls).toEqual([])
     expect(fixture.agent.session.snapshotEvents().find(event => event.type === 'advisor-jev/end')?.data).toMatchObject({ status: 'aborted' })
   })
 
   it('reports malformed decisions without treating them as progress or calling Advisor', async () => {
     const fixture = await setup([...attempts(), textResponse('Continue manually.')], { answers: {} })
     fixture.start(); await fixture.agent.whenIdle()
-    expect(fixture.ctx.sessionProjections.stateOf(fixture.agent.session, 'helper')?.calls).toEqual([])
+    expect(fixture.ctx.helper.state(fixture.agent).calls).toEqual([])
     expect(JSON.stringify(fixture.adapter.requests.at(-1)?.messages)).toContain('invalid-response')
     expect(fixture.agent.session.snapshotEvents().find(event => event.type === 'advisor-jev/end')?.data).toMatchObject({ status: 'error', code: 'invalid-response' })
   })
@@ -181,7 +183,7 @@ describe('automatic Advisor through Loader composition', () => {
     fixture.agent.cancel({ kind: 'user' })
     await fixture.agent.whenIdle()
     fixture.release.resolve(undefined)
-    expect(fixture.ctx.sessionProjections.stateOf(fixture.agent.session, 'helper')?.calls).toEqual([])
+    expect(fixture.ctx.helper.state(fixture.agent).calls).toEqual([])
     expect(fixture.agent.session.snapshotEvents().find(event => event.type === 'advisor-jev/end')?.data).toMatchObject({ status: 'aborted' })
   })
 
@@ -192,7 +194,7 @@ describe('automatic Advisor through Loader composition', () => {
     await entry.fiber!.dispose()
     fixture.release.resolve(undefined)
     await fixture.agent.whenIdle()
-    expect(fixture.ctx.sessionProjections.stateOf(fixture.agent.session, 'helper')?.calls).toEqual([])
+    expect(fixture.ctx.helper.state(fixture.agent).calls).toEqual([])
     expect(fixture.requests).toHaveLength(1)
   })
 })

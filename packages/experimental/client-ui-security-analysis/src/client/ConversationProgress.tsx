@@ -1,7 +1,7 @@
 /** Live tool-count entry and Session-selected progress in the native right sidebar. @module */
 import { useEffect, useRef, useState } from 'react'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { WorkbenchView } from '@deepseek-ai/dsh-experimental-security-analysis/client'
 import { ActivityPanel, type ActivityActions } from './ActivityPanel.tsx'
 import type { NS } from './locales.ts'

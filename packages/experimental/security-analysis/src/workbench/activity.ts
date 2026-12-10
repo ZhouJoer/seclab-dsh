@@ -152,16 +152,25 @@ export class SecurityActivityStore {
    * @param projectId - selected project.
    * @param sessionId - coordinator Session; delegated calls keep their own reporting lifecycle.
    * @param checkpoint - latest direction; legacy checkpoints use their saved update time.
-   * @returns current cursor and invocation count, independent of tool aliases and late settlements.
+   * @returns Current cursor, uncovered start count and status of the newest such start. Late settlements never reorder starts.
    */
-  progress(projectId: string, sessionId: string, checkpoint?: SecurityCheckpoint): { cursor: number; pending: number } {
+  progress(projectId: string, sessionId: string, checkpoint?: SecurityCheckpoint): {
+    cursor: number
+    pending: number
+    latest: Pick<SecurityActivity, 'callId' | 'status' | 'incomplete'> | undefined
+  } {
     let pending = 0
+    let latest: SecurityActivity | undefined
     for (const row of this.records.values()) {
       if (row.projectId !== projectId || row.sessionId !== sessionId) continue
       if (!checkpoint || (checkpoint.activityCursor === undefined
-        ? row.startedAt > checkpoint.updatedAt : row.startCursor > checkpoint.activityCursor)) pending++
+        ? row.startedAt > checkpoint.updatedAt : row.startCursor > checkpoint.activityCursor)) {
+        pending++
+        if (!latest || row.startCursor > latest.startCursor) latest = row
+      }
     }
-    return { cursor: this.cursor, pending }
+    return { cursor: this.cursor, pending,
+      latest: latest && { callId: latest.callId, status: latest.status, incomplete: latest.incomplete } }
   }
 
   /** Read the original invocation for idempotent result recovery.

@@ -2,7 +2,50 @@
 import type { SecurityRecord, WorkbenchView } from '@deepseek-ai/dsh-experimental-security-analysis/client'
 import type { SecurityKey } from './locales.ts'
 
-type GraphRecord = Extract<SecurityRecord, { kind: 'engagement' | 'asset' | 'check' | 'checkpoint' | 'delegation' | 'evidence' | 'finding' | 'plan' | 'review' | 'report' }>
+type GraphRecord = Extract<SecurityRecord, { kind: 'engagement' | 'asset' | 'check' | 'checkpoint' | 'judgment' | 'delegation' | 'evidence' | 'finding' | 'plan' | 'review' | 'report' }>
+/** A saved interpretation and the references recorded with it. */
+export type Judgment = Extract<GraphRecord, { kind: 'judgment' }>['value']
+/** Status labels describe the life of a judgment independently of the analyst's comparison. */
+export const judgmentStates = {
+  active: 'judgmentActive', withdrawn: 'judgmentWithdrawn', superseded: 'judgmentSuperseded', stale: 'judgmentStale',
+} as const satisfies Record<Judgment['status'], SecurityKey>
+
+/** Resolve the cited revision only while the saved direction still represents that revision.
+ * @param view - current project records.
+ * @param judgment - interpretation with an optional direction reference.
+ * @returns the matching direction, if its identity and update time both match.
+ */
+export function citedDirection(view: WorkbenchView, judgment: Judgment): SecurityRecord | undefined {
+  const source = judgment.checkpoint
+  if (!source) return
+  return view.records.find(item => item.kind === 'checkpoint' && item.value.id === source.id && item.value.updatedAt === source.updatedAt)
+}
+
+type JudgmentLink = { kind: 'judgment' | 'evidence'; id: string; relation: SecurityKey; outgoing: boolean }
+
+/** Orient dependencies and replacements from the earlier record to the later judgment.
+ * @param judgment - the saved references on one judgment.
+ * @returns links shared by the timeline and investigation graph.
+ */
+export function judgmentReferences(judgment: Judgment): JudgmentLink[] {
+  const links: JudgmentLink[] = []
+  for (const id of judgment.evidenceIds) links.push({ kind: 'evidence', id, relation: 'graphBasis', outgoing: false })
+  for (const id of judgment.dependsOn) links.push({ kind: 'judgment', id, relation: 'judgmentUsedBy', outgoing: false })
+  if (judgment.replaces) links.push({ kind: 'judgment', id: judgment.replaces, relation: 'judgmentReplacedBy', outgoing: false })
+  if (judgment.replacedBy) links.push({ kind: 'judgment', id: judgment.replacedBy, relation: 'judgmentReplacedBy', outgoing: true })
+  return links
+}
+
+/** Name the relationship from the reader's selected record.
+ * @param relation - forward edge label.
+ * @param outgoing - whether the selected record starts the edge.
+ * @returns a directional label for dependency and replacement links.
+ */
+export function relativeRelation(relation: SecurityKey, outgoing: boolean): SecurityKey {
+  if (!outgoing && relation === 'judgmentUsedBy') return 'judgmentDependsOn'
+  if (!outgoing && relation === 'judgmentReplacedBy') return 'judgmentReplaces'
+  return relation
+}
 /** A readable domain record; its stable identity is never used as display text. */
 export interface InvestigationNode {
   id: string
@@ -52,6 +95,12 @@ export function investigation(view: WorkbenchView): Investigation {
       }
       case 'asset': title = record.value.label; summary = 'kind' in record.value && (record.value.kind === 'web' || record.value.kind === 'external-web') ? record.value.origin : ''; break
       case 'checkpoint': title = record.value.title; summary = record.value.summary; break
+      case 'judgment':
+        title = record.value.title
+        summary = record.value.reason ?? record.value.comparison?.result ?? ''
+        state = judgmentStates[record.value.status]
+        attention = record.value.status === 'stale'
+        break
       case 'check': {
         const value = record.value
         title = value.title; summary = value.rationale || value.criterion
@@ -120,6 +169,13 @@ export function investigation(view: WorkbenchView): Investigation {
         if (record.value.previousCheckpointId) from('checkpoint', record.value.previousCheckpointId, 'graphFollowup')
         for (const id of record.value.evidenceIds) to('evidence', id, 'graphReferences')
         for (const item of record.value.findings) to('finding', item.id, 'graphReferences')
+        break
+      case 'judgment':
+        if (record.value.checkpoint && citedDirection(view, record.value)) from('checkpoint', record.value.checkpoint.id, 'graphBasis')
+        for (const link of judgmentReferences(record.value)) {
+          if (link.outgoing) to(link.kind, link.id, link.relation)
+          else from(link.kind, link.id, link.relation)
+        }
         break
       case 'delegation':
         from('asset', record.value.assetId, 'graphExamines')

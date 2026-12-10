@@ -138,6 +138,23 @@
 .briefLabel { display: block; font-size: 11px; font-weight: 600; color: var(--dsw-alias-label-secondary); margin-bottom: 5px; }
 .brief { margin-bottom: 12px; line-height: 1.65; }
 .brief p,.nextAction p { margin: 4px 0; }
+.checkpointNotes { margin: 10px 0; min-width: 0; overflow-wrap: anywhere; }
+.checkpointNotes summary { cursor: pointer; }
+.checkpointNotes ul { margin: 8px 0; padding: 0; list-style: none; }
+.checkpointNotes li + li { margin-top: 12px; }
+.checkpointNotes blockquote { margin: 0; padding-inline-start: 10px; border-inline-start: 2px solid var(--dsw-alias-border-l2); white-space: pre-wrap; }
+.checkpointNotes dl { margin: 8px 0; }
+.checkpointNotes dt,.checkpointNotes details { font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.checkpointNotes dd { margin: 0 0 4px; white-space: pre-wrap; }
+.checkpointNotes code { white-space: pre-wrap; }
+.judgments { margin: 10px 0; overflow-wrap: anywhere; }
+.judgments summary { cursor: pointer; }
+.judgments > details { margin: 10px 0; padding-inline-start: 14px; }
+.judgments h4 { margin: 12px 0 4px; font-size: inherit; }
+.judgments p { margin: 6px 0; white-space: pre-wrap; }
+.comparison { margin: 8px 0; overflow-wrap: anywhere; }
+.comparison dt { color: var(--dsw-alias-label-secondary); font-size: 12px; }
+.comparison dd { margin: 0 0 8px; white-space: pre-wrap; }
 .observation { font-size: 10px; color: var(--dsw-alias-label-secondary); }
 .emptyActivity { color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 1.6; }
 .nextAction { background: var(--dsw-alias-bg-module-platform); border-radius: 7px; padding: 9px 11px; line-height: 1.6; margin-bottom: 10px; }

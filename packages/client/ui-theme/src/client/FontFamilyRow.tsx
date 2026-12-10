@@ -5,8 +5,9 @@
  * an empty field restores the built-in stack. The field shows the persisted
  * list and resets whenever that list changes.
  */
-import { Input } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots'
+import clsx from 'clsx'
+import { Input } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsLocale, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { normalizeFontFamily, type FontRole } from '../theme-settings.ts'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { createFontRowStore } from './settings-store.ts'
@@ -39,7 +40,7 @@ export function FontFamilyRow({ t, role, setFontFamily, useStore }: FontFamilyRo
     setFontFamily(input.value)
   }
   return (
-    <div className={rowCss.row}>
+    <div className={clsx(rowCss.row, rowCss.stacked)}>
       <div className={rowCss.rowText}>
         <div className={rowCss.title}>{title}</div>
         <div className={rowCss.desc}>{t(`fontFamily.${role}.description`)}</div>

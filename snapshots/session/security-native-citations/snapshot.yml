@@ -6,9 +6,11 @@ recording: authored
 header:
   class: security-workbench
   pin: true
+  systemPromptSource: security-workbench
 replay:
   override: true
 environment:
   DSH_SECURITY_NATIVE_CITATIONS: '1'
+  DSH_SECURITY_DIRECTION_REMINDERS: '1'
 workspace:
   final: true

@@ -24,4 +24,4 @@ export const zh: Record<keyof typeof en, string> = {
   agentHelp: '当前对话记录的直接子代理',
   loading: '正在加载', closeFailed: '终端清理失败，请重试结束终端', retry: '重试',
 }
-declare module '@deepseek-ai/dsh-client-ui-slots' { interface LocaleNamespaceMap { 'research-runtime': keyof typeof en } }
+declare module '@deepseek-ai/dsh-client-ui-slots/client' { interface LocaleNamespaceMap { 'research-runtime': keyof typeof en } }

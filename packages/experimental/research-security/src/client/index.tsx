@@ -7,12 +7,12 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-experimental-security-analysis/remote'
 import type {} from '@deepseek-ai/dsh-experimental-client-ui-security-analysis/client'
 import type { ResearchResource } from '@deepseek-ai/dsh-experimental-research-workbench/client'
-import type { PropsRuntime, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { PropsRuntime, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 
 const en = { open: 'Preview in window', compare: 'Add to comparison', unavailable: 'This resource cannot be read as text' }
 const zh = { open: '大窗口预览', compare: '加入比较', unavailable: '此资源无法作为文本读取' }
-declare module '@deepseek-ai/dsh-client-ui-slots' { interface LocaleNamespaceMap { 'research-security': keyof typeof en } }
+declare module '@deepseek-ai/dsh-client-ui-slots/client' { interface LocaleNamespaceMap { 'research-security': keyof typeof en } }
 /** Independently disabled bridge dependencies. */
 export const inject = ['researchWorkbench', 'remote', 'remote.securityWorkbench', 'slots', 'locale']
 type Props = PropsRuntime<'security.resource.actions.item'> & PropsLocale<'research-security'> & {

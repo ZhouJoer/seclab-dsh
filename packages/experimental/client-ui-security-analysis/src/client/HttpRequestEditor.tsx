@@ -1,7 +1,7 @@
 /** Structured, declarative request editing shared by login recipes and validation drafts. @module */
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import type { HttpStep, HttpStepId, HttpIdentityId, HttpIdentityDescription } from '@deepseek-ai/dsh-experimental-security-analysis/client'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { NS } from './locales.ts'
 import css from './Workbench.module.css'
 

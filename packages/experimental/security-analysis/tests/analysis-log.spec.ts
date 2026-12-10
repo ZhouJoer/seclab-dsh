@@ -67,6 +67,14 @@ it('reports malformed committed job arguments instead of hiding the interaction'
   expect(() => analysisLog(later, 0, ['later'])).toThrow()
 })
 
+it('omits later background output when an earlier collection of that job has no committed result', () => {
+  const events = [call(0, 'start'), result(1, 'start', 'started background job a'),
+    call(2, 'missing', 'job_output', { job_id: 'a' }), call(3, 'later', 'job_output', { job_id: 'a' }),
+    result(4, 'later', 'rows=4'), call(5, 'ordinary'), result(6, 'ordinary', 'rows=4')]
+  expect(analysisCallPage(events, 0, 0, 4096).calls.map(item => item.callId)).toEqual(['ordinary'])
+  expect(() => analysisLog(events, 0, ['later'])).toThrow('committed result')
+})
+
 it('captures exact Playwright call/result pairs including failures, but rejects unadmitted tools and inherited calls', () => {
   const events = [call(0, 'page', 'mcp__playwright-mcp__browser_navigate', { url: 'https://example.test' }),
     result(1, 'page', 'Page snapshot'), call(2, 'failed', 'mcp__playwright-mcp__browser_click'), result(3, 'failed', 'Stale reference', true)]

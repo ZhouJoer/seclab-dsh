@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "upstreamCommit": "b830ec950faba0a46dda564be3e2d854afed94f1",
-  "reviewedForkCommit": "e3629f5dcbeeeb4ba8c433c6891b71d438a669bd",
+  "upstreamCommit": "841f76d3c51966375ebed9b25512ebce4ac02079",
+  "reviewedForkCommit": "e04da90028f45f803f44a8a407bb18cf51431a1e",
   "requiredSessionEvents": [
     "helper/start",
     "helper/end",
@@ -370,15 +370,17 @@
     {
       "id": "tool-cordis-integration",
       "paths": [
-        "packages/extensions/tool-cordis/src/api-catalog.ts"
+        "packages/extensions/cordis-host-runner/src/api-catalog.ts"
       ],
       "consumers": [
+        "packages/extensions/cordis-host-runner/src",
         "packages/extensions/tool-cordis/src"
       ],
       "checks": [
+        "packages/extensions/cordis-host-runner/tests",
         "packages/extensions/tool-cordis/tests"
       ],
-      "behavior": "Generated API and slot catalogs reflect the installed plugin interfaces.",
+      "behavior": "The generated Host API catalog reflects the installed plugin interfaces used by Cordis inspection providers.",
       "retireWhen": "Upstream provides the documented behavior and all listed consumers pass their checks after switching to it."
     },
     {

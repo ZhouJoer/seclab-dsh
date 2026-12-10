@@ -1,7 +1,7 @@
 /** Session-scoped Helper switch and durable consultation cards. */
 import { useState } from 'react'
-import { Menu, type MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsRuntime, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import { Menu, type MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsRuntime, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { HelperState, HelperMode } from '@deepseek-ai/dsh-helper/types'
 import type { HelperKey } from './locales.ts'

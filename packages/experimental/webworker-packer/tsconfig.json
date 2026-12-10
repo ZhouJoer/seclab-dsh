@@ -18,6 +18,12 @@
       "path": "../../boot/app-boot"
     },
     {
+      "path": "../../client/modules"
+    },
+    {
+      "path": "../../util/official-bundles"
+    },
+    {
       "path": "../webworker-runtime"
     },
     {

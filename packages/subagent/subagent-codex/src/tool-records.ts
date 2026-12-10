@@ -1,6 +1,6 @@
 /** Durable, bounded native tool observations outside the parent model context. @module */
 import { SessionId, type Session } from '@deepseek-ai/dsh-session'
-import { ToolCallId } from '@deepseek-ai/dsh-llm/brand'
+import { ToolCallId } from '@deepseek-ai/dsh-llm'
 
 /** One native tool item observed in the selected Codex thread and turn. */
 export interface CodexToolObservation {

@@ -1,9 +1,9 @@
 import { useState, type KeyboardEvent, type ReactNode } from 'react'
 import {
-  IconChevronDownOutlineRegular, IconInspectOutlineRegular, IconSkillOutlineRegular, TextShimmer,
-} from '@deepseek-ai/dsh-client-ui-primitives'
+  IconChevronDownOutlineRegular, IconSkillOutlineRegular, InspectButton, TextShimmer,
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { StartedToolCallViewProps, ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import css from './SkillRow.module.css'
 
 /** Skill row lifecycle derived solely from the durable call slice. */
@@ -27,15 +27,16 @@ function firstLine(text: string): string {
 
 /** Skill names are the only call argument the compact row presents. */
 function skillName(argsRaw: string, callId: string): string {
+  let parsed: unknown
   try {
-    const parsed: unknown = JSON.parse(argsRaw)
-    if (typeof parsed === 'object' && parsed !== null) {
-      const name = (parsed as Record<string, unknown>).name
-      if (typeof name === 'string' && name !== '') return firstLine(name)
-    }
-  } catch {
+    parsed = JSON.parse(argsRaw)
+  } catch (_truncatedArgs) {
     // Streaming can expose a truncated JSON prefix; its first line is still
     // more useful than replacing the call with an unrelated catalog lookup.
+  }
+  if (typeof parsed === 'object' && parsed !== null) {
+    const name = (parsed as Record<string, unknown>).name
+    if (typeof name === 'string' && name !== '') return firstLine(name)
   }
   return argsRaw === '' ? callId : firstLine(argsRaw)
 }
@@ -135,7 +136,7 @@ function StartedSkillRow({ block, inspect, t }: Exclude<SkillRowProps, { phase: 
   } : {}
   const leading = disclosureLeading(open, expandable)
   return (
-    <div className={css.card} data-tool="skill" data-state={model.state}>
+    <div className={css.card} data-inspect-scope data-tool="skill" data-state={model.state}>
       <div
         className={css.row}
         data-expandable={expandable || undefined}
@@ -161,10 +162,7 @@ function StartedSkillRow({ block, inspect, t }: Exclude<SkillRowProps, { phase: 
             <pre className={css.instructions} data-error={model.state === 'error' || undefined}>{model.output}</pre>
           </section>
           {inspect !== undefined ? (
-            <button type="button" className={css.inspectButton} onClick={inspect}>
-              <IconInspectOutlineRegular />
-              {t('row.inspect')}
-            </button>
+            <InspectButton label={t('row.inspect')} onClick={inspect} />
           ) : null}
         </div>
       ) : null}

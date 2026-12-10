@@ -2,8 +2,15 @@
 import { relative, resolve, isAbsolute } from 'node:path'
 import { z } from 'zod'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
-import type { Citation } from './workbench/model.ts'
-import { analysisLog } from './analysis-log.ts'
+import { checkpointQuoteLimit, type Citation } from './workbench/model.ts'
+import { analysisLog, checkpointSources } from './analysis-log.ts'
+
+type CheckpointQuote = { kind: 'checkpoint-quote'; projectId: string; callId?: string | undefined; quote: string; wholeLine?: boolean | undefined }
+/** Host requests for an observed source window, tool interaction or project-scoped checkpoint excerpt. */
+export type CitationRequest = Citation | CheckpointQuote
+
+/** A correctable excerpt selection error that can be reported alongside other rejected notes. */
+export class CheckpointQuoteError extends Error {}
 
 /** Fixed bytes and quality of one already observed source window or tool interaction. */
 export interface ResolvedCitation {
@@ -12,11 +19,63 @@ export interface ResolvedCitation {
   title: string
   bytes: Buffer
   incomplete: boolean
+  checkpointQuote?: string
   workspaceRoot?: string
   citation?: { path: string; startLine: number; endLine: number; text: string; resultSeq: number }
 }
 const readMeta = z.object({ path: z.string(), lines: z.array(z.object({ number: z.number().int(), text: z.string() })),
   truncatedLines: z.array(z.number().int()).optional() })
+
+function checkpointResult(events: readonly SessionEvent[], inherited: number, reference: CheckpointQuote) {
+  let match: SessionEvent<'tool/result'> | undefined
+  const unsupported: { tool: string; result: SessionEvent<'tool/result'> }[] = []
+  const containsQuote = (result: SessionEvent<'tool/result'>) =>
+    result.data.message.content.some(part => part.type === 'text' && part.text.includes(reference.quote))
+  for (const { call, result, supported } of checkpointSources(events, inherited, reference.projectId)) {
+    if (reference.callId !== undefined && call.data.callId !== reference.callId) continue
+    if (!supported) {
+      unsupported.push({ tool: call.data.name, result })
+      continue
+    }
+    if (reference.callId !== undefined) return result
+    if (!containsQuote(result)) continue
+    if (match) throw new CheckpointQuoteError(`Multiple results contain this excerpt, including ${match.data.message.toolCallId} and ${result.data.message.toolCallId}. Supply a callId or a more specific excerpt.`)
+    match = result
+  }
+  if (match) return match
+  const other = unsupported.find(item => containsQuote(item.result))
+  if (other) {
+    throw new CheckpointQuoteError(`The excerpt appears in result #${other.result.seq} from ${JSON.stringify(other.tool)}. This tool is unsupported for checkpoint quotes. Cite an original native result, security_static or a registered analysis adapter, or describe the limitation in the summary.`)
+  }
+  if (reference.callId !== undefined) {
+    throw new CheckpointQuoteError('No citable committed result for this callId with a complete recording and binding to this project. Omit callId to locate the exact excerpt.')
+  }
+  throw new CheckpointQuoteError('No citable result in this project and Session contains that exact excerpt. Use a shorter literal from a single visible result.')
+}
+
+function resolveCheckpointQuote(events: readonly SessionEvent[], inherited: number, reference: CheckpointQuote): ResolvedCitation {
+  const result = checkpointResult(events, inherited, reference)
+  const text = result.data.message.content.flatMap(part => part.type === 'text' ? [part.text] : [])
+  let quote = reference.quote
+  if (reference.wholeLine) {
+    if (/[\r\n]/u.test(quote)) throw new CheckpointQuoteError('Select a whole line with a single-line excerpt')
+    let matched: string | undefined
+    for (const block of text) {
+      for (const line of block.split(/\r\n|[\r\n]/u)) {
+        if (!line.includes(quote)) continue
+        if (matched !== undefined) throw new CheckpointQuoteError('Multiple lines contain this excerpt. Supply a more specific excerpt or omit wholeLine.')
+        matched = line
+      }
+    }
+    if (matched === undefined) throw new CheckpointQuoteError('Checkpoint quote must match text in the cited tool result exactly')
+    if (matched.length > checkpointQuoteLimit) throw new CheckpointQuoteError(`The selected line exceeds ${checkpointQuoteLimit} characters. Omit wholeLine to save an exact excerpt.`)
+    quote = matched
+  } else if (!text.some(block => block.includes(quote))) {
+    throw new CheckpointQuoteError('Checkpoint quote must match text in the cited tool result exactly')
+  }
+  return { callId: result.data.message.toolCallId, resultSeq: result.seq, title: 'Quoted tool result',
+    checkpointQuote: quote, bytes: Buffer.from(quote), incomplete: true }
+}
 /** Select a single committed observation; paths are compared without consulting today's files.
  * @param events - persisted events of the authorized Session.
  * @param inherited - inherited prefix excluded from local observations.
@@ -25,11 +84,12 @@ const readMeta = z.object({ path: z.string(), lines: z.array(z.object({ number: 
  * @returns fixed original evidence, with explicit uncertainty for older read metadata.
  */
 export function resolveCitation(events: readonly SessionEvent[], inherited: number, cwd: string | undefined,
-  reference: Citation): ResolvedCitation {
-  if (reference.kind === 'tool') {
+  reference: CitationRequest): ResolvedCitation {
+  if (reference.kind === 'checkpoint-quote') return resolveCheckpointQuote(events, inherited, reference)
+  if (reference.kind !== 'source') {
     const selected = analysisLog(events, inherited, [reference.callId])
     const result = selected.find(event => event.type === 'tool/result' && event.data.message.toolCallId === reference.callId)
-    if (!result) throw new Error('Tool citation has no committed result')
+    if (result?.type !== 'tool/result') throw new Error('Tool citation has no committed result')
     return { callId: reference.callId, resultSeq: result.seq, title: 'Native analysis output',
       bytes: Buffer.from(JSON.stringify(selected)), incomplete: true }
   }

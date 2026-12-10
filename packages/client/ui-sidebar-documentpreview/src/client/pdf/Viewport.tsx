@@ -1,12 +1,12 @@
 /** Root-scoped PDF reader for immutable resources without a conversation. @module */
 import { lazy, Suspense, useCallback, useMemo, useState } from 'react'
-import type { FactoryComponentPropsOf } from '@deepseek-ai/dsh-client-ui-slots'
+import type { FactoryComponentPropsOf } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { ZoomViewport, zoomSurfaceClass } from '../zoom/ZoomViewport.tsx'
 import type { PdfView } from './store.ts'
 import type { ZoomPreference } from '../zoom/types.ts'
 import { loadPdf } from './load.ts'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface SlotFactoryMap {
     /** Complete immutable PDF bytes; the occurrence owns rendering and zoom state. */
     'document.pdf': { scope: 'root'; props: { data: Uint8Array; identity: string }; locale: 'sidebarPdf' }

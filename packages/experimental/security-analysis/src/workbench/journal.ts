@@ -1,9 +1,10 @@
 /** Serialized project commits with recoverable permanent deletion over storage-domain. @module */
 import { createHash } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
 import { z } from 'zod'
-import { recordSchema, type SecurityRecord, type WorkbenchView } from './model.ts'
+import { checkpointObservationLimit, recordSchema, type CheckpointObservationHistory, type SecurityCheckpoint, type SecurityRecord, type WorkbenchView } from './model.ts'
 
 const commitSchema = z
   .object({
@@ -19,6 +20,11 @@ const commitSchema = z
 export interface SecurityJournal {
   /** @returns the current committed snapshot. */
   view(): WorkbenchView
+  /** Read original observation excerpts even after a direction is updated or its notes cleared.
+   * @param projectId - project whose committed checkpoints to read.
+   * @returns a detached sample in commit order, with a gap indicator when middle entries were omitted.
+   */
+  checkpointObservationHistory(projectId: string): CheckpointObservationHistory
   /** Read historical task bindings without reviving or granting authority to Sessions. */
   sessionProjects(): Map<string, Set<string>>
   /** Read the coordinator recorded at project creation.
@@ -93,6 +99,7 @@ export async function openSecurityJournal(ctx: Context): Promise<SecurityJournal
   )
   const table = domain.table('commits')
   const records = new Map<string, SecurityRecord>()
+  const observationHistory = new Map<string, CheckpointObservationHistory>()
   const operations = new Map<string, string>()
   const listeners = new Map<string, Set<() => void>>()
   const allListeners = new Set<() => void>()
@@ -103,12 +110,28 @@ export async function openSecurityJournal(ctx: Context): Promise<SecurityJournal
   let chain = Promise.resolve()
   let closing: Promise<void> | undefined
   const projectOf = (item: SecurityRecord) => item.kind === 'engagement' ? item.value.id : item.value.engagementId
+  function recordObservations(checkpoint: SecurityCheckpoint, previous: SecurityRecord | undefined, revision: number) {
+    if (!checkpoint.observations?.length) return
+    const history: CheckpointObservationHistory = observationHistory.get(checkpoint.engagementId) ?? { observations: [], omitted: false }
+    for (const observation of checkpoint.observations) {
+      if (previous?.kind === 'checkpoint' && previous.value.observations?.some(note => isDeepStrictEqual(note, observation))) continue
+      if (history.observations.some(entry => isDeepStrictEqual(entry.observation, observation))) continue
+      if (history.observations.length === checkpointObservationLimit) {
+        history.observations.splice(Math.ceil(checkpointObservationLimit / 2), 1)
+        history.omitted = true
+      }
+      history.observations.push({ revision, checkpointId: checkpoint.id, observation })
+    }
+    observationHistory.set(checkpoint.engagementId, history)
+  }
   const apply = (commit: z.infer<typeof commitSchema>, items = commit.records) => {
     revision = commit.revision
     operations.set(commit.operationId, commit.fingerprint)
+    if (commit.purge) observationHistory.delete(commit.purge.projectId)
     for (const item of items) {
-      const key = item.kind === 'binding' ? item.value.sessionId : item.value.id
-      records.set(item.kind + ':' + key, item)
+      const key = item.kind + ':' + (item.kind === 'binding' ? item.value.sessionId : item.value.id)
+      if (item.kind === 'checkpoint') recordObservations(item.value, records.get(key), revision)
+      records.set(key, item)
       projectRevisions.set(projectOf(item), revision)
       if (item.kind === 'binding') selectionRevisions.set(item.value.sessionId, revision)
     }
@@ -181,6 +204,9 @@ export async function openSecurityJournal(ctx: Context): Promise<SecurityJournal
   }
   return {
     view,
+    checkpointObservationHistory(projectId) {
+      return structuredClone(observationHistory.get(projectId) ?? { observations: [], omitted: false })
+    },
     mainSession,
     sessionProjects() {
       const result = new Map<string, Set<string>>()

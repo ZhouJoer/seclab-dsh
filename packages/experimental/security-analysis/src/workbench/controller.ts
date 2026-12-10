@@ -3,16 +3,21 @@ import { resolve } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import { HarnessError } from '@deepseek-ai/dsh-llm'
 import assert from 'node:assert/strict'
 import { z } from 'zod'
-import type { ResolvedCitation } from '../citations.ts'
+import { CheckpointQuoteError, type CitationRequest, type ResolvedCitation } from '../citations.ts'
 import type { Citation } from './model.ts'
 import { commandSchema, externalTargetInput, type SecurityCommand } from './commands.ts'
+import { reviseJudgments } from './judgments.ts'
+import { dependentIds } from './dependencies.ts'
 import { moduleSelectionSchema, moduleAllowsOperation } from '../analysis-modules.ts'
 import { taskContextSchema, resolveTaskContext, type TaskContext } from '../task-context.ts'
 import {
   engagementSchema,
   checkpointSchema,
+  checkpointObservationInput,
+  checkpointObservationLimit,
   assetSchema,
   fileAssetSchema,
   sourceAssetSchema,
@@ -64,6 +69,24 @@ import {
 export { commandSchema, type SecurityCommand } from './commands.ts'
 
 const text = z.string().trim().min(1)
+
+function checkpointProblem(input: unknown, issue: z.core.$ZodIssue): string {
+  let path = ''
+  let value = input
+  for (const key of issue.path) {
+    path += typeof key === 'number' ? `[${key}]` : (path ? '.' : '') + String(key)
+    value = value && typeof value === 'object' ? Reflect.get(value, key) : undefined
+  }
+  if (issue.code === 'too_big' && (typeof value === 'string' || Array.isArray(value))) {
+    const unit = typeof value === 'string' ? 'characters' : 'items'
+    return `${path} has ${value.length} ${unit}. Maximum ${issue.maximum}.`
+  }
+  return `${path} ${issue.message}`
+}
+
+function invalidCheckpoint(problems: string[]) {
+  return new HarnessError(['Nothing was saved. Correct these checkpoint fields and retry.', ...problems].join('\n'), 'INVALID_CHECKPOINT')
+}
 /** Objectives that promise weakness discovery; completion advisories cite findings for them. */
 const vulnerabilityObjective = /漏洞|vulnerabilit|weakness|cve|exploit/iu
 function supportsExternalHttp(environment: SecurityEnvironment | undefined): environment is SecurityEnvironment {
@@ -173,7 +196,7 @@ export class SecurityController {
     readonly activity?: SecurityActivityStore,
     private readonly removeImprovements?: (project: string) => Promise<void>,
     private readonly cancelImprovements?: (project: string) => Promise<void>,
-    private readonly readCitation?: (sessionId: string, reference: Citation, signal: AbortSignal) => Promise<ResolvedCitation>,
+    private readonly readCitation?: (sessionId: string, reference: CitationRequest, signal: AbortSignal) => Promise<ResolvedCitation>,
   ) {}
   /** Resolve the direction captured at delegation, or the coordinator's current direction.
    * @param sessionId - bound analysis Session.
@@ -787,7 +810,7 @@ export class SecurityController {
     const view = this.journal.view()
     const binding = this.binding(sessionId)
     if (!binding) return { revision: view.revision, records: [] }
-    return {
+    const scoped = {
       revision: view.revision,
       records: view.records.filter((item) => {
         if (item.kind === 'knowledge' && (item.value.supersededBy || item.value.excluded)) return false
@@ -806,6 +829,7 @@ export class SecurityController {
         return binding.role === 'coordinator' || (asset !== undefined && binding.assetIds.includes(asset))
       }),
     }
+    return binding.role === 'coordinator' ? this.withObservationHistory(scoped, binding.engagementId) : scoped
   }
   /**
    * Initialize a task authorized by a trusted user carrier and Host workspace mapping.
@@ -903,9 +927,53 @@ export class SecurityController {
     defaultTaskContext?: TaskContext): Promise<WorkbenchView> {
     return this.withArtifactWrite(() => this.commandImpl(sessionId, input, operator, signal, onStopped, defaultTaskContext))
   }
+  private async checkpointNotes(sessionId: string, projectId: string,
+    notes: readonly (z.infer<typeof checkpointObservationInput> | undefined)[], signal: AbortSignal) {
+    const observations: z.infer<typeof checkpointSchema>['observations'] = []
+    const problems: string[] = []
+    for (const [index, note] of notes.entries()) {
+      if (!note) continue
+      signal.throwIfAborted()
+      if (!this.readCitation) throw new Error('Session citation reader is unavailable')
+      let resolved: ResolvedCitation
+      try {
+        resolved = await this.readCitation(sessionId, { kind: 'checkpoint-quote', projectId,
+          callId: note.callId, quote: note.quote, wholeLine: note.wholeLine }, signal)
+      } catch (error) {
+        signal.throwIfAborted()
+        if (!(error instanceof CheckpointQuoteError)) throw error
+        problems.push(`action.observations[${index}] ${error.message}`)
+        continue
+      }
+      signal.throwIfAborted()
+      const { callId, resultSeq, checkpointQuote } = resolved
+      assert(checkpointQuote !== undefined, 'Checkpoint citation must return its original excerpt')
+      observations.push({ callId, quote: checkpointQuote, scope: note.scope, unknown: note.unknown,
+        sessionId: brandString<SessionId>(sessionId), resultSeq })
+    }
+    return { observations, problems }
+  }
+
+  private async rejectCommand(sessionId: string, input: unknown, error: z.ZodError, signal: AbortSignal): Promise<never> {
+    const draft = z.object({ action: z.object({ kind: z.literal('checkpoint'), observations: z.unknown().optional() }) }).safeParse(input)
+    if (!draft.success) throw error
+    const problems = error.issues.map(issue => checkpointProblem(input, issue))
+    const notes = draft.data.action.observations
+    const binding = this.binding(sessionId)
+    if (this.readCitation && Array.isArray(notes) && notes.length <= checkpointObservationLimit && binding?.role === 'coordinator'
+      && !this.project(this.journal.view(), binding.engagementId).stopped) {
+      const valid = notes.map(note => checkpointObservationInput.safeParse(note).data)
+      const checked = await this.checkpointNotes(sessionId, binding.engagementId, valid, signal)
+      problems.push(...checked.problems)
+    }
+    throw invalidCheckpoint(problems)
+  }
+
   private async commandImpl(sessionId: string, input: unknown, operator: boolean,
     signal: AbortSignal, onStopped?: (project: string) => void, defaultTaskContext?: TaskContext): Promise<WorkbenchView> {
-    const command = commandSchema.parse(input)
+    const parsed = commandSchema.safeParse(input)
+    if (!parsed.success) return this.rejectCommand(sessionId, input, parsed.error, signal)
+    const command = parsed.data
     const action = command.action
     const operatorActions = ['create', 'select', 'leave', 'approve', 'publish', 'resume', 'web-target', 'external-web-target']
     const selfServe = this.options.sessionSelfApprove && (action.kind === 'create' || action.kind === 'approve')
@@ -979,6 +1047,22 @@ export class SecurityController {
               { kind: 'asset', value: externalWebAssetSchema.parse({ ...target, kind: 'external-web',
                 id: randomUUID(), engagementId: project.id, label: action.label, environmentId: environment.id }) }]
           }
+          case 'withdraw-judgment':
+            return reviseJudgments(view.records, project.id, action, { evidenceIds: [], observations: [] })
+          case 'judge': {
+            const saved = action.checkpointId ? scoped('checkpoint', action.checkpointId) : undefined
+            if (saved && (action.observations !== undefined || action.evidenceIds !== undefined))
+              throw new HarnessError('Choose checkpointId or inline sources for this judgment.', 'INVALID_JUDGMENT')
+            const checkpoint = saved?.kind === 'checkpoint' ? saved.value : undefined
+            const evidenceIds = [...new Set(checkpoint?.evidenceIds ?? action.evidenceIds)]
+            evidence(evidenceIds)
+            const checked = await this.checkpointNotes(sessionId, project.id, action.observations ?? [], signal)
+            if (checked.problems.length) throw new HarnessError(['Nothing was saved.', ...checked.problems].join('\n'), 'INVALID_JUDGMENT')
+            return reviseJudgments(view.records, project.id, action, {
+              evidenceIds, observations: checkpoint?.observations ?? checked.observations,
+              ...(checkpoint && { checkpoint: { id: checkpoint.id, updatedAt: checkpoint.updatedAt } }),
+            })
+          }
           case 'checkpoint': {
             evidence(action.evidenceIds)
             const checkpoints = view.records.filter(item => item.kind === 'checkpoint')
@@ -993,14 +1077,21 @@ export class SecurityController {
               if (item.kind !== 'finding') throw new Error('Finding required')
               return { id: item.value.id, title: item.value.title, status: item.value.status }
             })
-            const { kind: _kind, findingIds: _findingIds, ...fields } = action
+            const { kind: _kind, findingIds: _findingIds, observations: notes, ...fields } = action
+            let observations = sameDirection?.observations
+            if (notes !== undefined) {
+              const checked = await this.checkpointNotes(sessionId, project.id, notes, signal)
+              if (checked.problems.length) throw invalidCheckpoint(checked.problems)
+              observations = checked.observations
+            }
             return [{ kind: 'checkpoint', value: checkpointSchema.parse({ ...fields,
+              ...(observations === undefined ? {} : { observations }),
               id: action.id ?? sameDirection?.id ?? randomUUID(), engagementId: project.id, findings,
               activityCursor: this.activity?.progress(project.id, sessionId).cursor,
               previousCheckpointId: sameDirection
                 ? sameDirection.previousCheckpointId ?? checkpoints.at(-2)?.id
                 : current?.id,
-              createdAt: sameDirection?.createdAt ?? Date.now(), updatedAt: Date.now(),
+              createdAt: sameDirection?.createdAt ?? Date.now(), updatedAt: Math.max(Date.now(), (sameDirection?.updatedAt ?? 0) + 1),
             }) }]
           }
           case 'web-target': {
@@ -1203,17 +1294,9 @@ export class SecurityController {
           case 'reopen': {
             const item = scoped('check', action.checkId)
             if (item.kind !== 'check' || item.value.status !== 'completed') throw new Error('Only completed checks can be reopened')
-            const affected = new Set<string>([item.value.id])
-            let added = true
-            while (added) {
-              added = false
-              for (const record of view.records) {
-                if (record.kind === 'check' && record.value.engagementId === project.id && !affected.has(record.value.id) && record.value.dependencies.some(id => affected.has(id))) {
-                  affected.add(record.value.id)
-                  added = true
-                }
-              }
-            }
+            const affected = dependentIds([item.value.id], view.records.flatMap(record =>
+              record.kind === 'check' && record.value.engagementId === project.id
+                ? [[record.value.id, record.value.dependencies] as const] : []))
             if (view.records.some(record => record.kind === 'delegation' && record.value.checkId
               && affected.has(record.value.checkId) && ['pending', 'running'].includes(record.value.status)))
               throw new Error('Cancel linked delegations and wait for cleanup before reopening checks')
@@ -1597,8 +1680,12 @@ export class SecurityController {
   projectView(projectId: string): WorkbenchView {
     const view = this.journal.view()
     this.project(view, projectId)
-    return { revision: view.revision, records: view.records.filter(item => item.kind !== 'binding' &&
-      (item.kind === 'engagement' ? item.value.id : item.value.engagementId) === projectId) }
+    return this.withObservationHistory({ revision: view.revision, records: view.records.filter(item => item.kind !== 'binding' &&
+      (item.kind === 'engagement' ? item.value.id : item.value.engagementId) === projectId) }, projectId)
+  }
+  private withObservationHistory(view: WorkbenchView, projectId: string): WorkbenchView {
+    const history = this.journal.checkpointObservationHistory(projectId)
+    return history.observations.length ? { ...view, observationHistory: history } : view
   }
   private openReportRead(projectId: string, reportId: string, signal: AbortSignal) {
     const record = this.projectView(projectId).records.find(item => item.kind === 'report' && item.value.id === reportId)

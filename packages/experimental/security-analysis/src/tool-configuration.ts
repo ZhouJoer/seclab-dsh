@@ -11,7 +11,7 @@ import { readToolSettings, standaloneTool, type SecurityToolPin, type SecurityTo
 import { toolboxCatalog } from './toolbox.ts'
 import { ghidraDistributionDirectory } from './ghidra-launcher.ts'
 import type { ToolDefinition } from './tool-definitions.ts'
-import type { ToolboxConfiguration, ToolboxFiles, ToolboxInventory } from './toolbox-types.ts'
+import type { ToolboxAdapter, ToolboxConfiguration, ToolboxFiles, ToolboxInventory } from './toolbox-types.ts'
 import type { SecurityEnvironment } from './workbench/providers.ts'
 import { supportsAdapterEnvironment, toolAdapters, type ToolAdapterDefinition } from './tool-adapter-catalog.ts'
 
@@ -27,6 +27,21 @@ export const toolConfigurationInput = z.union([z.object({
 }).strict(), z.object({ action: z.literal('bind'), id: z.string(), revision: z.string(),
   defaultEnvironmentId: z.string().min(1) }).strict(),
 z.object({ action: z.literal('reset-binding'), id: z.string(), revision: z.string() }).strict()])
+
+type AdapterIssue = {
+  status: 'unconfigured' | 'unavailable'
+  detail: string
+  prerequisite?: 'device'
+  missingInstallations?: string[]
+}
+
+type AdapterRoute = {
+  environmentIds: string[]
+  environmentId?: string
+  issue?: AdapterIssue
+}
+
+type TaskAdapter = ToolboxAdapter & Partial<Pick<AdapterIssue, 'detail' | 'missingInstallations'>>
 
 /** Live configuration changes apply only after an atomic file commit. */
 export class LocalToolConfiguration {
@@ -141,34 +156,72 @@ export class LocalToolConfiguration {
       throw new Error('Unsupported execution environment for ' + adapter.id + ': ' + id)
     return environment
   }
+  private resolveRoute(adapter: ToolAdapterDefinition, document: SecurityToolSettings,
+    scope?: readonly string[], requested?: string): AdapterRoute {
+    const binding = document.bindings[adapter.bindingId] ?? this.defaultBindings[adapter.bindingId]
+    const environmentIds = this.environments.filter(item => (!scope || scope.includes(item.id))
+      && supportsAdapterEnvironment(adapter, item)).map(item => item.id)
+    if (binding && scope && !scope.includes(binding))
+      return { environmentIds, issue: { status: 'unavailable', detail: 'Adapter binding is outside the task environments.' } }
+    if (requested && binding && requested !== binding)
+      throw new Error('Requested environment conflicts with the fixed binding for ' + adapter.bindingId + ': ' + binding)
+    if (requested && !scope?.includes(requested))
+      throw new Error('Requested environment is outside the task environments: ' + requested)
+    const id = binding ?? requested ?? (scope && environmentIds.length === 1 ? environmentIds[0] : undefined)
+    if (!id) {
+      if (!scope) return { environmentIds }
+      if (!environmentIds.length) return { environmentIds, issue: { status: 'unavailable', detail: 'No compatible task environment.' } }
+      return { environmentIds, issue: { status: 'unconfigured',
+        detail: 'Select environmentId for this call. Inheritance requires exactly one compatible task environment.' } }
+    }
+    const environment = this.adapterEnvironment(adapter, id)
+    const route = { environmentIds, environmentId: id }
+    if (adapter.requiresDevice && !environment.deviceId)
+      return { ...route, issue: { status: 'unconfigured', prerequisite: 'device', detail: 'Configure a deviceId in environment ' + id } }
+    const missing = adapter.installationIds.filter(dependency => !environment.tools.some(tool => tool.id === dependency))
+    if (missing.length) return { ...route, issue: { status: 'unconfigured', missingInstallations: missing,
+      detail: 'Configure an installation for ' + missing.join(', ') + ' in ' + id + '. Use Toolbox before retrying.' } }
+    return route
+  }
+  private adapters(document: SecurityToolSettings, scope?: readonly string[]): TaskAdapter[] {
+    return toolAdapters.map((adapter) => {
+      const { issue, ...route } = this.resolveRoute(adapter, document, scope)
+      const settings: ToolboxAdapter = {
+        id: adapter.id, toolName: adapter.toolName, provider: adapter.provider, operations: [...adapter.operations],
+        bindingId: adapter.bindingId, ...route,
+        ...(adapter.installationIds.length === 1 ? { installationId: adapter.installationIds[0] } : {}),
+        dependencies: adapter.probeIds.filter(id => id !== adapter.id),
+        bindingSource: Object.hasOwn(document.bindings, adapter.bindingId) ? 'operator' : this.defaultBindings[adapter.bindingId] ? 'deployment' : 'none',
+        status: issue?.status ?? 'unchecked',
+        ...(issue?.prerequisite ? { prerequisite: issue.prerequisite } : {}),
+      }
+      return scope && issue ? { ...settings, ...issue } : settings
+    })
+  }
+  /** Resolve task adapters from a single settings revision without probing installations.
+   * @param environmentIds - execution environments authorized by the project.
+   * @returns installation and routing requirements for each adapter.
+   */
+  taskAdapters(environmentIds: readonly string[]): TaskAdapter[] {
+    const document = this.document()
+    this.apply(document)
+    return this.adapters(document, environmentIds)
+  }
   /** Resolve an explicit binding or the task's unique compatible environment, without availability fallback.
    * @param tool - catalog identity.
-   * @param environmentIds - environments already authorized by the task.
+   * @param environmentIds - environments authorized by the task. Omit only outside a task to inspect a fixed binding.
    * @param requestedEnvironmentId - single-call selection; omission inherits a binding or unique candidate. Cannot override a binding.
    * @returns configured environment identity.
    */
-  route(tool: string, environmentIds: readonly string[] = [], requestedEnvironmentId?: string): string {
+  route(tool: string, environmentIds?: readonly string[], requestedEnvironmentId?: string): string {
     const adapter = toolAdapters.find(adapter => adapter.id === tool)
     if (!adapter) throw new Error('Unknown tool adapter: ' + tool)
     const document = this.document()
     this.apply(document)
-    const binding = document.bindings[adapter.bindingId] ?? this.defaultBindings[adapter.bindingId]
-    const candidates = this.environments.filter(item => environmentIds.includes(item.id) && supportsAdapterEnvironment(adapter, item))
-    if (requestedEnvironmentId && binding && requestedEnvironmentId !== binding)
-      throw new Error('Requested environment conflicts with the fixed binding for ' + adapter.bindingId + ': ' + binding)
-    if (requestedEnvironmentId && !environmentIds.includes(requestedEnvironmentId))
-      throw new Error('Requested environment is outside the task environments: ' + requestedEnvironmentId)
-    const id = binding ?? requestedEnvironmentId ?? (candidates.length === 1 ? candidates[0]?.id : undefined)
-    if (!id) throw new Error('Configure a default execution environment for ' + adapter.bindingId
-      + '; the task must authorize exactly one compatible environment to inherit it. Do not retry until configuration changes.')
-    if (environmentIds.length && !environmentIds.includes(id))
-      throw new Error('Adapter binding is outside the task environments: ' + id)
-    const environment = this.adapterEnvironment(adapter, id)
-    if (adapter.requiresDevice && !environment.deviceId) throw new Error('Configure a deviceId in environment ' + id)
-    const missing = adapter.installationIds.filter(dependency => !environment.tools.some(tool => tool.id === dependency))
-    if (missing.length) throw new Error('Configure an installation for ' + missing.join(', ') + ' in ' + id
-      + '. Open Toolbox once to configure these dependencies; do not retry until configuration changes.')
-    return environment.id
+    const route = this.resolveRoute(adapter, document, environmentIds, requestedEnvironmentId)
+    if (route.issue) throw new Error(route.issue.detail)
+    if (!route.environmentId) throw new Error('Configure a default execution environment for ' + adapter.bindingId)
+    return route.environmentId
   }
   /** Read the current editable installation configuration.
    * @param environmentId - selected local or managed Docker environment.
@@ -186,21 +239,8 @@ export class LocalToolConfiguration {
       environmentKind: environment.kind,
       environments: this.environments.filter(item => !item.externalContainer)
         .map(({ id, label, kind }) => ({ id, label, kind })),
-      bindings, adapters: toolAdapters.map((adapter) => {
-        const environmentId = bindings[adapter.bindingId]
-        const target = this.environments.find(item => item.id === environmentId)
-        const installed = target && adapter.installationIds.every(id => target.tools.some(tool => tool.id === id))
-        const device = !adapter.requiresDevice || !!target?.deviceId
-        return { id: adapter.id, toolName: adapter.toolName, provider: adapter.provider,
-          operations: [...adapter.operations], bindingId: adapter.bindingId,
-          ...(adapter.installationIds.length === 1 ? { installationId: adapter.installationIds[0] } : {}),
-          dependencies: adapter.probeIds.filter(id => id !== adapter.id),
-          environmentIds: this.environments.filter(item => supportsAdapterEnvironment(adapter, item)).map(item => item.id),
-          ...(environmentId ? { environmentId } : {}),
-          bindingSource: Object.hasOwn(document.bindings, adapter.bindingId) ? 'operator' : environmentId ? 'deployment' : 'none',
-          status: !environmentId || installed && device ? 'unchecked' : 'unconfigured',
-          ...(!device && environmentId ? { prerequisite: 'device' as const } : {}) }
-      }), tools: [...ids].filter(id =>
+      bindings, adapters: this.adapters(document),
+      tools: [...ids].filter(id =>
         !toolboxCatalog.some(tool => tool.id === id && !tool.commands.length)).map((id) => {
         const tool = environment.tools.find(tool => tool.id === id)
         const directory = id === 'ghidra-headless' && tool ? ghidraDistributionDirectory(tool.prefixArgs ?? []) : undefined

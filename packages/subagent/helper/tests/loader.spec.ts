@@ -18,10 +18,12 @@ import Sessions, { Session, SessionId } from '@deepseek-ai/dsh-session'
 import Projections from '@deepseek-ai/dsh-session-projection'
 import Subagents from '@deepseek-ai/dsh-subagent'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import Tools, { defineContentToolFixture } from '@deepseek-ai/dsh-tools'
+import Tools from '@deepseek-ai/dsh-tools'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
+import { defineContentToolFixture, executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import WorkingDirectory from '@deepseek-ai/dsh-working-directory'
 import { MockAdapter, maxTokensResponse, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
-import Helper, { installOutputRecovery } from '../src/index.ts'
+import Helper, { type OutputRecoveryOptions } from '../src/index.ts'
 import { AdvisorPromptConflictError } from '../src/failure.ts'
 import type { ApiConsultationRecovery, ConsultationId } from '../src/types.ts'
 
@@ -48,11 +50,11 @@ async function load(script: ConstructorParameters<typeof MockAdapter>[0], comple
   let reads = 0
   const modules = new Map<string, unknown>([
     ['llm', Llm], ['sessions', Sessions], ['projections', Projections], ['prompt', SystemPrompt],
-    ['tools', Tools], ['agents', Agents], ['loop', AgentLoop], ['commands', Commands],
+    ['tools', Tools], ['tool-registry-native', NativeToolRegistry], ['agents', Agents], ['loop', AgentLoop], ['commands', Commands],
     ['fs', FsLocal], ['working-directory', WorkingDirectory], ['subagents', Subagents], ['helper', Helper],
     ['fixture', { inject: ['llm', 'tools', 'systemPrompt'], apply(ctx: Context) {
       ctx.effect(() => ctx.llm.registerAdapter(['fixture'], adapter))
-      ctx.systemPrompt.section({ name: 'fixture:execution-policy', order: 20000, text: POLICY, complete })
+      ctx.systemPrompt.section({ name: 'fixture:execution-policy', order: ctx.systemPrompt.getSectionOrder('HARNESS_SOURCE'), text: POLICY, complete })
       ctx.tools.register(defineContentToolFixture({ name: 'read', description: 'Read an observation', parameters: {},
         execute: async () => { reads++; return [{ type: 'text', text: 'Read observation' }] } }))
       ctx.on('session/created', (session) => { if (session.header.origin === 'subagent') children.push(session) })
@@ -79,14 +81,15 @@ async function load(script: ConstructorParameters<typeof MockAdapter>[0], comple
     provider: 'fixture', model: 'review', reasoningEffort: 'high', maxTokens: 256, toolAccess: 'none',
     ...recovery === undefined ? {} : { recovery },
   })
-  const manual = (callId = ToolCallId('manual-call')) => parent.ctx.tools.execute({ name: 'advisor', callId,
+  const manual = (callId = ToolCallId('manual-call')) => executeToolFixture(parent.ctx, { name: 'advisor', callId,
     arguments: { reason: 'Read evidence', question: 'Inspect the observation.' }, agent: parent,
     signal: new AbortController().signal })
   const askParent = async () => {
     parent.followup(createUserMessage({ content: [{ type: 'text', text: 'Continue the task.' }], source: { kind: 'user' } }))
     await parent.whenIdle()
   }
-  return { ctx, parent, adapter, children, automatic, manual, askParent, reads: () => reads }
+  const installRecovery = (options: OutputRecoveryOptions) => ctx.helper.installOutputRecovery(parent, options)
+  return { ctx, parent, adapter, children, automatic, manual, askParent, installRecovery, reads: () => reads }
 }
 
 describe('tool-free Advisor role through the Loader', () => {
@@ -106,7 +109,7 @@ describe('tool-free Advisor role through the Loader', () => {
       expect(systemText(request.messages).endsWith(role)).toBe(true)
       expect(request.tools ?? []).toEqual([])
     }
-    expect(JSON.stringify(adapter.requests[1]!.messages)).toContain('The advisor has no tool access')
+    expect(JSON.stringify(adapter.requests[1]!.messages)).toContain('unknown tool \\"read\\"')
     const child = children[0]!
     const restored = Session.fromRestore(child.id, child.snapshotEvents(), child.header, child.inheritedEventCount, 'shared-frozen')
     expect(systemText(restored.deriveMessages())).toBe(systemText(adapter.requests[0]!.messages))
@@ -135,7 +138,7 @@ describe('tool-free Advisor role through the Loader', () => {
     expect(conflict?.message).toContain('Use composable system sections')
     expect(adapter.requests).toHaveLength(0)
     expect(ctx.agents.list()).toEqual([parent])
-    expect(ctx.sessionProjections.stateOf(parent.session, 'helper')?.calls[0]?.status).toBe('error')
+    expect(ctx.helper.state(parent).calls[0]?.status).toBe('error')
     const ending = children[0]!.snapshotEvents().findLast(event => event.type === 'turn/end')
     if (ending?.data.reason.kind !== 'error') throw new Error('Expected a persisted failed turn')
     expect(ending.data.reason.error.message).toContain('Use composable system sections')
@@ -156,7 +159,7 @@ describe('tool-free Advisor role through the Loader', () => {
     abort.abort()
     await outcome
     expect(ctx.agents.list()).toEqual([parent])
-    expect(ctx.sessionProjections.stateOf(parent.session, 'helper')?.calls[0]?.status).toBe('aborted')
+    expect(ctx.helper.state(parent).calls[0]?.status).toBe('aborted')
     expect((await manual()).isError).not.toBe(true)
     await askParent()
     expect(adapter.requests.slice(1).map(request => systemText(request.messages).includes(ROLE_HEADING))).toEqual([false, false])
@@ -208,7 +211,7 @@ describe('bounded Advisor delivery through the Loader', () => {
     expect(events.filter(event => event.type === 'turn/end').map(event => event.data.reason.kind)).toEqual(['max-tokens', 'completed'])
     const notice = events.filter(event => event.type === 'user/message').find(event => event.data.source.kind === 'helper-output-recovery')
     expect(notice?.data.content).toMatchSnapshot('delivery recovery request')
-    expect(ctx.sessionProjections.stateOf(parent.session, 'helper')?.calls[0]).toMatchObject({ status: 'completed',
+    expect(ctx.helper.state(parent).calls[0]).toMatchObject({ status: 'completed',
       reasoningEffort: 'low', usage: { inputTokens: 20, outputTokens: 'Unfinished claim'.length + 'Verified observation; one unresolved check.'.length } })
     expect(ctx.agents.list()).toEqual([parent])
   })
@@ -217,7 +220,7 @@ describe('bounded Advisor delivery through the Loader', () => {
     const { ctx, parent, adapter, automatic } = await load([maxTokensResponse('Partial')])
     await expect(automatic(undefined, policy)).rejects.toMatchObject({ cause: { code: 'ADVISOR_OUTPUT_INCOMPLETE', reason: 'max-tokens', recoveryAttempted: false } })
     expect(adapter.requests).toHaveLength(1)
-    expect(ctx.sessionProjections.stateOf(parent.session, 'helper')?.calls[0]?.status).toBe('error')
+    expect(ctx.helper.state(parent).calls[0]?.status).toBe('error')
     expect(ctx.agents.list()).toEqual([parent])
   })
 
@@ -276,7 +279,7 @@ describe('bounded Advisor delivery through the Loader', () => {
     abort.abort()
     await outcome
     expect(adapter.requests[1]?.signal?.aborted).toBe(true)
-    expect(ctx.sessionProjections.stateOf(parent.session, 'helper')?.calls[0]?.status).toBe('aborted')
+    expect(ctx.helper.state(parent).calls[0]?.status).toBe('aborted')
     expect(ctx.agents.list()).toEqual([parent])
   })
 
@@ -306,8 +309,8 @@ describe('bounded Advisor delivery through the Loader', () => {
 
 describe('response delivery on a continuing main agent', () => {
   it('does not apply a main-agent recovery controller to its Advisor child', async () => {
-    const { parent, adapter, automatic } = await load([maxTokensResponse('Child fragment'), textResponse('Child report')])
-    const main = installOutputRecovery(parent, { reasoningEffort: 'low', maxTokens: 64, resetOnUserInput: true })
+    const { adapter, automatic, installRecovery } = await load([maxTokensResponse('Child fragment'), textResponse('Child report')])
+    const main = installRecovery({ reasoningEffort: 'low', maxTokens: 64, resetOnUserInput: true })
     expect(await automatic(undefined, { reasoningEffort: 'low', maxTokens: 96 })).toBe('Child report')
     expect(main.state.everUsed).toBe(false)
     expect(main.state.latest).toBeUndefined()
@@ -315,17 +318,17 @@ describe('response delivery on a continuing main agent', () => {
   })
 
   it('restores normal controls and tools for the next human task and retains the allowance on reinstall', async () => {
-    const { parent, adapter, askParent } = await load([
+    const { parent, adapter, askParent, installRecovery } = await load([
       maxTokensResponse('Partial'), textResponse('First report'), textResponse('New human task completed'),
     ])
     parent.options.reasoningEffort = ReasoningEffortId('high')
     parent.options.maxTokens = 512
-    const recovery = installOutputRecovery(parent, { reasoningEffort: 'low', maxTokens: 96, resetOnUserInput: true })
+    const recovery = installRecovery({ reasoningEffort: 'low', maxTokens: 96, resetOnUserInput: true })
     await askParent()
     expect(recovery.state.attempt?.endReason).toBe('completed')
     expect(adapter.requests).toHaveLength(2)
     await recovery.dispose()
-    const replacement = installOutputRecovery(parent, { reasoningEffort: 'low', maxTokens: 96, resetOnUserInput: true })
+    const replacement = installRecovery({ reasoningEffort: 'low', maxTokens: 96, resetOnUserInput: true })
     expect(replacement.state.usedSinceUser).toBe(true)
     await askParent()
     expect(adapter.requests[2]).toMatchObject({ reasoningEffort: 'high', maxTokens: 512 })
@@ -334,17 +337,13 @@ describe('response delivery on a continuing main agent', () => {
   })
 
   it('applies delivery effort after the live model selector and restores it after unloading without reinstall', async () => {
-    const { parent, adapter, askParent } = await load([
+    const { parent, adapter, askParent, installRecovery } = await load([
       maxTokensResponse('Partial'), textResponse('Report'), textResponse('New human task'),
     ])
     parent.options.reasoningEffort = ReasoningEffortId('high')
     parent.options.maxTokens = 512
-    installModelSelection(parent.ctx, {
-      get current() { return { provider: 'fixture', model: 'parent',
-        reasoningEffort: parent.session.requestHeader()?.config.reasoningEffort ?? ReasoningEffortId('high') } },
-      assembled: undefined,
-    })
-    const recovery = installOutputRecovery(parent, { reasoningEffort: 'low', maxTokens: 96, resetOnUserInput: true })
+    installModelSelection(parent.ctx)
+    const recovery = installRecovery({ reasoningEffort: 'low', maxTokens: 96, resetOnUserInput: true })
     await askParent()
     expect(adapter.requests[1]).toMatchObject({ reasoningEffort: 'low', maxTokens: 96 })
     await recovery.dispose()
@@ -355,12 +354,12 @@ describe('response delivery on a continuing main agent', () => {
   })
 
   it('retains unloaded config restoration when a request fails before its header commits', async () => {
-    const { parent, adapter, askParent } = await load([
+    const { parent, adapter, askParent, installRecovery } = await load([
       maxTokensResponse('Partial'), textResponse('Report'), textResponse('New task after request failure'),
     ])
     parent.options.reasoningEffort = ReasoningEffortId('high')
     parent.options.maxTokens = 512
-    const recovery = installOutputRecovery(parent, { reasoningEffort: 'low', maxTokens: 96, resetOnUserInput: true })
+    const recovery = installRecovery({ reasoningEffort: 'low', maxTokens: 96, resetOnUserInput: true })
     await askParent()
     await recovery.dispose()
     const off = parent.ctx.on('agent/request', async ({ agent }, next) => {
@@ -375,24 +374,23 @@ describe('response delivery on a continuing main agent', () => {
   })
 
   it('retires unloaded restoration when a different route commits its next header', async () => {
-    const { parent, adapter, askParent } = await load([
+    const { parent, adapter, askParent, installRecovery } = await load([
       maxTokensResponse('Partial'), textResponse('Report'), textResponse('Other model'), textResponse('Original model selected again'),
     ])
     parent.options.maxTokens = 512
-    const selection = { current: { provider: 'fixture', model: 'parent', reasoningEffort: ReasoningEffortId('high') }, assembled: undefined }
-    installModelSelection(parent.ctx, selection)
-    const recovery = installOutputRecovery(parent, { reasoningEffort: 'low', maxTokens: 96, resetOnUserInput: true })
+    installModelSelection(parent.ctx)
+    const recovery = installRecovery({ reasoningEffort: 'low', maxTokens: 96, resetOnUserInput: true })
     await askParent()
     await recovery.dispose()
-    selection.current = { provider: 'fixture', model: 'different', reasoningEffort: ReasoningEffortId('low') }
+    parent.model.select({ provider: 'fixture', model: 'different', reasoningEffort: ReasoningEffortId('low') })
     await askParent()
-    selection.current = { provider: 'fixture', model: 'parent', reasoningEffort: ReasoningEffortId('low') }
+    parent.model.select({ provider: 'fixture', model: 'parent', reasoningEffort: ReasoningEffortId('low') })
     await askParent()
     expect(adapter.requests[3]).toMatchObject({ model: 'parent', reasoningEffort: 'low', maxTokens: 96 })
   })
 
   it('keeps delivery guards through cancellation and drains before unloading', async () => {
-    const { parent, adapter, askParent, reads } = await load([
+    const { parent, adapter, askParent, installRecovery, reads } = await load([
       maxTokensResponse('Partial'), textResponse('New human task'),
     ])
     parent.options.reasoningEffort = ReasoningEffortId('high')
@@ -410,14 +408,14 @@ describe('response delivery on a continuing main agent', () => {
         yield* toolCallResponse('late-delivery-read', 'read', {})
       })()
     })
-    const recovery = installOutputRecovery(parent, { reasoningEffort: 'low', maxTokens: 96, resetOnUserInput: true })
+    const recovery = installRecovery({ reasoningEffort: 'low', maxTokens: 96, resetOnUserInput: true })
     const work = askParent()
     const request = await entered.promise
     let settled = false
     const disposal = recovery.dispose().then(() => { settled = true })
     try {
       expect(request.signal?.aborted).toBe(true)
-      const guarded = await parent.ctx.tools.execute({ agent: parent, callId: ToolCallId('during-delivery-drain'),
+      const guarded = await executeToolFixture(parent.ctx, { agent: parent, callId: ToolCallId('during-delivery-drain'),
         name: 'read', arguments: {}, signal: new AbortController().signal })
       expect(guarded.isError).toBe(true)
       expect(guarded.content).toEqual([{ type: 'text', text: 'Error: Response delivery cannot execute tools. Return the final report from the available evidence.' }])
@@ -434,8 +432,8 @@ describe('response delivery on a continuing main agent', () => {
   })
 
   it('gives an already queued human task precedence over recovery', async () => {
-    const { parent, adapter, askParent } = await load([maxTokensResponse('Partial'), textResponse('Human task')])
-    installOutputRecovery(parent, { reasoningEffort: 'low', maxTokens: 96, resetOnUserInput: true })
+    const { parent, adapter, askParent, installRecovery } = await load([maxTokensResponse('Partial'), textResponse('Human task')])
+    installRecovery({ reasoningEffort: 'low', maxTokens: 96, resetOnUserInput: true })
     let queued = false
     parent.ctx.on('agent/turn-stopping', () => {
       if (queued) return
@@ -449,8 +447,8 @@ describe('response delivery on a continuing main agent', () => {
   })
 
   it('withdraws an unclaimed recovery when a new human task arrives', async () => {
-    const { parent, adapter, askParent } = await load([maxTokensResponse('Partial'), textResponse('New human task')])
-    const recovery = installOutputRecovery(parent, { reasoningEffort: 'low', maxTokens: 96, resetOnUserInput: true })
+    const { parent, adapter, askParent, installRecovery } = await load([maxTokensResponse('Partial'), textResponse('New human task')])
+    const recovery = installRecovery({ reasoningEffort: 'low', maxTokens: 96, resetOnUserInput: true })
     let delivered = false
     parent.ctx.on('agent/inbox/inserted', ({ agent, message }) => {
       if (agent === parent && message.source.kind === 'helper-output-recovery' && !delivered) {
@@ -467,9 +465,9 @@ describe('response delivery on a continuing main agent', () => {
   })
 
   it('restores the next request when human steering arrives after recovery was claimed', async () => {
-    const { parent, adapter, askParent } = await load([maxTokensResponse('Partial'), textResponse('Existing report'), textResponse('Human steering applied')])
+    const { parent, adapter, askParent, installRecovery } = await load([maxTokensResponse('Partial'), textResponse('Existing report'), textResponse('Human steering applied')])
     parent.options.reasoningEffort = ReasoningEffortId('high')
-    const recovery = installOutputRecovery(parent, { reasoningEffort: 'low', maxTokens: 96, resetOnUserInput: true })
+    const recovery = installRecovery({ reasoningEffort: 'low', maxTokens: 96, resetOnUserInput: true })
     let steered = false
     parent.ctx.on('agent/inbox/claimed', ({ agent, message }) => {
       if (agent === parent && message.source.kind === 'helper-output-recovery' && !steered) {

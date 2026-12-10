@@ -1,7 +1,7 @@
 /** Native conversation and sidebar entries addressing the exact security task. @module */
-import type { InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import { MenuItemButton, Tooltip, IconShieldOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { MenuItemButton, Tooltip, IconShieldOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { DirectoryHooks, SecurityDirectorySnapshot } from './directory.ts'
 import type { NS } from './locales.ts'
 import css from './Navigation.module.css'

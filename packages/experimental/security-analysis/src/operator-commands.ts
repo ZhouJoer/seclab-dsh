@@ -1,7 +1,6 @@
 /** Human-authored CLI and chat commands for the security workbench. @module */
 import type { Context } from '@deepseek-ai/cordis'
-import { CommandDefinitionId } from '@deepseek-ai/dsh-commands/brand'
-import type {} from '@deepseek-ai/dsh-commands'
+import { CommandDefinitionId } from '@deepseek-ai/dsh-commands'
 import type {} from './workbench/index.ts'
 
 /** Required human command and security services. */

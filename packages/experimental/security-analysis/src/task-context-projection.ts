@@ -30,13 +30,7 @@ const stateSchema = z.object({
   retained: z.number().int().nonnegative().transform(SessionSeq).nullable(),
 }).strict()
 type ContextState = z.infer<typeof stateSchema>
-declare module '@deepseek-ai/dsh-session-projection/types' {
-  interface SessionProjectionStateMap {
-    securityTaskContext: ContextState
-  }
-}
-
-const projection: ProjectionDefinition<'securityTaskContext'> = {
+const projection: ProjectionDefinition<'securityTaskContext', ContextState> = {
   key: 'securityTaskContext', stateSchema, stateVersion: 0,
   init: () => ({ latest: null, retained: null }),
   apply(state, event) {
@@ -57,12 +51,12 @@ const projection: ProjectionDefinition<'securityTaskContext'> = {
  * @param maxBytes - complete rendered snapshot limit.
  * @returns candidate message producer; the normal loop commits candidates after pre-step accepts.
  */
-export function installTaskContext(ctx: Context,
+export async function installTaskContext(ctx: Context,
   resolve: (agent: Agent) => { projectId: EngagementId | null; context: TaskContext | undefined },
-  maxBytes: number): (agent: Agent) => UserMessage | undefined {
-  ctx.sessionProjections.register(projection)
+  maxBytes: number): Promise<(agent: Agent) => UserMessage | undefined> {
+  const projectionHandle = await ctx.sessionProjections.register(projection)
   const project = (agent: Agent): UserMessage | undefined => {
-    const state = ctx.sessionProjections.stateOf(agent.session, 'securityTaskContext')
+    const state = projectionHandle.stateOf(agent.session)
     const current = resolve(agent)
     const context = resolveTaskContext(current.context, maxBytes)
     if (!context && !state?.latest && !current.projectId) return undefined

@@ -1,6 +1,6 @@
 /** On-demand skill reads from committed task Sessions; counts do not imply compliance. @module */
 import { useEffect, useState } from 'react'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SecuritySkillUsagePage } from '@deepseek-ai/dsh-experimental-security-analysis/client'
 import type { NS } from './locales.ts'
 import css from './Dashboard.module.css'

@@ -2,6 +2,43 @@
 import { recordSchema } from '@deepseek-ai/dsh-experimental-security-analysis/src/workbench/model.ts'
 import type { WorkbenchView } from '@deepseek-ai/dsh-experimental-security-analysis/client'
 
+/** Create a checkpoint for an archive whose entries have not been opened.
+ * @returns a saved excerpt and its source in a committed tool result.
+ */
+export function archiveCheckpointFixture(): WorkbenchView {
+  return { revision: 1, records: [recordSchema.parse({ kind: 'checkpoint', value: {
+    id: 'directory', engagementId: 'project', phase: 'recon', title: 'Read archive directory',
+    reason: 'Inventory the archive', summary: 'The directory lists an appendix.', next: 'Read the appendix.',
+    evidenceIds: [], findings: [], createdAt: 1, updatedAt: 2,
+    observations: [{ sessionId: 'archive-session', callId: 'archive-directory-reader', resultSeq: 18,
+      quote: 'entry: appendix.txt\n  pages: 4', scope: 'Directory listing only.', unknown: 'The four pages have not been read.' }],
+  } })] }
+}
+
+/** An archive entry was corrected and a separate page count lost its supporting judgment.
+ * @returns linked interpretations and the saved directory observation.
+ */
+export function archiveJudgmentFixture(): WorkbenchView {
+  const checkpoint = archiveCheckpointFixture().records.find(item => item.kind === 'checkpoint')!.value
+  const base = { engagementId: 'project', dependsOn: [], evidenceIds: [], observations: [] }
+  const judgments = [
+    { ...base, id: 'old', title: 'The appendix is missing', status: 'superseded', replacedBy: 'current' },
+    { ...base, id: 'current', title: 'The directory lists the appendix', status: 'active', replaces: 'old',
+      checkpoint: { id: checkpoint.id, updatedAt: checkpoint.updatedAt }, evidenceIds: ['listing'], observations: checkpoint.observations,
+      comparison: { criterion: 'Look for the exact entry name.', result: 'The listing contains appendix.txt.', outcome: 'supports' } },
+    { ...base, id: 'count', title: 'All pages are present', status: 'withdrawn', reason: 'Only the directory was read.' },
+    { ...base, id: 'complete', title: 'The archive is complete', status: 'stale', dependsOn: ['count'] },
+  ]
+  return { revision: 8, records: [
+    { kind: 'checkpoint', value: { ...checkpoint, evidenceIds: ['listing'] } },
+    recordSchema.parse({ kind: 'evidence', value: { id: 'listing', engagementId: 'project', assetId: 'archive',
+      title: 'Directory listing', summary: 'One appendix', artifact: { sha256: 'a'.repeat(64), size: 12, mediaType: 'text/plain' },
+      provider: 'source', operation: 'read', toolVersion: '1', request: {}, source: { sessionId: 'archive-session', callId: 'archive-directory-reader' },
+      incomplete: false, method: 'static', createdAt: 1 } }),
+    ...judgments.map(value => recordSchema.parse({ kind: 'judgment', value })),
+  ] }
+}
+
 /** Create independently mutable records for each graph test.
  * @returns project records including one missing historical reference.
  */

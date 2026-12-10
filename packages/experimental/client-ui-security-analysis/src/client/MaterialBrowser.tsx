@@ -1,13 +1,13 @@
 /** Expandable material snapshots with file previews and framework-owned reads. @module */
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { useState } from 'react'
-import type { PropsRenderFactories, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsRenderFactories, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { MaterialBrowserView } from '@deepseek-ai/dsh-experimental-security-analysis/client'
-import { CodeBlock, IconFolderCloseRegular, IconFolderOpenRegular, StateDot } from '@deepseek-ai/dsh-client-ui-primitives'
+import { CodeBlock, IconFolderCloseRegular, IconFolderOpenRegular, StateDot } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { NS } from './locales.ts'
 import css from './MaterialBrowser.module.css'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface ResourceProtocolMap {
     /** Immutable project material directory or file content. */
     'security-material': MaterialBrowserView

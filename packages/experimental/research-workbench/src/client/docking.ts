@@ -1,6 +1,6 @@
 /** Native docking geometry for research documents; drafts remain in the research store. @module */
-import type { DockIntents, DockLabels, LayoutState, PaneId, TabId } from '@deepseek-ai/dsh-client-ui-dockkit'
-import type { FactoryComponentPropsOf } from '@deepseek-ai/dsh-client-ui-slots'
+import type { DockIntents, DockLabels, LayoutState, PaneId, TabId } from '@deepseek-ai/dsh-client-ui-dockkit/client'
+import type { FactoryComponentPropsOf } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ResearchState } from './store.ts'
 import './slots.ts'
 

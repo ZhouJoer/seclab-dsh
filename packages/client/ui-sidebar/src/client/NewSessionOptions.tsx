@@ -1,7 +1,7 @@
 /** Shared menu for plugin-contributed conversation creation modes. @module */
 import { useState } from 'react'
-import { Menu, MenuItemButton, IconChevronDownOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { FactoryComponentPropsOf } from '@deepseek-ai/dsh-client-ui-slots'
+import { Menu, MenuItemButton, IconChevronDownOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { FactoryComponentPropsOf } from '@deepseek-ai/dsh-client-ui-slots/client'
 
 /** Render the creation menu beside the ordinary one-click new-chat button.
  * @param props - native creation action and contributed menu entries.

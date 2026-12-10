@@ -1,7 +1,7 @@
 /** Collapsible task-level authorization and background editor. @module */
 import { useState } from 'react'
-import { StateDot } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import { StateDot } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { resolveTaskContext, type TaskContext } from '@deepseek-ai/dsh-experimental-security-analysis/client'
 import { TaskContextFields, taskContextIssue } from './TaskContextFields.tsx'
 import type { NS } from './locales.ts'

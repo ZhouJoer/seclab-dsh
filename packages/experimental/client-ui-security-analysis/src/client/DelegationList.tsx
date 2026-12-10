@@ -1,5 +1,5 @@
 /** Question-scoped child work and coordinator decisions from committed project records. @module */
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SecurityDelegation, WorkbenchView } from '@deepseek-ai/dsh-experimental-security-analysis/client'
 import type { NS, SecurityKey } from './locales.ts'
 import { TechnicalDetails } from './TechnicalDetails.tsx'
