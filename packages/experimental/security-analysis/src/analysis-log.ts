@@ -113,7 +113,8 @@ export function* analysisResults(events: readonly SessionEvent[], inherited: num
  * @param projectId - Required original project binding.
  * @returns Local pairs with an explicit citation eligibility flag.
  */
-export function checkpointSources(events: readonly SessionEvent[], inherited: number, projectId: string) {
+export function checkpointSources(events: readonly SessionEvent[], inherited: number,
+  projectId: string): ReturnType<typeof recordedResults> {
   return recordedResults(events, inherited, projectId)
 }
 

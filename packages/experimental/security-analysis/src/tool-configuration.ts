@@ -202,7 +202,7 @@ export class LocalToolConfiguration {
    * @param environmentIds - execution environments authorized by the project.
    * @returns installation and routing requirements for each adapter.
    */
-  taskAdapters(environmentIds: readonly string[]) {
+  taskAdapters(environmentIds: readonly string[]): TaskAdapter[] {
     const document = this.document()
     this.apply(document)
     return this.adapters(document, environmentIds)

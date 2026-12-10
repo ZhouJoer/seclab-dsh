@@ -15,18 +15,20 @@ export const judgmentStates = {
  * @param judgment - interpretation with an optional direction reference.
  * @returns the matching direction, if its identity and update time both match.
  */
-export function citedDirection(view: WorkbenchView, judgment: Judgment) {
+export function citedDirection(view: WorkbenchView, judgment: Judgment): SecurityRecord | undefined {
   const source = judgment.checkpoint
   if (!source) return
   return view.records.find(item => item.kind === 'checkpoint' && item.value.id === source.id && item.value.updatedAt === source.updatedAt)
 }
 
+type JudgmentLink = { kind: 'judgment' | 'evidence'; id: string; relation: SecurityKey; outgoing: boolean }
+
 /** Orient dependencies and replacements from the earlier record to the later judgment.
  * @param judgment - the saved references on one judgment.
  * @returns links shared by the timeline and investigation graph.
  */
-export function judgmentReferences(judgment: Judgment) {
-  const links: { kind: 'judgment' | 'evidence'; id: string; relation: SecurityKey; outgoing: boolean }[] = []
+export function judgmentReferences(judgment: Judgment): JudgmentLink[] {
+  const links: JudgmentLink[] = []
   for (const id of judgment.evidenceIds) links.push({ kind: 'evidence', id, relation: 'graphBasis', outgoing: false })
   for (const id of judgment.dependsOn) links.push({ kind: 'judgment', id, relation: 'judgmentUsedBy', outgoing: false })
   if (judgment.replaces) links.push({ kind: 'judgment', id: judgment.replaces, relation: 'judgmentReplacedBy', outgoing: false })

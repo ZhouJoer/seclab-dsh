@@ -154,7 +154,11 @@ export class SecurityActivityStore {
    * @param checkpoint - latest direction; legacy checkpoints use their saved update time.
    * @returns Current cursor, uncovered start count and status of the newest such start. Late settlements never reorder starts.
    */
-  progress(projectId: string, sessionId: string, checkpoint?: SecurityCheckpoint) {
+  progress(projectId: string, sessionId: string, checkpoint?: SecurityCheckpoint): {
+    cursor: number
+    pending: number
+    latest: Pick<SecurityActivity, 'callId' | 'status' | 'incomplete'> | undefined
+  } {
     let pending = 0
     let latest: SecurityActivity | undefined
     for (const row of this.records.values()) {
