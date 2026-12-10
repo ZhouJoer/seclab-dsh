@@ -7,8 +7,10 @@ import type { PropsRenderFactories, PropsLocale } from '@deepseek-ai/dsh-client-
 import type { WorkbenchView } from '@deepseek-ai/dsh-experimental-security-analysis/client'
 import type { ActivityActions } from './ActivityPanel.tsx'
 import type { ProjectActivity } from './useProjectActivity.ts'
-import { investigation, visibleInvestigation, type InvestigationNode } from './investigation.ts'
+import { investigation, relativeRelation, visibleInvestigation, type InvestigationNode } from './investigation.ts'
 import { TechnicalDetails } from './TechnicalDetails.tsx'
+import { CheckpointNotes } from './CheckpointNotes.tsx'
+import { JudgmentDetails } from './Judgments.tsx'
 import { EvidencePreview } from './EvidencePreview.tsx'
 import { HttpHistory, type HttpReadActions } from './HttpHistory.tsx'
 import type { NS, SecurityKey } from './locales.ts'
@@ -24,7 +26,7 @@ type Props = PropsRenderFactories & PropsLocale<typeof NS> & Pick<ActivityAction
   httpRead?: HttpReadActions
 }
 const kinds: Record<InvestigationNode['record']['kind'], SecurityKey> = {
-  engagement: 'graphOutcome',
+  engagement: 'graphOutcome', judgment: 'judgment',
   asset: 'graphMaterial', check: 'graphCheck', checkpoint: 'graphDirection', delegation: 'graphDelegation',
   evidence: 'graphEvidence', finding: 'graphFinding', plan: 'graphPlan', review: 'graphReview', report: 'reports',
 }
@@ -118,13 +120,11 @@ export function InvestigationGraph(props: Props) {
     const value = investigation(props.view)
     for (const node of value.nodes) {
       if (node.record.kind !== 'checkpoint') continue
-      const brief = props.activity.briefs.find(item => item.checkpointId === node.record.value.id)
-      if (brief && brief.updatedAt > node.record.value.updatedAt) node.summary = brief.text
       node.running = props.activity.usage.some(item => item.checkpointId === node.record.value.id && item.running > 0)
       if (node.running) node.state = 'running'
     }
     return value
-  }, [props.view, props.activity.briefs, props.activity.usage])
+  }, [props.view, props.activity.usage])
   const [selected, setSelected] = useState('')
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('all')
@@ -166,12 +166,17 @@ export function InvestigationGraph(props: Props) {
   const placed = useMemo(() => investigationPositions(topology), [topology])
   const title = (node: InvestigationNode) => node.record.kind === 'report'
     ? `${t('revision')} ${node.record.value.revision}` : node.title || t('unavailableReference')
+  const hasJudgments = graph.nodes.some(node => node.record.kind === 'judgment')
+  const kindLabel = (node: InvestigationNode) => node.record.kind === 'checkpoint' && hasJudgments
+    ? t('judgmentStage') : t(kinds[node.record.kind])
   const nodes: CardNode[] = visible.map((node) => {
     const position = placed.get(node.id)
     if (!position) throw new Error('Missing investigation node layout')
+    const state = node.state ? t(node.state) : !graph.edges.some(edge => edge.source === node.id || edge.target === node.id) ? t('graphUnlinked') : ''
+    const isJudgment = node.record.kind === 'judgment'
     return { id: node.id, type: 'investigation', position,
-      selected: selected === node.id, data: { title: title(node), summary: node.summary, kind: t(kinds[node.record.kind]),
-        state: node.state ? t(node.state) : !graph.edges.some(edge => edge.source === node.id || edge.target === node.id) ? t('graphUnlinked') : '',
+      selected: selected === node.id, data: { title: title(node), summary: node.summary,
+        kind: isJudgment ? kindLabel(node) + ' · ' + state : kindLabel(node), state: isJudgment ? '' : state,
         attention: node.attention, select: () => { select(node.id) } } }
   })
   const adjacent = chosen ? graph.edges.filter(edge => edge.source === chosen.id || edge.target === chosen.id) : []
@@ -196,24 +201,30 @@ export function InvestigationGraph(props: Props) {
     <div className={css.workspace}>
       <div className={css.visual}>
         {!visible.length ? <p className={css.empty}>{t(graph.nodes.length ? 'graphNoMatches' : 'graphEmpty')}</p>
-          : mode === 'graph' ? <ReactFlowProvider><Canvas navigation={JSON.stringify([query, filter, focus, expanded])} nodes={nodes} edges={edges.map(edge => ({ ...edge,
+          : mode === 'graph' ? <ReactFlowProvider><Canvas navigation={JSON.stringify([query, filter, focus, expanded, Boolean(chosen)])} nodes={nodes} edges={edges.map(edge => ({ ...edge,
             ariaLabel: `${graph.nodes.find(node => node.id === edge.source)?.title || t('unavailableReference')} · ${t(edge.relation)} · ${graph.nodes.find(node => node.id === edge.target)?.title || t('unavailableReference')}`,
             style: edge.relation === 'graphOpposes' ? { stroke: 'var(--dsw-alias-state-error-primary)', strokeDasharray: '5 4' } : {},
             label: edge.source === selected || edge.target === selected || edge.relation === 'graphOpposes' ? t(edge.relation) : undefined }))} t={t} /></ReactFlowProvider>
             : <div className={css.list}>{visible.map(node => <button key={node.id} aria-pressed={selected === node.id}
               onClick={() => { select(node.id) }}>
-              <span className={css.kind}>{t(kinds[node.record.kind])}{node.state && <> · {t(node.state)}</>}</span>
+              <span className={css.kind}>{kindLabel(node)}{node.state && <> · {t(node.state)}</>}</span>
               <strong>{title(node)}</strong><span>{node.summary}</span>
               {!graph.edges.some(edge => edge.source === node.id || edge.target === node.id) && <small>{t('graphUnlinked')}</small>}
             </button>)}</div>}
       </div>
       {chosen && <aside ref={inspector} tabIndex={-1} className={css.inspector} aria-label={t('graphDetails')}
         onKeyDown={(event) => { if (event.key === 'Escape') { setSelected(''); event.stopPropagation() } }}>
-        <header><span className={css.kind}>{t(kinds[chosen.record.kind])}</span><button onClick={() =>{  setSelected('') }}>{t('close')}</button></header>
+        <header><span className={css.kind}>{kindLabel(chosen)}</span><button onClick={() =>{  setSelected('') }}>{t('close')}</button></header>
         <h3>{title(chosen)}</h3>{chosen.state && <p className={css.state}>{t(chosen.state)}</p>}
-        <h4>{t('graphResult')}</h4><p>{chosen.summary || t('activityNoConclusion')}</p>
+        {chosen.record.kind === 'judgment'
+          ? <JudgmentDetails key={chosen.id} judgment={chosen.record.value} view={props.view} t={t} />
+          : <><h4>{t('graphResult')}</h4>
+            {chosen.record.kind === 'checkpoint' && hasJudgments && <p>{t('judgmentStageHint')}</p>}
+            <p>{chosen.summary || t('activityNoConclusion')}</p></>}
         {chosen.record.kind === 'engagement' && <p>{chosen.record.value.completion?.limitations}</p>}
-        {chosen.record.kind === 'checkpoint' && <><h4>{t('activityNext')}</h4><p>{chosen.record.value.next}</p><p>{chosen.record.value.reason}</p></>}
+        {chosen.record.kind === 'checkpoint' && <><CheckpointNotes checkpoint={chosen.record.value}
+          brief={props.activity.briefs.find(item => item.checkpointId === chosen.record.value.id)} t={t} />
+        <h4>{t('activityNext')}</h4><p>{chosen.record.value.next}</p><p>{chosen.record.value.reason}</p></>}
         {chosen.record.kind === 'finding' && <><h4>{t('graphConditions')}</h4><p>{chosen.record.value.conditions}</p></>}
         {chosen.record.kind === 'review' && <><p>{t('graphHistoricalReview')}</p><p>{chosen.record.value.uncertainty}</p></>}
         {chosen.record.kind === 'delegation' && <>
@@ -239,7 +250,8 @@ export function InvestigationGraph(props: Props) {
         <h4>{t('graphRelated')}</h4>
         {!related.length && <p>{t('graphUnlinked')}</p>}
         {related.map(({ edge, node }) => <button className={css.reference} key={edge.id} onClick={() =>{  select(node.id) }}>
-          <small>{t(edge.source === selected ? 'graphOutgoing' : 'graphIncoming')} · {t(edge.relation)}</small><span>{title(node)}</span></button>)}
+          <small>{t(edge.source === selected ? 'graphOutgoing' : 'graphIncoming')} · {t(relativeRelation(edge.relation, edge.source === selected))}
+            {node.record.kind === 'judgment' && node.state && <> · {t(node.state)}</>}</small><span>{title(node)}</span></button>)}
         {!!graph.missing.get(chosen.id) && <p>{t('unavailableReference')}</p>}
         <button onClick={() => { setFocus(chosen.id); setQuery(''); setFilter('all') }}>{t('graphFocus')}</button>
         <TechnicalDetails value={chosen.record.value} t={t} />

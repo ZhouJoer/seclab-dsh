@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.1-rc.5/security-investigation-checkpoint/guide.md
 /:
-  en: 48c09a61de25ded4
-  zh: 547722dc5f521e18
-/resuming-experiments-after-a-second-investigation-review:
-  en: 15a681ed29d199dc
-  zh: d1d7e36c2a54928e
-/resuming-experiments-after-a-second-investigation-review/change:
-  en: 34853019d45d31f2
-  zh: 4b26e9bd96adbdce
-/resuming-experiments-after-a-second-investigation-review/migration:
-  en: ae5e9121894a0b56
-  zh: 6223a471a735ade5
+  en: c6255d40ca1b91f7
+  zh: a67fba313ee67046
+/security-workbench-checkpoints-and-versioned-judgments:
+  en: 21182419bedfcb4c
+  zh: d5ded31a93151662
+/security-workbench-checkpoints-and-versioned-judgments/change:
+  en: 24b916af74ce49b2
+  zh: 7b9ce6454a08e807
+/security-workbench-checkpoints-and-versioned-judgments/migration:
+  en: d7452fde57b9b303
+  zh: a80fdc9cbf7907ac

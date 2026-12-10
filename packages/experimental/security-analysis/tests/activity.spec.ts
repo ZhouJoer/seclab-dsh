@@ -49,7 +49,10 @@ it('retains progress coverage across restart, retries, aliases and late results'
   await activity.start(invocation('second'))
   await activity.finish(first.id, { status: 'completed', incomplete: false, detail: 'Late result' })
   const recovered = await reopen()
-  expect(recovered.progress('project', 'session', checkpoint).pending).toBe(1)
+  expect(recovered.progress('project', 'session', checkpoint)).toMatchObject({
+    pending: 1, latest: { callId: 'second', status: 'unknown', incomplete: true },
+  })
+  expect(recovered.progress('project', 'session', { ...checkpoint, activityCursor: recovered.progress('project', 'session').cursor }).latest).toBeUndefined()
   const { activityCursor: _cursor, ...legacy } = checkpoint
   expect(recovered.progress('project', 'session', { ...legacy, updatedAt: first.startedAt - 1 }).pending).toBe(2)
   expect(recovered.progress('project', 'session', { ...legacy, updatedAt: Number.MAX_SAFE_INTEGER }).pending).toBe(0)

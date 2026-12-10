@@ -1,18 +1,21 @@
 ---
 kind: upgrade-guide
-description: "Security profile coordinators must resolve a check with evidence or record a change of direction when exploration stalls across scheduled reviews."
+description: "Upgrade the security workbench before storing observation notes or versioned judgments. Earlier readers reject the new records."
 ---
 
-# Resuming experiments after a second investigation review
+# Security workbench checkpoints and versioned judgments
 
 English | [中文](guide.zh.md)
 
 ## Change
 
-Security profile coordinators could previously continue calling exploration tools after every direction review. If two scheduled reviews in a turn see neither new complete evidence supporting a finished check nor a changed direction, the coordinator can inspect saved evidence, consult the advisor, manage jobs, submit commands, discover capabilities and environments, and load skills. Discovery and module selection do not establish progress. This also affects SDK clients replaying tool calls against the security profile.
+A checkpoint can include an optional `observations` list. Each note preserves a quoted tool result, its Session and result sequence, and the author's description of the scope and remaining uncertainty. The current Host reads earlier checkpoints with this field absent. Once a commit contains the field, older Hosts reject the journal during startup. This applies even to an empty list. Clearing notes in a later commit keeps the original commit in the journal.
+
+The first saved interpretation adds a `judgment` record to the workbench journal. Hosts without this record type cannot open the journal even after all judgments are withdrawn. Existing checkpoints remain readable. Create judgments and dependencies explicitly for older summaries.
 
 ## Migration
 
-1. When a method is missing, use `security_capabilities`, `security_environment` and `skill` to inspect available options under existing permissions. Read the current revision and open checks with `security_scope`. If an existing observation resolves a criterion, use `security_command` action `finish` with its evidence ID and rationale. Failed or incomplete observations do not qualify.
-2. If the criterion remains open, submit a changed `checkpoint`. Put the observed result or an untested control in `summary`, competing predictions in `reason`, and the test that distinguishes them in `next`.
-3. Confirm the next model step offers the project's exploration tools within its remaining budget. On a later turn, inspect the saved direction and open check before resuming.
+1. Stop the Host before upgrading and back up the complete `$DSH_HOME/security` directory, including any SQLite journal files. If your profile stores the `security_workbench` domain elsewhere, include that store in the stopped backup.
+2. Upgrade the Host and Client together and open an existing task to verify its checkpoints are readable. Existing callers may omit `observations` to keep the current direction’s notes or send `[]` to clear the current list. Project history reconstructs earlier notes from existing commits, including notes that were subsequently replaced or cleared.
+3. At a direction review or handoff, read the saved summary and any open check's criterion with `security_scope`. A saved note preserves what the tool returned. Finishing the check requires supporting evidence. Work may continue within the existing budget and permissions while the criterion remains open. At handoff, reconcile any calls after the summary. Correct a mistaken interpretation by replacing the note for the same excerpt in the current list. Earlier commits remain available.
+4. To return to an older Host after saving a judgment or a checkpoint with `observations`, stop the Host and keep a separate copy of the newer store. Restore the pre-upgrade backup before starting the older Host. Verify that an existing task and its checkpoints open as of the backup date.

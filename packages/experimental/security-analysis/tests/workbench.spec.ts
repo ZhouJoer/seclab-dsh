@@ -10,6 +10,7 @@ import { DomainFacility } from '@deepseek-ai/dsh-storage-domain'
 import { JsonStorageBackend } from '@deepseek-ai/dsh-storage-json'
 import { describe, it, expect, onTestFinished, vi } from 'vitest'
 import { openSecurityJournal } from '../src/workbench/journal.ts'
+import { CheckpointQuoteError } from '../src/citations.ts'
 import { commandReceipt } from '../src/workbench/model-view.ts'
 import { sourceManifestSchema } from '../src/workbench/source.ts'
 import { ArtifactStore } from '../src/workbench/artifacts.ts'
@@ -17,8 +18,8 @@ import { SecurityController } from '../src/workbench/controller.ts'
 import type { SecurityEnvironment } from '../src/workbench/providers.ts'
 import { BinaryProvider } from '../src/workbench/binary.ts'
 import type { SecurityCommand } from '../src/workbench/controller.ts'
-import type { AnalysisOperation } from '../src/workbench/model.ts'
-import { taskCompletionSchema } from '../src/workbench/model.ts'
+import type { AnalysisOperation, WorkbenchView } from '../src/workbench/model.ts'
+import { checkpointSchema, taskCompletionSchema } from '../src/workbench/model.ts'
 import { findingHash } from '../src/workbench/assessment.ts'
 import { bindDelegatedChild } from './delegation-fixture.ts'
 import { refineKnowledge, refinementSchema } from '../src/workbench/knowledge.ts'
@@ -90,6 +91,10 @@ async function completionFixture(objective?: string) {
     { title: '最终 flag', result: 'owned-fixture@example.test', evidenceIds: [evidence.value.id] },
   ], limitations: '仅离线复现，未在 Android 设备运行。' }
   return { ...fixture, action }
+}
+
+function judgments(view: WorkbenchView) {
+  return view.records.filter(item => item.kind === 'judgment').map(item => item.value)
 }
 
 function pauseNextWrite(artifacts: ArtifactStore) {
@@ -631,6 +636,171 @@ describe('security workbench', () => {
     await expect(send({ ...checkpoint, evidenceIds: ['foreign'] })).rejects.toThrow('foreign')
     await expect(send(checkpoint, false, 'child')).rejects.toThrow('role')
   })
+  it('retains quoted observations on summary edits and replaces them only after every reference resolves', async () => {
+    const reader = vi.fn<NonNullable<ConstructorParameters<typeof SecurityController>[6]>>(async (_id, reference) => {
+      if (reference.kind !== 'checkpoint-quote') throw new Error('Expected a checkpoint')
+      if (reference.quote === 'unavailable') throw new Error('Session reader failed')
+      if (reference.quote !== 'entries=5') throw new CheckpointQuoteError('Missing result excerpt ' + reference.quote)
+      const quote = reference.wholeLine ? 'archive entries=5' : reference.quote
+      return { callId: 'list', resultSeq: 12, title: 'Quoted tool result', bytes: Buffer.from(quote), checkpointQuote: quote, incomplete: true }
+    })
+    const { controller, send } = await harness(reader)
+    const checkpoint = { kind: 'checkpoint' as const, phase: 'recon' as const, title: 'Archive contents', reason: 'Inspect a listing',
+      summary: 'Header read', next: 'Compare item lengths', evidenceIds: [], findingIds: [] }
+    const note = { callId: 'list', quote: 'entries=5', scope: 'Entry count in the header', unknown: 'Contents of the entries' }
+    const current = () => controller.view('parent').records.filter(item => item.kind === 'checkpoint').at(-1)?.value
+    await send(checkpoint)
+    expect(current()).not.toHaveProperty('observations')
+    for (const observations of [Array.from({ length: 5 }, () => note), [{ ...note, unknown: '' }], [{ ...note, quote: ' ' }]]) {
+      await expect(send({ ...checkpoint, observations })).rejects.toThrow()
+    }
+    expect(reader).not.toHaveBeenCalled()
+    await send({ ...checkpoint, observations: [note] })
+    const saved = [{ ...note, sessionId: 'parent', resultSeq: 12 }]
+    expect(current()?.observations).toEqual(saved)
+    expect(reader.mock.calls[0]?.slice(0, 2)).toEqual(['parent', { kind: 'checkpoint-quote',
+      projectId: controller.binding('parent')!.engagementId, callId: note.callId, quote: note.quote }])
+    await send({ ...checkpoint, summary: 'Listing preserved' })
+    expect(reader).toHaveBeenCalledTimes(1)
+    expect(current()?.observations).toEqual(saved)
+    const revision = controller.view('parent').revision
+    await expect(send({ ...checkpoint, observations: [note, { ...note, quote: 'entries=6' }, { ...note, quote: 'entries=7' }] }))
+      .rejects.toThrow(/observations\[1\] Missing result excerpt entries=6\n.*observations\[2\] Missing result excerpt entries=7/u)
+    await expect(send({ ...checkpoint, observations: [{ ...note, quote: 'entries=6' }, { ...note, quote: 'unavailable' }] }))
+      .rejects.toThrow(/^Session reader failed$/u)
+    expect(controller.view('parent').revision).toBe(revision)
+    expect(current()?.summary).toBe('Listing preserved')
+    expect(current()?.observations).toEqual(saved)
+    await send({ ...checkpoint, observations: [] })
+    expect(current()?.observations).toEqual([])
+    await send({ ...checkpoint, observations: [note] })
+    await send({ ...checkpoint, title: 'Index pages' })
+    expect(current()).not.toHaveProperty('observations')
+    expect(controller.view('parent').records.filter(item => item.kind === 'checkpoint').at(-2)?.value.observations).toEqual(saved)
+    await send({ ...checkpoint, observations: [{ quote: note.quote, wholeLine: true, scope: note.scope, unknown: note.unknown }] })
+    expect(current()?.observations).toEqual([{ ...saved[0], quote: 'archive entries=5' }])
+    expect(controller.view('parent').records.filter(item => item.kind === 'evidence' || item.kind === 'check')).toEqual([])
+  })
+  it('revises a judgment and marks every dependent version stale in a single replayable commit', async () => {
+    const { controller, journal, send, ctx } = await harness()
+    const add = async (title: string, dependsOn: string[] = []) =>
+      judgments(await send({ kind: 'judge', title, dependsOn })).find(row => row.title === title)!.id
+    const root = await add('All volumes are indexed')
+    const first = await add('The index covers the first volume', [root, root])
+    const second = await add('The index covers the second volume', [root])
+    const combined = await add('The totals cover both volumes', [first, second])
+    const dependent = await add('The report covers the collection', [combined])
+    const independent = await add('The title page is legible')
+    const prior = controller.view('parent')
+    const action = { kind: 'judge' as const, replaces: root, title: 'Only one volume is indexed', reason: 'The index covers a subset' }
+    await expect(send({ ...action, dependsOn: [dependent] })).rejects.toThrow('Dependencies')
+    await expect(send({ ...action, dependsOn: [root] })).rejects.toThrow('Dependencies')
+    await expect(send({ kind: 'judge', title: action.title, replaces: root })).rejects.toThrow('Explain')
+    await expect(send({ kind: 'judge', title: action.title, reason: action.reason })).rejects.toThrow('reason')
+    expect(controller.view('parent')).toEqual(prior)
+    const request = { operationId: randomUUID(), expectedRevision: prior.revision, action }
+    const revised = await controller.command('parent', request)
+    expect(revised.revision).toBe(prior.revision + 1)
+    const rows = judgments(revised)
+    const replacement = rows.find(row => row.replaces === root)!
+    expect(replacement).toMatchObject({ status: 'active', title: action.title, dependsOn: [] })
+    expect(rows.find(row => row.id === root)).toMatchObject({ status: 'superseded', replacedBy: replacement.id, reason: action.reason })
+    expect(rows.find(row => row.id === first)?.dependsOn).toEqual([root])
+    expect(rows.filter(row => row.status === 'stale').map(row => row.id).sort()).toEqual([first, second, combined, dependent].sort())
+    expect(rows.find(row => row.id === independent)?.status).toBe('active')
+    expect(judgments(prior).every(row => row.status === 'active')).toBe(true)
+    expect(await controller.command('parent', request)).toEqual(revised)
+    await expect(controller.command('parent', { ...request, action: { ...action, title: 'Another revision' } })).rejects.toThrow('different input')
+    await expect(send({ ...action, replaces: root })).rejects.toThrow('active or stale')
+    for (const id of [root, combined, 'missing']) await expect(add('Invalid dependency', [id])).rejects.toThrow('Dependencies')
+    const corrected = await send({ ...action, replaces: first, title: 'The first volume is indexed', dependsOn: [replacement.id] })
+    const child = judgments(corrected).find(row => row.replaces === first)!
+    const leaf = await add('First volume totals are available', [child.id])
+    await send({ kind: 'withdraw-judgment', id: second, reason: 'No independent count' })
+    const beforeWithdrawal = journal.view().revision
+    const withdrawn = await send({ kind: 'withdraw-judgment', id: replacement.id, reason: 'Scope unknown' })
+    expect(withdrawn.revision).toBe(beforeWithdrawal + 1)
+    const history = judgments(withdrawn)
+    expect(history.find(row => row.id === replacement.id)).toMatchObject({ status: 'withdrawn', reason: 'Scope unknown', replaces: root })
+    expect(history.find(row => row.id === second)?.status).toBe('withdrawn')
+    for (const id of [child.id, leaf, combined, dependent]) expect(history.find(row => row.id === id)?.status).toBe('stale')
+    expect(history.find(row => row.id === independent)?.status).toBe('active')
+    await expect(send({ kind: 'withdraw-judgment', id: replacement.id, reason: 'Repeated' })).rejects.toThrow('active or stale')
+    expect(await controller.command('parent', request)).toEqual(withdrawn)
+    const committed = journal.view()
+    await journal.close()
+    const reopened = await openSecurityJournal(ctx)
+    try { expect(reopened.view()).toEqual(committed) }
+    finally { await reopened.close() }
+  })
+
+  it('copies checkpoint sources at judgment time and keeps comparisons tied to their own observations', async () => {
+    const reader = vi.fn<NonNullable<ConstructorParameters<typeof SecurityController>[6]>>(async (_id, request) => {
+      if (request.kind !== 'checkpoint-quote' || request.quote !== 'rows') throw new CheckpointQuoteError('Unknown excerpt')
+      const quote = request.wholeLine ? 'rows=2' : request.quote
+      return { callId: 'listing', resultSeq: 7, title: 'Listing', bytes: Buffer.from(quote), checkpointQuote: quote, incomplete: true }
+    })
+    const { controller, assetId, send } = await harness(reader)
+    controller.providers.register(new BinaryProvider())
+    const evidence = await controller.observe('parent', { provider: 'binary', operation: 'hex', assetId, environmentId: 'local',
+      parameters: {}, impact: 'observe' }, 'header', new AbortController().signal)
+    if (evidence.kind !== 'evidence') throw new Error('Missing fixture evidence')
+    const note = { quote: 'rows', wholeLine: true, scope: 'Index listing', unknown: 'Contents' }
+    const checkpoint = { kind: 'checkpoint' as const, phase: 'recon' as const, title: 'Index', reason: 'Check length',
+      summary: 'Two rows', next: 'Read contents', evidenceIds: [evidence.value.id], findingIds: [], observations: [note] }
+    const saved = (await send(checkpoint)).records.find(item => item.kind === 'checkpoint')!.value
+    const comparison = { criterion: 'Exactly two rows', result: 'Two rows in the index', outcome: 'supports' as const }
+    const judge = { kind: 'judge' as const, title: 'Two rows listed', comparison }
+    const copied = judgments(await send({ ...judge, checkpointId: saved.id }))[0]!
+    expect(copied).toMatchObject({ checkpoint: { id: saved.id, updatedAt: saved.updatedAt }, evidenceIds: [evidence.value.id],
+      observations: [{ sessionId: 'parent', callId: 'listing', resultSeq: 7, quote: 'rows=2' }], comparison })
+    expect(reader).toHaveBeenCalledTimes(1)
+    await send({ ...checkpoint, summary: 'Scope changed', observations: [], evidenceIds: [] })
+    expect(judgments(controller.view('parent'))).toEqual([copied])
+    const prior = controller.view('parent')
+    await expect(send(judge)).rejects.toThrow('Cite')
+    await expect(send({ ...judge, dependsOn: [copied.id] })).rejects.toThrow('Cite')
+    await expect(send({ ...judge, checkpointId: saved.id })).rejects.toThrow('Cite')
+    await expect(send({ ...judge, checkpointId: saved.id, observations: [note] })).rejects.toThrow('checkpointId')
+    await expect(send({ ...judge, checkpointId: saved.id, evidenceIds: [evidence.value.id] })).rejects.toThrow('checkpointId')
+    await expect(send({ ...judge, replaces: copied.id, reason: 'New count', observations: [note, { ...note, quote: 'missing' }] }))
+      .rejects.toThrow('Unknown excerpt')
+    expect(controller.view('parent')).toEqual(prior)
+    const contradicted = judgments(await send({ ...judge, title: 'Only one row', observations: [note],
+      comparison: { ...comparison, outcome: 'contradicts' } })).find(row => row.title === 'Only one row')!
+    expect(contradicted.observations).toEqual(copied.observations)
+    await expect(send({ kind: 'judge', title: 'Summary', dependsOn: [contradicted.id] })).rejects.toThrow('Dependencies')
+    const assessed = await send({ ...judge, title: 'Header alone is inconclusive', evidenceIds: [evidence.value.id, evidence.value.id],
+      comparison: { ...comparison, outcome: 'inconclusive' } })
+    expect(judgments(assessed).find(row => row.comparison?.outcome === 'inconclusive')?.evidenceIds).toEqual([evidence.value.id])
+    expect(assessed.records.filter(item => item.kind === 'evidence' || item.kind === 'check')).toEqual([evidence])
+  })
+
+  it('restricts judgment changes and their sources and dependencies to the coordinating project', async () => {
+    const { controller, journal, send, assetId } = await harness()
+    const claim = { kind: 'judge' as const, title: 'The listing may be partial' }
+    const source = judgments(await send(claim))[0]!
+    await send({ kind: 'checkpoint', phase: 'recon', title: 'Index', summary: 'Partial', reason: 'Check scope',
+      next: 'Read contents', evidenceIds: [], findingIds: [] })
+    const checkpointId = controller.checkpointId('parent')
+    controller.providers.register(new BinaryProvider())
+    const evidence = await controller.observe('parent', { provider: 'binary', operation: 'hex', assetId, environmentId: 'local',
+      parameters: {}, impact: 'observe' }, 'header', new AbortController().signal)
+    if (evidence.kind !== 'evidence') throw new Error('Missing fixture evidence')
+    await bindDelegatedChild(controller, 'parent', 'child', assetId, 'reverse-analyst')
+    await send({ kind: 'create', title: 'Other collection', objective: 'Check index', environmentIds: ['local'], maxAttempts: 1 }, true, 'other')
+    const before = journal.view()
+    expect(judgments(controller.view('other'))).toEqual([])
+    await expect(send(claim, false, 'child')).rejects.toThrow('role')
+    await expect(send({ kind: 'withdraw-judgment', id: source.id, reason: 'Correction' }, false, 'child')).rejects.toThrow('role')
+    await expect(send({ ...claim, dependsOn: [source.id] }, false, 'other')).rejects.toThrow('Dependencies')
+    await expect(send({ ...claim, replaces: source.id, reason: 'Correction' }, false, 'other')).rejects.toThrow('active or stale')
+    await expect(send({ kind: 'withdraw-judgment', id: source.id, reason: 'Correction' }, false, 'other')).rejects.toThrow('active or stale')
+    await expect(send({ ...claim, checkpointId }, false, 'other')).rejects.toThrow('foreign')
+    await expect(send({ ...claim, evidenceIds: [evidence.value.id] }, false, 'other')).rejects.toThrow('foreign')
+    expect(journal.view()).toEqual(before)
+  })
+
   it('stores auxiliary script evidence idempotently and rejects foreign assets and stopped projects', async () => {
     const { controller, assetId, send, artifacts } = await harness()
     const bytes = Buffer.from('[{"call":"python analysis.py","result":"observed"}]')
@@ -1712,6 +1882,56 @@ it.each(['foreign', 'missing', 'repeated', 'category', 'extra-field', 'oversized
   await expect(refineKnowledge(journal, controller.binding('parent')!.engagementId, async () => JSON.stringify(result), limits, new AbortController().signal)).rejects.toThrow()
   expect(journal.view().records.filter(item => item.kind === 'knowledge')).toEqual(source)
   expect(journal.view().records.find(item => item.kind === 'knowledge-maintenance')?.value).toMatchObject({ status: 'failed' })
+})
+
+it('retains a bounded per-project checkpoint history through replacements, clearing, reopen and purge', async () => {
+  const { journal, controller, ctx, send } = await harness()
+  const project = controller.binding('parent')!.engagementId
+  await send({ kind: 'create', title: 'Other archive', objective: '', environmentIds: [], maxAttempts: 1 }, true, 'other')
+  const other = controller.binding('other')!.engagementId
+  const save = async (engagementId: string, id: string, numbers?: number[]) => {
+    const value = checkpointSchema.parse({
+      engagementId, id, phase: 'recon', title: 'Inventory', reason: '', summary: '', next: '',
+      observations: numbers?.map(resultSeq => ({ callId: 'call-' + resultSeq, sessionId: 'archive-reader', resultSeq,
+        quote: 'page ' + resultSeq, scope: 'A single catalog page', unknown: 'Remaining pages' })),
+      findings: [], evidenceIds: [], createdAt: 1, updatedAt: 2,
+    })
+    return (await journal.commit(randomUUID(), undefined, value, () => [{ kind: 'checkpoint', value }])).revision
+  }
+  await save(project, 'listing')
+  const empty = { observations: [], omitted: false }
+  expect(journal.checkpointObservationHistory(project)).toEqual(empty)
+  const first = await save(project, 'listing', [1, 2, 3])
+  const middle = await save(project, 'listing', [4, 5, 6])
+  await save(project, 'listing', [4, 5, 6])
+  const last = await save(project, 'index', [1, 7])
+  await save(project, 'index', [])
+  const separate = await save(other, 'other-listing', [8])
+  const history = journal.checkpointObservationHistory(project)
+  expect(history.omitted).toBe(true)
+  expect(history.observations.map(({ revision, checkpointId, observation }) =>
+    [revision, checkpointId, observation.resultSeq])).toEqual([
+    [first, 'listing', 1], [first, 'listing', 2], [middle, 'listing', 6], [last, 'index', 7],
+  ])
+  const current = journal.view().records.find(item => item.kind === 'checkpoint' && item.value.id === 'index')
+  expect(current).toMatchObject({ value: { observations: [] } })
+  history.observations[0]!.observation.unknown = 'Modified by reader'
+  expect(journal.checkpointObservationHistory(project).observations[0]?.observation.unknown).toBe('Remaining pages')
+  const beforeReopen = journal.checkpointObservationHistory(project)
+  await journal.close()
+  const reopened = await openSecurityJournal(ctx)
+  try {
+    expect(reopened.checkpointObservationHistory(project)).toEqual(beforeReopen)
+    const engagement = reopened.view().records.find(item => item.kind === 'engagement' && item.value.id === project)
+    if (engagement?.kind !== 'engagement') throw new Error('Missing archive project')
+    await reopened.commit(randomUUID(), undefined, 'archive', () => [
+      { kind: 'engagement', value: { ...engagement.value, archived: true } },
+    ])
+    await reopened.purge(randomUUID(), reopened.view().revision, project, async () => [])
+    expect(reopened.checkpointObservationHistory(project)).toEqual(empty)
+    expect(reopened.checkpointObservationHistory(other)).toMatchObject({ omitted: false,
+      observations: [{ revision: separate, observation: { resultSeq: 8 } }] })
+  } finally { await reopened.close() }
 })
 
 it('rejects concurrent edits and retains the newly saved note', async () => {

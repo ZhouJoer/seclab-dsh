@@ -6,6 +6,8 @@ import type { SecuritySkillUsagePage, SecurityActivityFrame, SecurityActivityPag
 import type { NS } from './locales.ts'
 import { DelegationList } from './DelegationList.tsx'
 import { SkillUsage } from './SkillUsage.tsx'
+import { CheckpointNotes, ObservationHistory } from './CheckpointNotes.tsx'
+import { JudgmentList } from './Judgments.tsx'
 import css from './Dashboard.module.css'
 import { useProjectActivity, type ProjectActivity } from './useProjectActivity.ts'
 
@@ -68,6 +70,7 @@ export function ActivityTimeline(props: TimelineProps & { activity: ProjectActiv
     finally { if (token === generation.current) setLoading(undefined) }
   }
   const checkpoints = props.view.records.filter(item => item.kind === 'checkpoint').map(item => item.value)
+  const hasJudgments = props.view.records.some(item => item.kind === 'judgment')
   const delegations = props.view.records.filter(item => item.kind === 'delegation').map(item => item.value)
     .sort((left, right) => left.createdAt - right.createdAt)
   const directions = [
@@ -81,6 +84,8 @@ export function ActivityTimeline(props: TimelineProps & { activity: ProjectActiv
       {!connected && <button onClick={() => { props.activity.retry() }}>{t('dashboardRetry')}</button>}</div>
     {(error || props.activity.error) && <p role="alert" className={css.error}>{error || props.activity.error}</p>}
     <SkillUsage key={project} project={project} skillUsage={props.skillUsage} t={t} />
+    <JudgmentList key={project + ':judgments'} view={props.view} openEvidence={props.openEvidence} t={t} />
+    <ObservationHistory key={project + ':history'} history={props.view.observationHistory} checkpoints={checkpoints} t={t} />
     {directions.map((direction, index) => {
       const tools = new Map<string, SecurityToolUsage & { confirmed: number; unverified: number }>()
       for (const item of usage.filter(item => item.checkpointId === direction.id)) {
@@ -95,7 +100,6 @@ export function ActivityTimeline(props: TimelineProps & { activity: ProjectActiv
       }
       const page = pages[direction.id]
       const brief = briefs.find(item => item.checkpointId === direction.id)
-      const summary = brief && brief.updatedAt > direction.updatedAt ? brief.text : direction.summary
       const next = brief && brief.updatedAt > direction.updatedAt && brief.next ? brief.next : direction.next
       return <article className={css.stage} key={direction.id}>
         <header className={css.stageHeader}><span className={css.stageNumber} aria-hidden="true">{index + 1}</span><div>
@@ -117,16 +121,19 @@ export function ActivityTimeline(props: TimelineProps & { activity: ProjectActiv
             </div>
           </div>) : <span className={css.emptyActivity}>{t('activityNoRecords')}</span>}
         </div>
-        <div className={css.brief}><span className={css.briefLabel}>{t('activityConclusion')}</span>
-          {direction.findings.length ? direction.findings.map((item) => {
+        <div className={css.brief}><span className={css.briefLabel}>{t(hasJudgments ? 'judgmentStage' : 'activityConclusion')}</span>
+          {direction.findings.map((item) => {
             const current = props.view.records.find(record => record.kind === 'finding' && record.value.id === item.id)
             return <p key={item.id}>{current?.kind === 'finding'
               ? <><span className={css.badge}>{t(current.value.status)}</span> {props.openFinding ? <button onClick={() =>
               {  props.openFinding?.(item.id) }}>{current.value.title}</button> : current.value.title}</>
               : t('unavailableReference')}</p>
-          })
-            : summary ? <><span className={css.observation}>{t('activityObservation')}</span><MarkdownText text={summary} labels={markdownLabels} /></> : <p className={css.emptyActivity}>{t('activityNoConclusion')}</p>}
+          })}
+          {hasJudgments && (direction.summary || brief?.text) && <p className={css.muted}>{t('judgmentStageHint')}</p>}
+          {direction.summary && <><span className={css.observation}>{t('activityObservation')}</span><MarkdownText text={direction.summary} labels={markdownLabels} /></>}
+          {!direction.findings.length && !direction.summary && !brief?.text && <p className={css.emptyActivity}>{t('activityNoConclusion')}</p>}
         </div>
+        <CheckpointNotes checkpoint={direction} brief={brief} t={t} />
         <div className={css.nextAction}><span className={css.briefLabel}>{t('activityNext')}</span><MarkdownText text={next || t('activityPending')} labels={markdownLabels} /></div>
         <DelegationList items={delegations.filter(item => item.checkpointId === direction.id)} view={props.view}
           openChild={props.openChild} t={t} />

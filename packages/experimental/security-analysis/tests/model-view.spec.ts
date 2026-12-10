@@ -1,7 +1,7 @@
 /** Model pages preserve durable identities without repeating source bodies. @module */
 import { expect, it } from 'vitest'
 import { modelPage, recordDetail, commandReceipt, sourceEvidenceLines } from '../src/workbench/model-view.ts'
-import { assetSchema, delegationSchema, engagementSchema, evidenceSchema, taskCompletionSchema, type WorkbenchView } from '../src/workbench/model.ts'
+import { assetSchema, checkpointSchema, delegationSchema, engagementSchema, evidenceSchema, taskCompletionSchema, type WorkbenchView } from '../src/workbench/model.ts'
 it('pages mixed material kinds and target scopes without copying artifact bodies', () => {
   const artifact = { sha256: 'a'.repeat(64), size: 4000, mediaType: 'application/octet-stream' }
   const values = [
@@ -92,6 +92,21 @@ it('bounds successful mutation receipts when many records change', () => {
   expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(256)
   expect(result).toMatchObject({ committed: true, revision: 7, totalChanged: 20, hasMore: true })
   expect(result.changed.length).toBeGreaterThan(0)
+})
+
+it('acknowledges the selected result event within the checkpoint receipt budget', () => {
+  const before: WorkbenchView = { revision: 1, records: [] }
+  const value = checkpointSchema.parse({ id: 'chapter', engagementId: 'archive', phase: 'recon', title: 'Index',
+    reason: '', summary: '', next: '', evidenceIds: [], findings: [], createdAt: 1, updatedAt: 1,
+    observations: [{ sessionId: 'reader', callId: 'read-index', resultSeq: 14, quote: 'chapter', scope: 'Index', unknown: 'Length' }] })
+  const after: WorkbenchView = { revision: 2, records: [{ kind: 'checkpoint', value }] }
+  const receipt = commandReceipt(before, after, 1024)
+  expect(receipt.observationResultSeqs).toEqual([14])
+  const limit = Buffer.byteLength(JSON.stringify(receipt)) - 1
+  const compact = commandReceipt(before, after, limit)
+  expect(compact.observationResultSeqs).toBeUndefined()
+  expect(compact.hasMore).toBe(true)
+  expect(Buffer.byteLength(JSON.stringify(compact))).toBeLessThanOrEqual(limit)
 })
 
 it('carries a saved completion advisory and drops it once published', () => {

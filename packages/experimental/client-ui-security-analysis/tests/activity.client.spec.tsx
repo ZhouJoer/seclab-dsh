@@ -6,11 +6,84 @@ import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import { en as common } from '@deepseek-ai/dsh-client-locale/src/locales/en.ts'
 import type { SecurityActivityFrame, WorkbenchView } from '@deepseek-ai/dsh-experimental-security-analysis/client'
 import { recordSchema } from '@deepseek-ai/dsh-experimental-security-analysis/src/workbench/model.ts'
-import { ActivityPanel } from '../src/client/ActivityPanel.tsx'
+import { ActivityPanel, ActivityTimeline } from '../src/client/ActivityPanel.tsx'
 import { en } from '../src/client/locales.ts'
-import { investigationFixture } from './investigation-fixture.client.ts'
+import { archiveCheckpointFixture, archiveJudgmentFixture, investigationFixture } from './investigation-fixture.client.ts'
 
 afterEach(cleanup)
+it('retains the observed archive scope beside a later closing note', async () => {
+  const view = archiveCheckpointFixture()
+  render(<ActivityPanel project="project" view={view} changed={vi.fn()} openChild={vi.fn()}
+    followActivity={async function* () { yield { type: 'snapshot', view, cursor: 1, usage: [],
+      briefs: [{ projectId: 'project', checkpointId: 'directory', updatedAt: 3, text: 'Reading paused.', next: '' }] } }}
+    skillUsage={async () => ({ items: [], unavailableSessions: [], unattributedReads: 0 })}
+    activityDetails={async () => ({ items: [], next: null, through: 0 })}
+    subscribeReset={() => () => {}} t={makeTranslate(en, common)} />)
+  await screen.findByText('Reading paused.')
+  expect(screen.getByText('The directory lists an appendix.')).toBeTruthy()
+  fireEvent.click(screen.getByText('Saved observations'))
+  const quote = screen.getByText(/entry: appendix.txt/u)
+  expect(quote.textContent).toBe('entry: appendix.txt\n  pages: 4')
+  expect(screen.getByText('Directory listing only.')).toBeTruthy()
+  expect(screen.getByText('The four pages have not been read.')).toBeTruthy()
+  fireEvent.click(screen.getByText('Original result #18'))
+  expect(screen.getByText('archive-session / archive-directory-reader')).toBeTruthy()
+})
+it('shows historical scope at its saved revision when the current note changes or the history is sampled', () => {
+  const view = archiveCheckpointFixture()
+  const checkpoint = view.records.find(item => item.kind === 'checkpoint')!.value
+  const current = { revision: 7, checkpointId: checkpoint.id, observation: checkpoint.observations![0]! }
+  const earlier = { ...current, revision: 2, observation: { ...current.observation, unknown: 'The appendix length still needs checking.' } }
+  const timeline = (history?: WorkbenchView['observationHistory']) => <ActivityTimeline project="project"
+    view={history ? { ...view, revision: 7, observationHistory: history } : view}
+    activity={{ connected: true, usage: [], briefs: [], error: '', retry: vi.fn() }} openChild={vi.fn()}
+    skillUsage={async () => ({ items: [], unavailableSessions: [], unattributedReads: 0 })}
+    activityDetails={async () => ({ items: [], next: null, through: 0 })} t={makeTranslate(en, common)} />
+  const panel = render(timeline())
+  expect(screen.queryByText('Observation history')).toBeNull()
+  panel.rerender(timeline({ observations: [], omitted: false }))
+  expect(screen.queryByText('Observation history')).toBeNull()
+  panel.rerender(timeline({ observations: [current], omitted: false }))
+  expect(screen.queryByText('Observation history')).toBeNull()
+
+  panel.rerender(timeline({ observations: [earlier, current], omitted: false }))
+  const trigger = screen.getByText('Observation history')
+  const history = trigger.closest('details')!
+  expect(history.open).toBe(false)
+  fireEvent.click(trigger)
+  const row = within(history).getByText('Revision 2 · Read archive directory').closest('li')!
+  expect(within(row).getByText(/entry: appendix.txt/u).textContent).toBe(current.observation.quote)
+  expect(within(row).getByText('Directory listing only.')).toBeTruthy()
+  expect(within(row).getByText('Unverified at the time')).toBeTruthy()
+  expect(within(row).getByText(earlier.observation.unknown)).toBeTruthy()
+  fireEvent.click(within(row).getByText('Original result #18'))
+  expect(within(row).getByText('archive-session / archive-directory-reader')).toBeTruthy()
+  expect(within(history).getByText('Revision 7 · Read archive directory')).toBeTruthy()
+  expect(within(history).queryByText(/earliest and most recent/u)).toBeNull()
+  expect(within(screen.getByText('Saved observations').closest('details')!).queryByText(earlier.observation.unknown)).toBeNull()
+
+  panel.rerender(timeline({ observations: [current], omitted: true }))
+  expect(within(history).getByText(/earliest and most recent/u)).toBeTruthy()
+})
+it('keeps withdrawn premises and superseded judgments labeled in project progress', async () => {
+  const openEvidence = vi.fn()
+  const timeline = (view: WorkbenchView) => <ActivityTimeline project="project" view={view}
+    activity={{ connected: true, usage: [], briefs: [], error: '', retry: vi.fn() }} openChild={vi.fn()} openEvidence={openEvidence}
+    skillUsage={async () => ({ items: [], unavailableSessions: [], unattributedReads: 0 })}
+    activityDetails={async () => ({ items: [], next: null, through: 0 })} t={makeTranslate(en, common)} />
+  const panel = render(timeline(archiveCheckpointFixture()))
+  expect(screen.queryByText('Analyst judgments')).toBeNull()
+  panel.rerender(timeline(archiveJudgmentFixture()))
+  expect(screen.getByText(en.judgmentStageHint)).toBeTruthy()
+  fireEvent.click(screen.getByText('Analyst judgments'))
+  const current = await screen.findByText('Current judgment · The directory lists the appendix')
+  fireEvent.click(current)
+  expect(screen.getByText('Replaces · Superseded · The appendix is missing')).toBeTruthy()
+  fireEvent.click(within(current.closest('details')!).getByRole('button', { name: 'Directory listing' }))
+  expect(openEvidence).toHaveBeenCalledWith('listing')
+  fireEvent.click(screen.getByText(/review needed · The archive is complete/u))
+  expect(screen.getByText('Depends on · Withdrawn · All pages are present')).toBeTruthy()
+})
 it('uses the current finding instead of a checkpoint historical confirmation', () => {
   render(<ActivityPanel project="project" view={investigationFixture()} changed={vi.fn()} openChild={vi.fn()}
     followActivity={async function* () {}}

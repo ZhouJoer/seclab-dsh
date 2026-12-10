@@ -11,5 +11,6 @@ replay:
   override: true
 environment:
   DSH_SECURITY_NATIVE_CITATIONS: '1'
+  DSH_SECURITY_DIRECTION_REMINDERS: '1'
 workspace:
   final: true

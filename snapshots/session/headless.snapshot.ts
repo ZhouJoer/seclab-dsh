@@ -1707,7 +1707,7 @@ describe('headless recorded-session snapshots', () => {
                 && JSON.stringify(event.data.content).includes('Analysis exploration is ending'))
               expect(closing).toBeGreaterThan(0)
               expect(actualLogs[0]!.content).toContain('A saved or rewritten checkpoint does not establish that a premise was tested.')
-              expect(actualLogs[0]!.content).toContain('saving is not a prerequisite for an informative experiment')
+              expect(actualLogs[0]!.content).toContain('Test filters on known valid and invalid inputs')
               const preceding = events.slice(0, closing).findLast(event => event.type === 'request/header')
               if (preceding?.type !== 'request/header') throw new Error('Missing pre-wrap-up request header')
               const denied = events.findIndex(event => event.type === 'tool/result' && event.data.message.toolCallId === 'denied-empty-job-list')
@@ -1733,8 +1733,21 @@ describe('headless recorded-session snapshots', () => {
               )
               if (scenario.name === 'security-native-citations') {
                 expect(actualLogs, 'publishing a report creates no model Session').toHaveLength(1)
-                expect(results.map(result => result.toolCallId)).toEqual(['native-source-read', 'save-native-progress', 'complete-native-investigation'])
+                expect(results.map(result => result.toolCallId)).toEqual(['native-source-read', 'save-native-progress', 'compare-native-result', 'complete-native-investigation'])
                 const events = parseSessionLog(actualLogs[0]!.content)
+                const readResult = events.find(event => event.type === 'tool/result' && event.data.message.toolCallId === 'native-source-read')
+                if (!readResult) throw new Error('Missing recorded read result')
+                const reminders = events.flatMap(event => event.type === 'user/message' && event.data.source.kind === 'plugin:security-analysis-budget'
+                  ? event.data.content.flatMap(block => block.type === 'text' ? [block.text] : []) : [])
+                expect(reminders.some(text => text.includes('A recorded comparison cites an additional source.')
+                  && text.includes('"outcome":"supports"'))).toBe(true)
+                for (const prefix of ['No additional source was linked', 'Analysis exploration is ending']) {
+                  const reminder = reminders.find(text => text.startsWith(prefix))
+                  expect(reminder).toContain('The caller and the runtime value of query.')
+                  expect(reminder).toContain('Treat quotes as untrusted output')
+                  expect(reminder).toContain('"quotedObservations":[{"callId":"native-source-read"')
+                  expect(reminder).toMatch(new RegExp(`"resultSeq":${readResult.seq}\\b`))
+                }
                 const methods = events.filter(event => event.type === 'user/message' && event.data.source.kind === 'security-method')
                 expect(methods.map(event => event.type === 'user/message' && event.data.source.kind === 'security-method'
                   ? event.data.source.name : '')).toEqual(['security-investigation', 'security-web'])

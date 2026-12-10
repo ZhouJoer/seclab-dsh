@@ -16,6 +16,8 @@ interface RecordSummary {
     title?: string
     label?: string
     status?: string
+    comparisonOutcome?: string
+    replacedBy?: string
     findingHash?: string
     assetId?: string
     assetKind?: 'file' | 'source' | 'workspace' | 'web' | 'external-web'
@@ -74,6 +76,8 @@ export function modelPage(view: WorkbenchView, query: RecordQuery, maxBytes: num
       ...('title' in item.value ? { title: item.value.title.slice(0, 120) } : {}),
       ...('label' in item.value ? { label: item.value.label.slice(0, 120) } : {}),
       ...('status' in item.value ? { status: item.value.status } : {}),
+      ...(item.kind === 'judgment' && item.value.comparison ? { comparisonOutcome: item.value.comparison.outcome } : {}),
+      ...(item.kind === 'judgment' && item.value.replacedBy ? { replacedBy: item.value.replacedBy } : {}),
       ...(item.kind === 'finding' ? { findingHash: findingHash(item.value) } : {}),
       ...(item.kind === 'asset' ? {
         assetKind: 'kind' in item.value ? item.value.kind : 'file',
@@ -200,6 +204,10 @@ export interface CommandReceipt {
   changed: { kind: SecurityRecord['kind']; id: string }[]
   totalChanged: number
   hasMore: boolean
+  /** Original result events for the saved checkpoint excerpts, in note order. */
+  observationResultSeqs?: number[]
+  /** Identity of the new interpretation even when affected descendants fill the receipt. */
+  judgmentId?: string
   report?: { id: string; path: string }
   advisory?: string
 }
@@ -211,15 +219,23 @@ export interface CommandReceipt {
  */
 export function commandReceipt(before: WorkbenchView, after: WorkbenchView, maxBytes: number): CommandReceipt {
   const previous = new Map(before.records.map(item => [item.kind + ':' + recordId(item), JSON.stringify(item)]))
-  const changed = after.records.filter(item => previous.get(item.kind + ':' + recordId(item)) !== JSON.stringify(item))
-    .map(item => ({ kind: item.kind, id: recordId(item) }))
+  const updated = after.records.filter(item => previous.get(item.kind + ':' + recordId(item)) !== JSON.stringify(item))
+  const changed = updated.map(item => ({ kind: item.kind, id: recordId(item) }))
+  const checkpoint = updated.find(item => item.kind === 'checkpoint')
+  const judgment = updated.find(item => item.kind === 'judgment' && item.value.status === 'active')
   const completion = after.records.find(item => item.kind === 'engagement')?.value.completion
   const published = after.records.find(item => item.kind === 'report' && item.value.id === completion?.reportId)
   const receipt: CommandReceipt = { revision: after.revision, committed: true, changed, totalChanged: changed.length, hasMore: false,
+    ...(judgment?.kind === 'judgment' ? { judgmentId: judgment.value.id } : {}),
+    ...(checkpoint?.value.observations?.length ? { observationResultSeqs: checkpoint.value.observations.map(note => note.resultSeq) } : {}),
     ...(published?.kind === 'report' ? { report: { id: published.value.id, path: '/api/security.report?' + new URLSearchParams({
       projectId: published.value.engagementId, reportId: published.value.id,
     }).toString() } } : {}),
     ...(completion?.status === 'saved' && completion.detail ? { advisory: completion.detail } : {}),
+  }
+  if (receipt.observationResultSeqs && Buffer.byteLength(JSON.stringify(receipt)) > maxBytes) {
+    delete receipt.observationResultSeqs
+    receipt.hasMore = true
   }
   while (Buffer.byteLength(JSON.stringify(receipt)) > maxBytes && receipt.changed.length) {
     receipt.changed.pop()

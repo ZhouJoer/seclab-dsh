@@ -23,7 +23,7 @@
 .list strong { font-weight: 500; }
 .inspector { width: 340px; flex-shrink: 0; box-sizing: border-box; padding: 20px; border-left: 0.5px solid var(--dsw-alias-border-l2); max-height: clamp(480px, 62vh, 680px); overflow: auto; outline: none; }
 .inspector header { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-.inspector h3 { font-size: 16px; font-weight: 500; margin: 20px 0 12px; }
+.inspector h3 { font-size: 16px; font-weight: 500; margin: 20px 0 12px; overflow-wrap: anywhere; }
 .inspector h4 { font-size: 13px; font-weight: 500; margin: 20px 0 8px; }
 .inspector p { line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
 .inspector pre { overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; padding: 12px; background: var(--dsw-alias-bg-module-platform); border-radius: 8px; }

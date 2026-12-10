@@ -150,8 +150,7 @@ export function modelToolInventory(inventory: ToolboxInventory,
       ? { id: tool.id, status: tool.status, version: tool.version, dependency: tool.dependency,
         toolName: adapter.toolName,
         detail: tool.status === 'available'
-          ? 'Available through ' + adapter.toolName + '; this does not establish a Shell command on PATH.'
-            + ' For operations outside the adapter, request security_environment with native: true and use its exact command and prefixArgs. Do not search for another executable.'
+          ? 'Installation check passed. See security_capabilities for adapter configuration. For native launch details, request native: true.'
           : [tool.detail, 'Check this tool and its dependencies in operator tool settings.'].filter(Boolean).join('\n') }
       : tool
   }) }
