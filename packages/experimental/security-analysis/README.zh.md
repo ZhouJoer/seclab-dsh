@@ -76,7 +76,7 @@ kind: "package-reference"
 
 用户也可通过 `/security` 查看状态，或通过 `/security <JSON command>` 提交相同的修订检查命令。`security_help` 可通过可选 `action` 仅返回该动作的命令 schema；省略时返回完整 schema。静态采集回执包含可用于后续命令的当前修订号；发生并发修改时仍需刷新。模型不能批准计划或共享经验。普通命令必须携带稳定的操作 ID 和已观察修订号；停止与撤销只减少执行权限，因此接受较旧修订号。
 
-专用只读工具接收已导入文件的 assetId 和语义参数；[适配器目录](src/tool-adapter-catalog.ts)定义操作。调用通过 AnalysisProvider 进入 controller.observe，保留角色、项目范围、租约和证据。模型不提供可执行文件或环境 ID。security_r2ghidra 跟随 radare2。Ghidra headless 查询使用所选安装；ADB 设备与包查询、Wi-Fi/BLE 离线分析使用各自既有 provider。配置与环境支持见 [Provider 设计](#provider-design)；Shell 和 security_static 继续可用。
+专用只读工具接收已导入文件的 assetId 和语义参数；[适配器目录](src/tool-adapter-catalog.ts)定义操作。调用通过 AnalysisProvider 进入 controller.observe，保留角色、项目范围、租约和证据。模型不提供可执行文件或环境 ID。首轮调查说明列出原生工具的适用场景。radare2 可查看文件元数据和局部反汇编，r2ghidra 插件可反编译单个函数，Ghidra Headless 可复用同一分析项目，查询相关函数和交叉引用。ADB 设备与包查询、Wi-Fi/BLE 离线分析使用各自既有 provider。配置与环境支持见 [Provider 设计](#provider-design)；Shell 和 security_static 继续可用。
 
 调用 `security_r2ghidra` 时传入函数入口地址。适配器在独立 radare2 进程内分析该入口，将反编译器报告的错误保留为不完整证据。若标注使响应超限，而伪代码本身能完整放入结果页，模型会直接收到完整伪代码。反编译最多可采集制品字节上限允许的输出。重复保留标注会超限时优先保留伪代码，丢弃原始输出会标记证据不完整。函数超过采集上限时需分段反汇编。
 
