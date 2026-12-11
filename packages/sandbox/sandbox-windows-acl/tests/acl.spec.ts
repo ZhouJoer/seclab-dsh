@@ -11,7 +11,7 @@
 
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, toNamespacedPath } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import koffi from 'koffi'
 
@@ -348,6 +348,25 @@ describe.skipIf(!isWin32)('ACL editing', () => {
       sandbox.dispose()
       grant.dispose()
     }
+  })
+
+  it('grants and revokes a long directory path with a pre-existing child', async () => {
+    const api = await win32()
+    const segment = 'nested-directory-'.repeat(6)
+    const root = join(scratch(), segment, segment, segment)
+    const file = join(root, 'existing.txt')
+    mkdirSync(root, { recursive: true })
+    writeFileSync(file, 'fixture')
+    const sid = workspaceWriteSid(root)
+    const grant = AclWriteGrant.create(sid)
+    const inheritedAccess = () => readTypedAces(api, toNamespacedPath(file)).filter(ace => ace.sid === sid)
+    try {
+      grant.add(root)
+      expect(inheritedAccess()).toEqual([expect.objectContaining({ mask: abi.GRANT_MASK, type: abi.ACCESS_ALLOWED_ACE_TYPE })])
+    } finally {
+      grant.dispose()
+    }
+    expect(inheritedAccess()).toEqual([])
   })
 
   it('the ambient-delete deny inherits to subdirectories only, never onto files', async () => {

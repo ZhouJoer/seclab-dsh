@@ -18,7 +18,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 /** Cross-file state shared with the vi.mock factory (hoisting contract). */
 const mockState = vi.hoisted(() => ({
   grants: [] as Array<{ writeSid: string; added: Array<{ path: string; standing: boolean }>; disposed: boolean }>,
-  addFailure: undefined as Error | undefined,
+  addFailure: undefined as Error | string | undefined,
   /** Restrict an add failure to standing (workspace) or revocable (temp). */
   addFailureStanding: undefined as boolean | undefined,
   createTempFailure: undefined as Error | undefined,
@@ -272,6 +272,34 @@ describe('windows-acl write grants (LocalSandboxProvider)', () => {
       })
       expect(mockState.grants).toHaveLength(2)
     } finally {
+      cleanup()
+    }
+  })
+
+  it.each([
+    [{ win32Code: 123 }, 'Check the reported path for an invalid file, directory, or volume name.'],
+    [{ win32Code: 206 }, 'Check the length of the reported path and its components.'],
+    [{ code: 'ENAMETOOLONG' }, 'Check the length of the reported path and its components.'],
+    [{ win32Code: 5 }, 'Check the current user’s permissions at the reported location.'],
+    [{ code: 'EPERM' }, 'Check the current user’s permissions at the reported location.'],
+    [{ code: 'EACCES' }, 'Check the current user’s permissions at the reported location.'],
+    [{}, 'Resolve the reported sandbox preparation error before retrying.'],
+    ['fixture', 'Resolve the reported sandbox preparation error before retrying.'],
+  ] as const)('reports the recovery for a failed workspace grant (%j)', async (platformCode, advice) => {
+    const { sandbox, fiber } = await setup()
+    const ws = workspaceRoot()
+    scratch.push(ws)
+    const cause = typeof platformCode === 'string' ? platformCode : Object.assign(new Error('fixture'), platformCode)
+    mockState.addFailure = cause
+    try {
+      await expect(sandbox.confine(['true'], {
+        mode: 'workspace-write', workspaceRoot: ws, sessionId: brandString<SessionId>('grant-error'),
+      })).rejects.toMatchObject({
+        name: 'SandboxPreparationError', code: 'SANDBOX_PREPARATION_FAILED', cause,
+        message: `sandbox-local: windows-acl workspace grant failed: ${String(cause)}. The command did not run. ${advice}`,
+      })
+    } finally {
+      await fiber.dispose()
       cleanup()
     }
   })

@@ -41,6 +41,25 @@ import { AclWriteGrant, isTempRootInsideWorkspace, registerAclDiagnosisSkill, te
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 import { bwrapProfileArgs, landlockProfileArgs, seatbeltProfileArgs } from './profiles.ts'
 
+/** Recovery uses the platform error code because path and access failures can occur during the same ACL read. */
+function aclPreparationAdvice(error: unknown): string {
+  if (error instanceof Error) {
+    const code = 'win32Code' in error ? error.win32Code : 'code' in error ? error.code : undefined
+    switch (code) {
+      case 123: // ERROR_INVALID_NAME
+        return 'Check the reported path for an invalid file, directory, or volume name.'
+      case 206: // ERROR_FILENAME_EXCED_RANGE
+      case 'ENAMETOOLONG':
+        return 'Check the length of the reported path and its components.'
+      case 5: // ERROR_ACCESS_DENIED
+      case 'EACCES':
+      case 'EPERM':
+        return 'Check the current user’s permissions at the reported location.'
+    }
+  }
+  return 'Resolve the reported sandbox preparation error before retrying.'
+}
+
 /**
  * Classify one failed Windows ACL preparation step; the platform failure, or an
  * `AggregateError` of it and its cleanup failures, becomes the `cause`.
@@ -52,8 +71,7 @@ import { bwrapProfileArgs, landlockProfileArgs, seatbeltProfileArgs } from './pr
 function aclPreparationFailure(step: string, error: unknown, cleanupFailures: readonly unknown[] = []): SandboxPreparationError {
   const failed = cleanupFailures.length === 0 ? `${step} failed` : `${step} failed and its cleanup also failed`
   return new SandboxPreparationError(
-    `sandbox-local: windows-acl ${failed}: ${String(error)}. The command did not run; `
-    + 'check that the current user can change permissions on the workspace and temp directories, or run with danger-full-access.',
+    `sandbox-local: windows-acl ${failed}: ${String(error)}. The command did not run. ${aclPreparationAdvice(error)}`,
     'SANDBOX_PREPARATION_FAILED',
     { cause: cleanupFailures.length === 0 ? error : new AggregateError([error, ...cleanupFailures], `sandbox-local windows-acl ${failed}`) },
   )

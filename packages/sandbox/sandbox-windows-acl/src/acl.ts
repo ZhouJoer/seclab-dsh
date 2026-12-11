@@ -23,7 +23,7 @@
 
 import { createHash } from 'node:crypto'
 import { mkdirSync, readdirSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, join, toNamespacedPath } from 'node:path'
 
 import { allocOverlapped, allocPtrSlot, allocUint32, decodePtrAt, decodePtr, decodeUint32, decodeUint8At, decodeUint16At, decodeUint32At, getTempPath, isInvalidHandle, isNullPtr, ptrAddress, sameSidAt, throwLastError, throwWin32 } from './ffi.ts'
 import type { NativePtr, Win32Bindings } from './ffi.ts'
@@ -94,7 +94,7 @@ export function withPathLock<T>(api: Win32Bindings, path: string, action: () => 
   const lockPath = lockFilePath(api, path)
   mkdirSync(dirname(lockPath), { recursive: true })
   const handle = api.createFileW(
-    lockPath,
+    toNamespacedPath(lockPath),
     abi.GENERIC_READ | abi.GENERIC_WRITE,
     abi.FILE_SHARE_READ | abi.FILE_SHARE_WRITE,
     null, abi.OPEN_ALWAYS, 0, null,
@@ -128,7 +128,8 @@ export function withPathLock<T>(api: Win32Bindings, path: string, action: () => 
 
 /**
  * Read the directory's current explicit DACL and mandatory label via
- * GetNamedSecurityInfoW.
+ * GetNamedSecurityInfoW. Win32 file APIs receive extended-length paths;
+ * diagnostics and the lock identity retain the caller's path.
  * Allocation contract (the POC's RevokeAccess, minus its missing checks): the
  * returned ACL pointer sits INSIDE the security descriptor allocation — only
  * the descriptor may be LocalFree'd, and it must not be freed before
@@ -148,7 +149,7 @@ function readCurrentSecurity(
   const saclSlot = allocPtrSlot()
   const descriptorSlot = allocPtrSlot()
   const readResult = api.getNamedSecurityInfoW(
-    path, abi.SE_FILE_OBJECT, abi.DACL_SECURITY_INFORMATION | abi.LABEL_SECURITY_INFORMATION,
+    toNamespacedPath(path), abi.SE_FILE_OBJECT, abi.DACL_SECURITY_INFORMATION | abi.LABEL_SECURITY_INFORMATION,
     ownerSlot, groupSlot, daclSlot, saclSlot, descriptorSlot,
   )
   if (readResult !== abi.ERROR_SUCCESS) throwWin32(api, 'GetNamedSecurityInfoW', readResult, path)
@@ -255,7 +256,7 @@ function mergeAndApply(
   let freedNew: NativePtr | null = null
   let freedLabel: NativePtr | null = null
   let applyResult = propagate ? 5 : api.setNamedSecurityInfoW(
-    path, abi.SE_FILE_OBJECT,
+    toNamespacedPath(path), abi.SE_FILE_OBJECT,
     labelEdit.kind === 'keep' ? abi.DACL_SECURITY_INFORMATION : abi.DACL_SECURITY_INFORMATION | abi.LABEL_SECURITY_INFORMATION,
     null, null, newAcl, labelEdit.kind === 'apply' ? labelEdit.acl : null,
   )
@@ -303,16 +304,17 @@ function applyWithLabelAccess(api: Win32Bindings, path: string, oldAcl: NativePt
     const temporary = decodePtr(temporarySlot)
     if (temporary === null) throw new Error('Workspace label provisioning received no temporary DACL')
     try {
-      const granted = api.setNamedSecurityInfoW(path, abi.SE_FILE_OBJECT, abi.DACL_SECURITY_INFORMATION, null, null, temporary, null)
+      const fileName = toNamespacedPath(path)
+      const granted = api.setNamedSecurityInfoW(fileName, abi.SE_FILE_OBJECT, abi.DACL_SECURITY_INFORMATION, null, null, temporary, null)
       if (granted !== abi.ERROR_SUCCESS) return granted
-      let applied = api.setNamedSecurityInfoW(path, abi.SE_FILE_OBJECT,
+      let applied = api.setNamedSecurityInfoW(fileName, abi.SE_FILE_OBJECT,
         propagate ? abi.LABEL_SECURITY_INFORMATION : abi.DACL_SECURITY_INFORMATION | abi.LABEL_SECURITY_INFORMATION,
         null, null, propagate ? null : newAcl, labelAcl)
       if (propagate && applied === abi.ERROR_SUCCESS) {
-        applied = api.setNamedSecurityInfoW(path, abi.SE_FILE_OBJECT, abi.DACL_SECURITY_INFORMATION, null, null, newAcl, null)
+        applied = api.setNamedSecurityInfoW(fileName, abi.SE_FILE_OBJECT, abi.DACL_SECURITY_INFORMATION, null, null, newAcl, null)
       }
       if (applied !== abi.ERROR_SUCCESS) {
-        const restored = api.setNamedSecurityInfoW(path, abi.SE_FILE_OBJECT, abi.DACL_SECURITY_INFORMATION, null, null, oldAcl, null)
+        const restored = api.setNamedSecurityInfoW(fileName, abi.SE_FILE_OBJECT, abi.DACL_SECURITY_INFORMATION, null, null, oldAcl, null)
         if (restored !== abi.ERROR_SUCCESS) throwWin32(api, 'SetNamedSecurityInfoW', restored,
           `Could not restore temporary label permission on ${path}; initialization stopped (original error ${applied})`)
       }
