@@ -3191,15 +3191,15 @@ it('reviews consecutive failed steps and successful-looking long investigations 
   await operator(controller, agent)({ kind: 'create', title: 'Validate evidence', objective: 'Check the extractor', environmentIds: ['local'], maxAttempts: 1 })
   const invalid = { name: 'security_scope', args: { kind: 'invalid' } }
   const valid = { name: 'security_scope', args: { kind: 'asset' } }
-  model.nativeCalls = [invalid, valid, invalid, invalid, ...Array.from({ length: 12 }, () => valid)]
+  model.nativeCalls = [invalid, valid, invalid, invalid, invalid, invalid, ...Array.from({ length: 10 }, () => valid)]
   agent.followup(webPrompt('Investigate the input.'))
   await agent.whenIdle()
   const reviews = agent.session.snapshotEvents().filter(event => event.type === 'user/message'
     && event.data.source?.kind === 'plugin:security-analysis-budget')
-  expect(reviews).toHaveLength(2)
+  expect(reviews).toHaveLength(1)
   expect(JSON.stringify(model.requests[3]!.messages)).not.toContain('Repeated tool or foreground shell failures')
   expect(JSON.stringify(model.requests[4]!.messages)).toContain('Repeated tool or foreground shell failures')
-  expect(JSON.stringify(model.requests[16]!.messages)).toContain('Review the investigation direction.')
+  expect(JSON.stringify(reviews[0])).toContain('Retry only when the input or blocking condition changes')
   expect(model.requests[16]!.tools?.some(tool => tool.name === 'security_scope')).toBe(true)
 })
 
@@ -3226,9 +3226,8 @@ it('keeps discovery and experiments available while scheduled reviews report mis
   expect(model.requests[8]?.tools?.some(tool => tool.name === 'web_search')).toBe(true)
   expect(model.requests[10]?.tools).toEqual(model.requests[8]!.tools)
   expect(search).toHaveBeenCalledTimes(2)
-  const review = agent.session.snapshotEvents().filter(event => event.type === 'user/message'
-    && event.data.source?.kind === 'plugin:security-analysis-budget').at(-1)
-  expect(JSON.stringify(review)).toContain('No complete evidence has been linked to a finished check')
+  const notices = budgetNotices(agent).filter(text => text.includes('Use existing results first.'))
+  expect(notices).toHaveLength(1)
 })
 
 it('reviews failed shell executions across intervening reads and resets after a successful execution', async () => {
@@ -3243,7 +3242,7 @@ it('reviews failed shell executions across intervening reads and resets after a 
   await agent.whenIdle()
   expect(JSON.stringify(model.requests[5]?.messages)).not.toContain('Repeated tool or foreground shell failures')
   expect(JSON.stringify(model.requests[6]?.messages)).toContain('Repeated tool or foreground shell failures')
-  expect(JSON.stringify(model.requests[6]?.messages)).toContain('security_capabilities')
+  expect(JSON.stringify(model.requests[6]?.messages)).toContain('Use the returned parameter or status detail.')
   const results = agent.session.snapshotEvents().filter(event => event.type === 'tool/result')
   expect(results.every(event => !event.data.message.isError)).toBe(true)
 })
@@ -3268,10 +3267,7 @@ it('keeps experiments available and does not treat changed checkpoint text as a 
   expect(results.slice(4).map(event => event.data.message.isError)).toEqual([false, true, false, false, false, false, false])
   for (const request of model.requests) expect(request.tools).toEqual(model.requests[0]!.tools)
   expect(search).toHaveBeenCalledTimes(4)
-  const review = agent.session.snapshotEvents().filter(event => event.type === 'user/message'
-    && event.data.source?.kind === 'plugin:security-analysis-budget').at(-1)
-  expect(JSON.stringify(review)).toContain('A saved or rewritten checkpoint does not establish that a premise was tested.')
-  expect(JSON.stringify(review)).toContain('Test filters on known valid and invalid inputs')
+  expect(budgetNotices(agent).filter(text => text.includes('If a result contradicts a premise'))).toHaveLength(1)
   agent.followup(webPrompt('Continue from the saved direction.'))
   await agent.whenIdle()
   expect(JSON.stringify(model.requests.at(-1)?.messages)).toContain('Saved project data from earlier work')
@@ -3334,9 +3330,7 @@ it('recognizes complete evidence linked to a finished check without requiring a 
   expect(controller.view(agent.id).records.some(item => item.kind === 'checkpoint')).toBe(false)
   const reviews = agent.session.snapshotEvents().filter(event => event.type === 'user/message'
     && event.data.source?.kind === 'plugin:security-analysis-budget')
-  expect(JSON.stringify(reviews.at(-2))).toContain('No complete evidence has been linked to a finished check')
-  expect(JSON.stringify(reviews.at(-1))).toContain('Review the investigation direction.')
-  expect(JSON.stringify(reviews.at(-1))).not.toContain('No evidence has been linked')
+  expect(reviews.filter(event => JSON.stringify(event).includes('Open criterion: ' + check.value.id))).toHaveLength(2)
   agent.followup(webPrompt('Which evidence supports the result?'))
   await agent.whenIdle()
   const handoff = agent.session.snapshotEvents().filter(event => event.type === 'user/message')
@@ -3866,6 +3860,36 @@ it('restores a quoted result with its scope and uncertainty on the next user tur
   expect(handoff).not.toContain('Obsolete question')
   expect(handoff).toContain('laterSessionCalls')
   expect(handoff).toContain('native-4')
+})
+
+it('accepts one explicit correction with a checkpoint and restores the revised interpretation on continuation', async () => {
+  const { ctx, agent, model, controller } = await load(false, 0, { analysisTurnTokens: 1000 })
+  await operator(controller, agent)({ kind: 'create', title: 'Catalogue', objective: 'Date an edition', environmentIds: ['local'], maxAttempts: 1 })
+  const args = { phase: 'recon', title: 'Edition', summary: 'First edition', reason: 'Read title page',
+    next: 'Check publisher', evidenceIds: [], findingIds: [] }
+  const first = await execute(ctx, agent, 'security_checkpoint', args, 'imprint')
+  expect(first.isError).toBe(false)
+  const saved = controller.view(agent.id)
+  const prior = saved.records.find(item => item.kind === 'checkpoint')!.value
+  const correction = { checkpointId: prior.id, updatedAt: prior.updatedAt }
+  expect((await execute(ctx, agent, 'security_checkpoint', { ...args, correction: { ...correction, judgmentId: 'another' } }, 'ambiguous')).isError).toBe(true)
+  expect(controller.view(agent.id)).toEqual(saved)
+  model.nativeCalls[0] = { name: 'security_checkpoint', args: { ...args, correction, summary: 'Edition unknown',
+    reason: 'Imprint identifies the printing only' } }
+  agent.followup(webPrompt('Save the correction.'))
+  await agent.whenIdle()
+  const corrected = controller.view(agent.id)
+  expect(corrected.revision).toBe(saved.revision + 1)
+  const replacement = corrected.records.find(item => item.kind === 'judgment' && item.value.status === 'active')
+  if (replacement?.kind !== 'judgment') throw new Error('Missing corrected interpretation')
+  agent.followup(webPrompt('Continue with the saved interpretation.'))
+  await agent.whenIdle()
+  const handoff = budgetNotices(agent).findLast(text => text.includes('Saved project data from earlier work'))
+  expect(handoff).toContain('Edition unknown')
+  expect(handoff).not.toContain('First edition')
+  const amended = await execute(ctx, agent, 'security_checkpoint', { ...args, correction: { judgmentId: replacement.value.id },
+    reason: 'The colophon names the edition', summary: 'Second edition' }, 'colophon')
+  expect(amended.isError).toBe(false)
 })
 
 it('retires a checkpoint interpretation and its dependent at wrap-up without completing a check', async () => {

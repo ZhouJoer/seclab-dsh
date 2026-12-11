@@ -855,6 +855,52 @@ describe('security workbench', () => {
     finally { await reopened.close() }
   })
 
+  it('corrects a checkpoint summary or a dependent judgment with one versioned save', async () => {
+    const reader = vi.fn<NonNullable<ConstructorParameters<typeof SecurityController>[6]>>(async () => ({
+      callId: 'imprint', resultSeq: 3, title: 'Imprint', bytes: Buffer.from('First printing'), checkpointQuote: 'First printing', incomplete: false }))
+    const { controller, send } = await harness(reader)
+    const draft = { kind: 'checkpoint' as const, phase: 'recon' as const, title: 'Edition', reason: 'Read the imprint',
+      summary: 'First edition', next: 'Catalogue the volume', evidenceIds: [], findingIds: [] }
+    const before = await send({ ...draft, observations: [{ quote: 'First printing', scope: 'Edition', unknown: 'Year' }] })
+    const prior = before.records.find(item => item.kind === 'checkpoint')!.value
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(prior.updatedAt)
+    onTestFinished(() => { clock.mockRestore() })
+    const target = { checkpointId: prior.id, updatedAt: prior.updatedAt }
+    const action = { ...draft, summary: 'Edition undetermined', reason: 'Only the printing is dated', correction: target }
+    const request = { operationId: randomUUID(), expectedRevision: before.revision, action }
+    await expect(send({ ...action, correction: { ...target, checkpointId: 'absent' } })).rejects.toThrow('from this project')
+    await expect(send({ ...action, correction: { ...target, updatedAt: target.updatedAt - 1 } })).rejects.toThrow('current summary and updatedAt')
+    await expect(send({ ...action, reason: ' ' })).rejects.toThrow('conflict in reason')
+    expect(controller.view('parent')).toEqual(before)
+    const corrected = await controller.command('parent', request)
+    const current = corrected.records.find(item => item.kind === 'checkpoint')!.value
+    expect(current.updatedAt).toBe(prior.updatedAt + 1)
+    expect(current.observations).toBeUndefined()
+    expect(reader).toHaveBeenCalledTimes(1)
+    const receipt = commandReceipt(before, corrected, 2048)
+    const rows = judgments(corrected)
+    expect(receipt).toMatchObject({ revision: before.revision + 1, checkpointUpdatedAt: current.updatedAt, totalChanged: 3 })
+    expect(rows.find(row => row.id === receipt.judgmentId)).toMatchObject({ status: 'active', title: action.summary,
+      checkpoint: { id: current.id, updatedAt: current.updatedAt } })
+    expect(rows.find(row => row.id === receipt.judgmentId)).not.toHaveProperty('comparison')
+    expect(rows.find(row => row.status === 'superseded')).toMatchObject({ title: draft.summary, reason: action.reason,
+      observations: [{ quote: 'First printing', resultSeq: 3 }],
+      replacedBy: receipt.judgmentId, checkpoint: { id: prior.id, updatedAt: prior.updatedAt } })
+    expect(await controller.command('parent', request)).toEqual(corrected)
+    await expect(send(action)).rejects.toThrow('checkpoint changed')
+    const derived = await send({ kind: 'judge', title: 'Catalogue needs an edition', dependsOn: [receipt.judgmentId!] })
+    const child = judgments(derived).find(row => row.title === 'Catalogue needs an edition')!
+    const identified = await send({ ...action, summary: 'Second edition', reason: 'A second imprint identifies the edition',
+      correction: { checkpointId: current.id, updatedAt: current.updatedAt } })
+    expect(judgments(identified).filter(row => row.title === action.summary)).toHaveLength(1)
+    expect(judgments(identified).find(row => row.id === child.id)?.status).toBe('stale')
+    const correctedChild = await send({ ...draft, title: 'Catalogue', correction: { judgmentId: child.id },
+      summary: 'Catalogue may use the imprint', reason: 'An edition has been identified' })
+    expect(judgments(correctedChild).find(row => row.id === child.id)?.status).toBe('superseded')
+    await expect(send({ ...draft, correction: { judgmentId: child.id } })).rejects.toThrow('active or stale')
+    expect(controller.view('parent')).toEqual(correctedChild)
+  })
+
   it('copies checkpoint sources at judgment time and keeps comparisons tied to their own observations', async () => {
     const reader = vi.fn<NonNullable<ConstructorParameters<typeof SecurityController>[6]>>(async (_id, request) => {
       if (request.kind !== 'checkpoint-quote' || request.quote !== 'rows') throw new CheckpointQuoteError('Unknown excerpt')

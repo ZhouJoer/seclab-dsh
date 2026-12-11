@@ -95,6 +95,18 @@ it.skipIf(!process.env.DSH_GHIDRA_HEADLESS_DIR || !process.env.DSH_GHIDRA_HEADLE
         expect(z.array(z.object({ to: z.string() })).parse(saved.items).every(item => item.to === importedAddress)).toBe(true)
       }
     }
+    for (const [operation, address, message] of [
+      ['decompile', '0x180001001', 'The containing function begins at 0x180001000'],
+      ['disassemble', '0x180001001', 'The containing instruction begins at 0x180001000'],
+      ['decompile', '0x180000080', 'No defined function contains this address'],
+      ['disassemble', '0x180000080', 'No defined instruction contains this address'],
+    ]) {
+      const request = operationSchema.parse({ provider: 'tool-adapter', operation: 'ghidra-headless.' + operation,
+        environmentId: context.environment.id, assetId: 'pe', impact: 'observe', parameters: { address } })
+      const rejected = await provider.run(provider.resolve(request, context), context)
+      expect(rejected.failure).toContain(message)
+      expect(adapterResultSchema.parse(JSON.parse(Buffer.from(rejected.bytes).toString())).items).toEqual([])
+    }
     await provider.closeEnvironment(context.environment.id)
     const identity = operationSchema.parse({ provider: 'tool-adapter', operation: 'ghidra-headless.identity',
       environmentId: context.environment.id, assetId: 'pe', impact: 'observe', parameters: {} })

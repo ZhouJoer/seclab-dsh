@@ -107,6 +107,11 @@ it('acknowledges the selected result event within the checkpoint receipt budget'
   expect(compact.observationResultSeqs).toBeUndefined()
   expect(compact.hasMore).toBe(true)
   expect(Buffer.byteLength(JSON.stringify(compact))).toBeLessThanOrEqual(limit)
+  const manyChanges = commandReceipt(before, { ...after, records: [...fixture().records, ...after.records] }, 512)
+  expect(manyChanges.changed[0]).toEqual({ kind: 'checkpoint', id: value.id })
+  expect(manyChanges.checkpointUpdatedAt).toBe(value.updatedAt)
+  expect(manyChanges.hasMore).toBe(true)
+  expect(Buffer.byteLength(JSON.stringify(manyChanges))).toBeLessThanOrEqual(512)
 })
 
 it('carries a saved completion advisory and drops it once published', () => {

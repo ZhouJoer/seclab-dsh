@@ -137,8 +137,14 @@ public class DshHeadless extends HeadlessScript {
                 break;
             }
             case "decompile": {
-                Function function = currentProgram.getFunctionManager().getFunctionAt(target(parameters));
-                if (function == null) throw new IllegalArgumentException("No function begins at the requested address");
+                Address requested = target(parameters);
+                Function function = currentProgram.getFunctionManager().getFunctionAt(requested);
+                if (function == null) {
+                    Function owner = currentProgram.getFunctionManager().getFunctionContaining(requested);
+                    String correction = owner == null ? "No defined function contains this address. Check the address against the imported program."
+                        : "The containing function begins at " + address(owner.getEntryPoint()) + ". Use that entry to query the containing function.";
+                    throw new IllegalArgumentException("No function begins at " + address(requested) + ". " + correction);
+                }
                 try {
                     if (decompiler == null) {
                         decompiler = new DecompInterface();
@@ -160,8 +166,12 @@ public class DshHeadless extends HeadlessScript {
             }
             case "disassemble": {
                 Address target = target(parameters);
-                if (currentProgram.getListing().getInstructionAt(target) == null)
-                    throw new IllegalArgumentException("No instruction begins at the requested address");
+                if (currentProgram.getListing().getInstructionAt(target) == null) {
+                    Instruction owner = currentProgram.getListing().getInstructionContaining(target);
+                    String correction = owner == null ? "No defined instruction contains this address. Check the address against the imported program."
+                        : "The containing instruction begins at " + address(owner.getMinAddress()) + ".";
+                    throw new IllegalArgumentException("No instruction begins at " + address(target) + ". " + correction);
+                }
                 int count = parameters.get("count").getAsInt();
                 limit = Math.min(limit, count);
                 InstructionIterator instructions = currentProgram.getListing().getInstructions(target, true);

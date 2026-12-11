@@ -101,7 +101,7 @@ toolAdapters 的 maxItems、maxInstructions、maxPackets 和 graceMs 默认分�
 <a id="configure-analysis-providers"></a>
 ### 配置分析 provider
 
-调查指导区分结构识别、独立行为验证和目标完成。`analysisReviewFailures` 默认为连续 2 次同类失败且没有新增证据时，用区分性对照检查测量方法。依据前提排除候选或扩大实验前，应引用原始证据、执行能区分竞争解释的检查，并说明实际结果及其能排除的范围。失败、不完整或截断的检查不能支持否定结论。若存在 `premise_check` 工具，可用它记录证据和检查；顾问负责检查后仍未解决的具体问题。建议和未执行的提案不属于执行证据。输入或环境改变可以支持重测。
+原始观察已足以解释矛盾时，协调器可以直接引用它。在保存检查点时填写 `correction`，即可在同一次写入中更正已有解释。用 `{judgmentId}` 或 `{checkpointId, updatedAt}` 指定目标，版本取自回执或交接记录。在 `reason` 写明冲突，在 `summary` 写明新解释或仍有的不确定性，并附上来源。依赖旧判断的结论会标记为待更新。有未解决的问题时，可将原始证据交给顾问独立评估。
 
 命令、静态观察和适配器失败保留系统错误码。ENOENT 表示路径不存在，EACCES/EPERM 表示权限拒绝，ENOEXEC 表示可执行格式不支持；恢复建议不会根据文字猜测杀软或网络原因。未知失败按原样传播。`security_help` 说明已保存证据 ID 与原生工具／源码引用；失败和不完整观察不等同于分析完成。
 
@@ -129,7 +129,7 @@ JADX 接受 APK/DEX，并明确标记不完整反编译。adb 只操作指定设
 
 `toolAdapters.ghidraHeadless` 控制 `cacheDirectory`、`maxHeapMb`、`maxCpu`、`analysisTimeoutSeconds`、`decompileTimeoutSeconds`、`sessionIdleTimeoutMs`、`maxSessions` 和 `protocolPollIntervalMs`。本机的相对缓存目录位于工作区内。受管 Docker 将相对缓存按环境保存在可写交换挂载内，容器中对应 `/dsh-inputs`。绝对缓存目录须指向该挂载下的宿主路径。用同一不可变镜像启动的新容器可以重开已保存的项目。Ghidra 项目路径不能包含名称以点开头的目录。常驻会话按样本、环境、所选发行版与 JDK、内置脚本及分析设置隔离。同一会话中的查询串行执行，并复用 Program 和反编译器。空闲到期、容量淘汰、安装变更和 provider 关闭都会关闭所拥有的会话并等待进程退出。取消正在执行的查询会关闭对应会话；取消排队查询不会中断其他查询。
 
-接入已有本机安装时，在工具箱选择 Ghidra 发行目录和 JDK 目录。检测会用该 JDK 运行内置探针。采用已验证的组合后才保存启动路径。`pnpm security:doctor --json ghidra-headless` 输出选定安装的检测结果。
+接入已有本机安装时，在工具箱选择 Ghidra 发行目录和 JDK 目录。检测会用该 JDK 运行内置探针。采用已验证的组合后才保存启动路径。`pnpm security:doctor --json ghidra-headless` 输出选定安装的检测结果。 探针检查安装和 JDK。要验证脚本编译、查询和项目重开，请将 `DSH_GHIDRA_HEADLESS_DIR` 设为发行目录、`DSH_GHIDRA_HEADLESS_JAVA` 设为 Java 可执行文件路径，再运行 `pnpm run test:e2e packages/experimental/security-analysis/tests/ghidra-headless.e2e.ts`。
 
 独占项目租约持续到进程清理结束。只有分析成功且进程正常退出后才发布可复用的磁盘缓存；尚未保存的活动项目仍显示占用。缓存删除拒绝操作已有租约的项目。完整项目重新打开时不重复自动分析。中断的导入会清除，不完整分析在已保存证据中明确标记。已停止 Host 遗留的租约需要操作者核对后才能复用。
 
@@ -139,7 +139,7 @@ JADX 接受 APK/DEX，并明确标记不完整反编译。adb 只操作指定设
 
 `analysis.corrections` 显式启用 `noReturn`、MIPS O32 的 `mipsSoftFloat` 或 RV32 的 `riscvAbi: "ilp32"`；默认全部关闭。修正仅影响 DSH 所有的分析数据库，结果记录在身份查询证据中，不修改可执行文件字节或外部 Ghidra 项目。架构修正会拒绝不兼容的程序。原始观察保留会话标识、复用状态、生效配置和进程诊断。MIPS 与 RISC-V 辅助代码附带上游 REA 许可证和来源说明。
 
-[内置脚本清单](src/ghidra-scripts.ts) 标明安装探针、首次导入的准备和修正脚本，以及常驻查询脚本。修正脚本执行成功时，实际修改的函数数也可能为零。Ghidra 回执区分复用常驻会话、重开磁盘项目和读取已保存证据。使用 `nextItemOffset` 调用 `security_evidence` 继续读已保存的条目，使用 `nextQueryOffset` 及相同 Ghidra 操作和分析设置采集下一页。旧证据缺少的字段显示为未知。
+[内置脚本清单](src/ghidra-scripts.ts) 标明安装探针、首次导入的准备和修正脚本，以及常驻查询脚本。修正脚本执行成功时，实际修改的函数数也可能为零。Ghidra 回执区分复用常驻会话、重开磁盘项目和读取已保存证据。使用 `nextItemOffset` 调用 `security_evidence` 继续读已保存的条目，使用 `nextQueryOffset` 及相同 Ghidra 操作和分析设置采集下一页。旧证据缺少的字段显示为未知。查询地址位于函数或指令内部时，错误回执会给出已知的起始地址，供下一次调用使用。
 
 <a id="tool-inventory-and-acceptance"></a>
 ### 工具清单与验收
@@ -206,7 +206,7 @@ Windows 私有配方将工具本体及私有运行时放在所选根目录下。
 
 ### 证据与恢复
 
-连续两个工具步骤全部报错，或连续 `analysisReviewFailures` 次前台 Bash/PowerShell 执行失败，会触发记录在会话中的方向复查。Shell 失败根据工具的结构化退出码、信号、超时及中止字段判断；中间的读取或编辑不重置计数，成功的前台执行会重置计数。每经过 `analysisReviewSteps` 个工具步骤（默认 12）也会定期提醒。两次提醒之间，新关联到已完成检查的完整证据、新记录的发现、新提交的计划或分析判断新引用的对照来源均计为进展；反复改写同一来源的判断不增加进展。所属作业仍在运行时视为待产出观察，无进展提醒等待其结果。复查文案将仍在淘汰或收敛候选的系统性静态审计视为正当进展，仅当当前机制连续受阻或不再消除不确定性时才要求切换机制。保存或改写检查点不代表完成检查。缺少进展时，提醒要求执行最小区分性检查并保留不确定性。这些提醒既不阻断实验，也不调用顾问；探索期间保存检查点仍是可选操作，token 收尾限制继续生效。要求在采用前提之前复核的部署，必须通过所配置的工具策略约束该决定。
+连续两个工具步骤全部报错，或前台 Shell 执行累计连续失败 `analysisReviewFailures` 次时，每个人工请求最多收到一次恢复提示。协调器每经过 `analysisReviewSteps` 个工具步骤（默认 12）比较一次进展。同一个证据缺口只提醒一次。新增对照来源、当前未完成的判据发生变化，或已保存的观察有更新时，可以补充相应上下文。所属作业仍在运行时暂缓缺少进展的提醒。提示随正常模型请求发送。
 
 编写解析器、解码器或插桩配置前，先发现相关已有能力与方法；自定义代码用于填补已明确的缺口，且须进行独立比对。从用户要求的交付物出发，明确可观测的验收条件。用能区分竞争解释的实验决定下一步，校准自制测量方法，并用满足判据的证据完成检查。后续轮次开始时，协调者会收到已有的调查方向、一个已获支持的检查及其证据引用，以及一个待检查事项 ID（若存在）。先前分析者的解释仍需用引用的观测核验。
 
@@ -414,7 +414,7 @@ skill 摘要占用目录上下文，入口正文在任务工作或新选专用�
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- Ghidra headless 要求所选发行版及兼容 JDK，不提供 GUI 控制、任意脚本或外部项目编辑。MIPS O32 修正覆盖已有的 float/double 签名；RISC-V 修正仅支持 RV32 ilp32。
+- Ghidra headless 要求所选发行版及兼容 JDK，不提供 GUI 控制、任意脚本或外部项目编辑。MIPS O32 修正覆盖已有的 float/double 签名；RISC-V 修正仅支持 RV32 ilp32。 RV32 修正需要包含浮点存储和参数规则的 ilp32d 原型。Ghidra 11.3.2 的默认 RV32 规范缺少这些规则。省略 `riscvAbi` 即可保留原有调用约定。
 - 已在本任务创建的 Windows 进程上实际验证 Frida 17.18.0 观察与清理。目前没有 Android 设备；现有 Kali 镜像缺少 Frida、JADX 和 Ghidra，镜像存在不等于分析环境受支持。
 - 真实 DeepSeek 教程分析已跑通静态证据和子 agent 报告回收，但出现错误的 ELF 解读。结构化格式解析尚未完成；新版简报仍需真实模型运行与 GUI GIF 验证。keyless 测试与外部响应模拟分别作为证据。
 - 不可变源码和二进制读取可独立运行。Provider 标识共享外部实例并使用独占租约；Ghidra headless 租约覆盖其自有项目缓存。GUI 集成、丰富的组件/JNI 关联、远程实验室、语义搜索、设备专属 IoT 验证、fastboot 写入和 John 密码审计仍不可用。

@@ -169,7 +169,7 @@ it('saves semantic records, input identity and raw output then reads pages witho
 it.each([
   { patch: { stdout: '{broken' }, failure: 'Cannot decode' },
   { patch: { exitCode: 1, stderr: 'unsupported query' }, failure: 'exitCode' },
-  { patch: { truncated: true }, failure: 'collection limit' },
+  { patch: { truncated: true }, failure: 'collection limit before decoding. Batch offset, limit and filter apply after collection.' },
   { patch: { timedOut: true }, failure: 'timedOut' },
   { patch: { cancelled: true }, failure: 'cancelled' },
   { patch: { exitCode: -1073741515, stdout: '', stderr: '' }, failure: 'STATUS_DLL_NOT_FOUND' },

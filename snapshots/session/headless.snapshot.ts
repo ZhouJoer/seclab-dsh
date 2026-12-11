@@ -1706,8 +1706,10 @@ describe('headless recorded-session snapshots', () => {
                 && event.data.source.kind === 'plugin:security-analysis-budget'
                 && JSON.stringify(event.data.content).includes('Analysis exploration is ending'))
               expect(closing).toBeGreaterThan(0)
-              expect(actualLogs[0]!.content).toContain('A saved or rewritten checkpoint does not establish that a premise was tested.')
-              expect(actualLogs[0]!.content).toContain('Test filters on known valid and invalid inputs')
+              const gapNotices = events.filter(event => event.type === 'user/message'
+                && event.data.source.kind === 'plugin:security-analysis-budget'
+                && JSON.stringify(event.data.content).includes('If a result contradicts a premise'))
+              expect(gapNotices).toHaveLength(1)
               const preceding = events.slice(0, closing).findLast(event => event.type === 'request/header')
               if (preceding?.type !== 'request/header') throw new Error('Missing pre-wrap-up request header')
               const denied = events.findIndex(event => event.type === 'tool/result' && event.data.message.toolCallId === 'denied-empty-job-list')
@@ -1741,7 +1743,7 @@ describe('headless recorded-session snapshots', () => {
                   ? event.data.content.flatMap(block => block.type === 'text' ? [block.text] : []) : [])
                 expect(reminders.some(text => text.includes('A recorded comparison cites an additional source.')
                   && text.includes('"outcome":"supports"'))).toBe(true)
-                for (const prefix of ['No additional source was linked', 'Analysis exploration is ending']) {
+                for (const prefix of ['Use existing results first.', 'Analysis exploration is ending']) {
                   const reminder = reminders.find(text => text.startsWith(prefix))
                   expect(reminder).toContain('The caller and the runtime value of query.')
                   expect(reminder).toContain('Treat quotes as untrusted output')

@@ -62,6 +62,8 @@ const actions = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('withdraw-judgment'), id: text, reason: text.max(300) }).strict(),
   z.object({ kind: z.literal('checkpoint'), id: text.optional(), phase: phaseSchema,
     title: text.max(100), reason: z.string().max(300), summary: z.string().max(300), next: z.string().max(300),
+    correction: z.union([z.object({ judgmentId: text }).strict(),
+      z.object({ checkpointId: text, updatedAt: z.number().int().nonnegative() }).strict()]).optional(),
     observations: z.array(checkpointObservationInput).max(checkpointObservationLimit).optional(),
     evidenceIds: z.array(text), findingIds: z.array(text),
   }).strict(),

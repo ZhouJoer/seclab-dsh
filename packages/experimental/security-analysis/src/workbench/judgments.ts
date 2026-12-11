@@ -3,12 +3,51 @@ import { randomUUID } from 'node:crypto'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import type { SecurityCommand } from './commands.ts'
 import { dependentIds } from './dependencies.ts'
-import { judgmentSchema, type Judgment, type SecurityRecord } from './model.ts'
+import { judgmentSchema, type Judgment, type SecurityCheckpoint, type SecurityRecord } from './model.ts'
 
 type Change = Extract<SecurityCommand['action'], { kind: 'judge' | 'withdraw-judgment' }>
+type Correction = NonNullable<Extract<SecurityCommand['action'], { kind: 'checkpoint' }>['correction']>
 
 function invalid(message: string): never {
   throw new HarnessError(message, 'INVALID_JUDGMENT')
+}
+
+function checkpointSources(checkpoint: SecurityCheckpoint) {
+  return { observations: checkpoint.observations ?? [], evidenceIds: checkpoint.evidenceIds,
+    checkpoint: { id: checkpoint.id, updatedAt: checkpoint.updatedAt } }
+}
+
+/** Supersede the specified interpretation in the same commit as the revised checkpoint.
+ * @param records - committed project data before this save.
+ * @param checkpoint - new checkpoint with its resolved citations.
+ * @param correction - prior judgment or exact version of a checkpoint summary.
+ * @returns changed judgments, including stale dependents and the untested replacement.
+ */
+export function correctCheckpoint(records: SecurityRecord[], checkpoint: SecurityCheckpoint, correction: Correction): SecurityRecord[] {
+  if (!checkpoint.reason.trim() || !checkpoint.summary.trim()) invalid('Supply the conflict in reason and the revised interpretation or uncertainty in summary.')
+  let replaces: string
+  if ('judgmentId' in correction) replaces = correction.judgmentId
+  else {
+    const prior = records.find(row => row.kind === 'checkpoint' && row.value.engagementId === checkpoint.engagementId
+      && row.value.id === correction.checkpointId)
+    if (prior?.kind !== 'checkpoint') invalid('Choose a checkpoint from this project for correction.')
+    if (prior.value.updatedAt !== correction.updatedAt) invalid('The checkpoint changed. Read its current summary and updatedAt with security_scope before correcting it.')
+    if (!prior.value.summary.trim()) invalid('This checkpoint has no summary to correct. Omit correction or identify the earlier judgment.')
+    const matching = records.flatMap(row => row.kind === 'judgment' && row.value.engagementId === checkpoint.engagementId
+      && row.value.checkpoint?.id === prior.value.id && row.value.checkpoint.updatedAt === correction.updatedAt
+      && row.value.title === prior.value.summary.trim() ? [row.value] : [])
+    if (matching.length > 1) invalid('Several judgments cite this summary. Select its judgmentId with security_scope.')
+    const existing = matching[0]
+    if (existing) replaces = existing.id
+    else {
+      const original = judgmentSchema.parse({ id: randomUUID(), engagementId: checkpoint.engagementId, title: prior.value.summary,
+        status: 'active', dependsOn: [], ...checkpointSources(prior.value) })
+      records = [...records, { kind: 'judgment', value: original }]
+      replaces = original.id
+    }
+  }
+  return reviseJudgments(records, checkpoint.engagementId, { kind: 'judge', title: checkpoint.summary, replaces,
+    reason: checkpoint.reason }, checkpointSources(checkpoint))
 }
 
 /** Return all records for one atomic revision. Dependencies bind to specific versions and never follow a replacement.

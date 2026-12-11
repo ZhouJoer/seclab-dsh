@@ -9,7 +9,7 @@ import { z } from 'zod'
 import { CheckpointQuoteError, type CitationRequest, type ResolvedCitation } from '../citations.ts'
 import type { Citation } from './model.ts'
 import { commandSchema, externalTargetInput, type SecurityCommand } from './commands.ts'
-import { reviseJudgments } from './judgments.ts'
+import { correctCheckpoint, reviseJudgments } from './judgments.ts'
 import { dependentIds } from './dependencies.ts'
 import { moduleSelectionSchema, moduleAllowsOperation } from '../analysis-modules.ts'
 import { taskContextSchema, resolveTaskContext, type TaskContext } from '../task-context.ts'
@@ -1086,14 +1086,14 @@ export class SecurityController {
               if (item.kind !== 'finding') throw new Error('Finding required')
               return { id: item.value.id, title: item.value.title, status: item.value.status }
             })
-            const { kind: _kind, findingIds: _findingIds, observations: notes, ...fields } = action
-            let observations = sameDirection?.observations
+            const { kind: _kind, findingIds: _findingIds, observations: notes, correction, ...fields } = action
+            let observations = correction ? undefined : sameDirection?.observations
             if (notes !== undefined) {
               const checked = await this.checkpointNotes(sessionId, project.id, notes, signal)
               if (checked.problems.length) throw invalidCheckpoint(checked.problems)
               observations = checked.observations
             }
-            return [{ kind: 'checkpoint', value: checkpointSchema.parse({ ...fields,
+            const checkpoint = checkpointSchema.parse({ ...fields,
               ...(observations === undefined ? {} : { observations }),
               id: action.id ?? sameDirection?.id ?? randomUUID(), engagementId: project.id, findings,
               activityCursor: this.activity?.progress(project.id, sessionId).cursor,
@@ -1101,7 +1101,9 @@ export class SecurityController {
                 ? sameDirection.previousCheckpointId ?? checkpoints.at(-2)?.id
                 : current?.id,
               createdAt: sameDirection?.createdAt ?? Date.now(), updatedAt: Math.max(Date.now(), (sameDirection?.updatedAt ?? 0) + 1),
-            }) }]
+            })
+            return [{ kind: 'checkpoint', value: checkpoint },
+              ...(correction ? correctCheckpoint(view.records, checkpoint, correction) : [])]
           }
           case 'web-target': {
             const environment = this.environment(project.id, action.environmentId)

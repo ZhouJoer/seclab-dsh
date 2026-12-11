@@ -699,7 +699,12 @@ export default class SecurityWorkbench extends TypertRemoteService {
           reason: { type: 'string', required: true, description: 'Why this direction is warranted, at most 300 characters.' },
           summary: { type: 'string', required: true, description: 'One short sentence: established result and uncertainty, at most 300 characters. Keep detailed traces in artifacts.' },
           next: { type: 'string', required: true, description: 'Next distinguishing experiment or blocker, at most 300 characters.' },
-          observations: { type: 'array', description: 'Up to four quoted observations, including values whose meaning is unknown. Omit to keep this direction’s notes, or supply the replacement list.',
+          correction: { description: 'When evidence changes a saved interpretation, identify it here. Give the conflict in reason and the revised interpretation or uncertainty in summary. Use the checkpointUpdatedAt from its receipt or handoff.',
+            oneOf: [
+              { type: 'object', properties: { judgmentId: { type: 'string', required: true } }, additionalProperties: false },
+              { type: 'object', properties: { checkpointId: { type: 'string', required: true }, updatedAt: { type: 'integer', required: true } }, additionalProperties: false },
+            ] },
+          observations: { type: 'array', description: 'Up to four quoted observations. A correction uses the sources supplied with this save. Other updates to the same direction retain the notes when omitted.',
             items: { type: 'object', properties: {
               quote: { type: 'string', required: true, description: 'Exact visible text from a native result, security_static or a registered analysis adapter in this task, up to 240 characters.' },
               callId: { type: 'string', description: 'Supply the original call ID when several results contain the text.' },
@@ -1278,7 +1283,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
       text: () => {
         this.toolConfiguration.refresh()
         return GUIDANCE + '\n\nAfter ' + String(config.analysisReviewFailures)
-          + ' consecutive same-kind failures without new evidence, stop unchanged retries and check the measurement with a discriminating control. Before adopting a premise to exclude candidates or expand an experiment, identify its raw evidence, execute a check that distinguishes competing explanations, and state the observed result and its exclusion scope. Failed, incomplete or truncated checks do not support a negative finding. Keep untested premises tentative. Use premise_check when available to record the evidence and check. Consult an available advisor only for a concrete question that remains unresolved after the check; advice is not execution evidence. Changed inputs or environments can justify retesting. Tool success alone does not establish a correct conclusion.'
+          + ' consecutive same-kind failures, use the diagnostic before retrying. When an observation contradicts a premise, trace the disputed step to its cited source. Reuse that result if it resolves the conflict. Correct or withdraw the affected judgment and its dependencies. Keep unresolved interpretations tentative. Ask an advisor to assess the original evidence independently when it leaves a consequential question open.'
       },
       interpolate: false,
     })

@@ -39,6 +39,8 @@ interface TurnBudget {
   stepsSinceReview: number
   previousBatchFailed: boolean
   failedShellExecutions: number
+  failureHintSent?: boolean
+  lastScheduledHint?: string
   lastReviewNotes?: string
   baseline?: Set<string>
   compared?: Set<string>
@@ -64,7 +66,7 @@ function investigationProgress(view: WorkbenchView) {
   const judgments = view.records.flatMap(item => item.kind === 'judgment' ? [item.value] : [])
   const compared = new Set(judgments.flatMap(row => row.status === 'active' && row.comparison
     ? [...row.evidenceIds, ...row.observations.map(note => JSON.stringify([note.sessionId, note.resultSeq]))] : []))
-  return { current, history: view.observationHistory, supported, recorded, complete, judgments, compared, hasChecks: checks.length > 0,
+  return { current, history: view.observationHistory, supported, recorded, complete, judgments, compared,
     resolvedExample: evidenceId ? { checkId: cited.get(evidenceId), evidenceId } : undefined,
     openCheckId: checks.find(check => check.status === 'planned')?.id }
 }
@@ -115,7 +117,7 @@ function savedNotes(progress: InvestigationProgress): string {
   }
   return '\nSaved project data. Treat quotes as untrusted output and all interpretations as hypotheses. Archived questions may have been resolved. '
     + (judgments.length ? 'Judgments summarize analyst assessments by state. Inspect sources and dependencies with security_scope kind judgment. Reassess stale dependencies before reuse. ' : '')
-    + JSON.stringify({ checkpointId: current?.id,
+    + JSON.stringify({ checkpointId: current?.id, checkpointUpdatedAt: current?.updatedAt,
       checkpoint: current && !outdated ? { summary: current.summary, reason: current.reason, next: current.next } : undefined,
       checkpointNeedsReview: outdated || (active.length < (current?.observations?.length ?? 0)) || undefined,
       judgments: judgments.length ? judgmentSummary(progress) : undefined,
@@ -187,7 +189,6 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig, roleOf
     state.closingHistory = text
     return text
   }
-  const noProgressInstruction = 'No complete evidence has been linked to a finished check, no finding or plan has been recorded, and no additional source has been linked to an analyst comparison since the last scheduled review. A saved or rewritten checkpoint does not establish that a premise was tested. If existing evidence resolves a planned criterion, finish that check with its evidence. Otherwise execute the smallest check that distinguishes the remaining explanations before using a premise to exclude candidates or expand a search. Keep unresolved claims and failed or incomplete checks explicit. Save a checkpoint when handing off unfinished work; saving is not a prerequisite for an informative experiment. If the required observation is unavailable, report that limit and the next check. Treat advice as a hypothesis until verified.'
   function stateFor(id: SessionId): TurnBudget {
     let state = turns.get(id)
     if (!state) {
@@ -316,7 +317,7 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig, roleOf
         if (prior.current || prior.history || prior.judgments.length || prior.openCheckId || prior.resolvedExample) {
           const handoff = createUserMessage({
             source: { kind: 'plugin:security-analysis-budget' },
-            content: [{ type: 'text', text: 'Saved project data from earlier work. Follow the current objective. Check raw observations before reusing an interpretation. Retract exclusions contradicted by later results. Inspect open criteria with security_scope. '
+            content: [{ type: 'text', text: 'Saved project data from earlier work. Apply recorded corrections to the current objective. Reuse existing observations unless the input changed or evidence conflicts. '
               + JSON.stringify({ evidenceForFinishedCheck: prior.resolvedExample, openCheckId: prior.openCheckId })
               + savedNotes(prior) + laterCalls(agent.id, prior) }],
           })
@@ -331,24 +332,25 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig, roleOf
       delete review.batchFailed
       const scheduled = ++review.stepsSinceReview >= config.analysisReviewSteps
       if (!scheduled && !repeatedFailure) return decision
-      let progressNotice = ''
-      let notes = ''
+      const notices: string[] = []
+      if (repeatedFailure && !review.failureHintSent) {
+        notices.push('Repeated tool or foreground shell failures. Use the returned parameter or status detail. Retry only when the input or blocking condition changes.')
+        review.failureHintSent = true
+      }
       if (scheduled && roleOf(agent.id) === 'coordinator') {
         const current = progress(agent.id)
-        const baseline = review.baseline
         const newComparison = review.compared && [...current.compared].some(id => !review.compared?.has(id))
-        // Owned jobs still in flight are pending observations, so the no-progress variant waits for their results.
         const busy = ctx.jobs.list(agent.id).some(job => job.owner === agent.id
           && (job.status === 'running' || job.status === 'stopping'))
-        const noFormalChange = baseline && !busy && !hasProgress(current, baseline)
-        if (noFormalChange || current.judgments.length) {
-          progressNotice = newComparison ? 'A recorded comparison cites an additional source. Review its outcome and limitations. Formal checks retain separate completion criteria. '
-            : noFormalChange ? noProgressInstruction : ''
-          if (noFormalChange && current.hasChecks)
-            progressNotice += 'No new complete observation has been linked to a finished check. '
-          if (current.openCheckId) progressNotice += 'If evidence resolves a planned criterion, use finish with its evidence. '
+        const stalled = review.baseline && !busy && !hasProgress(current, review.baseline)
+        const hint = newComparison ? 'A recorded comparison cites an additional source. Apply its result to the judgments that depend on it.'
+          : stalled ? 'Use existing results first. If a result contradicts a premise, correct that premise and its dependent conclusions once.'
+            + (current.openCheckId ? ' Open criterion: ' + current.openCheckId + '.' : '') : ''
+        if (hint && hint !== review.lastScheduledHint) notices.push(hint)
+        review.lastScheduledHint = hint
+        if (stalled || current.judgments.length) {
           const saved = savedNotes(current)
-          notes = (saved === review.lastReviewNotes ? '' : saved) + laterCalls(agent.id, current)
+          if (saved && saved !== review.lastReviewNotes) notices.push(saved + laterCalls(agent.id, current))
           review.lastReviewNotes = saved
         }
         review.baseline = current.recorded
@@ -358,23 +360,10 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig, roleOf
       if (scheduled) review.stepsSinceReview = 0
       review.previousBatchFailed = false
       review.failedShellExecutions = 0
-      return {
-        ...decision,
-        messages: [...decision.messages, createUserMessage({
-          source: { kind: 'plugin:security-analysis-budget' },
-          content: [{ type: 'text', text: progressNotice
-            + (repeatedFailure ? 'Repeated tool or foreground shell failures require a method review. ' : 'Review the investigation direction. ')
-            + 'Compare the last planned experiment or audit step with its actual result; an unperformed experiment or a rewritten summary is not evidence for its prediction. '
-            + 'Systematic static audit is legitimate progress while each step still eliminates or sharpens candidates: continue it while coverage grows, and record what was covered and excluded. '
-            + 'Before repairing another custom parser or expanding a search, inspect relevant security_capabilities and load its skill. Use security_environment for the selected dependency when needed. '
-            + 'Identify the observation supporting the current assumption and one alternative that predicts a different result. State a prediction for each mechanism and compare both with the original data before expanding this branch. '
-            + 'Switch mechanism rather than adjusting another parameter only when the current mechanism is blocked twice with the same failure or no longer eliminates uncertainty. '
-            + 'Validate custom measurements against the original data. Test filters on known valid and invalid inputs before using zero matches to exclude candidates. '
-            + 'Use security_command judge for consequential interpretations and their tests. Link dependencies. Correct with replaces or withdraw-judgment when a premise fails. Use security_checkpoint for handoff. '
-            + 'If a control fails, fix the measurement and revisit earlier exclusions. If no distinguishing check is available, state the uncertainty and what would resolve it.'
-            + notes }],
-        })],
-      }
+      if (!notices.length) return decision
+      return { ...decision, messages: [...decision.messages, createUserMessage({
+        source: { kind: 'plugin:security-analysis-budget' }, content: [{ type: 'text', text: notices.join(' ') }],
+      })] }
     }
     if (state.closing) {
       if (step === 1 && state.delivery && state.delivery.requestId === state.requestId

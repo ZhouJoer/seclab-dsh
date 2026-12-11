@@ -465,7 +465,9 @@ export class ToolAdapterProvider implements AnalysisProvider {
           }
         } else if (!failure) failure = adapter.id === 'r2ghidra'
           ? 'Decompilation exceeded the artifact byte limit. Use security_radare2 disassemble with a bounded instruction count at ' + JSON.stringify(request.parameters.address)
-          : 'Raw tool output exceeded the collection limit; narrow the query'
+          : adapter.id === 'radare2'
+            ? 'Raw tool output exceeded the collection limit before decoding. Batch offset, limit and filter apply after collection. Select a smaller source query or report the incomplete result.'
+            : 'Raw tool output exceeded the collection limit; narrow the query'
       } finally { await context.artifacts.release(path) }
     }
     if (items.length > this.limits.maxItems) { items = items.slice(0, this.limits.maxItems); incomplete = true }

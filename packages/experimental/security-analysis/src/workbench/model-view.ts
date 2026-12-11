@@ -206,6 +206,8 @@ export interface CommandReceipt {
   hasMore: boolean
   /** Original result events for the saved checkpoint excerpts, in note order. */
   observationResultSeqs?: number[]
+  /** Version of the saved checkpoint for a later correction of its summary. */
+  checkpointUpdatedAt?: number
   /** Identity of the new interpretation even when affected descendants fill the receipt. */
   judgmentId?: string
   report?: { id: string; path: string }
@@ -220,12 +222,14 @@ export interface CommandReceipt {
 export function commandReceipt(before: WorkbenchView, after: WorkbenchView, maxBytes: number): CommandReceipt {
   const previous = new Map(before.records.map(item => [item.kind + ':' + recordId(item), JSON.stringify(item)]))
   const updated = after.records.filter(item => previous.get(item.kind + ':' + recordId(item)) !== JSON.stringify(item))
-  const changed = updated.map(item => ({ kind: item.kind, id: recordId(item) }))
   const checkpoint = updated.find(item => item.kind === 'checkpoint')
+  const ordered = checkpoint ? [checkpoint, ...updated.filter(item => item !== checkpoint)] : updated
+  const changed = ordered.map(item => ({ kind: item.kind, id: recordId(item) }))
   const judgment = updated.find(item => item.kind === 'judgment' && item.value.status === 'active')
   const completion = after.records.find(item => item.kind === 'engagement')?.value.completion
   const published = after.records.find(item => item.kind === 'report' && item.value.id === completion?.reportId)
   const receipt: CommandReceipt = { revision: after.revision, committed: true, changed, totalChanged: changed.length, hasMore: false,
+    ...(checkpoint && { checkpointUpdatedAt: checkpoint.value.updatedAt }),
     ...(judgment?.kind === 'judgment' ? { judgmentId: judgment.value.id } : {}),
     ...(checkpoint?.value.observations?.length ? { observationResultSeqs: checkpoint.value.observations.map(note => note.resultSeq) } : {}),
     ...(published?.kind === 'report' ? { report: { id: published.value.id, path: '/api/security.report?' + new URLSearchParams({
