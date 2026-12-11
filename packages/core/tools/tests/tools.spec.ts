@@ -2840,8 +2840,8 @@ describe('validateArgs (the runtime-validation Agent Note, part 1)', () => {
 
   it('flags a missing required key and a required key present as undefined', () => {
     const spec = { path: { type: 'string', required: true } } satisfies ParameterSchemaSpec
-    expect(validateArgs(spec, {})).toEqual(['missing required property "path"'])
-    expect(validateArgs(spec, { path: undefined })).toEqual(['missing required property "path"'])
+    expect(validateArgs(spec, {})).toEqual(['missing required property "path" (expected string)'])
+    expect(validateArgs(spec, { path: undefined })).toEqual(['missing required property "path" (expected string)'])
   })
 
   it('allows extra keys (no additionalProperties:false) and omitted optionals', () => {
@@ -2897,7 +2897,7 @@ describe('validateArgs (the runtime-validation Agent Note, part 1)', () => {
     } satisfies ParameterSchemaSpec
     expect(validateArgs(spec, { config: { host: 'h' }, bag: { anything: true } })).toEqual([])
     expect(validateArgs(spec, { config: { port: 9 }, bag: 5 })).toEqual([
-      'missing required property "config.host"',
+      'missing required property "config.host" (expected string)',
       '"bag" must be an object',
     ])
   })
@@ -2921,7 +2921,7 @@ describe('validateArgs (the runtime-validation Agent Note, part 1)', () => {
       },
     } satisfies ParameterSchemaSpec
     expect(validateArgs(spec, { servers: [{ host: 'a' }, {}] })).toEqual([
-      'missing required property "servers[1].host"',
+      'missing required property "servers[1].host" (expected string)',
     ])
   })
 })
@@ -2941,7 +2941,7 @@ describe('defineTool validation (the runtime-validation Agent Note, part 1)', ()
     const result = await executeToolFixture(ctx, { signal: testToolSignal, callId: brandString<ToolCallId>('c1'), name: 'reader', arguments: {} })
     expect(result.isError).toBe(true)
     expect(result.content[0]).toMatchObject({
-      text: 'Error: invalid arguments: missing required property "path"',
+      text: 'Error: invalid arguments: missing required property "path" (expected string)',
     })
   })
 
@@ -2985,7 +2985,7 @@ describe('defineTool validation (the runtime-validation Agent Note, part 1)', ()
     const result = await executeToolFixture(ctx, { signal: testToolSignal, callId: brandString<ToolCallId>('c1'), name: 'reader', arguments: {} })
     expect(result.isError).toBe(true)
     expect(result.error).toEqual({
-      message: 'invalid arguments: missing required property "path"',
+      message: 'invalid arguments: missing required property "path" (expected string)',
       info: { name: 'ToolArgsError', code: 'INVALID_ARGS' },
     })
   })

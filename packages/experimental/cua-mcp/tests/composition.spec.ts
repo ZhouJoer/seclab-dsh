@@ -444,7 +444,7 @@ describe('Computer Use MCP composition', () => {
     // Argument validation belongs to the DSH executor: a program without the required description is refused there.
     const invalid = await client.callTool({ name: 'cua_run_code', arguments: { code: '1' } })
     expect(invalid.isError).toBe(true)
-    expect(texts(invalid)).toEqual(['invalid arguments: missing required property "description"'])
+    expect(texts(invalid)).toEqual(['invalid arguments: missing required property "description" (expected string)'])
   })
 
   it.each([[true, false], [false, true], [true, true]])('reports reset failures (environment: %s, input: %s)', async (environmentFails, refused) => {

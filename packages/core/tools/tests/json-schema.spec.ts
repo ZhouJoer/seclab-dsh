@@ -334,24 +334,50 @@ describe('validateJsonSchemaValue', () => {
     })
     expect(validateJsonSchemaValue(open, { file: 'a', extra: [1], nested: { line: 2 } })).toEqual([])
     expect(validateJsonSchemaValue(open, { nested: { line: 1 } }))
-      .toEqual(['missing required property "value.file"'])
+      .toEqual(['missing required property "value.file" (expected string)'])
     expect(validateJsonSchemaValue(open, { file: 1, nested: {} })).toEqual([
       '"value.file" must be a string',
-      'missing required property "value.nested.line"',
+      'missing required property "value.nested.line" (expected integer)',
     ])
     expect(validateJsonSchemaValue(open, { file: 'a', nested: { line: 1, extra: true } }))
-      .toEqual(['"value.nested.extra" is not a declared property (additionalProperties: false)'])
-    expect(validateJsonSchemaValue(open, 'x')).toEqual(['"value" must be an object'])
+      .toEqual(['remove undeclared fields ["extra"] from "value.nested" (allowed ["line"])'])
+    expect(validateJsonSchemaValue(open, 'x')).toEqual(['"value" must be an object with required fields ["file"]'])
   })
 
   it('treats present undefined as missing when required, then rejects other lossy objects', () => {
     const required = asserted({ type: 'object', properties: { x: {} }, required: ['x'] })
     expect(validateJsonSchemaValue(required, { x: undefined }))
-      .toEqual(['missing required property "value.x"'])
+      .toEqual(['missing required property "value.x" (expected JSON value)'])
     expect(validateJsonSchemaValue(asserted({ type: 'object' }), { x: undefined }))
       .toEqual(['"value" must be a lossless JSON object'])
     expect(validateJsonSchemaValue(asserted({ type: 'object' }), new Date(0)))
       .toEqual(['"value" must be an object'])
+  })
+
+  it('reports local accepted values and groups undeclared sibling fields in one diagnostic', () => {
+    const schema = asserted({
+      type: 'array', items: {
+        type: 'object', properties: {
+          mode: { type: 'string', enum: ['brief', 'full'] },
+          version: { type: 'number', const: 2 },
+          source: { oneOf: [{ type: 'string' }, { type: 'null' }] },
+        }, required: ['mode', 'version', 'source'], additionalProperties: false,
+      },
+    })
+    expect(validateJsonSchemaValue(schema, [{ m: 1, v: 2 }])).toEqual([
+      'missing required property "value[0].mode" (expected one of ["brief", "full"])',
+      'missing required property "value[0].version" (expected one of [2])',
+      'missing required property "value[0].source" (expected one declared variant)',
+      'remove undeclared fields ["m", "v"] from "value[0]" (allowed ["mode", "version", "source"])',
+    ])
+    expect(validateJsonSchemaValue(schema, [{ mode: 'brief', version: 2, source: null }])).toEqual([])
+  })
+
+  it('keeps large field lists out of argument diagnostics', () => {
+    const schema = asserted({ type: 'object', properties: { id: {}, ['x'.repeat(150)]: {} }, additionalProperties: false })
+    expect(validateJsonSchemaValue(schema, { other: true })).toEqual([
+      'remove undeclared fields ["other"] from "value" (allowed ["id", … +1])',
+    ])
   })
 
   it('returns a violation instead of throwing for a container with a hostile getter', () => {
@@ -424,9 +450,9 @@ describe('validateJsonSchemaValue', () => {
     expect(validateJsonSchemaValue(
       asserted({ type: 'object', properties: { toString: { type: 'string' } }, required: ['toString'] }),
       {},
-    )).toEqual(['missing required property "value.toString"'])
+    )).toEqual(['missing required property "value.toString" (expected string)'])
     expect(validateJsonSchemaValue(asserted({ type: 'object', additionalProperties: false }), { toString: 1 }))
-      .toEqual(['"value.toString" is not a declared property (additionalProperties: false)'])
+      .toEqual(['remove undeclared fields ["toString"] from "value" (allowed [])'])
     expect(validateJsonSchemaValue(
       asserted({ type: 'object', properties: { constructor: { type: 'string' } } }),
       {},

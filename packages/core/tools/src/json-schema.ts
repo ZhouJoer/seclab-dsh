@@ -423,6 +423,29 @@ function propertyPath(path: string, key: string): string {
   return path === '' ? key : `${path}.${key}`
 }
 
+/** Keep choices local to the failed field and bound their contribution to a diagnostic. */
+function diagnosticChoices(values: readonly JsonSchemaScalar[]): string {
+  const shown: string[] = []
+  let length = 0
+  for (const value of values) {
+    const encoded = JSON.stringify(value)
+    length += encoded.length + 2
+    if (length > 96) break
+    shown.push(encoded)
+  }
+  const omitted = values.length - shown.length
+  if (omitted) shown.push(`… +${omitted}`)
+  return `[${shown.join(', ')}]`
+}
+
+/** Describe the value a missing field accepts without inventing a replacement. */
+function expectedField(node: JsonSchemaNode = {}): string {
+  if (Object.hasOwn(node, 'const') && node.const !== undefined) return `one of ${diagnosticChoices([node.const])}`
+  if (Object.hasOwn(node, 'enum') && node.enum) return `one of ${diagnosticChoices(node.enum)}`
+  if (Object.hasOwn(node, 'oneOf')) return 'one declared variant'
+  return node.type ?? 'JSON value'
+}
+
 /** One child evaluation deferred by a container or exact-one union frame. */
 interface ValueChild {
   readonly node: JsonSchemaNode
@@ -552,16 +575,17 @@ function checkValue(schema: JsonSchemaNode, value: unknown, path: string): strin
 
       switch (nodeType) {
         case 'object': {
+          const required = Object.hasOwn(frame.node, 'required') ? frame.node.required ?? [] : []
           if (!isPlainJsonRecord(frame.value)) {
-            finish([`"${diagnosticPath(frame.path)}" must be an object`])
+            const fields = required.length ? ` with required fields ${diagnosticChoices(required)}` : ''
+            finish([`"${diagnosticPath(frame.path)}" must be an object${fields}`])
             break
           }
           const properties = Object.hasOwn(frame.node, 'properties') ? frame.node.properties ?? {} : {}
           const violations: string[] = []
-          const required = Object.hasOwn(frame.node, 'required') ? frame.node.required ?? [] : []
           for (const key of required) {
             if (!Object.hasOwn(frame.value, key) || frame.value[key] === undefined) {
-              violations.push(`missing required property "${propertyPath(frame.path, key)}"`)
+              violations.push(`missing required property "${propertyPath(frame.path, key)}" (expected ${expectedField(properties[key])})`)
             }
           }
           const children: ValueChild[] = []
@@ -571,11 +595,8 @@ function checkValue(schema: JsonSchemaNode, value: unknown, path: string): strin
           }
           const tailViolations: string[] = []
           if (Object.hasOwn(frame.node, 'additionalProperties') && frame.node.additionalProperties === false) {
-            for (const key of Object.keys(frame.value)) {
-              if (!Object.hasOwn(properties, key)) {
-                tailViolations.push(`"${propertyPath(frame.path, key)}" is not a declared property (additionalProperties: false)`)
-              }
-            }
+            const unknown = Object.keys(frame.value).filter(key => !Object.hasOwn(properties, key))
+            if (unknown.length) tailViolations.push(`remove undeclared fields ${diagnosticChoices(unknown)} from "${diagnosticPath(frame.path)}" (allowed ${diagnosticChoices(Object.keys(properties))})`)
           }
           frame.kind = 'object'
           frame.children = children

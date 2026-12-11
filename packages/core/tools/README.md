@@ -31,7 +31,7 @@ Mount `dsh-tools` and one root registry wherever agents call tools: `ctx.tools` 
 
 ### Register a tool
 
-`defineTool` builds a typed tool definition: a model-facing name, description, and parameter schema, a canonical output declaration, and an `execute` body that returns only the declared JSON value. Model arguments are validated before execution; invalid input becomes a normal error result.
+`defineTool` declares the tool's name, description, parameters and output. It validates model arguments before calling `execute`. Missing-field errors identify the expected type or choices. Closed objects report unexpected fields together with a bounded list of accepted names.
 
 Canonical values belong to execution; the Session records rendered content and optional presentation metadata instead. Replacing or redacting that content does not remove the canonical value available to a programmatic caller; a policy that must deny that access must block execution or replace the value.
 
