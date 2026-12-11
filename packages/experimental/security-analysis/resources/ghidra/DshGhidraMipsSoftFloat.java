@@ -1,7 +1,7 @@
 // Adapted from morluto/rea at 8578daf8b7f3ee7caf9a3b897501835e0a1573d3.
 // Copyright (c) 2026 morluto. MIT license: see REA-LICENSE.txt in this directory.
 // @category DSH
-import ghidra.app.script.GhidraScript;
+import ghidra.util.task.TaskMonitor;
 import ghidra.program.database.SpecExtension;
 import ghidra.program.model.data.AbstractFloatDataType;
 import ghidra.program.model.data.DataType;
@@ -44,14 +44,13 @@ import org.xml.sax.InputSource;
  * program's own default o32 model with its floating-point entries and rules removed, install it
  * as a specification extension, and assign it to every callable whose formal types use floats.
  */
-public final class DshGhidraMipsSoftFloat extends GhidraScript {
+public final class DshGhidraMipsSoftFloat {
   static final String REPORT_KEY = "DSH MIPS soft-float storage";
   static final String POLICY = "o32-soft-float-prototype-v1";
   static final String PROTOTYPE = "__dsh_soft_float";
   private static final Pattern FPU_REGISTER = Pattern.compile("f\\d+(_\\d+)?");
 
-  @Override
-  public void run() throws Exception {
+  static void apply(Program currentProgram, TaskMonitor monitor) throws Exception {
     String processor = currentProgram.getLanguage().getProcessor().toString();
     if (!processor.equals("MIPS") || currentProgram.getDefaultPointerSize() != 4)
       throw new IllegalStateException(
@@ -100,7 +99,6 @@ public final class DshGhidraMipsSoftFloat extends GhidraScript {
         REPORT_KEY,
         "{\"policy\":\"" + POLICY + "\",\"functions\":" + functions +
             ",\"definitions\":" + definitions + "}");
-    println("DSH MIPS soft-float prototype: functions=" + functions + " definitions=" + definitions);
   }
 
   /** The default o32 model without floating-point registers or float-consuming rules. */
@@ -117,6 +115,7 @@ public final class DshGhidraMipsSoftFloat extends GhidraScript {
     root.setAttribute("name", PROTOTYPE);
     List<Node> removed = new ArrayList<>();
     collect(root.getElementsByTagName("pentry"), "metatype", "float", null, removed);
+    collect(root.getElementsByTagName("pentry"), "storage", "float", null, removed);
     collect(root.getElementsByTagName("consume"), "storage", "float", "rule", removed);
     if (removed.isEmpty())
       throw new IllegalStateException("Default prototype has no floating-point entries to remove");

@@ -3,7 +3,6 @@
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 import ghidra.app.cmd.function.CreateFunctionCmd;
-import ghidra.app.script.GhidraScript;
 import ghidra.app.util.headless.HeadlessScript;
 import ghidra.program.model.address.Address;
 import ghidra.program.model.listing.Function;
@@ -51,24 +50,17 @@ public final class DshGhidraRepair extends HeadlessScript {
         if (settings.get("noReturn").getAsBoolean()) report.add("noReturn", repairNoReturn());
         else report.addProperty("noReturn", "disabled");
         if (settings.get("mipsSoftFloat").getAsBoolean()) {
-            correction(new DshGhidraMipsSoftFloat(), new String[0]);
-            report.add("mipsSoftFloat", requireReport("DSH MIPS soft-float storage"));
+            DshGhidraMipsSoftFloat.apply(currentProgram, monitor);
+            report.add("mipsSoftFloat", requireReport(DshGhidraMipsSoftFloat.REPORT_KEY));
         } else report.addProperty("mipsSoftFloat", "disabled");
         if (!settings.get("riscvAbi").isJsonNull()) {
             if (!settings.get("riscvAbi").getAsString().equals("ilp32")) throw new IllegalArgumentException("Unsupported RISC-V ABI policy");
-            correction(new DshGhidraRiscvCallingConvention(), new String[] { "ilp32-prototype-v1" });
-            report.add("riscvAbi", requireReport("DSH RISC-V calling convention"));
+            DshGhidraRiscvCallingConvention.apply(currentProgram, monitor, "ilp32-prototype-v1");
+            report.add("riscvAbi", requireReport(DshGhidraRiscvCallingConvention.REPORT_KEY));
         } else report.addProperty("riscvAbi", "disabled");
         currentProgram.getOptions(Program.PROGRAM_INFO).setString("DSH analysis repairs", gson.toJson(report));
         enableHeadlessAnalysis(false);
         println("DSH analysis repairs: " + gson.toJson(report));
-    }
-
-    private void correction(GhidraScript script, String[] arguments) throws Exception {
-        updateStateFromVariables();
-        script.setScriptArgs(arguments);
-        script.execute(state, getControls());
-        loadVariablesFromState();
     }
 
     private JsonObject requireReport(String key) {

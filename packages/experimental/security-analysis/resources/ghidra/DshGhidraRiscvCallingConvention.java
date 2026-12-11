@@ -1,7 +1,7 @@
 // Adapted from morluto/rea at 8578daf8b7f3ee7caf9a3b897501835e0a1573d3.
 // Copyright (c) 2026 morluto. MIT license: see REA-LICENSE.txt in this directory.
 // @category DSH
-import ghidra.app.script.GhidraScript;
+import ghidra.util.task.TaskMonitor;
 import ghidra.program.database.SpecExtension;
 import ghidra.program.model.data.DataType;
 import ghidra.program.model.data.DoubleDataType;
@@ -44,7 +44,7 @@ import org.xml.sax.InputSource;
  * script installs the prototype as a specification extension and assigns it, with dynamic
  * storage, to every non-thunk function, external function and function definition.
  */
-public final class DshGhidraRiscvCallingConvention extends GhidraScript {
+public final class DshGhidraRiscvCallingConvention {
   static final String REPORT_KEY = "DSH RISC-V calling convention";
   /** RISC-V floating-point registers by ABI name: ft0-ft11, fs0-fs11 and fa0-fa7. */
   private static final Pattern FLOAT_REGISTER = Pattern.compile("f[ast]\\d+");
@@ -63,12 +63,10 @@ public final class DshGhidraRiscvCallingConvention extends GhidraScript {
   private static final List<Policy> POLICIES =
       List.of(new Policy("ilp32-prototype-v1", "__dsh_ilp32", 0, false));
 
-  @Override
-  public void run() throws Exception {
-    String[] arguments = getScriptArgs();
+  static void apply(Program currentProgram, TaskMonitor monitor, String policyId) throws Exception {
     Policy policy =
         POLICIES.stream()
-            .filter(candidate -> arguments.length == 1 && candidate.id().equals(arguments[0]))
+            .filter(candidate -> candidate.id().equals(policyId))
             .findFirst()
             .orElseThrow(
                 () ->
@@ -89,7 +87,7 @@ public final class DshGhidraRiscvCallingConvention extends GhidraScript {
         currentProgram.getCompilerSpec().getCallingConvention(policy.prototype());
     if (model == null)
       throw new IllegalStateException("DSH " + policy.prototype() + " was not installed");
-    selfCheck(model, policy, language);
+    selfCheck(currentProgram, model, policy, language);
     int functions = 0;
     List<Function> callables = new ArrayList<>();
     currentProgram.getFunctionManager().getFunctions(true).forEach(callables::add);
@@ -123,9 +121,6 @@ public final class DshGhidraRiscvCallingConvention extends GhidraScript {
         REPORT_KEY,
         "{\"policy\":\"" + policy.id() + "\",\"functions\":" + functions
             + ",\"definitions\":" + definitions + "}");
-    println(
-        "DSH RISC-V " + policy.prototype() + ": functions=" + functions
-            + " definitions=" + definitions);
   }
 
   /** The default ilp32d prototype changed as the policy states. */
@@ -145,10 +140,14 @@ public final class DshGhidraRiscvCallingConvention extends GhidraScript {
     NodeList entries = root.getElementsByTagName("pentry");
     for (int index = 0; index < entries.getLength(); index += 1) {
       Element entry = (Element) entries.item(index);
-      if (entry.getAttribute("storage").equals("float")) floatEntries.add(entry);
+      if (entry.getAttribute("storage").equals("float") || entry.getAttribute("metatype").equals("float"))
+        floatEntries.add(entry);
     }
     if (floatEntries.isEmpty())
-      throw new IllegalStateException("Default prototype has no floating-point entries");
+      throw new IllegalStateException(
+          "Cannot derive RV32 ilp32 from " + base.getName()
+              + ". Select a Ghidra compiler specification with an ilp32d prototype and argument rules,"
+              + " or omit riscvAbi to keep the installed calling convention.");
     if (policy.floatEntryBytes() == 0) {
       List<Node> removed = new ArrayList<>(floatEntries);
       NodeList rules = root.getElementsByTagName("rule");
@@ -210,7 +209,7 @@ public final class DshGhidraRiscvCallingConvention extends GhidraScript {
   }
 
   /** The installed prototype places each class of value as its policy states. */
-  private void selfCheck(PrototypeModel model, Policy policy, Language language) {
+  private static void selfCheck(Program currentProgram, PrototypeModel model, Policy policy, Language language) {
     StructureDataType pair = new StructureDataType("dsh_float_pair", 0);
     pair.add(FloatDataType.dataType);
     pair.add(FloatDataType.dataType);
