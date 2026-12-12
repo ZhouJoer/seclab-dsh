@@ -1,3 +1,9 @@
+import Fs from '@deepseek-ai/dsh-fs-local'
+import WorkingDirectory from '@deepseek-ai/dsh-working-directory'
+import Helper from '@deepseek-ai/dsh-helper'
+import Subagents from '@deepseek-ai/dsh-subagent'
+import * as NativeRegistry from '@deepseek-ai/dsh-tool-registry-native'
+import { defineContentToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { mkdtemp, mkdir, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -11,7 +17,7 @@ import Sessions, { SessionId } from '@deepseek-ai/dsh-session'
 import Projections from '@deepseek-ai/dsh-session-projection'
 import Llm, { createUserMessage, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import Tools, { defineContentToolFixture } from '@deepseek-ai/dsh-tools'
+import Tools from '@deepseek-ai/dsh-tools'
 import { MockAdapter, textResponse, maxTokensResponse } from '../../../packages/core/agent-loop/tests/mock-adapter.ts'
 import * as Delivery from './delivery.mjs'
 
@@ -29,7 +35,7 @@ async function setup(script: ConstructorParameters<typeof MockAdapter>[0], other
   await ctx.plugin(Loader)
   ctx.loader.builtins.include = Include
   const modules = { llm: Llm, sessions: Sessions, projections: Projections, prompt: SystemPrompt,
-    tools: Tools, agents: Agents, loop: AgentLoop, delivery: Delivery }
+    tools: Tools, native: NativeRegistry, agents: Agents, fs: Fs, workingDirectory: WorkingDirectory, subagents: Subagents, helper: Helper, loop: AgentLoop, delivery: Delivery }
   for (const [key, module] of Object.entries(modules)) ctx.loader.builtins[key] = module
   const config = Object.keys(modules).map(name => ({ id: name, name: 'cordis:' + name,
     config: name === 'loop' ? { agents: [] } : name === 'delivery'
@@ -40,10 +46,11 @@ async function setup(script: ConstructorParameters<typeof MockAdapter>[0], other
   await ctx.loader.await()
   const adapter = new MockAdapter(script, { efforts: ['high', 'low'].map(id => ({ id: ReasoningEffortId(id), name: id })) })
   ctx.llm.registerAdapter(['mock'], adapter)
+  if (otherWorkspace) await mkdir(join(root, 'other'))
   const agent = await ctx.agentLoop.create(SessionId('delivery-main'), {
     provider: 'mock', model: 'main', reasoningEffort: ReasoningEffortId('high'), maxTokens: 131072,
   }, { cwd: otherWorkspace ? join(root, 'other') : root })
-  agent.ctx.tools.register(defineContentToolFixture({ name: 'probe', description: 'Read a control', parameters: {},
+  ctx.tools.register(defineContentToolFixture({ name: 'probe', description: 'Read a control', parameters: {},
     execute: async () => [{ type: 'text', text: 'control' }] }))
   const save = async () => {
     await writeFile(join(root, 'events.json'), JSON.stringify(agent.session.snapshotEvents(), null, 2))

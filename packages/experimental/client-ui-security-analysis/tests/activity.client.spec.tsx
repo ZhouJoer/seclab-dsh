@@ -11,6 +11,132 @@ import { en } from '../src/client/locales.ts'
 import { archiveCheckpointFixture, archiveJudgmentFixture, investigationFixture } from './investigation-fixture.client.ts'
 
 afterEach(cleanup)
+it('shows accepted work and pending dependencies separately from call counts', () => {
+  const view = archiveCheckpointFixture()
+  const items = ['first', 'second', 'third'].map(key => ({ key, required: true, checkId: key }))
+  view.records.unshift(recordSchema.parse({ kind: 'engagement', value: { id: 'project', title: 'Inventory',
+    objective: 'Compare counts', environmentIds: ['local'], stopped: false, maxAttempts: 3, requirements: { version: 1, items } } }))
+  for (const { key } of items) view.records.push(recordSchema.parse({ kind: 'check', value: {
+    id: key, engagementId: 'project', assetId: 'input', title: key, phase: 'recon', criterion: 'Count records',
+    dependencies: key === 'third' ? ['second'] : [], evidenceIds: [], attempts: 0, rationale: '',
+    status: key === 'first' ? 'completed' : 'planned' } }))
+  render(<ActivityTimeline project="project" view={view} openChild={vi.fn()} activityDetails={vi.fn()}
+    activity={{ connected: true, usage: [], briefs: [], error: '', retry: vi.fn(), calls: [] }}
+    skillUsage={vi.fn()} t={makeTranslate(en, common)} />)
+  expect(screen.getByText(/Required items accepted 1 \/ 3/)).toBeTruthy()
+  expect(screen.getByText(en.itemWaiting).parentElement?.textContent).toContain('second')
+  expect(screen.getByText(en.itemReady)).toBeTruthy()
+})
+
+it('numbers deliverables independently of research directions and retains partial work until acceptance', () => {
+  const renderProgress = (accepted: boolean) => {
+    const view = archiveCheckpointFixture()
+    const items = ['count', 'compare', 'notes'].map(key => ({ key, required: key !== 'notes', checkId: key }))
+    view.records.unshift(recordSchema.parse({ kind: 'engagement', value: { id: 'project', title: 'Tables',
+      objective: 'Compare the rows', environmentIds: ['local'], stopped: false, maxAttempts: 3, requirements: { version: 1, items } } }))
+    for (const { key } of items) view.records.push(recordSchema.parse({ kind: 'check', value: {
+      id: key, engagementId: 'project', assetId: 'input', title: key, phase: 'recon', criterion: 'Count records',
+      dependencies: key === 'compare' ? ['count'] : [], evidenceIds: [], attempts: 0, rationale: '', status: 'planned',
+      ...(key === 'count' && (accepted ? { status: 'completed', rationale: 'Both rows confirmed' }
+        : { progress: { summary: 'First row read', next: 'Check the second row', blocked: false } })),
+      ...(key === 'notes' && { progress: { summary: 'File missing', next: 'Locate notes', blocked: true } }),
+    } }))
+    return <ActivityTimeline project="project" view={view} openChild={vi.fn()} activityDetails={vi.fn()}
+      activity={{ connected: true, usage: [], briefs: [], error: '', retry: vi.fn(),
+        calls: [{ checkpointId: 'directory', total: 49, latestStart: 49, latestChange: 50 }] }}
+      skillUsage={vi.fn()} t={makeTranslate(en, common)} />
+  }
+  const panel = render(renderProgress(false))
+  const list = screen.getByRole('list', { name: en.requiredProgress })
+  expect(list.tagName).toBe('OL')
+  expect(within(list).getAllByRole('listitem')).toHaveLength(3)
+  expect(within(list).getByText('First row read')).toBeTruthy()
+  expect(within(list).getByText(/Check the second row/)).toBeTruthy()
+  expect(within(list).getByText(en.itemInProgress)).toBeTruthy()
+  expect(within(list).getByText(en.itemBlocked)).toBeTruthy()
+  expect(within(list).getByText('File missing')).toBeTruthy()
+  expect(within(list).getByText(en.itemWaiting)).toBeTruthy()
+  expect(screen.getByText('Required items accepted 0 / 2')).toBeTruthy()
+  expect(screen.getByText('Calls · 49')).toBeTruthy()
+  expect(screen.getAllByText('Read archive directory')).toHaveLength(1)
+  panel.rerender(renderProgress(true))
+  expect(screen.getByText('Required items accepted 1 / 2')).toBeTruthy()
+  expect(within(list).getByText('Both rows confirmed')).toBeTruthy()
+  expect(within(list).queryByText(/Check the second row/)).toBeNull()
+  expect(within(list).getByText(en.itemReady)).toBeTruthy()
+})
+
+it('folds the matching checkpoint under its deliverable and keeps earlier directions, calls and later notes', async () => {
+  const saved = { id: 'active', engagementId: 'project', checkId: 'count', phase: 'recon', title: 'Count rows',
+    reason: 'Count each row once', summary: 'One row confirmed', next: 'Read the second row',
+    evidenceIds: [], findings: [], createdAt: 2, updatedAt: 2 }
+  const view: WorkbenchView = { revision: 1, records: [
+    recordSchema.parse({ kind: 'engagement', value: { id: 'project', title: 'Tables', objective: 'Compare totals',
+      environmentIds: ['local'], stopped: false, maxAttempts: 3,
+      requirements: { version: 1, items: [{ key: 'count', required: true, checkId: 'count' }] } } }),
+    recordSchema.parse({ kind: 'check', value: { id: 'count', engagementId: 'project', assetId: 'input', title: saved.title,
+      phase: saved.phase, criterion: saved.reason, dependencies: [], evidenceIds: [], attempts: 0, status: 'planned', rationale: '',
+      progress: { summary: saved.summary, next: saved.next, blocked: false } } }),
+    recordSchema.parse({ kind: 'checkpoint', value: { ...saved, id: 'previous', summary: 'Read the header',
+      next: 'Count the entries', createdAt: 1, updatedAt: 1 } }),
+    recordSchema.parse({ kind: 'checkpoint', value: saved }),
+  ] }
+  const activityDetails = vi.fn(async () => ({ items: [], next: null, through: 3 }))
+  render(<ActivityTimeline project="project" view={view} openChild={vi.fn()} activityDetails={activityDetails}
+    activity={{ connected: true, error: '', retry: vi.fn(),
+      calls: [{ checkpointId: 'active', total: 1, latestStart: 1, latestChange: 3 }],
+      usage: [{ checkpointId: 'active', tool: 'reader', verified: true, total: 1, running: 0,
+        completed: 1, failed: 0, cancelled: 0, unknown: 0, incomplete: 0 }],
+      briefs: [{ projectId: 'project', checkpointId: 'active', updatedAt: 3, text: 'Work paused', next: 'Collect the new file' }] }}
+    skillUsage={vi.fn()} t={makeTranslate(en, common)} />)
+  expect(screen.getAllByText(saved.summary)).toHaveLength(1)
+  expect(screen.getAllByText(/Read the second row/)).toHaveLength(1)
+  expect(screen.getByRole('heading', { name: saved.title }).closest('article')?.textContent).toContain('Read the header')
+  const row = within(screen.getByRole('listitem'))
+  const calls = row.getByText('Calls · 1').closest('summary')!
+  expect(calls.closest('details')?.open).toBe(false)
+  fireEvent.click(calls)
+  expect(row.getByRole('group', { name: 'reader ×1' })).toBeTruthy()
+  expect(row.getByText('Work paused')).toBeTruthy()
+  expect(row.getByText('Collect the new file')).toBeTruthy()
+  fireEvent.click(row.getByText(en.activityDetails))
+  await waitFor(() => { expect(activityDetails).toHaveBeenCalledWith('project', 'active', 0, undefined) })
+})
+
+it('shows linked assignments once and keeps legacy check milestones visible without a placeholder direction', () => {
+  const view: WorkbenchView = { revision: 1, records: [] }
+  const task = { id: 'project', title: 'Tables', objective: 'Compare the rows', environmentIds: ['local'], stopped: false, maxAttempts: 3 }
+  const row = { id: 'count', engagementId: 'project', assetId: 'input', title: 'Count rows', phase: 'recon',
+    criterion: 'Count records', dependencies: [], evidenceIds: [], attempts: 0, rationale: '', status: 'planned' }
+  view.records.push(recordSchema.parse({ kind: 'engagement', value: { ...task, requirements: { version: 1,
+    items: [{ key: 'count', required: true, checkId: row.id }] } } }),
+  recordSchema.parse({ kind: 'check', value: row }),
+  recordSchema.parse({ kind: 'delegation', value: {
+    id: 'work', engagementId: 'project', assetId: 'input', checkId: row.id, checkpointId: '', parentSessionId: 'parent',
+    callId: 'one', role: 'researcher', task: 'assessment', question: 'Compare totals', criterion: 'Count records', createdAt: 1, status: 'running',
+  } }))
+  const timeline = (snapshot: WorkbenchView) => <ActivityTimeline project="project" view={snapshot} openChild={vi.fn()} activityDetails={vi.fn()}
+    activity={{ connected: true, usage: [], briefs: [], error: '', retry: vi.fn(), calls: [] }}
+    skillUsage={vi.fn()} t={makeTranslate(en, common)} />
+  const panel = render(timeline(view))
+  expect(screen.queryByText(en.activityCurrent)).toBeNull()
+  fireEvent.click(screen.getByText('Child tasks · 1'))
+  expect(screen.getAllByText('Compare totals')).toHaveLength(1)
+  expect(within(screen.getByRole('listitem')).getByRole('article', { name: 'Compare totals' })).toBeTruthy()
+  panel.rerender(timeline({ revision: 2, records: [recordSchema.parse({ kind: 'engagement', value: task }),
+    recordSchema.parse({ kind: 'check', value: { ...row, status: 'completed', rationale: 'Both rows confirmed' } })] }))
+  expect(screen.getByText(/Both rows confirmed/)).toBeTruthy()
+  expect(screen.queryByText(en.activityCurrent)).toBeNull()
+  expect(screen.queryByText(en.delegationEmpty)).toBeNull()
+  expect(screen.queryByText(en.activityNoConclusion)).toBeNull()
+  expect(screen.queryByRole('list', { name: en.requiredProgress })).toBeNull()
+  panel.rerender(timeline({ revision: 3, records: [recordSchema.parse({ kind: 'engagement', value: { ...task,
+    completion: { status: 'saved', updatedAt: 1, detail: '', verdict: 'The totals agree', limitations: '',
+      results: [{ title: 'Total', result: 'Two', evidenceIds: ['row-count'] }] } } })] }))
+  expect(screen.getByText(/The totals agree/)).toBeTruthy()
+  expect(screen.queryByText(en.activityNoConclusion)).toBeNull()
+})
+
 it('shows offline choices, warns about newer calls and reopens a failed page without losing the direction', async () => {
   const view = archiveCheckpointFixture()
   const direction = view.records.find(item => item.kind === 'checkpoint')!.value
@@ -162,7 +288,7 @@ it('updates counts during a turn without adding a stage and preserves a return t
   expect(screen.getAllByRole('heading', { level: 4 })).toHaveLength(3)
   expect(screen.getAllByText('A new caller needs inspection').every(element => !element.closest('details'))).toBe(true)
   expect(screen.getAllByText('Analysis summary')).toHaveLength(3)
-  fireEvent.click(screen.getAllByText('Inspect calls and evidence')[2]!)
+  fireEvent.click(screen.getByText('Inspect calls and evidence'))
   await waitFor(() =>{  expect(details).toHaveBeenCalledWith('project', 'third', 0, undefined) })
   expect(changed).toHaveBeenCalledTimes(1)
 })

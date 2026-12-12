@@ -135,15 +135,44 @@ it('paginates at a stable creation cutoff while older calls settle and new calls
   expect(second.next).toBeNull()
 })
 
-it('links initial calls and saved evidence without changing execution facts or other sessions', async () => {
+it('moves only calls started in the saved interval and publishes one update across retries', async () => {
+  const { activity } = await harness()
+  const earlier = await activity.start(invocation('earlier'))
+  const first = await activity.start(invocation('first'))
+  await activity.start(invocation('unrelated', 'another'))
+  await activity.start({ ...invocation('first'), sessionId: 'child' })
+  const second = await activity.start(invocation('second'))
+  await activity.finish(earlier.id, { status: 'completed', incomplete: false, detail: 'Late result' })
+  await activity.finish(first.id, { status: 'completed', incomplete: false, detail: 'Late result' })
+  await activity.start(invocation('later'))
+  const notices: string[] = []
+  const off = activity.subscribe((project) => { notices.push(project) })
+  const move = () => activity.assignProgress('project', 'session', 'comparison', earlier.startCursor, second.startCursor)
+  const cursor = () => activity.progress('project', 'session').cursor
+  const before = cursor()
+  await Promise.all([move(), move()])
+  expect(notices).toEqual(['project'])
+  expect(cursor()).toBe(before + 2)
+  expect(activity.page('project', 'comparison', 0, 10).items.map(row => row.callId)).toEqual(['second', 'first'])
+  expect(activity.invocation('session', 'earlier')?.checkpointId).toBe('recon')
+  expect(activity.invocation('session', 'later')?.checkpointId).toBe('recon')
+  expect(activity.invocation('session', 'unrelated')?.checkpointId).toBe('recon')
+  expect(activity.invocation('child', 'first')?.checkpointId).toBe('recon')
+  off()
+})
+
+it('retains only explicitly cited calls across earlier intervals and ignores out-of-scope references', async () => {
   const { activity, reopen } = await harness()
   const first = await activity.start(invocation('first', 'project', ''))
-  await activity.start(invocation('second', 'project', ''))
+  await activity.start(invocation('second', 'project', 'prior'))
   await activity.start({ ...invocation('other-session', 'project', ''), sessionId: 'other' })
   await activity.start(invocation('other-project', 'foreign', ''))
-  await activity.start(invocation('classified', 'project', 'prior'))
-  await activity.assignInitialDirection('project', 'session', 'initial')
-  await activity.assignInitialDirection('project', 'session', 'later')
+  const through = await activity.start(invocation('classified', 'project', 'prior'))
+  await activity.start(invocation('later', 'project', 'prior'))
+  await activity.assignProgress('project', 'session', 'later', 0, through.startCursor, [])
+  expect(activity.page('project', 'later', 0, 10).items).toHaveLength(0)
+  await activity.assignProgress('project', 'session', 'initial', first.startCursor, through.startCursor,
+    ['first', 'second', 'first', 'other-session', 'other-project', 'later', 'missing'])
   await activity.attachEvidence('project', 'session', ['first', 'second', 'other-project', 'missing'], 'evidence')
   await activity.attachEvidence('project', 'session', ['first', 'second'], 'evidence')
   await activity.finish(first.id, { status: 'completed', incomplete: false, detail: 'completed after stage saved' })
@@ -154,8 +183,19 @@ it('links initial calls and saved evidence without changing execution facts or o
   expect(rows.find(row => row.callId === 'first')).toMatchObject({ status: 'completed', incomplete: false })
   expect(recovered.page('project', '', 0, 10).items.map(row => row.sessionId)).toEqual(['other'])
   expect(recovered.page('foreign', '', 0, 10).items[0]?.evidenceIds).toEqual([])
-  expect(recovered.page('project', 'prior', 0, 10).items).toHaveLength(1)
-  expect(recovered.page('project', 'later', 0, 10).items).toHaveLength(0)
+  expect(recovered.page('project', 'prior', 0, 10).items.map(row => row.callId)).toEqual(['later', 'classified'])
+})
+
+it('surfaces a failed direction assignment without publishing an uncommitted change', async () => {
+  const { activity, ctx } = await harness()
+  const first = await activity.start(invocation('first'))
+  const updates: string[] = []
+  const off = activity.subscribe((project) => { updates.push(project) })
+  await ctx.storageDomain.closeAll()
+  await expect(activity.assignProgress('project', 'session', 'next', 0, first.cursor)).rejects.toMatchObject({ code: 'closed' })
+  expect(activity.invocation('session', 'first')).toEqual(first)
+  expect(updates).toEqual([])
+  off()
 })
 
 it('streams committed starts and results, reconnects with a baseline and closes idle followers', async () => {

@@ -1,4 +1,5 @@
 /** A concise research timeline backed by committed project and invocation streams. @module */
+import { requirementProgress } from '@deepseek-ai/dsh-experimental-security-analysis/client'
 import { useState } from 'react'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { MarkdownText } from '@deepseek-ai/dsh-client-ui-primitives/client'
@@ -51,28 +52,146 @@ export function ActivityTimeline(props: TimelineProps & { activity: ProjectActiv
   const markdownLabels = { code: { copyLabel: t('markdownCopy'), copiedLabel: t('markdownCopied') }, footnotes: t('markdownFootnotes') }
   const { usage, briefs, connected } = props.activity
   const { calls: totals, placement } = props.activity
+  const requirements = requirementProgress(props.view)
+  const mandatory = requirements.filter(row => row.required)
+  const listed = new Set(requirements.map(row => row.checkId))
+  const milestones = requirements.length ? [] : props.view.records.flatMap(item =>
+    item.kind === 'check' && (item.value.status !== 'planned' || item.value.rationale) ? [item.value] : [])
   const task = props.view.records.find(item => item.kind === 'engagement')?.value
+  const outcome = task?.completion
   const pending = props.view.records.filter(item => item.kind === 'plan' && item.value.status === 'pending').length
   const blocked = props.view.records.filter(item => item.kind === 'check'
     && (item.value.status === 'blocked' || item.value.status === 'interrupted')).length
   const attention = usage.some(item => item.failed || item.unknown || item.incomplete)
   const checkpoints = props.view.records.filter(item => item.kind === 'checkpoint').map(item => item.value)
+  const currentDirection = checkpoints.length ? checkpoints.reduce(latestDirection) : undefined
   const hasJudgments = props.view.records.some(item => item.kind === 'judgment')
   const delegations = props.view.records.filter(item => item.kind === 'delegation').map(item => item.value)
     .sort((left, right) => left.createdAt - right.createdAt)
+  const byDirection = delegations.filter(item => !item.checkId || !listed.has(item.checkId))
   const directions = [
-    ...(!checkpoints.length || usage.some(item => !item.checkpointId) || briefs.some(item => !item.checkpointId)
-      || delegations.some(item => !item.checkpointId) ? [{ id: '', title: t('activityCurrent'), phase: undefined,
+    ...(totals.some(item => !item.checkpointId) || usage.some(item => !item.checkpointId) || briefs.some(item => !item.checkpointId)
+      || byDirection.some(item => !item.checkpointId) ? [{ id: '', title: t('activityCurrent'), phase: undefined,
         updatedAt: 0, reason: '', summary: '', next: '', evidenceIds: [] as string[], findings: [] as (typeof checkpoints)[number]['findings'] }] : []),
     ...checkpoints,
   ]
+  const latest = new Map(checkpoints.flatMap(direction => direction.checkId ? [[direction.checkId, direction] as const] : []))
+  const embedded = new Set<string>()
+  const rows = requirements.map((row) => {
+    const direction = latest.get(row.checkId)
+    if (direction && direction.title === row.title.slice(0, 100).trim() && direction.reason === row.criterion.slice(0, 300) &&
+      direction.summary === row.rationale.slice(0, 300) && direction.next === (row.next ?? '')) {
+      embedded.add(direction.id)
+      return { row, direction }
+    }
+    return { row, direction: undefined }
+  })
+
+  function renderDirection(direction: (typeof directions)[number], criterion?: string) {
+    const tools = new Map<string, SecurityToolUsage & { confirmed: number; unverified: number }>()
+    for (const item of usage.filter(item => item.checkpointId === direction.id)) {
+      const previous = tools.get(item.tool)
+      tools.set(item.tool, previous ? { ...previous, total: previous.total + item.total,
+        confirmed: previous.confirmed + (item.verified ? item.total : 0),
+        unverified: previous.unverified + (item.verified ? 0 : item.total),
+        running: previous.running + item.running, completed: previous.completed + item.completed,
+        failed: previous.failed + item.failed, cancelled: previous.cancelled + item.cancelled,
+        unknown: previous.unknown + item.unknown, incomplete: previous.incomplete + item.incomplete }
+        : { ...item, confirmed: item.verified ? item.total : 0, unverified: item.verified ? 0 : item.total })
+    }
+    const calls = totals.find(item => item.checkpointId === direction.id)
+    const children = byDirection.filter(item => item.checkpointId === direction.id)
+    const brief = briefs.find(item => item.checkpointId === direction.id)
+    const laterNext = brief && brief.updatedAt > direction.updatedAt ? brief.next : undefined
+    const next = laterNext && laterNext !== direction.next ? laterNext : criterion ? '' : direction.next
+    const summary = criterion ? '' : direction.summary
+    const heading = <>
+      {direction.phase && <span className={css.phase}>{direction === currentDirection && <>{t('activityFocus')} · </>}{t(direction.phase)}</span>}
+      {!criterion && <h4>{direction.title}</h4>}
+      {calls && <span className={css.muted}> {t('activityCalls')} · {calls.total}</span>}
+    </>
+    const content = <>
+      {criterion ? <p><span>{t('criterion')}</span> {criterion}</p>
+        : direction.reason && <p><span className={css.briefLabel}>{t('activityReason')}</span> {direction.reason}</p>}
+      {tools.size > 0 && <div className={css.toolGrid} aria-label={t('activityTools')}>
+        {[...tools.values()].map(item => <div className={css.toolCard} key={item.tool} role="group"
+          aria-label={`${item.tool === 'script' ? t('activityScriptShort') : item.tool} ×${item.total}`}>
+          <div className={css.toolName}><strong>{item.tool === 'script' ? t('activityScriptShort') : item.tool}</strong><span className={css.toolCount}>×{item.total}</span></div>
+          <p>{t('activityConfirmedTool')} {item.confirmed} · {t('activityUnverifiedTool')} {item.unverified}</p>
+          <div className={css.toolStates}>
+            {item.running > 0 && <span data-state="running">{t('running')} <b>{item.running}</b></span>}
+            {item.completed > 0 && <span data-state="completed">{t('completed')} <b>{item.completed}</b></span>}
+            {item.failed > 0 && <span data-state="failed">{t('failed')} <b>{item.failed}</b></span>}
+            {item.cancelled > 0 && <span>{t('activityCancelled')} <b>{item.cancelled}</b></span>}
+            {item.unknown > 0 && <span>{t('activityUnknown')} <b>{item.unknown}</b></span>}
+            {item.incomplete > 0 && <span>{t('activityPartial')} <b>{item.incomplete}</b></span>}
+          </div>
+        </div>)}
+      </div>}
+      {(direction.findings.length > 0 || summary) && <div className={css.brief}>
+        <span className={css.briefLabel}>{t(hasJudgments ? 'judgmentStage' : 'activityConclusion')}</span>
+        {direction.findings.map((item) => {
+          const current = props.view.records.find(record => record.kind === 'finding' && record.value.id === item.id)
+          return <p key={item.id}>{current?.kind === 'finding'
+            ? <><span className={css.badge}>{t(current.value.status)}</span> {props.openFinding ? <button onClick={() =>
+            {  props.openFinding?.(item.id) }}>{current.value.title}</button> : current.value.title}</>
+            : t('unavailableReference')}</p>
+        })}
+        {hasJudgments && (summary || brief?.text) && <p className={css.muted}>{t('judgmentStageHint')}</p>}
+        {summary && <><span className={css.observation}>{t('activityObservation')}</span><MarkdownText text={summary} labels={markdownLabels} /></>}
+      </div>}
+      {'activityCursor' in direction && direction.activityCursor !== undefined && calls && calls.latestStart > direction.activityCursor &&
+        <p className={css.muted}>{t('activitySince')}</p>}
+      <CheckpointNotes checkpoint={direction} brief={brief} t={t} />
+      {next && <div className={css.nextAction}><span className={css.briefLabel}>{t('activityNext')}</span>
+        <MarkdownText text={next} labels={markdownLabels} /></div>}
+      {children.length > 0 && <DelegationList items={children} view={props.view} openChild={props.openChild} t={t} />}
+      {(calls || tools.size > 0 || direction.evidenceIds.length > 0) &&
+        <DirectionDetails key={JSON.stringify([project, direction.id])} {...props} id={direction.id}
+          evidenceIds={direction.evidenceIds} latestChange={calls?.latestChange ?? 0} />}
+    </>
+    return criterion
+      ? <details key={direction.id}><summary>{heading}</summary>{content}</details>
+      : <article className={css.stage} key={direction.id}><header className={css.stageHeader}>{heading}</header>{content}</article>
+  }
+
   return <section className={css.timeline} aria-label={t('activityTitle')}>
     <div className={css.timelineHeader}><h3>{t('activityTitle')}</h3><span className={css.connection} data-live={connected} role="status">{t(connected ? 'activityLive' : 'activityDisconnected')}</span>
       {!connected && <button onClick={() => { props.activity.retry() }}>{t('dashboardRetry')}</button>}</div>
     {props.activity.error && <p role="alert" className={css.error}>{props.activity.error}</p>}
     {task && <div className={css.taskBrief}>
       {task.objective && <p><span>{t('objective')}</span> {task.objective}</p>}
-      {!!checkpoints.length && <p><span>{t('activityFocus')}</span> {checkpoints.reduce(latestDirection).title}</p>}
+      {outcome && !requirements.length && <p><span>{t('graphOutcome')}</span>
+        {' '}{outcome.verdict ?? outcome.summary ?? outcome.results.map(result => result.title).join(', ')}</p>}
+      {!!requirements.length && <details open>
+        <summary>{t('requiredProgress')} {mandatory.filter(row => row.state === 'passed').length} / {mandatory.length}</summary>
+        <ol className={css.deliverables} aria-label={t('requiredProgress')}>
+          {rows.map(({ row, direction }) => {
+            const linked = delegations.filter(item => item.checkId === row.checkId)
+            const waiting = requirements.filter(parent => row.waiting.includes(parent.checkId))
+            return <li key={row.checkId}>
+              <div>{row.title}{!row.required && <> · {t('itemOptional')}</>}</div>
+              <div className={css.muted}>
+                <span>{t(({ passed: 'itemPassed', waiting: 'itemWaiting', working: 'itemInProgress', blocked: 'itemBlocked',
+                  review: 'itemReview', ready: 'itemReady' } as const)[row.state])}</span>
+                {waiting.length > 0 && <> · {waiting.map(parent => parent.title).join(', ')}</>}
+              </div>
+              {row.rationale && <div>{row.rationale}</div>}
+              {row.next && <div><span className={css.muted}>{t('activityNext')}</span> {row.next}</div>}
+              {direction && renderDirection(direction, row.criterion)}
+              {linked.length > 0 && <details>
+                <summary>{t('delegationTitle')} · {linked.length}</summary>
+                <DelegationList items={linked} view={props.view} openChild={props.openChild} t={t} />
+              </details>}
+            </li>
+          })}
+        </ol>
+      </details>}
+      {milestones.length > 0 && <details open>
+        <summary>{t('checks')} · {milestones.length}</summary>
+        {milestones.map(check => <p key={check.id}><span>{t(check.status)}</span> {check.title}
+          {check.rationale && <> · {check.rationale}</>}</p>)}
+      </details>}
       {task.environmentIds.map((id, index) => {
         const env = placement?.environments.find(item => item.id === id)
         const platform = env?.platform
@@ -99,64 +218,9 @@ export function ActivityTimeline(props: TimelineProps & { activity: ProjectActiv
     <SkillUsage key={project} project={project} skillUsage={props.skillUsage} t={t} />
     <JudgmentList key={project + ':judgments'} view={props.view} openEvidence={props.openEvidence} t={t} />
     <ObservationHistory key={project + ':history'} history={props.view.observationHistory} checkpoints={checkpoints} t={t} />
-    {directions.map((direction, index) => {
-      const tools = new Map<string, SecurityToolUsage & { confirmed: number; unverified: number }>()
-      for (const item of usage.filter(item => item.checkpointId === direction.id)) {
-        const previous = tools.get(item.tool)
-        tools.set(item.tool, previous ? { ...previous, total: previous.total + item.total,
-          confirmed: previous.confirmed + (item.verified ? item.total : 0),
-          unverified: previous.unverified + (item.verified ? 0 : item.total),
-          running: previous.running + item.running, completed: previous.completed + item.completed,
-          failed: previous.failed + item.failed, cancelled: previous.cancelled + item.cancelled,
-          unknown: previous.unknown + item.unknown, incomplete: previous.incomplete + item.incomplete }
-          : { ...item, confirmed: item.verified ? item.total : 0, unverified: item.verified ? 0 : item.total })
-      }
-      const calls = totals.find(item => item.checkpointId === direction.id)
-      const brief = briefs.find(item => item.checkpointId === direction.id)
-      const next = brief && brief.updatedAt > direction.updatedAt && brief.next ? brief.next : direction.next
-      return <article className={css.stage} key={direction.id}>
-        <header className={css.stageHeader}><span className={css.stageNumber} aria-hidden="true">{index + 1}</span><div>
-          {direction.phase && <span className={css.phase}>{t(direction.phase)}</span>}<h4>{direction.title}</h4>
-          {calls && <span className={css.muted}>{t('activityCalls')} · {calls.total}</span>}
-        </div></header>
-        {direction.reason && <p><span className={css.briefLabel}>{t('activityReason')}</span> {direction.reason}</p>}
-        <div className={css.toolGrid} aria-label={t('activityTools')}>
-          {tools.size ? [...tools.values()].map(item => <div className={css.toolCard} key={item.tool} role="group"
-            aria-label={`${item.tool === 'script' ? t('activityScriptShort') : item.tool} ×${item.total}`}>
-            <div className={css.toolName}><strong>{item.tool === 'script' ? t('activityScriptShort') : item.tool}</strong><span className={css.toolCount}>×{item.total}</span></div>
-            <p>{t('activityConfirmedTool')} {item.confirmed} · {t('activityUnverifiedTool')} {item.unverified}</p>
-            <div className={css.toolStates}>
-              {item.running > 0 && <span data-state="running">{t('running')} <b>{item.running}</b></span>}
-              {item.completed > 0 && <span data-state="completed">{t('completed')} <b>{item.completed}</b></span>}
-              {item.failed > 0 && <span data-state="failed">{t('failed')} <b>{item.failed}</b></span>}
-              {item.cancelled > 0 && <span>{t('activityCancelled')} <b>{item.cancelled}</b></span>}
-              {item.unknown > 0 && <span>{t('activityUnknown')} <b>{item.unknown}</b></span>}
-              {item.incomplete > 0 && <span>{t('activityPartial')} <b>{item.incomplete}</b></span>}
-            </div>
-          </div>) : <span className={css.emptyActivity}>{t('activityNoRecords')}</span>}
-        </div>
-        <div className={css.brief}><span className={css.briefLabel}>{t(hasJudgments ? 'judgmentStage' : 'activityConclusion')}</span>
-          {direction.findings.map((item) => {
-            const current = props.view.records.find(record => record.kind === 'finding' && record.value.id === item.id)
-            return <p key={item.id}>{current?.kind === 'finding'
-              ? <><span className={css.badge}>{t(current.value.status)}</span> {props.openFinding ? <button onClick={() =>
-              {  props.openFinding?.(item.id) }}>{current.value.title}</button> : current.value.title}</>
-              : t('unavailableReference')}</p>
-          })}
-          {hasJudgments && (direction.summary || brief?.text) && <p className={css.muted}>{t('judgmentStageHint')}</p>}
-          {direction.summary && <><span className={css.observation}>{t('activityObservation')}</span><MarkdownText text={direction.summary} labels={markdownLabels} /></>}
-          {!direction.findings.length && !direction.summary && !brief?.text && <p className={css.emptyActivity}>{t('activityNoConclusion')}</p>}
-        </div>
-        {'activityCursor' in direction && direction.activityCursor !== undefined && calls && calls.latestStart > direction.activityCursor &&
-          <p className={css.muted}>{t('activitySince')}</p>}
-        <CheckpointNotes checkpoint={direction} brief={brief} t={t} />
-        <div className={css.nextAction}><span className={css.briefLabel}>{t('activityNext')}</span><MarkdownText text={next || t('activityPending')} labels={markdownLabels} /></div>
-        <DelegationList items={delegations.filter(item => item.checkpointId === direction.id)} view={props.view}
-          openChild={props.openChild} t={t} />
-        <DirectionDetails key={JSON.stringify([project, direction.id])} {...props} id={direction.id}
-          evidenceIds={direction.evidenceIds} latestChange={calls?.latestChange ?? 0} />
-      </article>
-    })}
+    {!outcome && !directions.length && !requirements.length && !milestones.length && !hasJudgments && connected &&
+      <p className={css.emptyActivity}>{t('activityNoConclusion')}</p>}
+    {directions.filter(direction => !embedded.has(direction.id)).map(direction => renderDirection(direction))}
   </section>
 }
 

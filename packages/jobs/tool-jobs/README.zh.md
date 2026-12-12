@@ -25,6 +25,8 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
+生产者可通过 `JobSpec.cancelWithTurn` 关联接纳作业的轮次和信号。用户中止该轮时，作业请求取消，保留终态和可手动读取的输出，自动通知不会唤醒会话。正常结束回合保留后台作业。
+
 在 agent 需要启动、观察和停止后台任务的任何组合中加载本插件：它注册三个工具、附加生产方所需的控制器，并投递完成通知。它需要组合中已提供的 `ctx.tools`、`ctx.jobs` 与 `ctx.systemPrompt` 服务；完成通知经 `ctx.agents` 解析投递目标，凡有归属任务的组合都已提供它。
 
 ### 三个工具

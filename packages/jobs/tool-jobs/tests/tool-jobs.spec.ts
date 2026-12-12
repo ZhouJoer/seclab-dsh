@@ -928,6 +928,28 @@ describe('completion notice delivery', () => {
     )
   })
 
+  it('cancels only jobs tied to the interrupted turn without waking its idle owner', async () => {
+    const { ctx } = await setup()
+    const inject = vi.fn()
+    const followup = vi.fn()
+    const owner = await fakeAgent(ctx, 'sess-1', { inject, followup, status: 'idle' })
+    const turn = new AbortController()
+    const child = producer({ owner: owner.id })
+    const other = producer({ owner: owner.id })
+    const id = ctx.jobs.start({ ...child.spec, cancelWithTurn: { turn: 3, signal: turn.signal } })
+    ctx.jobs.start(other.spec)
+    turn.abort({ kind: 'user' })
+    expect(ctx.jobs.list(owner.id).find(job => job.id === id)?.status).toBe('stopping')
+    child.settle({ status: 'killed' })
+    await tick()
+    expect(ctx.jobs.read(id, owner.id).job.status).toBe('killed')
+    expect(followup).not.toHaveBeenCalled()
+    expect(inject).not.toHaveBeenCalled()
+    other.settle({ status: 'completed' })
+    await tick()
+    expect(followup).toHaveBeenCalledTimes(1)
+  })
+
   it('never wakes an idle owner under quiet delivery', async () => {
     const { ctx } = await setup({ completionDelivery: 'quiet' })
     const inject = vi.fn()

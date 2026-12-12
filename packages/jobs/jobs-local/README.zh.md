@@ -25,6 +25,8 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
+生产者可通过 `JobSpec.cancelWithTurn` 关联接纳作业的轮次和信号。用户中止该轮时，作业请求取消，保留终态和可手动读取的输出，自动通知不会唤醒会话。正常结束回合保留后台作业。
+
 当组合需要进程内后台任务时加载本插件：长时间运行的工具注册其工作，拥有它的 agent 在不阻塞自身轮次的情况下读取、等待、列出和取消。它实现 [`dsh-jobs`](../jobs/README.zh.md) 约定；模型侧的 `job_output`、`job_list` 与 `job_kill` 工具来自 [`dsh-tool-jobs`](../tool-jobs/README.zh.md)。
 
 ### 何时选择

@@ -55,6 +55,8 @@ export const checkpointSchema = z.object({
   id: z.string().min(1).transform(brandString<SecurityCheckpointId>), engagementId: z.string().min(1),
   previousCheckpointId: z.string().min(1).transform(brandString<SecurityCheckpointId>).optional(),
   activityCursor: z.number().int().nonnegative().optional(),
+  singleObjective: z.boolean().optional(),
+  checkId: z.string().min(1).transform(brandString<CheckId>).optional(),
   phase: phaseSchema, title: z.string().trim().min(1).max(100),
   reason: z.string().max(300), summary: z.string().max(300), next: z.string().max(300),
   observations: z.array(checkpointObservation).max(checkpointObservationLimit).optional(),
@@ -113,7 +115,7 @@ export const taskOutcomeSchema = z.object({
   methods: z.array(text.max(2000)).max(30).optional(),
   analysis: z.array(text.max(4000)).max(50).optional(),
   recommendations: z.array(z.object({ findingId: id, text: text.max(3000) }).strict()).max(100).optional(),
-  results: z.array(z.object({ title: text.max(160), result: text.max(3000),
+  results: z.array(z.object({ requirement: id.optional(), title: text.max(160), result: text.max(3000),
     evidenceIds: z.array(id.transform(brandString<EvidenceId>)).min(1).max(20),
   }).strict()).min(1).max(30),
   limitations: z.string().max(3000),
@@ -139,6 +141,9 @@ export const engagementSchema = z
     archived: z.boolean().optional(),
     maxAttempts: z.number().int().positive(),
     taskContext: taskContextSchema.optional(),
+    requirements: z.object({ version: z.literal(1), items: z.array(z.object({
+      key: id, required: z.boolean(), checkId: id.transform(brandString<CheckId>),
+    }).strict()).min(1).max(30) }).strict().optional(),
     completion: taskCompletionSchema.optional(),
     moduleSelection: moduleSelectionSchema.optional(),
     /** Operator-enabled direct-execution contract anchored to this project's registered scope. */
@@ -196,6 +201,9 @@ export const checkSchema = z
     attempts: z.number().int().nonnegative(),
     rationale: z.string(),
     ownerSessionId: id.optional(),
+    coverage: text.max(600).optional(),
+    progress: z.object({ summary: text.max(300), next: text.max(300),
+      reassessment: text.max(300).optional(), blocked: z.boolean() }).strict().optional(),
   })
   .strict()
 /** Provider observations stay separate from analyst assessments. */
@@ -314,6 +322,9 @@ export const childReportSchema = z.object({
 }).strict()
 /** Saved assignment and settlement; jobs retain ownership of live cancellation. */
 export const delegationSchema = z.object({
+  handoff: z.object({ evidenceIds: z.array(id), total: z.number().int().nonnegative(),
+    reason: z.enum(['timeout', 'cancelled', 'failed', 'interrupted']) }).strict().optional(),
+  parentTurn: z.number().int().positive().optional(),
   id: id.transform(brandString<SecurityDelegationId>), engagementId: id, assetId: id, checkpointId: z.string(),
   parentSessionId: id.transform(brandString<SessionId>), callId: id,
   role: roleSchema.exclude(['coordinator']), task: z.enum(['inventory', 'surface', 'assessment', 'review', 'mining']),

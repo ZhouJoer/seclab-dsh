@@ -1,6 +1,8 @@
 /** Investigation reviews and budget wrap-up across internal continuations of a user's analysis request. @module */
+import { createHash } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import { requirementProgress } from './workbench/requirements.ts'
 import { z } from 'zod'
 import { createUserMessage, type MessageId, type UserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
@@ -25,6 +27,7 @@ interface TurnBudget {
   closingHistory?: string
   steps: number
   saved?: boolean
+  progressSaved?: boolean
   finalizing?: boolean
   deliveryOnly?: boolean
   requestId?: MessageId
@@ -39,6 +42,7 @@ interface TurnBudget {
   stepsSinceReview: number
   previousBatchFailed: boolean
   failedShellExecutions: number
+  rejected?: { fingerprint: string; count: number }
   failureHintSent?: boolean
   lastScheduledHint?: string
   lastReviewNotes?: string
@@ -46,6 +50,12 @@ interface TurnBudget {
   compared?: Set<string>
   /** Undefined until the current step returns its first tool result. */
   batchFailed?: boolean
+}
+
+const invalidInputs = new Set(['INVALID_ARGS', 'INVALID_REQUIREMENTS', 'INVALID_REQUIREMENT_RESULT', 'INVALID_CHECKPOINT', 'INVALID_JUDGMENT'])
+
+function inputFingerprint(name: string, args: unknown): string {
+  return createHash('sha256').update(JSON.stringify([name, args])).digest('hex')
 }
 
 /** Read the analyst's saved direction and observations explicitly used to finish project checks.
@@ -62,13 +72,24 @@ function investigationProgress(view: WorkbenchView) {
   const supported = new Set([...cited.keys()].filter(id => complete.has(id)))
   const recorded = new Set([...supported, ...view.records.flatMap(item =>
     item.kind === 'finding' || item.kind === 'plan' ? [item.value.id] : [])])
+  const requirements = requirementProgress(view)
+  for (const item of requirements) if (item.state === 'passed') recorded.add(item.checkId)
+  if (current?.checkId) recorded.add(JSON.stringify([current.checkId, current.summary, current.next]))
+  for (const row of view.records) if (row.kind === 'delegation' && row.value.disposition?.decision === 'accepted')
+    recorded.add(row.value.id)
   const evidenceId = supported.values().next().value
   const judgments = view.records.flatMap(item => item.kind === 'judgment' ? [item.value] : [])
   const compared = new Set(judgments.flatMap(row => row.status === 'active' && row.comparison
     ? [...row.evidenceIds, ...row.observations.map(note => JSON.stringify([note.sessionId, note.resultSeq]))] : []))
-  return { current, history: view.observationHistory, supported, recorded, complete, judgments, compared,
+  return { current, checklist: requirements.length > 0, history: view.observationHistory, supported, recorded, complete,
+    judgments, compared,
     resolvedExample: evidenceId ? { checkId: cited.get(evidenceId), evidenceId } : undefined,
-    openCheckId: checks.find(check => check.status === 'planned')?.id }
+    openCheckId: requirements.length
+      ? (requirements.find(item => item.state === 'review') ?? requirements.find(item => item.next && item.state === 'working')
+        ?? requirements.find(item => item.required && item.state === 'ready')
+        ?? requirements.find(item => item.state === 'ready' && requirements.some(other => other.waiting.includes(item.checkId))))?.checkId
+      : checks.find(check => check.status === 'planned' && check.dependencies.every(id =>
+        checks.some(other => other.id === id && other.status === 'completed')))?.id }
 }
 
 type InvestigationProgress = ReturnType<typeof investigationProgress>
@@ -133,8 +154,8 @@ const cleanupTools = new Set(['job_list', 'job_output', 'job_kill'])
 const cleanupArguments = z.object({ job_id: z.string() })
 const collectedJob = z.object({ job: z.object({ status: z.enum(['completed', 'killed', 'failed']) }) })
 // security_review stays admitted so a reviewer in wrap-up can still persist its verdict.
-const closingTools = new Set(['structured_output', 'security_scope', 'security_evidence', 'security_help', 'security_review', 'security_command', 'security_checkpoint', 'security_complete', 'premise_check'])
-const closingCommand = z.object({ action: z.object({ kind: z.enum(['checkpoint', 'complete-task', 'report', 'judge', 'withdraw-judgment']) }) })
+const closingTools = new Set(['structured_output', 'security_scope', 'security_evidence', 'security_help', 'security_review', 'security_command', 'security_checkpoint', 'security_progress', 'security_complete', 'premise_check'])
+const closingCommand = z.object({ action: z.object({ kind: z.enum(['checkpoint', 'complete-task', 'report', 'judge', 'withdraw-judgment', 'progress', 'finish', 'delegation-disposition']) }) })
 const closingPremise = z.object({ action: z.enum(['inspect', 'prepare', 'save']) })
 const savedPremise = z.object({ status: z.literal('saved') })
 const foregroundShell = z.object({ kind: z.literal('foreground'), exitCode: z.number().nullable(),
@@ -220,6 +241,7 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig, roleOf
   ctx.on('session/event', (session, event) => {
     if (event.type === 'turn/end') {
       const state = turns.get(session.id)
+      if (state) delete state.rejected
       if (state && config.analysisTurnTokens > 0 && roleOf(session.id) !== undefined
         && (state.closing || state.used >= config.analysisTurnTokens)) {
         state.closing = true
@@ -257,11 +279,15 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig, roleOf
   // Schema omission never authorizes execution, including a provider's tool calls during text-only delivery.
   ctx.tools.guard((exec) => {
     const state = exec.agent && turns.get(exec.agent.id)
+    if (state?.rejected && state.rejected.count >= config.analysisReviewFailures &&
+      state.rejected.fingerprint === inputFingerprint(exec.name, exec.arguments))
+      return { reason: 'Identical invalid input was rejected repeatedly. Correct the fields using the previous error before retrying.',
+        info: { name: 'HarnessError', code: 'REPEATED_INVALID_INPUT' } }
     if (!state?.closing) return undefined
     if (state.deliveryOnly) return 'Analysis final delivery cannot execute tools. Return the conclusion, limitations and next action from existing observations.'
     if (exec.agent && cleanupTools.has(exec.name) && allowsCleanup(exec.agent, state, exec.name, exec.arguments)) return undefined
     if (state.saved || state.finalizing ? exec.name !== 'structured_output' : !allowsClosingCall(exec.name, exec.arguments))
-      return 'Analysis budget wrap-up allows only the final response, existing-job cleanup, or bounded saved-evidence reads and judgment, checkpoint, complete-task or report actions; continue exploration after a new user request.'
+      return 'Analysis budget wrap-up allows only the final response, existing-job cleanup, or bounded saved-evidence reads and judgment, progress, disposition, checkpoint, complete-task or report actions; continue exploration after a new user request.'
     return undefined
   })
   ctx.on('tools/execute', async (exec, next) => {
@@ -288,6 +314,12 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig, roleOf
       }
     }
     const state = exec.agent && turns.get(exec.agent.id)
+    const code = result.isError ? result.error.info?.code : undefined
+    if (exec.agent && code && invalidInputs.has(code) && roleOf(exec.agent.id) !== undefined) {
+      const budget = stateFor(exec.agent.id)
+      const fingerprint = inputFingerprint(exec.name, exec.arguments)
+      budget.rejected = { fingerprint, count: budget.rejected?.fingerprint === fingerprint ? budget.rejected.count + 1 : 1 }
+    } else if (state && code !== 'REPEATED_INVALID_INPUT') delete state.rejected
     if (state && cleanupTools.has(exec.name) && !result.isError) {
       if (exec.name !== 'job_list') {
         const args = cleanupArguments.safeParse(exec.arguments)
@@ -299,6 +331,7 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig, roleOf
     }
     if (state?.closing && !result.isError) {
       const action = exec.name === 'security_command' ? closingAction(exec.arguments) : undefined
+      if (exec.name === 'security_progress' || action === 'progress' || action === 'finish') state.progressSaved = true
       if (exec.name === 'security_checkpoint' || exec.name === 'security_complete'
         || action === 'checkpoint' || action === 'complete-task' || action === 'report') state.saved = true
     }
@@ -344,7 +377,8 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig, roleOf
           && (job.status === 'running' || job.status === 'stopping'))
         const stalled = review.baseline && !busy && !hasProgress(current, review.baseline)
         const hint = newComparison ? 'A recorded comparison cites an additional source. Apply its result to the judgments that depend on it.'
-          : stalled ? 'Use existing results first. If a result contradicts a premise, correct that premise and its dependent conclusions once.'
+          : stalled && current.checklist ? 'Review the last result against its criterion. If verified, use security_progress now. If it only repeats an observation, identify an alternative explanation and what would distinguish it, or mark the item blocked and switch.'
+            : stalled ? 'Use existing results first. If a result contradicts a premise, correct that premise and its dependent conclusions once.'
             + (current.openCheckId ? ' Open criterion: ' + current.openCheckId + '.' : '') : ''
         if (hint && hint !== review.lastScheduledHint) notices.push(hint)
         review.lastScheduledHint = hint
@@ -400,7 +434,7 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig, roleOf
         return { ...decision, messages: [...decision.messages.filter(message => message.source.kind !== 'user'),
           createUserMessage({ source: { kind: 'plugin:security-analysis-budget' }, content: [{ type: 'text',
             text: 'The analysis wrap-up save and evidence-read allowance has ended. Collect relevant existing jobs or cancel obsolete ones, then give the final response in Simplified Chinese: current conclusion, limitation, and next action. '
-              + (state.saved ? 'A permitted save action succeeded; describe only what its receipt confirms. '
+              + (state.saved || state.progressSaved ? 'A permitted save action succeeded; describe only what its receipt confirms. '
                 : 'No successful checkpoint or report save was observed during wrap-up. State that progress was not saved by those actions and include the last error or remaining blocker. ')
               + 'Only existing-job cleanup calls are permitted. Tool definitions remain visible, but execution restrictions still apply. Do not retry denied tools or print tool-call markup such as DSML. Do not claim the investigation is complete unless the objective was already verified.'
               + closingNotes(agent.id, state) }] })] }
@@ -426,7 +460,7 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig, roleOf
           + 'Write three concise lines in Simplified Chinese for the next turn. Cite the last independently verified observation and its evidence or file location. '
           + 'Identify the unverified assumption or failed control and any conclusions that depend on it. Give the smallest next check and the outcome that would change direction. '
           + 'Explain that analysis can continue from these results in a follow-up; do not claim the investigation is complete. '
-          + 'You have at most ' + String(config.analysisWrapUpSteps) + ' tool-bearing steps for security_scope, security_evidence or security_help reads, premise_check inspect/prepare/save, security_checkpoint, security_complete, and security_command judge, withdraw-judgment or report actions. Record any correction before the final checkpoint. Premise preparation records existing evidence and uncertainty; it does not authorize experiments or consultations and does not save a checkpoint. A premise_check save succeeds only when its receipt says saved. Existing-job cleanup remains available after saving and does not consume these save steps: job_list once, job_output once per owned job, and job_kill for obsolete running jobs. If a job is still relevant and cannot finish within that read, report its id and pending status for handoff. If the objective is already verified, use security_complete to save results; otherwise use premise_check save or security_checkpoint for unfinished progress. Generate a report only on explicit user request; the Host supplies its revision and operation identity. For security_command, read the latest revision if needed and use a fresh operationId for changed input. A failed save is not a saved checkpoint. After saving a checkpoint, completion or report, or exhaustion of these steps, finish existing-job cleanup and give the final response without further exploration. Only complete a task when its objective is already verified. Tool definitions remain visible, but exploration calls are denied. If structured_output is available, return the assigned report with uncertainty and nextSteps.'
+          + 'You have at most ' + String(config.analysisWrapUpSteps) + ' tool-bearing steps for security_scope, security_evidence or security_help reads, premise_check inspect/prepare/save, security_progress for existing results, security_checkpoint, security_complete, and security_command progress, finish, delegation-disposition, judge, withdraw-judgment or report actions. Record any correction before the final checkpoint. Premise preparation records existing evidence and uncertainty; it does not authorize experiments or consultations and does not save a checkpoint. A premise_check save succeeds only when its receipt says saved. Existing-job cleanup remains available after saving and does not consume these save steps: job_list once, job_output once per owned job, and job_kill for obsolete running jobs. If a job is still relevant and cannot finish within that read, report its id and pending status for handoff. If the objective is already verified, use security_complete to save results; otherwise save unfinished checklist items with security_progress, or use premise_check save or security_checkpoint when there is no checklist. Generate a report only on explicit user request; the Host supplies its revision and operation identity. For security_command, read the latest revision if needed and use a fresh operationId for changed input. A failed save is not a saved checkpoint. After saving a checkpoint, completion or report, or exhaustion of these steps, finish existing-job cleanup and give the final response without further exploration. Only complete a task when its objective is already verified. Tool definitions remain visible, but exploration calls are denied. If structured_output is available, return the assigned report with uncertainty and nextSteps.'
           + closingNotes(agent.id, state) }],
       })],
     }

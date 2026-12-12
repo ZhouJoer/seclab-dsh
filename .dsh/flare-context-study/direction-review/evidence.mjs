@@ -5,7 +5,8 @@ import { hasSpillNotice } from '@deepseek-ai/dsh-spill-policy/notice'
 import { bindWorkbenchReferences, pairReferences, resolveEvidenceReference } from './references.mjs'
 export { pairReferences, resolveEvidenceReference } from './references.mjs'
 
-export const defaultExcluded = ['write', 'edit', 'apply_patch', 'remember', 'advisor', 'premise_check', 'security_checkpoint', 'security_command', 'security_scope', 'security_complete']
+export const defaultExcluded = ['write', 'edit', 'apply_patch', 'remember', 'advisor', 'premise_check',
+  'security_checkpoint', 'security_command', 'security_scope', 'security_complete', 'security_progress', 'security_help']
 export const RECEIPT_SUMMARY = 'Premise execution receipt'
 export const executionSchema = z.object({ status: z.enum(['completed', 'unavailable']), issues: z.array(z.string()),
   exitCode: z.number().int().nullable().optional(), signal: z.string().nullable().optional(),

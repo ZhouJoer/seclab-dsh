@@ -1,8 +1,4 @@
 /** Determine which acceptance or progress receipt belongs to the current user's report. */
-import { checkpointArguments } from './checkpoint.mjs'
-import { completionArguments } from './completion.mjs'
-
-const relevantTools = new Set(['security_complete', 'security_checkpoint', 'security_command', 'premise_check'])
 
 function parseJson(text) {
   try { return JSON.parse(text) }
@@ -10,10 +6,14 @@ function parseJson(text) {
 }
 
 function callKind(call) {
-  if (!relevantTools.has(call.name)) return undefined
+  if (call.name === 'security_complete') return 'completion'
+  if (call.name === 'security_checkpoint' || call.name === 'security_progress') return 'checkpoint'
+  if (call.name !== 'security_command' && call.name !== 'premise_check') return undefined
   const args = typeof call.arguments === 'string' ? parseJson(call.arguments) : call.arguments
-  if (completionArguments(call.name, args) !== undefined || call.name === 'security_complete') return 'completion'
-  if (checkpointArguments(call.name, args) || call.name === 'premise_check' && args?.action === 'save') return 'checkpoint'
+  if (call.name === 'premise_check') return args?.action === 'save' ? 'checkpoint' : undefined
+  const kind = typeof args?.command === 'string' && parseJson(args.command)?.action?.kind
+  if (kind === 'complete-task') return 'completion'
+  if (kind === 'checkpoint' || kind === 'progress' || kind === 'finish') return 'checkpoint'
   return undefined
 }
 

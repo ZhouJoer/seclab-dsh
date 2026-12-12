@@ -121,7 +121,11 @@ export function apply(ctx) {
         assert(checkpoint)
         assert.equal(controller.activity.has(exec.agent.id, 'continue-without-checkpoint'), true)
         assert.equal(controller.activity.progress(checkpoint.value.engagementId, exec.agent.id, checkpoint.value).pending, 0)
-        assert.equal(controller.activity.page(checkpoint.value.engagementId, checkpoint.value.id, 0, 10).items.length, 7)
+        const assigned = controller.activity.page(checkpoint.value.engagementId, checkpoint.value.id, 0, 10).items
+        const unassigned = controller.activity.page(checkpoint.value.engagementId, '', 0, 10).items
+        assert.equal(assigned.length, 2)
+        assert.equal(unassigned.length, 5)
+        assert.equal(new Set([...assigned, ...unassigned].map(row => row.callId)).size, 7)
       }
       if (exec.callId === 'continue-without-checkpoint') assert.notEqual(result.isError, true)
       if (exec.callId === 'resume-after-progress') {

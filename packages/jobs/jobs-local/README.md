@@ -25,6 +25,8 @@ English | [中文](README.zh.md)
 <a id="use-this-package"></a>
 ## Use this package
 
+A producer can supply the admitting turn number and signal in `JobSpec.cancelWithTurn`. User cancellation of that turn requests cancellation of the job and suppresses automatic wakeup. Settlement and manual output reads remain available. Normal turn completion leaves background work running.
+
 Load this plugin when a composition needs in-process background jobs: long-running tools register their work, and the owning agent reads, waits on, lists, and cancels it without blocking its own turn. It implements the [`dsh-jobs`](../jobs/README.md) contract; the model-facing `job_output`, `job_list`, and `job_kill` tools come from [`dsh-tool-jobs`](../tool-jobs/README.md).
 
 ### When to choose it

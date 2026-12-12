@@ -80,7 +80,7 @@ export function installActivityObserver(ctx: Context, ready: Promise<SecurityCon
       if (binding && store && !store.has(exec.agent.id, exec.callId)) {
         const provider = z.object({ provider: z.string() }).safeParse(exec.arguments)
         const record = await store.start({ projectId: binding.engagementId, sessionId: exec.agent.id,
-          callId: exec.callId, checkpointId: controller.checkpointId(exec.agent.id),
+          callId: exec.callId, checkpointId: controller.checkpointId(exec.agent.id, true),
           tools: [adapterToolId(exec.name) ?? (provider.success ? provider.data.provider : exec.name)],
           verified: adapterToolId(exec.name) !== undefined,
           parameters: JSON.stringify(exec.arguments).slice(0, controller.options.maxOutputBytes) })
@@ -100,7 +100,7 @@ export function installActivityObserver(ctx: Context, ready: Promise<SecurityCon
     const command = browser ? JSON.stringify(exec.arguments) : z.object({ command: z.string() }).parse(exec.arguments).command
     if (!browser && /^(?:&\s+)?(?:"[^"]+"|'[^']+'|[^\s;|&]+)\s+(?:--version|-version|-v|version)\s*$/u.test(command.trim())) return next()
     const record = await store.start({ projectId, sessionId: exec.agent.id, callId: exec.callId,
-      checkpointId: controller.checkpointId(exec.agent.id), tools: browser ? ['playwright-mcp'] : analysisToolCandidates(command, catalog()),
+      checkpointId: controller.checkpointId(exec.agent.id, true), tools: browser ? ['playwright-mcp'] : analysisToolCandidates(command, catalog()),
       verified: browser, parameters: command.slice(0, controller.options.maxOutputBytes) })
     try {
       const result = await next()

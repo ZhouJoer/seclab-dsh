@@ -46,6 +46,7 @@ export function DelegationList({ items, view, openChild, t }: Props) {
         <span>{t(decisions[item.disposition.decision])}</span><p>{item.disposition.reason}</p>
       </div> : item.report && <p className={css.delegationRole}>{t('delegationAwaitingDecision')}</p>}
       {item.timedOut && <p className={css.delegationRole}>{t('delegationTimedOut')}</p>}
+      {item.handoff && <p className={css.delegationRole}>{t('handoffCount')} {item.handoff.total}</p>}
       {item.detail && <p>{item.detail}</p>}
       <details>
         <summary>{t('delegationDetails')}</summary>

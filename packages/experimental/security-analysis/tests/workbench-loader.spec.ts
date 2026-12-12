@@ -418,6 +418,24 @@ function operator(controller: Awaited<Security['ready']>, agent: Agent) {
   }, true)
 }
 
+it('stops repeated invalid checklists and accepts corrected dependencies in the same turn', async () => {
+  const { ctx, agent, controller } = await load()
+  const send = operator(controller, agent)
+  await send({ kind: 'create', title: 'Tables', objective: 'Compare table sizes', environmentIds: ['local'], maxAttempts: 2 })
+  const path = join(roots[roots.length - 1]!, 'table.txt')
+  await writeFile(path, 'table')
+  await send({ kind: 'import', path, label: 'table' })
+  const asset = controller.view(agent.id).records.find(item => item.kind === 'asset')!
+  const row = { key: 'count', assetId: asset.value.id, title: 'Count', phase: 'assessment', criterion: 'Count all rows' }
+  const register = (key: string, callId: string) => execute(ctx, agent, 'security_command', { command: JSON.stringify({
+    operationId: key, expectedRevision: controller.view(agent.id).revision, action: { kind: 'requirements', items: [row, { ...row, key }] },
+  }) }, callId)
+  for (const id of ['first', 'second']) expect(await register('count', id))
+    .toMatchObject({ isError: true, error: { info: { code: 'INVALID_REQUIREMENTS' } } })
+  expect(await register('count', 'third')).toMatchObject({ isError: true, error: { info: { code: 'REPEATED_INVALID_INPUT' } } })
+  expect((await register('total', 'corrected')).isError).toBe(false)
+})
+
 it('releases task settings and root ownership when the activity domain cannot open', async () => {
   const { ctx, agent } = await load()
   const plugin = [...ctx.loader.entries()].find(entry => entry.options.id === 'security')!
@@ -2390,6 +2408,7 @@ else if (args.includes('--output')) {
     expect(full.isError, JSON.stringify(full)).toBe(false)
     const fullSchema: unknown = JSON.parse(full.content.filter(block => block.type === 'text').map(block => block.text).join(''))
     expect(fullSchema).toHaveProperty('properties.action.oneOf')
+    expect(fullSchema).toHaveProperty('$defs')
     const unknown = await execute(ctx, agent, 'security_help', { action: 'not-a-command' })
     expect(unknown.isError).toBe(true)
     expect(JSON.stringify(unknown)).toContain('Unknown security command action: not-a-command')
@@ -3883,6 +3902,102 @@ it('validates typed checkpoints and preserves direction identity across updates'
   expect(controller.view(agent.id).records.filter(record => record.kind === 'checkpoint')).toHaveLength(2)
 })
 
+it('requires a scope decision before extending research and remembers the single objective', async () => {
+  const { agent, controller, model } = await load(false, 0, { native: true, analysisProgressCalls: 1 })
+  await controller.createWorkspaceTask(agent.id, 'scope-fixture', agent.session.header.cwd!,
+    { title: 'Inspect one file', environmentIds: ['local'] }, async () => ({ maxAttempts: 1 }))
+  const collect = { name: process.platform === 'win32' ? 'pwsh' : 'bash', args: { command: 'echo sample', description: 'Read label' } }
+  const args = { phase: 'recon', title: 'Check label', reason: 'Verify sample', summary: 'Read one label',
+    next: 'Compare label', evidenceIds: [], findingIds: [] }
+  model.nativeCalls = [collect, { name: 'security_checkpoint', args }, collect,
+    { name: 'security_checkpoint', args: { ...args, singleObjective: true } }, collect,
+    { name: 'security_checkpoint', args: { ...args, summary: 'Read two labels' } }, collect]
+  agent.followup(webPrompt('Inspect one file.'))
+  await agent.whenIdle()
+  const results = agent.session.snapshotEvents().filter(event => event.type === 'tool/result').map(event => event.data.message)
+  expect(results.map(row => row.isError), JSON.stringify(results)).toEqual([false, false, true, false, false, false, false])
+  expect(JSON.stringify(results[2])).toContain('singleObjective')
+  expect(controller.view(agent.id).records.filter(row => row.kind === 'checkpoint').map(row => row.value.singleObjective)).toEqual([true])
+})
+
+it('requires one item update before more collection and reuses native results for final acceptance', async () => {
+  const { agent, controller, model } = await load(false, 0, { native: true, analysisProgressCalls: 1 })
+  await controller.createWorkspaceTask(agent.id, 'progress-fixture', agent.session.header.cwd!,
+    { title: 'Inventory', environmentIds: ['local'] }, async () => ({ maxAttempts: 1 }))
+  const assetId = controller.view(agent.id).records.find(row => row.kind === 'asset')!.value.id
+  const item = { key: 'count', title: 'Count rows', phase: 'recon', assetId, criterion: 'Read the total' }
+  await operator(controller, agent)({ kind: 'requirements', items: [item, { ...item, key: 'labels', title: 'Check label' }] })
+  const name = process.platform === 'win32' ? 'pwsh' : 'bash'
+  const collect = { name, args: { command: 'echo sample', description: 'Read sample label' } }
+  const progress = (requirement: string, callId: string) => ({ name: 'security_progress', args: {
+    requirement, status: 'passed', summary: 'The observed line supports the criterion.', toolCallIds: [callId], coverage: 'The sample row only',
+  } })
+  model.nativeCalls = [collect, collect, { name: 'security_progress', args: {
+    requirement: 'count', status: 'working', summary: 'Observed one line.', next: 'Compare the label.',
+  } }, collect, progress('labels', 'native-4'), progress('count', 'native-1'), {
+    name: 'security_complete', args: { summary: 'One sample', limitations: 'Fixture only.',
+      results: ['count', 'labels'].map(requirement => ({ requirement, title: requirement, result: 'one sample', evidenceIds: [], toolCallIds: [] })) },
+  }]
+  agent.followup(webPrompt('Check the count and label.'))
+  await agent.whenIdle()
+  const results = agent.session.snapshotEvents().filter(event => event.type === 'tool/result').map(event => event.data.message)
+  expect(results.map(row => row.isError), JSON.stringify(results)).toEqual([false, true, false, false, false, false, false])
+  expect(JSON.stringify(results[1])).toContain('security_progress')
+  const view = controller.view(agent.id)
+  const saved = controller.projects()[0]!.completion
+  expect(saved?.results.map(row => row.evidenceIds.length)).toEqual([1, 1])
+  const checks = view.records.filter(row => row.kind === 'check')
+  expect(checks.every(row => row.value.status === 'completed' && !row.value.progress)).toBe(true)
+  const directions = view.records.filter(row => row.kind === 'checkpoint')
+  expect(directions.map(row => row.value.checkId)).toEqual([checks[0]!.value.id, checks[1]!.value.id, checks[0]!.value.id])
+  expect(controller.activity?.invocation(agent.id, 'native-1')).toMatchObject({
+    checkpointId: directions[2]!.value.id, evidenceIds: saved!.results[0]!.evidenceIds,
+  })
+  expect(controller.activity?.invocation(agent.id, 'native-4')?.checkpointId).toBe(directions[1]!.value.id)
+})
+
+it('keeps failed observations out of acceptance despite a declared coverage statement', async () => {
+  const { agent, model, controller } = await load(false, 0, { native: true })
+  await controller.createWorkspaceTask(agent.id, 'failed-fixture', agent.session.header.cwd!,
+    { title: 'Compare two inputs', environmentIds: ['local'] }, async () => ({ maxAttempts: 1 }))
+  const assetId = controller.view(agent.id).records.find(row => row.kind === 'asset')!.value.id
+  const item = { key: 'both', title: 'Compare', phase: 'assessment', assetId, criterion: 'Verify both rows' }
+  await operator(controller, agent)({ kind: 'requirements', items: [item] })
+  model.nativeCalls = [
+    { name: process.platform === 'win32' ? 'pwsh' : 'bash', args: { command: 'exit 7', description: 'Missing row' } },
+    { name: 'security_progress', args: { requirement: 'both', status: 'passed', summary: 'Both rows match',
+      toolCallIds: ['native-1'], coverage: 'Two samples' } },
+  ]
+  agent.followup(webPrompt('Compare two rows.'))
+  await agent.whenIdle()
+  const result = agent.session.snapshotEvents().findLast(event => event.type === 'tool/result')
+  expect(JSON.stringify(result)).toContain('INSUFFICIENT_EVIDENCE')
+  expect(controller.view(agent.id).records.filter(row => row.kind === 'evidence' || row.kind === 'checkpoint')).toEqual([])
+  expect(controller.view(agent.id).records.find(row => row.kind === 'check')?.value.status).toBe('planned')
+})
+
+it('allows an unfinished item handoff during budget wrap-up without accepting or unlocking it', async () => {
+  const { agent, controller, model } = await load(false, 0, { analysisTurnTokens: 1000, analysisWrapUpSteps: 1 })
+  await controller.createWorkspaceTask(agent.id, 'handoff-fixture', agent.session.header.cwd!,
+    { title: 'Inventory', environmentIds: ['local'] }, async () => ({ maxAttempts: 1 }))
+  const assetId = controller.view(agent.id).records.find(row => row.kind === 'asset')!.value.id
+  const item = { key: 'count', title: 'Count', phase: 'recon', assetId, criterion: 'Verify both rows' }
+  await operator(controller, agent)({ kind: 'requirements', items: [item, { ...item, key: 'compare', dependsOn: ['count'] }] })
+  model.usageTokens = 1200
+  model.nativeCalls[1] = { name: 'security_progress', args: { requirement: 'count', status: 'blocked',
+    summary: 'The second row is missing.', next: 'Obtain both rows.' } }
+  agent.followup(webPrompt('Check the count.'))
+  await agent.whenIdle()
+  const view = controller.view(agent.id)
+  const replies = agent.session.snapshotEvents().filter(event => event.type === 'tool/result').map(event => event.data.message)
+  expect(view.records.find(row => row.kind === 'check')?.value, JSON.stringify(replies)).toMatchObject({ status: 'planned', progress: { blocked: true } })
+  expect(controller.projects()[0]!.completion).toBeUndefined()
+  expect(JSON.stringify(model.requests[2]?.messages)).toContain('Obtain both rows.')
+  expect(JSON.stringify(model.requests[2]?.messages)).toContain('A permitted save action succeeded')
+  await expect(operator(controller, agent)({ kind: 'progress', requirement: 'compare', status: 'working',
+    summary: 'Compare', next: 'Read both rows' })).rejects.toThrow('dependencies')
+})
+
 it('requests a research checkpoint after unreported native analysis without assigning a phase', async () => {
   const { agent, controller, model } = await load(false, 0, { analysisProgressCalls: 1 })
   await operator(controller, agent)({ kind: 'create', title: 'Record progress', objective: 'Inspect source', environmentIds: ['local'], maxAttempts: 1 })
@@ -4197,6 +4312,30 @@ it('persists worker creation failure and admits a fresh retry after its reservat
   const retry = await execute(ctx, agent, 'security_delegate', { ...args, retryOf: controller.delegationForCall(agent.id, 'missing-provider')!.id }, 'available-provider')
   expect(retry.isError, JSON.stringify(retry)).toBe(false)
   expect((await ctx.jobs.wait(JobId((retry.value as { jobId: string }).jobId), 10000, agent.id)).status).toBe('completed')
+})
+
+it('cancels a delegated job when the user interrupts the admitting agent turn', async () => {
+  const { ctx, agent, model, controller, args } = await delegationFixture()
+  ctx.effect(() => ctx.subagents.registerProvider({ name: 'spawn', inheritsParentContext: false,
+    capabilities: { agentOptions: true, agentPreset: true, outputSchema: true, depthLimit: true },
+    prepareContinuable: request => new Promise((_resolve, reject) => {
+      if (request.signal.aborted) reject(new Error('Cancelled'))
+      else request.signal.addEventListener('abort', () => { reject(new Error('Cancelled')) }, { once: true })
+    }) }))
+  model.nativeCalls = [{ name: 'security_delegate', args }]
+  ctx.on('tools/result', (exec, result) => {
+    if (exec.name === 'security_delegate' && !result.isError) agent.cancel({ kind: 'user' })
+  })
+  agent.followup(webPrompt('Count the rows.'))
+  await agent.whenIdle()
+  const assignment = controller.view(agent.id).records.find(row => row.kind === 'delegation')?.value
+  expect(assignment).toMatchObject({ parentTurn: 1 })
+  if (!assignment?.jobId) throw new Error('No delegated job')
+  expect((await ctx.jobs.wait(assignment.jobId, 10000, agent.id)).status).toBe('killed')
+  expect(controller.delegationForCall(agent.id, assignment.callId)).toMatchObject({
+    status: 'cancelled', timedOut: false, handoff: { reason: 'cancelled' },
+  })
+  expect(model.requests).toHaveLength(1)
 })
 
 it('records a worker deadline separately from its cancelled execution status', async () => {

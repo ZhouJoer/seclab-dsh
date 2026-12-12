@@ -1829,7 +1829,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-experimental-security-analysis`
 
 - `inject`: `tools` · `agents` · `llm` · `systemPrompt` · `storageDomain` · `jobs` · `subagents` · `sessionProjections` · `subprocess`
-- `source`: [`packages/experimental/security-analysis/src/index.ts:178`](../packages/experimental/security-analysis/src/index.ts)
+- `source`: [`packages/experimental/security-analysis/src/index.ts:179`](../packages/experimental/security-analysis/src/index.ts)
 
 ```ts config-catalog
 /** Explicit host locations and operational limits. */
@@ -1894,7 +1894,7 @@ export interface WorkbenchConfig {
   analysisReviewFailures: number
   /** Maximum saved-evidence and persistence steps before a final budget summary. */
   analysisWrapUpSteps: number
-  /** Unreported analysis invocations before requesting an updated research checkpoint. */
+  /** Unreported analysis invocations allowed before another collection requires saving progress. */
   analysisProgressCalls: number
   /** Maximum target findings in the main report body. */
   reportMaxFindings: number
@@ -1904,6 +1904,8 @@ export interface WorkbenchConfig {
   targetProbeTimeoutMs: number
   /** Maximum lifetime of a delegated analysis job in milliseconds. */
   delegationTimeoutMs: number
+  /** Percentage of the worker deadline reserved for returning already collected work. */
+  delegationHandoffPercent: number
   /** Maximum concurrent fresh child Sessions across this security Host. */
   maxConcurrentDelegations: number
   /** Lifetime of an operator approval in milliseconds. */

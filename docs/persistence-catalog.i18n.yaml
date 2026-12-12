@@ -1281,8 +1281,8 @@
   en: f604eebb973fe2cf
   zh: 0c0aba1e17ecf66e
 /session-persistence-event-catalog/resolved-persistence-types/jobsettlecause:
-  en: 3f193f1c8bbae065
-  zh: b8c828959d28480d
+  en: b487a32681ba3ac2
+  zh: 569845a2f34048e2
 /session-persistence-event-catalog/resolved-persistence-types/jobsettleddata:
   en: fc8caf270a7581f7
   zh: b467e1d4191106eb
@@ -2037,11 +2037,11 @@
   en: 12beba8e277f0399
   zh: 9a44272528d6aa49
 /session-persistence-event-catalog/resolved-persistence-types/kind-plugin-security-analysis-budget:
-  en: 99a9c06b1cbca35a
-  zh: 07279cf0eead8a9b
+  en: 99678a9fccedf1fb
+  zh: 3413bfcd5aa7239d
 /session-persistence-event-catalog/resolved-persistence-types/kind-plugin-security-delegation:
-  en: ec98762cff80d33a
-  zh: f42f5b1b9c9c3a0e
+  en: 017fb07e0c47cc55
+  zh: 70f0e8be50ee861c
 /session-persistence-event-catalog/resolved-persistence-types/kind-provider:
   en: c53129cf7214286c
   zh: 8c5183b6dabbf714

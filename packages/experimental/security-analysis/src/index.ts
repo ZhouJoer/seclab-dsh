@@ -69,7 +69,7 @@ import { ToolCatalog, type ToolCatalogSnapshot, type ToolPackPreview } from './t
 import { discoverTools, toolPreferencesSchema, type ToolPreferences, type ToolPreferenceOptions } from './tool-definitions.ts'
 import { LocalToolConfiguration, browseToolFiles, toolConfigurationInput } from './tool-configuration.ts'
 import { ghidraJavaExecutable, ghidraLauncherPin } from './ghidra-launcher.ts'
-import { compactToolInventory, modelToolDefinition, modelToolInventory, offlineMetadataTools, toolAdapters } from './tool-adapter-catalog.ts'
+import { adapterToolId, compactToolInventory, modelToolDefinition, modelToolInventory, offlineMetadataTools, toolAdapters } from './tool-adapter-catalog.ts'
 import { ToolAdapterProvider, type ToolAdapterLimits } from './tool-adapter-provider.ts'
 import { registerToolAdapters } from './tool-adapter-tools.ts'
 import { adapterResultPage } from './tool-adapter-results.ts'
@@ -91,6 +91,7 @@ import { BinaryProvider } from './workbench/binary.ts'
 import { toolsForRole, canObserve, delegationPrompt, resolveTask, taskKinds } from './workbench/roles.ts'
 import { ArtifactStore, isPacketCapture, recordArtifacts } from './workbench/artifacts.ts'
 import { openSecurityJournal, type SecurityJournal } from './workbench/journal.ts'
+import { requirementProgress } from './workbench/requirements.ts'
 import { SecurityController, commandSchema, type SecurityCommand } from './workbench/controller.ts'
 import { removeLegacySearchIndex, searchRecords } from './workbench/search.ts'
 import type { SecurityEnvironment } from './workbench/providers.ts'
@@ -236,7 +237,7 @@ export interface WorkbenchConfig {
   analysisReviewFailures: number
   /** Maximum saved-evidence and persistence steps before a final budget summary. */
   analysisWrapUpSteps: number
-  /** Unreported analysis invocations before requesting an updated research checkpoint. */
+  /** Unreported analysis invocations allowed before another collection requires saving progress. */
   analysisProgressCalls: number
   /** Maximum target findings in the main report body. */
   reportMaxFindings: number
@@ -246,6 +247,8 @@ export interface WorkbenchConfig {
   targetProbeTimeoutMs: number
   /** Maximum lifetime of a delegated analysis job in milliseconds. */
   delegationTimeoutMs: number
+  /** Percentage of the worker deadline reserved for returning already collected work. */
+  delegationHandoffPercent: number
   /** Maximum concurrent fresh child Sessions across this security Host. */
   maxConcurrentDelegations: number
   /** Lifetime of an operator approval in milliseconds. */
@@ -316,6 +319,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
     approvalTtlMs: Schema.number().step(1).min(1).default(3600000),
     approval: Schema.object({ sessionSelfApprove: Schema.boolean().default(false) }).default({}),
     targetProbeTimeoutMs: Schema.number().step(1).min(1000).default(15000),
+    delegationHandoffPercent: Schema.number().step(1).min(1).max(99).default(25),
     delegationTimeoutMs: Schema.number().step(1).min(1).default(300000),
     knowledgeIntervalMs: Schema.number().step(1).min(0).max(2147483647).default(3600000),
     knowledgeInputBytes: Schema.number().step(1).min(4096).default(131072),
@@ -369,6 +373,9 @@ export default class SecurityWorkbench extends TypertRemoteService {
   private readonly creating = new Map<string, { delegationId: SecurityDelegationId; preferences: ToolPreferences }>()
   private readonly delegationAdmissions = new Map<string, { input: string
     result: Promise<{ delegationId: SecurityDelegationId; jobId?: string }> }>()
+  private readonly returningChildren = new Set<SessionId>()
+  private readonly savingObjective = new Map<SessionId, Promise<void>>()
+  private readonly admittingTurns = new WeakMap<Agent, { turn: number; signal: AbortSignal }>()
   private readonly delegationJobs = new WeakMap<Agent, Map<SecurityDelegationId, JobId>>()
   private readonly preferences = new Map<SessionId, ToolPreferences>()
   private readonly catalog: ToolCatalog
@@ -696,6 +703,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
         description: 'Save concise research progress for the current task. The Host supplies revision and operation identity. The same title and phase update the current direction; a changed title or phase starts a new direction. Phase describes evidence, not tool count. This saves progress, not task completion. Returns committed revision and changed record IDs.',
         parameters: {
           phase: { type: 'string', enum: phaseSchema.options, required: true },
+          singleObjective: { type: 'boolean', description: 'Set true once for a single deliverable before continuing long research. For multiple deliverables register requirements instead.' },
           title: { type: 'string', required: true, description: 'Research direction, at most 100 characters.' },
           reason: { type: 'string', required: true, description: 'Why this direction is warranted, at most 300 characters.' },
           summary: { type: 'string', required: true, description: 'One short sentence: established result and uncertainty, at most 300 characters. Keep detailed traces in artifacts.' },
@@ -725,6 +733,34 @@ export default class SecurityWorkbench extends TypertRemoteService {
     )
     ctx.tools.register(
       defineTool({
+        name: 'security_progress',
+        description: 'Update one registered deliverable in one call. Saves the item and its research summary together. Use passed only with verified evidence. Use working or blocked for unresolved work. No separate checkpoint, capture, finish or revision lookup is needed.',
+        parameters: {
+          requirement: { type: 'string', required: true, description: 'Exact key from the checklist.' },
+          status: { type: 'string', required: true, enum: ['working', 'blocked', 'passed'] },
+          summary: { type: 'string', required: true, description: 'What changed and why it does or does not meet this criterion. At most 300 characters.' },
+          next: { type: 'string', description: 'Required unless passed. Give the remaining uncertainty and the check that would resolve it, or what unblocks work. At most 300 characters.' },
+          reassessment: { type: 'string', description: 'Required to continue working without new evidence. State the prior assumption, possible counterevidence and when to change course. Revise next. At most 300 characters.' },
+          evidenceIds: { type: 'array', items: { type: 'string' }, description: 'Existing evidence for this asset.' },
+          toolCallIds: { type: 'array', items: { type: 'string' }, description: 'Committed native calls in this Session. The Host saves the original observations.' },
+          coverage: { type: 'string', description: 'For passed with native or partial evidence, state exactly what the observation establishes and its limits. At most 600 characters.' },
+        },
+        output,
+        execute: async (args, exec) => {
+          if (!exec.agent) throw new Error('Security tools require a session')
+          const controller = await this.ready
+          const before = controller.view(exec.agent.id)
+          const { toolCallIds, ...progress } = args
+          const after = await controller.command(exec.agent.id, {
+            operationId: JSON.stringify(['progress', exec.agent.id, exec.callId]), expectedRevision: before.revision,
+            action: { kind: 'progress', ...progress, citations: toolCallIds?.map(callId => ({ kind: 'tool', callId })) },
+          }, false, AbortSignal.any([exec.signal, this.shutdown.signal]))
+          return json(commandReceipt(before, after, Math.floor(config.modelResultBytes / 2)))
+        },
+      }),
+    )
+    ctx.tools.register(
+      defineTool({
         name: 'security_complete',
         description: 'Submit a verified task outcome without generating a report. The Host supplies revision and operation identity and resolves committed tool citations. No prior checkpoint or vulnerability finding is required. The user generates the report manually from Reports, or explicitly asks for security_command report. This declares the objective achieved; use security_checkpoint for unfinished work.',
         parameters: {
@@ -732,6 +768,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
           summary: { type: 'string', required: true, description: 'Verified outcome and its scope, at most 4000 characters.' },
           noFindingReason: { type: 'string', description: 'When no finding is recorded on a vulnerability-oriented task: what was examined and why that coverage supports the conclusion.' },
           results: { type: 'array', required: true, items: { type: 'object', properties: {
+            requirement: { type: 'string', description: 'For a checklist, supply its exact item key. Use empty evidenceIds to reuse the evidence already accepted for that item.' },
             title: { type: 'string', required: true, description: 'Result title, at most 160 characters.' },
             result: { type: 'string', required: true, description: 'Exact result and verification, at most 3000 characters.' },
             toolCallIds: { type: 'array', required: true, items: { type: 'string' }, description: 'Successful observed tool calls in this Session. Include verification and relevant artifact reads.' },
@@ -750,7 +787,8 @@ export default class SecurityWorkbench extends TypertRemoteService {
             action: { kind: 'complete-task', verdict: args.verdict, summary: args.summary,
               ...(args.noFindingReason ? { noFindingReason: args.noFindingReason } : {}),
               limitations: args.limitations,
-              results: args.results.map(result => ({ title: result.title, result: result.result,
+              results: args.results.map(result => ({ ...(result.requirement ? { requirement: result.requirement } : {}),
+                title: result.title, result: result.result,
                 evidenceIds: result.evidenceIds, citations: result.toolCallIds.map(callId => ({ kind: 'tool' as const, callId })) })) },
           }, false, AbortSignal.any([exec.signal, this.shutdown.signal]))
             .catch((error: unknown) => { throw analysisFailure(error) })
@@ -762,7 +800,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
       defineTool({
         name: 'security_command',
         description:
-          'Submit a JSON security command with operationId, expectedRevision and action. Use the latest returned revision from security_static, security_command or security_scope; concurrent changes can still require a fresh revision. Request security_help with the needed action for its exact fields. Use judge to record an interpretation, its sources, dependencies and optional test comparison independently of a checkpoint. Correct it with replaces or use withdraw-judgment. Both mark dependent judgments stale. Read kind judgment with security_scope. Reserve check and finish for planned criteria. Actions: modules, import, import-source, import-member, checkpoint, judge, withdraw-judgment, template, check, finish, reopen, reconcile, finding, revise-finding, finding-http-reference, conclude, plan, stop, revoke, remember, complete-task, report. Use complete-task only when the requested objective is achieved: submit verdict (plain-sentence answer to the objective), results with title, exact result and evidenceIds, limitations describing the validation actually performed, and noFindingReason when a vulnerability-oriented task records no finding. It saves outcomes only. Report generation is a separate user-triggered action. Use report to generate or retry the same official report when asked; do not use write for a report unless the user explicitly requests an additional file. Use conclude with reviewId to apply a persisted independent review to its finding. Use reconcile only for interrupted checks. Use import-source for an absolute source file or directory; import only the selection authorized by the user. For a member already captured in a source asset, use import-member with source assetId, exact relative path and label. This reuses the immutable snapshot without Host import permissions. Returns committed revision and changed record IDs; read full records with security_scope. Use remember for concise structured retrospectives or reusable experience without reasoning traces or evidence. Plans require checkId, operation, hypothesis, expectedObservation, impact, cleanup and durationMs. Operator approval is separate.',
+          'Submit a JSON security command with operationId, expectedRevision and action. Use the latest returned revision from security_static, security_command or security_scope; concurrent changes can still require a fresh revision. Request security_help with the needed action for its exact fields. Use judge to record an interpretation, its sources, dependencies and optional test comparison independently of a checkpoint. Correct it with replaces or use withdraw-judgment. Both mark dependent judgments stale. Read kind judgment with security_scope. Reserve check and finish for planned criteria. Actions: requirements, progress, delegation-disposition, modules, import, import-source, import-member, checkpoint, judge, withdraw-judgment, template, check, finish, reopen, reconcile, finding, revise-finding, finding-http-reference, conclude, plan, stop, revoke, remember, complete-task, report. Use complete-task only when the requested objective is achieved: submit verdict (plain-sentence answer to the objective), results with title, exact result and evidenceIds, limitations describing the validation actually performed, and noFindingReason when a vulnerability-oriented task records no finding. It saves outcomes only. Report generation is a separate user-triggered action. Use report to generate or retry the same official report when asked; do not use write for a report unless the user explicitly requests an additional file. Use conclude with reviewId to apply a persisted independent review to its finding. Use reconcile only for interrupted checks. Use import-source for an absolute source file or directory; import only the selection authorized by the user. For a member already captured in a source asset, use import-member with source assetId, exact relative path and label. This reuses the immutable snapshot without Host import permissions. Returns committed revision and changed record IDs; read full records with security_scope. Use remember for concise structured retrospectives or reusable experience without reasoning traces or evidence. Plans require checkId, operation, hypothesis, expectedObservation, impact, cleanup and durationMs. Operator approval is separate.',
         parameters: {
           command: {
             type: 'string',
@@ -1093,7 +1131,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
         output,
         execute: (args) => {
           if (args.action === 'review') return Promise.resolve(json({ note: 'Finding reviews use the dedicated security_review tool, not a security_command action. When your task data names the finding with its hash, use that identity directly; otherwise read the finding ID and its current hash with security_scope kind finding. Verify the cited source lines with the native read tool, then persist security_review with findingId, basis (static or runtime), verdict (confirmed, refuted or inconclusive), supporting and opposing evidence IDs, explanation and uncertainty; omit findingHash only when the task data carries the bound hash.' }))
-          if (args.action === undefined) return Promise.resolve(json(z.toJSONSchema(commandSchema, { io: 'input' })))
+          if (args.action === undefined) return Promise.resolve(json(z.toJSONSchema(commandSchema, { io: 'input', reused: 'ref' })))
           const action = commandSchema.shape.action.options.find(option => option.shape.kind.value === args.action)
           if (!action) throw new Error(`Unknown security command action: ${args.action}`)
           return Promise.resolve(json(z.toJSONSchema(commandSchema.extend({ action }), { io: 'input' })))
@@ -1145,9 +1183,17 @@ export default class SecurityWorkbench extends TypertRemoteService {
       },
     }))
     ctx.tools.guard((exec) => {
+      if (exec.agent && this.returningChildren.has(exec.agent.id) &&
+        !['structured_output', 'security_review', 'security_scope', 'security_evidence', 'job_list', 'job_output', 'job_kill'].includes(exec.name))
+        return 'The assignment is closing. Return existing observations, remaining uncertainty and next steps via structured_output.'
       if (!exec.agent || !toolsForRole(this.controller?.binding(exec.agent.id)?.role).includes(exec.name))
         return 'Tool is outside the security role capability set'
       if (!moduleAllowsTool(exec.name, this.controller?.moduleSelection(exec.agent.id))) return 'Analysis module is not enabled'
+      if (['pwsh', 'bash', 'security_static', 'security_execute', 'security_delegate'].includes(exec.name)
+        || adapterToolId(exec.name) || isSecurityBrowserTool(exec.name)) {
+        const reason = this.progressDue(exec.agent)
+        if (reason) return { reason, info: { name: 'HarnessError', code: 'ANALYSIS_PROGRESS_DUE' } }
+      }
       if (isSecurityBrowserTool(exec.name)) {
         try {
           if (!this.controller?.analysisProject(exec.agent.id)) return 'Select an active security task before using the browser'
@@ -1184,6 +1230,8 @@ export default class SecurityWorkbench extends TypertRemoteService {
         this.turnBriefs.set(session.id, text)
       }
       if (event.type === 'turn/end') {
+        const agent = ctx.get('agents')?.get(session.id)
+        if (agent && this.admittingTurns.get(agent)?.turn === event.data.turn) this.admittingTurns.delete(agent)
         const text = this.turnBriefs.get(session.id)
         const controller = this.controller
         const binding = controller?.binding(session.id)
@@ -1205,7 +1253,11 @@ export default class SecurityWorkbench extends TypertRemoteService {
           const objective = message.content.filter(part => part.type === 'text').map(part => part.text).join('\n')
           const pending = this.ready.then(controller => controller.describeWorkspaceTask(session.id, message.id, objective))
             .catch((error: unknown) => { ctx.logger.error('Could not save analysis objective: %s', String(error)) })
-            .finally(() => { this.pending.delete(pending) })
+            .finally(() => {
+              this.pending.delete(pending)
+              if (this.savingObjective.get(session.id) === pending) this.savingObjective.delete(session.id)
+            })
+          this.savingObjective.set(session.id, pending)
           this.pending.add(pending)
         }
         const candidate = this.intakeCandidates.get(session.id)
@@ -1220,8 +1272,11 @@ export default class SecurityWorkbench extends TypertRemoteService {
     ctx.on('tools/execute', async (exec, next) => {
       if (!exec.agent || exec.signal.aborted) return next()
       const agent = exec.agent
+      if (!exec.name.startsWith('security_')) return next()
+      const saving = this.savingObjective.get(agent.id)
+      if (saving) await saving
       const candidate = this.intakeCandidates.get(agent.id)
-      if (!candidate?.committed || !exec.name.startsWith('security_')) return next()
+      if (!candidate?.committed) return next()
       const controller = await this.ready
       assert(this.journal, 'Task intake requires initialized storage')
       await controller.admitTask(exec.agent.id, `task-intake:${exec.agent.id}:${candidate.message.id}`, candidate.action, exec.signal)
@@ -1233,23 +1288,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
     }, (id, checkpoint) => this.activity?.progress(checkpoint.engagementId, id, checkpoint))
 
     ctx.systemPrompt.context({ name: 'security:research-progress', order: ctx.systemPrompt.getContextOrder('SANDBOX_POLICY'),
-      text: ({ agent }) => {
-        if (!agent || !this.controller || !this.activity) return ''
-        const binding = this.controller.binding(agent.id)
-        if (binding?.role !== 'coordinator') return ''
-        const view = this.controller.view(agent.id)
-        const checkpoint = view.records.filter(item => item.kind === 'checkpoint').at(-1)?.value
-        const progress = this.activity.progress(binding.engagementId, agent.id, checkpoint)
-        if (progress.pending < config.analysisProgressCalls) return ''
-        return 'Research progress has unsaved observations. At least '
-          + String(Math.floor(progress.pending / config.analysisProgressCalls) * config.analysisProgressCalls)
-          + ' analysis invocations are not covered by the latest checkpoint. At the next useful stopping point, use security_checkpoint to save what changed, remaining uncertainty and the next distinguishing experiment. Do not interrupt an informative experiment or delay the requested answer for bookkeeping. '
-          + 'Keep the current phase when the evidence does not justify a change; invocation counts do not establish a new phase or a successful result. '
-          + 'Keep the title and phase to update the current direction. Keep summaries concise and do not create a checkpoint for every call. '
-          + 'Budget wrap-up restrictions take precedence. '
-          + (checkpoint ? 'Reconcile this earlier direction with later results. '
-            + JSON.stringify({ id: checkpoint.id, phase: checkpoint.phase, title: checkpoint.title }) : 'No checkpoint is saved.')
-      },
+      interpolate: false, text: ({ agent }) => agent ? this.progressDue(agent) : '',
     })
     const projectTaskContext = installTaskContext(ctx, (agent) => {
       const binding = this.controller?.binding(agent.id)
@@ -1259,7 +1298,8 @@ export default class SecurityWorkbench extends TypertRemoteService {
       }
       return { projectId: null, context: this.intakeCandidates.get(agent.id)?.action.taskContext ?? undefined }
     }, config.taskContextMaxBytes)
-    ctx.on('agent/pre-step', async ({ agent, messages, signal, step }, next) => {
+    ctx.on('agent/pre-step', async ({ agent, messages, signal, step, turn }, next) => {
+      this.admittingTurns.set(agent, { turn, signal })
       this.syncUnsealedPersona(agent)
       const decision = await next()
       if (decision.kind === 'reject' || (step === 1 && decision.messages.length === 0)) return decision
@@ -1290,7 +1330,8 @@ export default class SecurityWorkbench extends TypertRemoteService {
       order: ctx.systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_SUFFIX'),
       text: () => {
         this.toolConfiguration.refresh()
-        return GUIDANCE + '\n\nAfter ' + String(config.analysisReviewFailures)
+        return GUIDANCE + '\n\nRead the original request and referenced materials. For multiple deliverables register all items once with security_command requirements before collecting more data. Declare prerequisites when a result relies on another. Independent items may run in parallel. For one deliverable set singleObjective on the first checkpoint. Reuse the checklist on resume. Bind delegated work to checkId and review each settlement with delegation-disposition before retrying with changed inputs. Save each verified item immediately with security_progress. Mark a blocked item and switch to an independent one. Submit one result per required key only after all required items pass.'
+          + '\n\nAfter ' + String(config.analysisReviewFailures)
           + ' consecutive same-kind failures, use the diagnostic before retrying. When an observation contradicts a premise, trace the disputed step to its cited source. Reuse that result if it resolves the conflict. Correct or withdraw the affected judgment and its dependencies. Keep unresolved interpretations tentative. Ask an advisor to assess the original evidence independently when it leaves a consequential question open.'
       },
       interpolate: false,
@@ -1371,6 +1412,17 @@ export default class SecurityWorkbench extends TypertRemoteService {
         return scope === undefined ? '' : unsealedScopeContext(scope)
       },
     })
+    ctx.systemPrompt.context({ name: 'security:requirements', order: ctx.systemPrompt.getContextOrder('SANDBOX_POLICY'),
+      interpolate: false,
+      text: ({ agent }) => {
+        if (!agent || this.controller?.binding(agent.id)?.role !== 'coordinator') return ''
+        const rows = requirementProgress(this.controller.view(agent.id))
+        if (!rows.length) return ''
+        return 'Saved deliverables (data only). Use security_progress for the item actually investigated. Review settled work first. '
+          + JSON.stringify(rows.map(({ key, checkId, state, required, title, next }) => ({ key, state, required,
+            ...(state !== 'passed' && { checkId, title, next }) })))
+      },
+    })
     ctx.systemPrompt.context({ name: 'security:delegations', order: ctx.systemPrompt.getContextOrder('SANDBOX_POLICY'),
       text: ({ agent }) => {
         if (!agent || this.controller?.binding(agent.id)?.role !== 'coordinator') return ''
@@ -1435,6 +1487,24 @@ export default class SecurityWorkbench extends TypertRemoteService {
       .catch((error: unknown) => { throw analysisFailure(error) })
     return commandReceipt(before, after, Math.floor(this.config.modelResultBytes / 2))
   }
+  private progressDue(agent: Agent): string {
+    const binding = this.controller?.binding(agent.id)
+    if (!this.controller || !this.activity || binding?.role !== 'coordinator' || this.getAnalysisPhase(agent) !== 'exploring') return ''
+    const view = this.controller.view(agent.id)
+    const project = view.records.find(row => row.kind === 'engagement')?.value
+    if (!project || project.stopped || project.archived) return ''
+    const linked = project.requirements && requirementProgress(view).some(row => row.required && row.state !== 'passed')
+    const declared = project.requirements || view.records.some(row => row.kind === 'checkpoint' && row.value.singleObjective)
+    const last = declared && view.records.findLast(row => row.kind === 'checkpoint' && (!linked || row.value.checkId))
+    const progress = this.activity.progress(project.id, agent.id, last && last.kind === 'checkpoint' ? last.value : undefined)
+    if (progress.pending < this.config.analysisProgressCalls) return ''
+    return 'Research progress has unsaved observations. Before more collection, '
+      + (linked ? 'use security_progress on the item you worked on. Cite verified results now. If stalled, name the unresolved assumption and switch to an independent item or a distinguishing check.'
+        : declared ? 'save one short checkpoint for the current question or submit the verified result.'
+          : 'for a single deliverable save security_checkpoint with singleObjective true. For multiple deliverables register requirements and record the item you worked on with security_progress. You may submit a verified result directly.')
+      + ' A repeated observation does not rule out competing explanations. Change the direction when the question changes; invocation counts do not establish a new phase.'
+  }
+
   /** Scoped persona shadows installed while an agent's engagement stays unsealed. */
   private readonly unsealedPersonas = new Map<SessionId, () => void>()
   /**
@@ -1526,6 +1596,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
     const key = JSON.stringify([parent.id, callId])
     const fingerprint = JSON.stringify([input.assetId, input.role, input.task,
       input.question, input.criterion, input.reason, input.retryOf, input.checkId, input.inputEvidenceIds, input.findingId])
+    const admission = this.admittingTurns.get(parent)
     const pending = this.delegationAdmissions.get(key)
     if (pending) {
       if (pending.input !== fingerprint) throw new Error('Delegation call was reused for different input')
@@ -1547,13 +1618,14 @@ export default class SecurityWorkbench extends TypertRemoteService {
       let assignment: SecurityDelegation | undefined
       const ownership = { transferred: false }
       try {
-        assignment = await controller.admitDelegation(parent.id, callId, input)
+        assignment = await controller.admitDelegation(parent.id, callId, input, admission?.turn)
         callerSignal.throwIfAborted()
         this.shutdown.signal.throwIfAborted()
         const captured = assignment
         const check = controller.projectView(captured.engagementId).records.find(record => record.kind === 'check' && record.value.id === captured.checkId)
         let attached = Promise.resolve()
         const jobId = this.ctx.jobs.start({ owner: parent.id, kind: 'subagent', label: input.question,
+          ...(admission ? { cancelWithTurn: admission } : {}),
           outputLimitBytes: this.config.maxOutputBytes,
           run: (job) => {
             const abort = new AbortController()
@@ -1591,14 +1663,16 @@ export default class SecurityWorkbench extends TypertRemoteService {
               if (signal.aborted) cancel()
               // Near the deadline, steer the child to persist what it holds and return; a closing
               // activation rejects the injection, which already means the child is finishing.
+              const explorationMs = Math.floor(this.config.delegationTimeoutMs * (100 - this.config.delegationHandoffPercent) / 100)
               const reminder = setTimeout(() => {
+                this.returningChildren.add(run.childId)
                 void this.ctx.subagents.sendMessage(parent, run.childId, [{
                   type: 'text',
                   text: captured.task === 'review' && captured.finding
                     ? 'The delegation deadline is near. Persist your verdict now with security_review using the finding bound in your task data, then return summary, evidenceIds, uncertainty and nextSteps through structured_output.'
                     : 'The delegation deadline is near. Stop starting new observations and return summary, evidenceIds, uncertainty and nextSteps through structured_output now.',
                 }], { signal }).catch(() => undefined)
-              }, Math.floor(this.config.delegationTimeoutMs * 0.75))
+              }, Math.max(0, captured.createdAt + explorationMs - Date.now()))
               try {
                 const result = await run.result
                 if (result.stopReason !== 'completed') throw new Error(`Delegated check ended: ${result.stopReason}`)
@@ -1608,6 +1682,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
                   throw new Error('Delegated report exceeds maxOutputBytes; narrow the question')
               } finally {
                 clearTimeout(reminder)
+                this.returningChildren.delete(run.childId)
                 signal.removeEventListener('abort', cancel)
                 await (cancellation ?? run.dispose())
               }
@@ -1619,7 +1694,8 @@ export default class SecurityWorkbench extends TypertRemoteService {
               const project = controller.projectView(captured.engagementId).records.find(record => record.kind === 'engagement')?.value
               const cancelled = signal.aborted || project?.stopped === true || project?.archived === true
               const status = cancelled ? 'cancelled' as const : 'failed' as const
-              await controller.settleDelegation(captured.id, { status, detail, timedOut: deadline.aborted })
+              await controller.settleDelegation(captured.id, { status, detail,
+                timedOut: deadline.aborted && signal.reason === deadline.reason })
               return { status: cancelled ? 'killed' as const : 'failed' as const, detail }
             })
             const release = controller.trackDelegation(captured.engagementId, abort, task)

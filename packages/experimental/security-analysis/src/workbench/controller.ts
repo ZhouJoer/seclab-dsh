@@ -10,6 +10,7 @@ import { CheckpointQuoteError, type CitationRequest, type ResolvedCitation } fro
 import type { Citation } from './model.ts'
 import { commandSchema, externalTargetInput, type SecurityCommand } from './commands.ts'
 import { correctCheckpoint, reviseJudgments } from './judgments.ts'
+import { createRequirements, assertCoverage, handoff, validateSupport } from './acceptance.ts'
 import { dependentIds } from './dependencies.ts'
 import { moduleSelectionSchema, moduleAllowsOperation } from '../analysis-modules.ts'
 import { offlineMetadataTools } from '../tool-adapter-catalog.ts'
@@ -40,6 +41,7 @@ import {
   type Asset,
   type CheckStep,
   type SecurityRecord,
+  type SecurityCheckpoint,
   type Engagement,
   type SessionBinding,
   type WorkbenchView,
@@ -201,13 +203,16 @@ export class SecurityController {
   ) {}
   /** Resolve the direction captured at delegation, or the coordinator's current direction.
    * @param sessionId - bound analysis Session.
+   * @param collecting - leave new coordinator calls unassigned until their checklist item is identified.
    * @returns checkpoint identity; empty identifies work without an explicit direction.
    */
-  checkpointId(sessionId: string): string {
+  checkpointId(sessionId: string, collecting?: boolean): string {
     const binding = this.binding(sessionId)
     if (!binding) return ''
     if (binding.role !== 'coordinator') return binding.checkpointId ?? ''
-    return this.view(sessionId).records.filter(item => item.kind === 'checkpoint').at(-1)?.value.id ?? ''
+    const { records } = this.view(sessionId)
+    if (collecting && records.some(item => item.kind === 'engagement' && item.value.requirements)) return ''
+    return records.filter(item => item.kind === 'checkpoint').at(-1)?.value.id ?? ''
   }
 
   private async runObserved(sessionId: string, callId: string, provider: AnalysisProvider,
@@ -216,7 +221,7 @@ export class SecurityController {
     if (!binding) throw new Error('Select a security project first')
     const tool = operation.provider === 'android' ? (operation.operation.includes('decompile') ? 'jadx' : 'adb') : operation.provider
     const activity = await this.activity?.start({ projectId: binding.engagementId, sessionId, callId,
-      checkpointId: this.checkpointId(sessionId), tools: provider.activityTools?.(operation) ?? [tool],
+      checkpointId: this.checkpointId(sessionId, true), tools: provider.activityTools?.(operation) ?? [tool],
       verified: true, parameters: JSON.stringify(operation) })
     try {
       await prepare?.()
@@ -373,15 +378,17 @@ export class SecurityController {
    * @param sessionId - coordinating Session whose scope is captured now.
    * @param callId - logged tool call used for admission idempotency.
    * @param input - question, completion criterion, compatible role/task and optional retry.
+   * @param parentTurn - admitting turn for user cancellation.
    * @returns the committed assignment; a repeated call retains its original identity.
    */
   async admitDelegation(sessionId: string, callId: string, input: Pick<SecurityDelegation,
-    'assetId' | 'role' | 'task' | 'question' | 'criterion'> & { reason?: string; retryOf?: string; checkId?: string; inputEvidenceIds?: string[]; findingId?: string }): Promise<SecurityDelegation> {
+    'assetId' | 'role' | 'task' | 'question' | 'criterion'> & { reason?: string; retryOf?: string; checkId?: string; inputEvidenceIds?: string[]; findingId?: string }, parentTurn?: number): Promise<SecurityDelegation> {
     const snapshot = this.journal.view()
     const binding = this.requireBinding(snapshot, sessionId)
     if (binding.role !== 'coordinator') throw new Error('Coordinator role required')
     const { findingId, ...admitted } = input
-    const assignment = delegationSchema.parse({ ...admitted, id: randomUUID(), engagementId: binding.engagementId,
+    const assignment = delegationSchema.parse({ ...admitted, ...(parentTurn === undefined ? {} : { parentTurn }),
+      id: randomUUID(), engagementId: binding.engagementId,
       checkpointId: this.checkpointId(sessionId), parentSessionId: sessionId, callId, createdAt: Date.now(), status: 'pending' })
     resolveTask(assignment.role, assignment.task)
     await this.journal.commit('delegation:' + JSON.stringify([sessionId, callId]), undefined, { sessionId, callId, input }, async (view) => {
@@ -393,19 +400,17 @@ export class SecurityController {
       if (!view.records.some(item => item.kind === 'asset' && item.value.id === assignment.assetId
         && item.value.engagementId === assignment.engagementId)) throw new Error('Asset is outside project scope')
       this.validateDelegationCheck(view, assignment)
+      if (project.requirements && !assignment.checkId)
+        throw new HarnessError('Select a ready checkId from security_scope before delegating', 'CHECK_REQUIRED')
       for (const id of assignment.inputEvidenceIds ?? []) {
         const evidence = view.records.find(item => item.kind === 'evidence' && item.value.id === id)
         if (evidence?.kind !== 'evidence' || evidence.value.engagementId !== assignment.engagementId
           || evidence.value.assetId !== assignment.assetId) throw new Error('Delegation input evidence is missing or outside the assigned asset')
         await this.artifacts.read(evidence.value.artifact)
       }
-      if (assignment.retryOf) {
-        const previous = view.records.find(item => item.kind === 'delegation' && item.value.id === assignment.retryOf)
-        if (previous?.kind !== 'delegation' || previous.value.engagementId !== assignment.engagementId
-          || previous.value.assetId !== assignment.assetId) throw new Error('Retry must reference an assignment for the same project asset')
-        if (previous.value.status === 'pending' || previous.value.status === 'running')
-          throw new Error('Wait for the previous assignment to settle before retrying')
-      }
+      if (assignment.checkId && view.records.some(row => row.kind === 'delegation' &&
+        row.value.checkId === assignment.checkId && ['pending', 'running'].includes(row.value.status)))
+        throw new HarnessError('This check already has an active assignment', 'CHECK_BUSY')
       // A bound finding pins the exact revision under review; the reviewer receives id, hash and title in task data.
       if (findingId !== undefined) {
         if (assignment.role !== 'reviewer' || assignment.task !== 'review') throw new Error('Only a review delegation binds a finding')
@@ -413,6 +418,24 @@ export class SecurityController {
         if (finding?.kind !== 'finding' || finding.value.engagementId !== assignment.engagementId
           || finding.value.assetId !== assignment.assetId) throw new Error('Bound finding is outside the assigned asset')
         assignment.finding = { id: finding.value.id, hash: findingHash(finding.value), title: finding.value.title }
+      }
+      if (project.requirements && assignment.checkId) {
+        const last = view.records.findLast(row => row.kind === 'delegation' && row.value.checkId === assignment.checkId)
+        if (last?.kind === 'delegation' && (assignment.retryOf !== last.value.id || !last.value.disposition ||
+          !assignment.reason || (assignment.question === last.value.question && assignment.criterion === last.value.criterion &&
+            assignment.role === last.value.role && assignment.task === last.value.task &&
+            !assignment.inputEvidenceIds?.some(id => !last.value.inputEvidenceIds?.includes(id)) &&
+            assignment.finding?.hash === last.value.finding?.hash)))
+          throw new HarnessError('Record a disposition, reference the latest assignment with retryOf and explain the new evidence, revised scope or changed worker in reason', 'RETRY_REQUIRES_REVIEW')
+      }
+      if (assignment.retryOf) {
+        const previous = view.records.find(item => item.kind === 'delegation' && item.value.id === assignment.retryOf)
+        if (previous?.kind !== 'delegation' || previous.value.engagementId !== assignment.engagementId
+          || previous.value.assetId !== assignment.assetId) throw new Error('Retry must reference an assignment for the same project asset')
+        if (project.requirements && previous.value.checkId !== assignment.checkId)
+          throw new HarnessError('Retry requires the original check', 'RETRY_CHECK_MISMATCH')
+        if (previous.value.status === 'pending' || previous.value.status === 'running')
+          throw new Error('Wait for the previous assignment to settle before retrying')
       }
       return [{ kind: 'delegation', value: assignment }]
     })
@@ -490,7 +513,8 @@ export class SecurityController {
             throw new Error('Child report cites unavailable or foreign evidence')
         }
       }
-      return [{ kind: 'delegation', value: delegationSchema.parse({ ...assignment, ...outcome, settledAt: Date.now() }) }]
+      return [{ kind: 'delegation', value: delegationSchema.parse({ ...assignment, ...outcome, settledAt: Date.now(),
+        ...(outcome.status === 'completed' ? {} : { handoff: handoff(view, assignment, outcome.timedOut ? 'timeout' : outcome.status) }) }) }]
     })
   }
 
@@ -989,8 +1013,10 @@ export class SecurityController {
     const selfServe = this.options.sessionSelfApprove && (action.kind === 'create' || action.kind === 'approve')
     if (operatorActions.includes(action.kind) && !operator && !selfServe) throw new Error('This action requires an operator gesture')
     if (action.kind === 'report' || action.kind === 'complete-task') return this.createReport(sessionId, command, operator, signal)
-    const checkpointBinding = action.kind === 'checkpoint' ? this.requireBinding(this.journal.view(), sessionId) : undefined
-    await this.journal.commit(
+    const savesProgress = action.kind === 'checkpoint' || action.kind === 'progress' || action.kind === 'finish'
+    const written: { checkpoint?: SecurityCheckpoint; after: number } = { after: 0 }
+    const checkpointBinding = savesProgress ? this.requireBinding(this.journal.view(), sessionId) : undefined
+    const committed = await this.journal.commit(
       command.operationId,
       action.kind === 'stop' || action.kind === 'revoke' ? undefined : checkpointBinding
         ? { revision: command.expectedRevision, projectId: checkpointBinding.engagementId, sessionId } : command.expectedRevision,
@@ -1079,9 +1105,10 @@ export class SecurityController {
               .filter(item => item.value.engagementId === project.id).map(item => item.value)
             const current = checkpoints.at(-1)
             if (action.id && current?.id !== action.id) throw new Error('Only the current research direction can be updated')
-            if (action.id && (current?.phase !== action.phase || current.title !== action.title))
+            if (action.id && (current?.checkId || current?.phase !== action.phase || current.title !== action.title))
               throw new Error('Create a new checkpoint when the research phase or subject changes')
-            const sameDirection = current?.phase === action.phase && current.title === action.title ? current : undefined
+            const sameDirection = !current?.checkId && current?.phase === action.phase && current.title === action.title
+              ? current : undefined
             const findings = action.findingIds.map((id) => {
               const item = scoped('finding', id)
               if (item.kind !== 'finding') throw new Error('Finding required')
@@ -1095,6 +1122,7 @@ export class SecurityController {
               observations = checked.observations
             }
             const checkpoint = checkpointSchema.parse({ ...fields,
+              singleObjective: action.singleObjective ?? sameDirection?.singleObjective,
               ...(observations === undefined ? {} : { observations }),
               id: action.id ?? sameDirection?.id ?? randomUUID(), engagementId: project.id, findings,
               activityCursor: this.activity?.progress(project.id, sessionId).cursor,
@@ -1103,6 +1131,8 @@ export class SecurityController {
                 : current?.id,
               createdAt: sameDirection?.createdAt ?? Date.now(), updatedAt: Math.max(Date.now(), (sameDirection?.updatedAt ?? 0) + 1),
             })
+            written.checkpoint = checkpoint
+            written.after = current?.activityCursor ?? 0
             return [{ kind: 'checkpoint', value: checkpoint },
               ...(correction ? correctCheckpoint(view.records, checkpoint, correction) : [])]
           }
@@ -1286,6 +1316,12 @@ export class SecurityController {
             }
             return records
           }
+          case 'requirements': {
+            if (project.requirements || project.completion)
+              throw new HarnessError('This project already has requirements or a saved outcome', 'REQUIREMENTS_LOCKED')
+            for (const item of action.items) asset(item.assetId)
+            return createRequirements(project, action)
+          }
           case 'check': {
             asset(action.check.assetId)
             evidence(action.check.evidenceIds, action.check.assetId)
@@ -1314,10 +1350,15 @@ export class SecurityController {
               && affected.has(record.value.checkId) && ['pending', 'running'].includes(record.value.status)))
               throw new Error('Cancel linked delegations and wait for cleanup before reopening checks')
             const records: SecurityRecord[] = []
+            if (project.completion && project.requirements?.items.some(row => affected.has(row.checkId))) {
+              const { completion: _old, ...open } = project
+              records.push({ kind: 'engagement', value: open })
+            }
             for (const record of view.records) {
               if (record.kind === 'check' && affected.has(record.value.id)) {
                 if (record.value.status === 'running') throw new Error('Stop dependent checks before reopening')
-                records.push({ kind: 'check', value: { ...record.value, status: 'planned', rationale: action.rationale } })
+                const { coverage: _coverage, progress: _progress, ...check } = record.value
+                records.push({ kind: 'check', value: { ...check, status: 'planned', rationale: action.rationale } })
               }
               if (record.kind === 'plan' && affected.has(record.value.checkId) && record.value.status === 'approved') {
                 records.push({ kind: 'plan', value: { ...record.value, status: 'revoked', approvedUntil: 0 } })
@@ -1325,30 +1366,67 @@ export class SecurityController {
             }
             return records
           }
+          case 'progress':
           case 'finish':
           case 'reconcile': {
-            const item = scoped('check', action.checkId)
+            const checkId = action.kind === 'progress'
+              ? project.requirements?.items.find(row => row.key === action.requirement)?.checkId : action.checkId
+            if (!checkId) throw new HarnessError('Select a registered requirement key from security_scope', 'UNKNOWN_REQUIREMENT')
+            const item = scoped('check', checkId)
             if (item.kind !== 'check') throw new Error('Check required')
-            if (action.kind === 'finish') {
-              if (item.value.status !== 'planned') throw new Error('Only a reconciled, idle check can be completed')
-              if (!action.evidenceIds.length) throw new Error('Completion requires evidence')
-              evidence(action.evidenceIds, item.value.assetId)
-              this.dependencies(view, item.value)
-              return [
-                {
-                  kind: 'check',
-                  value: {
-                    ...item.value,
-                    evidenceIds: action.evidenceIds,
-                    status: 'completed',
-                    rationale: action.rationale,
-                  },
-                },
-              ]
+            if (action.kind === 'reconcile') {
+              if (item.value.status !== 'interrupted' && item.value.status !== 'blocked')
+                throw new Error('Only interrupted or blocked checks need reconciliation')
+              return [{ kind: 'check', value: { ...item.value, status: 'planned', rationale: action.rationale } }]
             }
-            if (item.value.status !== 'interrupted' && item.value.status !== 'blocked')
-              throw new Error('Only interrupted or blocked checks need reconciliation')
-            return [{ kind: 'check', value: { ...item.value, status: 'planned', rationale: action.rationale } }]
+            const check = item.value
+            if (check.status !== 'planned') throw new Error('Only a reconciled, idle check can be completed')
+            const passing = action.kind === 'finish' || action.status === 'passed'
+            const rationale = action.kind === 'finish' ? action.rationale : action.summary
+            const next = action.kind === 'progress' && !passing ? action.next : undefined
+            if (!passing && !next) throw new HarnessError('State the remaining check or unblock condition in next', 'MISSING_NEXT')
+            if (passing && !action.evidenceIds.length && !action.citations?.length) throw new Error('Completion requires evidence')
+            evidence(action.evidenceIds, check.assetId)
+            this.dependencies(view, check)
+            const linked = project.requirements?.items.some(row => row.checkId === check.id)
+            const cited = action.citations?.length
+              ? await this.citedEvidence(view, sessionId, check.assetId, action.evidenceIds, action.citations, signal)
+              : { records: [], ids: [...new Set(action.evidenceIds)] }
+            const reassessment = action.kind === 'progress' && action.status === 'working' ? action.reassessment : undefined
+            if (action.kind === 'progress' && action.status === 'working' && check.progress) {
+              const last = view.records.findLast(row => row.kind === 'checkpoint' && row.value.checkId === check.id)
+              const previous = last?.kind === 'checkpoint' ? last.value.evidenceIds : []
+              if (!cited.ids.some(id => !previous.includes(id)) &&
+                (!reassessment || check.progress.reassessment === reassessment || check.progress.next === next))
+                throw new HarnessError('No new evidence. Reassess the assumption and counterevidence in reassessment and change next, or mark the item blocked.', 'PROGRESS_STALLED')
+            }
+            if (passing && linked) {
+              await validateSupport({ ...view, records: [...view.records, ...cited.records] }, {
+                kind: 'finish', checkId, evidenceIds: cited.ids, rationale, coverage: action.coverage,
+              }, this.artifacts, this.activity)
+            }
+            signal.throwIfAborted()
+            const { progress: _prior, coverage: _scope, ...base } = check
+            const value: CheckStep = passing
+              ? { ...base, status: 'completed', evidenceIds: cited.ids, rationale, ...(action.coverage && { coverage: action.coverage }) }
+              : { ...base, progress: { summary: rationale, next: next ?? '', ...(reassessment && { reassessment }), blocked: action.status === 'blocked' } }
+            const records: SecurityRecord[] = [...cited.records, { kind: 'check', value }]
+            if (linked) {
+              const current = view.records.filter(row => row.kind === 'checkpoint' && row.value.engagementId === project.id).at(-1)
+              const prior = current?.kind === 'checkpoint' ? current.value : undefined
+              const same = prior?.checkId === check.id ? prior : undefined
+              written.after = prior?.activityCursor ?? 0
+              written.checkpoint = checkpointSchema.parse({
+                id: same?.id ?? randomUUID(), engagementId: project.id, checkId: check.id,
+                previousCheckpointId: same ? same.previousCheckpointId : prior?.id,
+                activityCursor: this.activity?.progress(project.id, sessionId).cursor,
+                phase: check.phase, title: check.title.slice(0, 100), reason: check.criterion.slice(0, 300),
+                summary: rationale.slice(0, 300), next: next ?? '', evidenceIds: cited.ids, findings: [],
+                createdAt: same?.createdAt ?? Date.now(), updatedAt: Math.max(Date.now(), (same?.updatedAt ?? 0) + 1),
+              })
+              records.push({ kind: 'checkpoint', value: written.checkpoint })
+            }
+            return records
           }
           case 'finding': {
             asset(action.finding.assetId)
@@ -1477,13 +1555,17 @@ export class SecurityController {
         }
       },
     )
-    if (action.kind === 'checkpoint') {
-      const view = this.view(sessionId)
-      const checkpoints = view.records.filter(item => item.kind === 'checkpoint')
-      const first = checkpoints[0]
-      if (checkpoints.length === 1 && first?.kind === 'checkpoint') {
-        await this.activity?.assignInitialDirection(first.value.engagementId, sessionId, first.value.id)
+    if (checkpointBinding && this.activity && written.checkpoint?.activityCursor !== undefined) {
+      const checkpoint = written.checkpoint
+      const references: string[] = []
+      for (const row of committed.records) {
+        if (row.kind !== 'evidence' || row.value.source.sessionId !== sessionId || !checkpoint.evidenceIds.includes(row.value.id)) continue
+        references.push(row.value.source.callId)
+        await this.activity.attachEvidence(checkpoint.engagementId, sessionId, [row.value.source.callId], row.value.id)
       }
+      for (const note of checkpoint.observations ?? []) if (note.sessionId === sessionId) references.push(note.callId)
+      await this.activity.assignProgress(checkpoint.engagementId, sessionId, checkpoint.id,
+        written.after, written.checkpoint.activityCursor, references.length ? references : undefined)
     }
     if (action.kind === 'stop' || action.kind === 'revoke') {
       const project = this.binding(sessionId)?.engagementId
@@ -1582,22 +1664,26 @@ export class SecurityController {
           assert(outcome, 'Report retry retains its task outcomes')
           const records: SecurityRecord[] = []
           const results = []
+          const accepted = current.requirements && assertCoverage(view, current.requirements, outcome.results)
           for (const result of outcome.results) {
+            const references = result.evidenceIds.length || !result.requirement ? result.evidenceIds
+              : accepted?.get(result.requirement) ?? []
             const target = view.records.find(record => record.kind === 'asset' && record.value.engagementId === project.id &&
               'kind' in record.value && record.value.kind === 'workspace')
-            const existing = view.records.find(record => record.kind === 'evidence' && result.evidenceIds.includes(record.value.id))
+            const existing = view.records.find(record => record.kind === 'evidence' && references.includes(record.value.id))
             const assetId = target?.kind === 'asset' ? target.value.id : existing?.kind === 'evidence' ? existing.value.assetId : undefined
             const citations = 'citations' in result ? result.citations : undefined
-            for (const id of result.evidenceIds) if (!view.records.some(record => record.kind === 'evidence' &&
+            for (const id of references) if (!view.records.some(record => record.kind === 'evidence' &&
               record.value.id === id && record.value.engagementId === project.id))
               throw new Error('Task outcome cites evidence outside this project')
             if (!assetId) throw new Error('Task result requires a workspace target or existing evidence')
             const cited = citations?.length ? await this.citedEvidence({ ...view, records: [...view.records, ...records] },
               sessionId, assetId, [], citations, combined) : { ids: [], records: [] }
-            cited.ids = [...new Set([...result.evidenceIds, ...cited.ids])]
+            cited.ids = [...new Set([...references, ...cited.ids])]
             if (!cited.ids.length) throw new Error('A result requires an observed citation or saved evidence')
             records.push(...cited.records)
-            results.push({ title: result.title, result: result.result, evidenceIds: cited.ids })
+            results.push({ title: result.title, result: result.result, evidenceIds: cited.ids,
+              ...(result.requirement ? { requirement: result.requirement } : {}) })
           }
           for (const recommendation of outcome.recommendations ?? []) if (!view.records.some(record => record.kind === 'finding' &&
             record.value.id === recommendation.findingId && record.value.engagementId === project.id && record.value.status !== 'refuted')) throw new Error('Recommendation cites a foreign finding')
@@ -1822,7 +1908,7 @@ export class SecurityController {
           status: 'interrupted', detail: 'Host restarted before report publication; retry the saved outcomes', updatedAt: Date.now(),
         } } })
       if (item.kind === 'delegation' && (item.value.status === 'pending' || item.value.status === 'running'))
-        records.push({ kind: 'delegation', value: { ...item.value, status: 'interrupted', settledAt: Date.now(),
+        records.push({ kind: 'delegation', value: { ...item.value, status: 'interrupted', settledAt: Date.now(), handoff: handoff(view, item.value, 'interrupted'),
           detail: 'Host restarted before the worker settled; review saved evidence before dispatching another assignment' } })
       if (item.kind === 'plan' && item.value.status === 'approved')
         records.push({ kind: 'plan', value: { ...item.value, status: 'revoked', approvedUntil: 0 } })
@@ -1930,6 +2016,8 @@ export class SecurityController {
           throw new Error('Check must be planned before execution')
         if (item.value.attempts >= project.maxAttempts) throw new Error('Check attempt budget exhausted')
         this.dependencies(view, item.value)
+        if (view.records.some(row => row.kind === 'delegation' && row.value.checkId === plan.checkId &&
+          ['pending', 'running'].includes(row.value.status))) throw new HarnessError('Check already delegated', 'CHECK_BUSY')
         return [
           {
             kind: 'check',

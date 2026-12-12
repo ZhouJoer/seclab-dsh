@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { resolve, normalize } from 'node:path'
 import Schema from '@deepseek-ai/schemastery'
 import { z } from 'zod'
-import { defineTool, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
+import { defineTool, projectToolSchema, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
 import { createUserMessage, HarnessError } from '@deepseek-ai/dsh-llm'
 import { AutomaticConsultationFailure } from '@deepseek-ai/dsh-helper'
 import { prepareCheckpoint, checkpointArguments, checkpointAdmission, assessmentReferences, legacyCheckpoint, legacySourceReferences } from './checkpoint.mjs'
@@ -153,7 +153,7 @@ const selectedChecks = (event, config) => {
 /** Replay execution facts, all Helper consultations, and conservative admission costs. */
 export function projection(config) {
   const excluded = new Set([...defaultExcluded, ...config.excludedTools])
-  return { key: KEY, stateVersion: 3, stateSchema, init: initial, apply(state, event) {
+  return { key: KEY, stateVersion: 4, stateSchema, init: initial, apply(state, event) {
     switch (event.type) {
       case 'turn/start': return { ...state, turn: event.data.turn }
       case 'user/message': {
@@ -278,7 +278,7 @@ export function evidencePacket(assessment, config) {
 }
 
 /** Review recorded decisions before dependent execution and correct unsupported final claims. */
-export function apply(ctx, input) {
+export async function apply(ctx, input) {
   const config = configSchema.parse(input)
   if (!config.enabled) return
   if (!/^(?:[A-Za-z]:[\\/]|\/)/.test(config.workspace)) throw new Error('premise-check: enabled workspace must be an absolute path')
@@ -288,7 +288,7 @@ export function apply(ctx, input) {
     ? Math.max(config.handoffReservedTokens, reservation(' '.repeat(config.completionMaxRequestBytes), config, HANDOFF_QUESTION)) : 0
   if (config.handoffReviewEnabled && config.maxTokensPerTurn < handoffReservation)
     throw new Error('premise-check: maxTokensPerTurn must cover one maximum-size handoff review including recovery')
-  ctx.sessionProjections.register(projection(config))
+  const progress = await ctx.sessionProjections.register(projection(config))
   const active = new Map()
   const installations = new Map()
   const handoffControllers = new Map()
@@ -296,7 +296,7 @@ export function apply(ctx, input) {
   const eligible = agent => agent.session.header.origin !== 'subagent' && agent.session.header.parentSession === undefined
     && typeof agent.session.header.cwd === 'string' && pathKey(agent.session.header.cwd) === pathKey(config.workspace)
   const policy = agent => {
-    const helper = ctx.sessionProjections.stateOf(agent.session, 'helper')
+    const helper = ctx.helper.state(agent)
     return helper?.enabled === true && helper.mode === 'proactive' && !helper.calls.some(call => call.status === 'running')
   }
   const humanQueued = agent => [...agent.inbox.nextStep, ...agent.inbox.nextTurn].some(message => message.source.kind === 'user')
@@ -310,7 +310,7 @@ export function apply(ctx, input) {
   const available = agent => localAvailable(agent) && ctx.securityWorkbench.getAnalysisPhase(agent) === 'exploring'
   const manualAdmission = exec => {
     if (!available(exec.agent)) return 'The task is closing, cancelled, or superseded by user input. Do not start a consultation.'
-    const state = ctx.sessionProjections.stateOf(exec.agent.session, KEY)
+    const state = progress.stateOf(exec.agent.session)
     if (!state) throw new Error('premise-check requires its session projection')
     const usable = durableEvidence(exec.agent.session, state, config).filter(pair => issues(pair).length === 0)
     if (!usable.some(pair => !config.checkTools.includes(pair.name))) return 'Read original evidence and execute a discriminating check before consulting. Use premise_check inspect to obtain references.'
@@ -318,7 +318,7 @@ export function apply(ctx, input) {
     if (!checks.some(pair => pair.resultSeq > state.lastConsultationSeq && !state.usedChecks.includes(fingerprint(pair))))
       return 'No new completed check is available since the previous consultation. Use premise_check and repair failed, background, truncated or unconfirmed executions first.'
     if (Date.now() - state.lastConsultationAt < config.minConsultationIntervalMs) return 'The shared manual/automatic consultation interval has not elapsed. Continue local verification.'
-    const helper = ctx.sessionProjections.stateOf(exec.agent.session, 'helper')
+    const helper = ctx.helper.state(exec.agent)
     if (active.has(exec.agent.id) || helper?.calls.some(call => call.status === 'running')) return 'Another consultation is still running. Wait for its recorded result.'
     const spent = state.spentTokens + Object.values(state.reservations).reduce((sum, value) => sum + value, 0)
     if (state.calls >= config.maxPerTurn - (config.handoffReviewEnabled ? 1 : 0)
@@ -330,14 +330,14 @@ export function apply(ctx, input) {
     const checkpoint = checkpointArguments(exec.name, exec.arguments)
     if (!checkpoint) return next()
     if (!localAvailable(exec.agent)) throw new HarnessError('Checkpoint saving was cancelled or superseded.', 'PREMISE_CHECK_CANCELLED')
-    const state = ctx.sessionProjections.stateOf(exec.agent.session, KEY)
+    const state = progress.stateOf(exec.agent.session)
     if (!state) throw new Error('premise-check requires its session projection')
     if (!checkpointAdmission(checkpoint.candidate, exec.agent.session, state)) return next()
     const input = legacyCheckpoint(checkpoint.candidate)
     if (!input) return next()
     const view = input.evidenceIds.length ? await ctx.securityWorkbench.view(exec.agent) : undefined
     exec.signal.throwIfAborted()
-    if (!localAvailable(exec.agent) || ctx.sessionProjections.stateOf(exec.agent.session, KEY).sinceSeq !== state.sinceSeq)
+    if (!localAvailable(exec.agent) || progress.stateOf(exec.agent.session).sinceSeq !== state.sinceSeq)
       throw new HarnessError('Checkpoint source lookup was cancelled or superseded.', 'PREMISE_CHECK_CANCELLED')
     const references = legacySourceReferences(input, exec.agent.session, state, config, view)
     const prepared = prepareCheckpoint(references.input, exec.agent.session, state, config, assessSubmission, undefined, view)
@@ -351,8 +351,8 @@ export function apply(ctx, input) {
   const independentReview = async (packet, question, parse, agent, signal, final = false) => {
     signal.throwIfAborted()
     if (!localAvailable(agent)) return { status: 'unreviewed', message: '复核已取消或有新用户输入。' }
-    const state = ctx.sessionProjections.stateOf(agent.session, KEY)
-    const helper = ctx.sessionProjections.stateOf(agent.session, 'helper')
+    const state = progress.stateOf(agent.session)
+    const helper = ctx.helper.state(agent)
     const prior = helper?.calls.findLast(call => call.question?.reason === packet.reason && call.status !== 'running')
     if (prior) return prior.status === 'completed' && prior.answer
       ? { ...parse(prior.answer, packet, config), reused: true }
@@ -434,7 +434,7 @@ export function apply(ctx, input) {
     if (automatic.check(agent.session, state, baseExperimentOptions(agent), exec)) return next()
     const options = await experimentOptions(agent, state, exec)
     exec.signal.throwIfAborted()
-    if (!available(agent) || ctx.sessionProjections.stateOf(agent.session, KEY).sinceSeq !== state.sinceSeq)
+    if (!available(agent) || progress.stateOf(agent.session).sinceSeq !== state.sinceSeq)
       throw new HarnessError('读取分析来源期间用户请求已改变，本次依赖操作未执行。', 'EXPERIMENT_REVIEW_STALE')
     const packet = automatic.packet(agent.session, state, options, exec, schemas)
     if (packet.status === 'no-candidate' || packet.status === 'uncovered') return next()
@@ -464,9 +464,9 @@ export function apply(ctx, input) {
     const previous = automatic.review(agent.session, packet, options)
     const verdict = previous?.review ?? await independentReview(packet, automatic.question, parseAdoptionReview, agent, exec.signal)
     exec.signal.throwIfAborted()
-    const currentOptions = await experimentOptions(agent, ctx.sessionProjections.stateOf(agent.session, KEY), exec)
+    const currentOptions = await experimentOptions(agent, progress.stateOf(agent.session), exec)
     exec.signal.throwIfAborted()
-    const current = automatic.packet(agent.session, ctx.sessionProjections.stateOf(agent.session, KEY), currentOptions, exec, schemas)
+    const current = automatic.packet(agent.session, progress.stateOf(agent.session), currentOptions, exec, schemas)
     if (!available(agent) || current.status !== 'ready' || current.reason !== packet.reason)
       throw new HarnessError('复核期间用户请求、脚本版本或原始观察已改变，本次依赖操作未执行。', 'EXPERIMENT_REVIEW_STALE')
     if (verdict.status === 'unreviewed') return executeWithNotice(verdict)
@@ -494,7 +494,7 @@ export function apply(ctx, input) {
         && dependentOperationSchema.safeParse(args.dependentOperation).success
         && commandFingerprint(args.dependentOperation.name, args.dependentOperation.arguments) === commandFingerprint(exec.name, exec.arguments)
     })
-    const state = ctx.sessionProjections.stateOf(agent.session, KEY)
+    const state = progress.stateOf(agent.session)
     if (!localAvailable(agent)) {
       if (sameBatchDecision || registeredTool && decisionCandidate(agent.session, state, exec))
         throw new HarnessError('已登记的依赖操作因新用户输入或取消而失效，本次未执行。先处理新指令，再登记适用的采用决定。', 'ADOPTION_REVIEW_STALE')
@@ -504,15 +504,15 @@ export function apply(ctx, input) {
     }
     if (!available(agent)) return next()
     if (sameBatchDecision) throw new HarnessError('先单独保存或提交决定，等待记录与核对结果，再执行依赖它的研究操作。', 'ADOPTION_PARALLEL_DECISION')
-    const checkSchemas = () => agent.ctx.tools.schemas(agent).filter(tool => config.checkTools.includes(tool.name))
+    const checkSchemas = () => agent.ctx.tools.getAll(agent).filter(tool => config.checkTools.includes(tool.name)).map(tool => projectToolSchema(tool, true))
     let packet = registeredTool ? adoptionPacket(exec, agent.session, state, config, checkSchemas()) : { status: 'no-decision' }
     let view
     if (packet.missing?.length && needsEvidenceView(agent.session, state, config, packet.missing)) {
       view = await ctx.securityWorkbench.view(agent)
       exec.signal.throwIfAborted()
-      if (!available(agent) || ctx.sessionProjections.stateOf(agent.session, KEY).sinceSeq !== state.sinceSeq)
+      if (!available(agent) || progress.stateOf(agent.session).sinceSeq !== state.sinceSeq)
         throw new HarnessError('复核期间用户请求已改变，本次研究操作未执行。', 'ADOPTION_REVIEW_STALE')
-      packet = adoptionPacket(exec, agent.session, ctx.sessionProjections.stateOf(agent.session, KEY), config, checkSchemas(), view)
+      packet = adoptionPacket(exec, agent.session, progress.stateOf(agent.session), config, checkSchemas(), view)
     }
     if (packet.status === 'no-decision') return reviewExperiment(exec, next, state, checkSchemas())
     if (packet.basisKey && completedDecisionReviewFromSession(agent.session, state, config, packet, view)) return next()
@@ -521,7 +521,7 @@ export function apply(ctx, input) {
     const verdict = accepted ? { ...accepted, status: 'reviewed' }
       : await independentReview(packet, ADOPTION_QUESTION, parseAdoptionReview, agent, exec.signal)
     exec.signal.throwIfAborted()
-    const current = adoptionPacket(exec, agent.session, ctx.sessionProjections.stateOf(agent.session, KEY), config, checkSchemas(), view)
+    const current = adoptionPacket(exec, agent.session, progress.stateOf(agent.session), config, checkSchemas(), view)
     if (!available(agent) || current.status !== 'ready' || current.reason !== packet.reason)
       throw new HarnessError('复核期间用户请求、决定或证据已改变，本次研究操作未执行。', 'ADOPTION_REVIEW_STALE')
     if (verdict.status !== 'reviewed' || !['observe', 'supported'].includes(verdict.decision))
@@ -542,7 +542,7 @@ export function apply(ctx, input) {
     const last = agent.session.snapshotEvents().findLast(event => event.type === 'assistant/message')
     const finish = last?.data.stream.filter(item => item.chunk?.type === 'finish').at(-1)?.chunk.reason.kind
     if (finish !== 'stop' || !text(last.data.message.content).trim()) return
-    const state = ctx.sessionProjections.stateOf(agent.session, KEY)
+    const state = progress.stateOf(agent.session)
     const packet = handoffPacket(agent.session, state, config)
     if (packet.status === 'no-decision') return
     const verdict = packet.status === 'ready'
@@ -557,14 +557,14 @@ export function apply(ctx, input) {
   const reviewCompletion = async (manifest, exec) => {
     const agent = exec.agent
     if (!localAvailable(agent)) return { status: 'unreviewed', message: '任务已取消或有新用户输入，未审查完成声明。' }
-    const state = ctx.sessionProjections.stateOf(agent.session, KEY)
+    const state = progress.stateOf(agent.session)
     if (!state) throw new Error('completion review requires its session projection')
     const view = await ctx.securityWorkbench.view(agent)
     exec.signal.throwIfAborted()
     if (!localAvailable(agent)) return { status: 'unreviewed', message: '读取目标期间任务已失效，不提交旧完成声明。' }
     const packet = completionPacket(manifest, agent.session, state, config, view)
     if (packet.status !== 'ready') return packet
-    const helper = ctx.sessionProjections.stateOf(agent.session, 'helper')
+    const helper = ctx.helper.state(agent)
     const prior = helper?.calls.findLast(call => call.question?.reason === packet.reason && call.status !== 'running')
     if (prior) return prior.status === 'completed' && prior.answer
       ? { ...parseCompletionReview(prior.answer, packet), packetReason: packet.reason, reused: true }
@@ -613,7 +613,7 @@ export function apply(ctx, input) {
       const currentView = await ctx.securityWorkbench.view(exec.agent)
       exec.signal.throwIfAborted()
       const current = completionPacket(manifest, exec.agent.session,
-        ctx.sessionProjections.stateOf(exec.agent.session, KEY), config, currentView)
+        progress.stateOf(exec.agent.session), config, currentView)
       if (localAvailable(exec.agent) && current.status === 'ready' && current.reason === verdict.packetReason) return next()
       throw new HarnessError('完成复核期间目标或证据已改变，未采用旧复核结果。按当前目标保存部分进度或重新验证；本次未提交完成。', 'COMPLETION_REVIEW_STALE')
     }
@@ -680,7 +680,7 @@ export function apply(ctx, input) {
   const run = async (args, exec) => {
     const agent = exec.agent
     if (!agent || !localAvailable(agent)) return { status: 'inactive', message: '本检查仅适用于当前研究中的顶层会话；新用户输入或卸载后不处理旧请求。' }
-    const state = ctx.sessionProjections.stateOf(agent.session, KEY)
+    const state = progress.stateOf(agent.session)
     if (!state) throw new Error('premise-check requires its session projection')
     const requestedRefs = [args.refs, args.evidenceRefs, args.checkRefs].flatMap(value => Array.isArray(value) ? value : [])
       .concat(Array.isArray(args.observations) ? args.observations.map(item => item?.ref) : [])
@@ -688,10 +688,10 @@ export function apply(ctx, input) {
     const view = requestedRefs.length && needsEvidenceView(agent.session, state, config, requestedRefs)
       ? await ctx.securityWorkbench.view(agent) : undefined
     exec.signal.throwIfAborted()
-    if (!localAvailable(agent) || ctx.sessionProjections.stateOf(agent.session, KEY).sinceSeq !== state.sinceSeq)
+    if (!localAvailable(agent) || progress.stateOf(agent.session).sinceSeq !== state.sinceSeq)
       return { status: 'inactive', message: '引用解析期间用户请求已改变；未保存或采用旧请求的判断。' }
     if (['prepare', 'save', 'submit'].includes(args.action) && dependentOperationSchema.safeParse(args.dependentOperation).success) {
-      const toolSchema = agent.ctx.tools.schemas(agent).find(tool => tool.name === args.dependentOperation.name)
+      const toolSchema = agent.ctx.tools.get(args.dependentOperation.name, agent)
       if (!toolSchema) return { status: 'check-required', issues: ['dependentOperation.name'],
         message: 'dependentOperation.name 在当前会话中不可用；先选择已安装的执行工具，再登记采用。' }
       const invalid = validateJsonSchemaValue(toolSchema.parameters, args.dependentOperation.arguments, 'dependentOperation.arguments')
@@ -781,47 +781,52 @@ export function apply(ctx, input) {
     if (disposers) for (const dispose of disposers.reverse()) dispose()
     installations.delete(agent)
   }
+  const string = description => ({ type: 'string', description })
+  const refs = description => ({ type: 'array', items: { type: 'string' }, description })
+  const tool = defineTool({ name: TOOL,
+    description: 'Record progress, completed checks, or a premise adoption. Run small discriminating checks directly; investigating a hypothesis does not adopt it. save uses phase, title, observations, interpretation, nextCheck. submit records already executed checks and their predictions/results. Only a later operation relying on a positive or negative conclusion needs pendingDecision plus dependentOperation. Omit both for observations, small checks and result records. inspect locates references; prepare previews save. Recording is not scientific verification.',
+    parameters: { action: { type: 'string', enum: ['inspect', 'submit', 'prepare', 'save'], required: true,
+      description: 'save/prepare fields: phase, title, observations, interpretation, nextCheck. submit fields: claim, scope, evidenceRefs, checkRefs, explanationA/B, expectedA/B, observed, outcome. inspect fields: refs/beforeSeq. Use only the selected action’s fields.' },
+      beforeSeq: { type: 'integer', description: 'inspect: nextBeforeSeq from the previous page.' },
+      refs: refs('inspect: optional completed call IDs or r<seq> to locate.'),
+      claim: string('submit only: premise assessed by the completed check. save uses interpretation instead.'),
+      pendingDecision: string('Adoption only: the choice that relies on a conclusion, including exclusions based on negative results. Do not put the experiment testing the claim here. Provide with dependentOperation, or omit both; do not send empty strings.'),
+      dependentOperation: { type: 'object', properties: { name: { type: 'string', required: true },
+        arguments: { type: 'object', properties: {}, additionalProperties: true, required: true } }, additionalProperties: false,
+        description: 'save/submit adoption only: exact tool and full arguments relying on pendingDecision. Small verification checks run directly without this field. prepare previews; save/submit registers. Tool must be available and in adoptionTools: ' + config.adoptionTools.join(', ') + '. Execute separately, copying registered arguments exactly.' },
+      scope: string('submit only: exact range covered by the completed check.'),
+      evidenceRefs: refs('submit only: completed original sources, distinct from checkRefs. save uses observations:[{ref}] instead.'),
+      checkRefs: refs('submit only: completed executed-check references; tools must be checkEligible.'),
+      explanationA: string('submit only: first possible explanation.'), expectedA: string('submit only: predicted observation under explanation A.'),
+      explanationB: string('submit only: competing explanation.'), expectedB: string('submit only: different predicted observation under explanation B.'),
+      observed: string('submit only: actual check result, controls, errors and scope limits.'),
+      outcome: { type: 'string', enum: ['supported', 'contradicted', 'inconclusive'], description: 'submit only: main model assessment, not independent certification.' },
+      question: string('submit only: specific unresolved question; required for inconclusive.'),
+      phase: { type: 'string', enum: ['recon', 'surface', 'assessment', 'validation'] },
+      title: string('save/prepare: research direction; Host shortens display text when necessary.'),
+      observations: { type: 'array', items: { type: 'object', properties: {
+        ref: { type: 'string', required: true }, description: { type: 'string' }, quote: { type: 'string' },
+      }, additionalProperties: false }, description: 'save/prepare: original completed call references with optional analyst descriptions; retain all relevant references within the request byte budget. Exact quote is optional. [] explicitly saves an unverified handoff.' },
+      interpretation: string('save/prepare: model interpretation; marked UNVERIFIED without assessmentRef.'),
+      assessmentRef: string('prepare: optional completed submit call ID or its r<seq> from inspect; execution references are revalidated.'),
+      nextCheck: string('save/prepare: next experiment, follow-up, blocker or no further check needed.'),
+      ifA: string('save/prepare: optional predicted result for a discriminating experiment; provide with ifB.'),
+      ifB: string('save/prepare: optional different prediction; omit both predictions if no unresolved decision remains.'),
+      evidenceIds: refs('prepare: existing project evidence IDs, or []; not session result references.'),
+      findingIds: refs('prepare: existing project finding IDs, or [].') },
+    output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+    execute: async (args, exec) => JSON.stringify(await run(args, exec)),
+  })
+  const visible = scope => scope === undefined || installations.has(scope)
+  ctx.tools.include({
+    get: (name, scope) => name === TOOL && visible(scope) ? tool : undefined,
+    getAll: scope => visible(scope) ? [tool] : [],
+  })
   const install = agent => {
     if (!eligible(agent) || installations.has(agent)) return
-    const string = description => ({ type: 'string', description })
-    const refs = description => ({ type: 'array', items: { type: 'string' }, description })
-    const tool = agent.ctx.tools.register(defineTool({ name: TOOL,
-      description: 'Record progress, completed checks, or a premise adoption. Run small discriminating checks directly; investigating a hypothesis does not adopt it. save uses phase, title, observations, interpretation, nextCheck. submit records already executed checks and their predictions/results. Only a later operation relying on a positive or negative conclusion needs pendingDecision plus dependentOperation. Omit both for observations, small checks and result records. inspect locates references; prepare previews save. Recording is not scientific verification.',
-      parameters: { action: { type: 'string', enum: ['inspect', 'submit', 'prepare', 'save'], required: true,
-        description: 'save/prepare fields: phase, title, observations, interpretation, nextCheck. submit fields: claim, scope, evidenceRefs, checkRefs, explanationA/B, expectedA/B, observed, outcome. inspect fields: refs/beforeSeq. Use only the selected action’s fields.' },
-        beforeSeq: { type: 'integer', description: 'inspect: nextBeforeSeq from the previous page.' },
-        refs: refs('inspect: optional completed call IDs or r<seq> to locate.'),
-        claim: string('submit only: premise assessed by the completed check. save uses interpretation instead.'),
-        pendingDecision: string('Adoption only: the choice that relies on a conclusion, including exclusions based on negative results. Do not put the experiment testing the claim here. Provide with dependentOperation, or omit both; do not send empty strings.'),
-        dependentOperation: { type: 'object', properties: { name: { type: 'string', required: true },
-          arguments: { type: 'object', properties: {}, additionalProperties: true, required: true } }, additionalProperties: false,
-          description: 'save/submit adoption only: exact tool and full arguments relying on pendingDecision. Small verification checks run directly without this field. prepare previews; save/submit registers. Tool must be available and in adoptionTools: ' + config.adoptionTools.join(', ') + '. Execute separately, copying registered arguments exactly.' },
-        scope: string('submit only: exact range covered by the completed check.'),
-        evidenceRefs: refs('submit only: completed original sources, distinct from checkRefs. save uses observations:[{ref}] instead.'),
-        checkRefs: refs('submit only: completed executed-check references; tools must be checkEligible.'),
-        explanationA: string('submit only: first possible explanation.'), expectedA: string('submit only: predicted observation under explanation A.'),
-        explanationB: string('submit only: competing explanation.'), expectedB: string('submit only: different predicted observation under explanation B.'),
-        observed: string('submit only: actual check result, controls, errors and scope limits.'),
-        outcome: { type: 'string', enum: ['supported', 'contradicted', 'inconclusive'], description: 'submit only: main model assessment, not independent certification.' },
-        question: string('submit only: specific unresolved question; required for inconclusive.'),
-        phase: { type: 'string', enum: ['recon', 'surface', 'assessment', 'validation'] },
-        title: string('save/prepare: research direction; Host shortens display text when necessary.'),
-        observations: { type: 'array', items: { type: 'object', properties: {
-          ref: { type: 'string', required: true }, description: { type: 'string' }, quote: { type: 'string' },
-        }, additionalProperties: false }, description: 'save/prepare: original completed call references with optional analyst descriptions; retain all relevant references within the request byte budget. Exact quote is optional. [] explicitly saves an unverified handoff.' },
-        interpretation: string('save/prepare: model interpretation; marked UNVERIFIED without assessmentRef.'),
-        assessmentRef: string('prepare: optional completed submit call ID or its r<seq> from inspect; execution references are revalidated.'),
-        nextCheck: string('save/prepare: next experiment, follow-up, blocker or no further check needed.'),
-        ifA: string('save/prepare: optional predicted result for a discriminating experiment; provide with ifB.'),
-        ifB: string('save/prepare: optional different prediction; omit both predictions if no unresolved decision remains.'),
-        evidenceIds: refs('prepare: existing project evidence IDs, or []; not session result references.'),
-        findingIds: refs('prepare: existing project finding IDs, or [].') },
-      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
-      execute: async (args, exec) => JSON.stringify(await run(args, exec)),
-    }))
     const prompt = agent.ctx.systemPrompt.section({ name: 'local:premise-check', order: 900,
       text: [POLICY, CHECKPOINT_POLICY, ...(config.completionReviewEnabled ? [REPORT_POLICY] : [])].join('\n\n'), interpolate: false })
-    installations.set(agent, [tool, prompt])
+    installations.set(agent, [prompt])
     if (config.handoffReviewEnabled) handoffControllers.set(agent.id, installHandoffDelivery(agent, {
       canDeliver: () => localAvailable(agent),
     }))

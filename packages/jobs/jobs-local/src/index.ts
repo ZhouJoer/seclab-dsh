@@ -76,6 +76,8 @@ interface ProducerState {
 
 /** The registry's mutable per-job record (never handed out — see {@link LocalJobRegistry.view}). */
 interface TrackedJob {
+  noticeTurn?: number
+  suppressNotice?: boolean
   id: JobId
   toolCall: JobToolCall | undefined
   kind: JobKind
@@ -296,6 +298,22 @@ export class LocalJobRegistry extends JobRegistry {
 
     // The producer's settlement or a registry-forced one ends the pump; the
     // pump's final drain then lands before this registry trims the ring.
+    const admission = spec.cancelWithTurn
+    if (admission) {
+      job.noticeTurn = admission.turn
+      const cancel = (): void => {
+        const reason: unknown = admission.signal.reason
+        if (!reason || typeof reason !== 'object' || !('kind' in reason) || reason.kind !== 'user' || isTerminal(job.status)) return
+        job.suppressNotice = true
+        try { this.killJob(job, 'User cancelled the admitting turn') }
+        catch (error) { this.selfCtx.logger.error('jobs: failed to cancel %s: %s', job.id, String(error)) }
+      }
+      if (admission.signal.aborted) cancel()
+      else {
+        admission.signal.addEventListener('abort', cancel, { once: true })
+        void settled.then(() => { admission.signal.removeEventListener('abort', cancel) })
+      }
+    }
     const producerDone = hooks.done.then(
       outcome => ({ outcome, producerReported: true }),
       (error: unknown): { outcome: JobOutcome; producerReported: boolean } => {
@@ -647,7 +665,9 @@ export class LocalJobRegistry extends JobRegistry {
     job.waitResolvers.clear()
     for (const resolveWait of waitResolvers) resolveWait()
     job.markSettled()
-    this.emit({ type: 'settled', job: this.view(job), cause, awaited: waitResolvers.length > 0 }, job.owner)
+    this.emit({ type: 'settled', job: this.view(job), cause, awaited: waitResolvers.length > 0,
+      ...(job.noticeTurn === undefined ? {} : { noticeTurn: job.noticeTurn }),
+      ...(job.suppressNotice ? { suppressNotice: true } : {}) }, job.owner)
     // The ring's stream ends with settlement; the signal follows the committed
     // settlement so an observer that wakes on it reads the terminal state.
     this.emitOutput(job)

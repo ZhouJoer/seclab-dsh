@@ -215,12 +215,15 @@ export class SecurityActivityStore {
     this.chain = pending.then(() => {}, () => {})
     return pending
   }
-  private async commit(value: SecurityActivity): Promise<void> {
+  private async persist(value: SecurityActivity): Promise<void> {
     const saved = activitySchema.parse({ ...value, cursor: this.cursor + 1 })
     await this.save(saved.id, saved)
     this.cursor = saved.cursor
     this.records.set(saved.id, saved)
-    for (const listener of this.listeners) listener(saved.projectId)
+  }
+  private async commit(value: SecurityActivity): Promise<void> {
+    await this.persist(value)
+    for (const listener of this.listeners) listener(value.projectId)
   }
 
   /** Record the first start for a stable invocation identity.
@@ -257,18 +260,29 @@ export class SecurityActivityStore {
     })
   }
 
-  /** Associate a Session's initial unclassified calls with its first saved research direction.
+  /** Assign coordinator calls by start cursor or explicit citation. Late settlements keep their original start cursor.
+   * Each saved row survives a later write failure. Subscribers receive one update for the committed rows even on failure.
    * @param projectId - project owning the committed checkpoint.
    * @param sessionId - coordinator that saved the checkpoint.
-   * @param checkpointId - first checkpoint in that project.
-   * @returns completion after associations are persisted; existing directions are preserved.
+   * @param checkpointId - direction receiving the observations.
+   * @param after - exclusive lower bound for calls since the previous checkpoint.
+   * @param through - inclusive snapshot cutoff, also applied to explicitly cited calls.
+   * @param callIds - when supplied, only these calls qualify, including those at or before the lower bound.
+   * @returns completion after persistence and notification. Retrying skips calls already assigned to this direction.
    */
-  assignInitialDirection(projectId: string, sessionId: string, checkpointId: string): Promise<void> {
+  assignProgress(projectId: string, sessionId: string, checkpointId: string, after: number, through: number,
+    callIds?: readonly string[]): Promise<void> {
+    const cited = callIds && new Set(callIds)
     return this.enqueue(async () => {
-      for (const value of this.records.values()) {
-        if (value.projectId === projectId && value.sessionId === sessionId && !value.checkpointId) {
-          await this.commit({ ...value, checkpointId })
+      const before = this.cursor
+      try {
+        for (const value of this.records.values()) {
+          if (value.projectId !== projectId || value.sessionId !== sessionId || value.checkpointId === checkpointId ||
+            value.startCursor > through || (cited ? !cited.has(value.callId) : value.startCursor <= after)) continue
+          await this.persist({ ...value, checkpointId })
         }
+      } finally {
+        if (this.cursor !== before) for (const listener of this.listeners) listener(projectId)
       }
     })
   }

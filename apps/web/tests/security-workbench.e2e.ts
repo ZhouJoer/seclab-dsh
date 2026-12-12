@@ -45,7 +45,7 @@ describe('web e2e: Security workbench', () => {
   let tripwire: ReturnType<typeof watchConsole>
 
   beforeEach(async () => {
-    scaffold = await launchWebScaffold({ extraOverlayPath: [HOST_PATCH, WEB_PATCH], extraInstallAnchors: INSTALL_ANCHORS,
+    scaffold = await launchWebScaffold({ extraOverlayPath: [HOST_PATCH, WEB_PATCH, fileURLToPath(new URL('./pin-browse-picker.overlay.yml', import.meta.url))], extraInstallAnchors: INSTALL_ANCHORS,
       agentPresets: { default: 'security' }, profile: { hmr: false, packages: [{
         dir: fileURLToPath(new URL('../../../packages/experimental/research-workbench-bundle', import.meta.url)), enabled: true,
       }] } })
@@ -505,6 +505,45 @@ describe('web e2e: Security workbench', () => {
     } finally { await chinese.close() }
     expect(tripwire.pageErrors).toEqual([])
   })
+  it('shows checklist acceptance and unlocks dependent work in the chat sidebar', async () => {
+    const agent = scaffold.ctx.agents.list()[0]!
+    const controller = await scaffold.ctx.securityWorkbench.ready
+    const created = await controller.importMaterials(agent.id, {
+      operationId: 'inventory', expectedRevision: controller.view(agent.id).revision,
+      task: { title: 'Review inventory', objective: 'Count and compare the records', environmentIds: ['local'], maxAttempts: 3 },
+      material: { kind: 'text', name: 'counts.txt', text: 'first 1\nsecond 2' },
+    })
+    const assetId = created.records.find(item => item.kind === 'asset')!.value.id
+    const first = { key: 'count', title: 'Read the input records', phase: 'recon', assetId, criterion: 'Observe both lines' }
+    const view = await controller.command(agent.id, { operationId: 'items', expectedRevision: created.revision,
+      action: { kind: 'requirements', items: [first, { ...first, key: 'compare', title: 'Compare both entries', dependsOn: ['count'] }] } })
+    const checkId = view.records.find(item => item.kind === 'check')!.value.id
+    await page.getByTitle('Tools & progress', { exact: true }).click()
+    const panel = page.getByRole('region', { name: 'Tools & progress', exact: true })
+    await panel.getByText('Required items accepted 0 / 2').waitFor()
+    await panel.getByText('Waiting for prerequisites', { exact: true }).waitFor()
+    expect(await panel.getByRole('list', { name: 'Required items accepted' }).getByRole('listitem').count()).toBe(2)
+    await controller.command(agent.id, { operationId: 'partial', expectedRevision: view.revision,
+      action: { kind: 'progress', requirement: 'count', status: 'working', summary: 'One line seen', next: 'Check the second line' } })
+    await panel.getByText('One line seen', { exact: false }).first().waitFor()
+    await panel.getByText('Check the second line', { exact: false }).first().waitFor()
+    await panel.getByText('Waiting for prerequisites', { exact: true }).waitFor()
+    await page.screenshot({ path: '.artifacts/checklist-partial.png' })
+    const evidence = await controller.observe(agent.id, { provider: 'source', operation: 'read', assetId,
+      environmentId: 'local', impact: 'observe', parameters: { path: 'counts.txt' } }, 'read-counts', new AbortController().signal)
+    if (evidence.kind !== 'evidence') throw new Error('Missing observed lines')
+    await controller.command(agent.id, { operationId: 'verify-count', expectedRevision: controller.view(agent.id).revision,
+      action: { kind: 'finish', checkId, evidenceIds: [evidence.value.id], rationale: 'Both lines present', coverage: 'Both lines' } })
+    await panel.getByText('Required items accepted 1 / 2').waitFor()
+    await panel.getByRole('list', { name: 'Required items accepted' }).getByText('Ready', { exact: true }).waitFor()
+    expect(await panel.getByText('Waiting for prerequisites', { exact: true }).count()).toBe(0)
+    await panel.getByText('Both lines present', { exact: false }).first().waitFor()
+    expect(await panel.getByText('Check the second line', { exact: false }).count()).toBe(0)
+    await panel.locator('summary').filter({ hasText: 'Calls · 1' }).click()
+    await page.screenshot({ path: '.artifacts/checklist-progress.png' })
+    expect(tripwire.pageErrors).toEqual([])
+  })
+
   it('browses evidence without rebinding and preserves the native chat draft through settings and reconnect', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-security-dashboard'))
     const agent = scaffold.ctx.agents.list()[0]!
@@ -596,11 +635,12 @@ describe('web e2e: Security workbench', () => {
     await checkpoint('web-more-recon', 'recon', 'Supplemental reconnaissance')
     await controller.observe(agent.id, { provider: 'source', operation: 'read', assetId: asset.id,
       environmentId: 'local', impact: 'observe', parameters: { path: 'example.js' } }, 'web-live-observation', new AbortController().signal)
-    await activity.getByRole('group', { name: 'source ×1' }).last().waitFor()
+    const recent = activity.locator('article').filter({ has: page.getByRole('heading', { name: 'Supplemental reconnaissance', exact: true }) })
+    await recent.getByRole('group', { name: 'source ×1' }).waitFor()
     expect(await activity.getByRole('heading', { level: 4 }).count()).toBe(3)
-    await activity.getByText('Inspect calls and evidence', { exact: true }).last().click()
-    await activity.getByText('Technical details', { exact: true }).last().click()
-    await activity.getByText(/web-live-observation/).waitFor()
+    await recent.getByText('Inspect calls and evidence', { exact: true }).click()
+    await recent.getByText('Technical details', { exact: true }).click()
+    await recent.getByText(/web-live-observation/).waitFor()
     await page.screenshot({ path: '.artifacts/security-calls.png' })
     const assignment = await controller.admitDelegation(agent.id, 'web-delegation', {
       assetId: asset.id, role: 'reviewer', task: 'review', question: 'Check the ownership evidence',
@@ -625,7 +665,7 @@ describe('web e2e: Security workbench', () => {
     for (let index = 0; index < 50; index++) await checkpoint(`long-direction-${index}`, 'assessment', `Additional question ${index}`)
     expect(await viewport.getAttribute('style')).toBe(position)
     // Research directions stay in the banner and never re-lay the cards out.
-    await graph.getByText('Additional question 49', { exact: true }).waitFor()
+    await graph.getByRole('paragraph').getByText('Additional question 49', { exact: true }).waitFor()
     await graph.getByRole('searchbox', { name: 'Search questions or results' }).fill('source read')
     // A folded observation surfaces through its owning card.
     await graph.getByRole('button', { name: 'source read', exact: true }).first().waitFor()

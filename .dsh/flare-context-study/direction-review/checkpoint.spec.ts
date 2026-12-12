@@ -1,3 +1,5 @@
+import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
+import * as NativeRegistry from '@deepseek-ai/dsh-tool-registry-native'
 /** Checkpoint adoption through the local plugin's real Loader and tool execution path. */
 import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
@@ -55,12 +57,12 @@ async function setup(script: ConstructorParameters<typeof MockAdapter>[0], overr
   await ctx.plugin(Loader)
   ctx.loader.builtins.include = Include
   const modules = { llm: Llm, sessions: Sessions, projections: Projections, 'system-prompt': SystemPrompt,
-    tools: Tools, agents: Agents, fs: Fs, 'working-directory': WorkingDirectory, subagents: Subagents,
+    tools: Tools, native: NativeRegistry, agents: Agents, fs: Fs, 'working-directory': WorkingDirectory, subagents: Subagents,
     helper: Helper, 'agent-loop': AgentLoop, direction: Review, 'analysis-phase': AnalysisPhaseFixture }
   for (const [key, module] of Object.entries(modules)) ctx.loader.builtins[key] = module
   const config = { enabled: true, workspace: root, provider: 'mock', model: 'flash-review', checkTools: ['evaluate'],
     minConsultationIntervalMs: 0, recoveryEnabled: false, adoptionReviewEnabled: false, handoffReviewEnabled: false, ...overrides }
-  const plain = ['llm', 'sessions', 'projections', 'system-prompt', 'tools', 'agents', 'fs', 'working-directory', 'subagents']
+  const plain = ['llm', 'sessions', 'projections', 'system-prompt', 'tools', 'native', 'agents', 'fs', 'working-directory', 'subagents']
   const yaml = plain.map(key => '- name: cordis:' + key).join('\n') + '\n'
     + '- name: cordis:helper\n  config: {enabled: true, mode: proactive, backend: api, provider: mock, model: manual-large, reasoningEffort: max}\n'
     + '- name: cordis:agent-loop\n  config: {agents: []}\n'
@@ -140,11 +142,11 @@ function submission(f: Fixture) {
     evidenceRefs: [ref(f, 'raw')], checkRefs: [ref(f, 'check')], explanationA: 'All rows are even.', expectedA: 'Full scan finds zero odd rows.',
     explanationB: 'The sample omitted an odd row.', expectedB: 'Full scan finds an odd row.', observed: 'Full coverage reports one odd row.', outcome: 'contradicted' }
 }
-const helperCalls = (f: Fixture) => f.ctx.sessionProjections.stateOf(f.agent.session, 'helper')!.calls
+const helperCalls = (f: Fixture) => f.ctx.helper.state(f.agent).calls
 function contribution(f: Fixture) {
   const entry = [...f.ctx.loader.entries()].find(item => item.options.name === 'cordis:direction')
   if (!entry?.fiber) throw new Error('Missing local direction-review contribution')
-  return { fiber: entry.fiber, definition: Review.projection(entry.fiber.config) }
+  return { fiber: entry.fiber, definition: Review.projection(Review.Config(entry.fiber.config)) }
 }
 const saveCall = (id: string, tool: string, checkpoint: Checkpoint) => toolCallResponse(id, tool,
   tool === 'security_checkpoint' ? checkpoint : { command: JSON.stringify({ operationId: id, expectedRevision: 0, action: { kind: 'checkpoint', ...checkpoint } }) })
@@ -516,7 +518,7 @@ describe('prepared research checkpoint adoption', () => {
   it('marks direct executor saves as unverified without making them supply artificial observations', async () => {
     const f = await setup([textResponse('No research yet.')])
     f.start(); await f.agent.whenIdle()
-    const outcome = await f.agent.ctx.tools.execute({ name: 'security_checkpoint', callId: ToolCallId('direct-save'),
+    const outcome = await executeToolFixture(f.agent.ctx, { name: 'security_checkpoint', callId: ToolCallId('direct-save'),
       arguments: unreviewed(), agent: f.agent, signal: new AbortController().signal })
     expect(outcome.isError).not.toBe(true)
     if (outcome.isError) throw new Error('Expected an adapted direct save: ' + JSON.stringify(outcome))
@@ -552,16 +554,16 @@ describe('prepared research checkpoint adoption', () => {
     expect(before.sections.some(section => section.name === 'local:premise-check')).toBe(true)
     expect(f.agent.ctx.tools.get('premise_check', f.agent)).toBeDefined()
     const request = { name: 'security_checkpoint', arguments: unreviewed(), agent: f.agent, signal: new AbortController().signal }
-    const adapted = await f.agent.ctx.tools.execute({ ...request, callId: ToolCallId('before-unload') })
+    const adapted = await executeToolFixture(f.agent.ctx, { ...request, callId: ToolCallId('before-unload') })
     expect(adapted.isError).not.toBe(true)
     if (adapted.isError) throw new Error('Expected an adapted save before unload: ' + JSON.stringify(adapted))
     expect(adapted.value).toMatchObject({ status: 'saved', scientificallyVerified: false, bindings: [] })
     expect(f.hooks.saves[0]!.reason).toContain('UNVERIFIED')
     await contribution(f).fiber.dispose()
     const after = await f.ctx.systemPrompt.assemble(assembleContextFor(f.agent))
-    expect(after.sections.some(section => section.name === 'local:premise-check')).toBe(false)
+    expect(after.sections.find(section => section.name === 'local:premise-check')?.retire).toBe(true)
     expect(f.agent.ctx.tools.get('premise_check', f.agent)).toBeUndefined()
-    const allowed = await f.agent.ctx.tools.execute({ ...request, callId: ToolCallId('after-unload') })
+    const allowed = await executeToolFixture(f.agent.ctx, { ...request, callId: ToolCallId('after-unload') })
     expect(allowed.isError).not.toBe(true)
     expect(f.hooks.saves).toHaveLength(2)
     expect(f.hooks.saves[1]).toEqual(unreviewed())
@@ -577,7 +579,7 @@ describe('prepared research checkpoint adoption', () => {
     other.followup(createUserMessage({ content: [{ type: 'text', text: 'Investigate the same dataset independently.' }], source: { kind: 'user' } }))
     await other.whenIdle()
     expect(other.ctx.tools.get('premise_check', other)).toBeDefined()
-    const saved = await other.ctx.tools.execute({ name: 'security_checkpoint', callId: ToolCallId('cross-session-save'),
+    const saved = await executeToolFixture(other.ctx, { name: 'security_checkpoint', callId: ToolCallId('cross-session-save'),
       arguments: prepared(f), agent: other, signal: new AbortController().signal })
     expect(saved.isError).not.toBe(true)
     if (saved.isError) throw new Error('Expected unbound notes from another session: ' + JSON.stringify(saved))

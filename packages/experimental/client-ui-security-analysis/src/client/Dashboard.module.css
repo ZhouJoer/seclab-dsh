@@ -116,6 +116,12 @@
 .taskBrief p > span { color: var(--dsw-alias-label-secondary); margin-right: 4px; }
 .taskBrief summary { cursor: pointer; }
 .taskBrief details p { margin-top: 6px; }
+.deliverables { margin: 8px 0 0; padding-inline-start: 24px; line-height: 1.6; list-style-type: decimal; }
+.deliverables > li + li { margin-top: 10px; }
+.deliverables > li > div:first-child { font-weight: 500; }
+.deliverables > li > details { margin-top: 4px; }
+.deliverables .delegations { margin: 0; }
+.deliverables .delegations > .briefLabel { display: none; }
 .skillUsageList { margin: 0 0 8px; }
 .skillUsageList > div { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; padding: 5px 0; }
 .skillUsageList dt { min-width: 0; overflow-wrap: anywhere; }
@@ -124,10 +130,9 @@
 .timelineHeader h3 { margin: 0; flex: 1; font-size: 14px; }
 .connection { font-size: 11px; color: var(--dsw-alias-label-secondary); }
 .connection[data-live="true"]::before { content: ''; display: inline-block; width: 5px; height: 5px; margin-right: 5px; border-radius: 50%; corner-shape: round; background: #3b9b77; }
-.stage { border-left: 0.5px solid var(--dsw-alias-border-l2); margin-left: 10px; padding: 0 0 24px 18px; overflow-wrap: anywhere; }
-.stage:last-child { padding-bottom: 8px; }
-.stageHeader { display: flex; position: relative; margin-bottom: 12px; }
-.stageNumber { position: absolute; left: -29px; top: 0; width: 21px; height: 21px; display: grid; place-items: center; border: 0.5px solid var(--dsw-alias-border-l2); border-radius: 50%; corner-shape: round; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-secondary); font-size: 10px; }
+.stage { padding-top: 16px; overflow-wrap: anywhere; }
+.stage + .stage { margin-top: 16px; border-top: 0.5px solid var(--dsw-alias-border-l2); }
+.stageHeader { margin-bottom: 12px; }
 .stageHeader h4 { margin: 3px 0 0; font-size: 13px; line-height: 1.5; }
 .phase { font-size: 11px; color: var(--dsw-alias-link); }
 .toolGrid { display: grid; grid-template-columns: repeat(auto-fit,minmax(130px,1fr)); gap: 8px; margin-bottom: 14px; }

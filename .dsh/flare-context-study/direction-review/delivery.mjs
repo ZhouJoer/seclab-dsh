@@ -2,10 +2,9 @@
 import { normalize, resolve } from 'node:path'
 import Schema from '@deepseek-ai/schemastery'
 import { z } from 'zod'
-import { installOutputRecovery } from '@deepseek-ai/dsh-helper'
 
 export const name = 'local-output-delivery'
-export const inject = ['agents']
+export const inject = ['agents', 'helper']
 export const Config = Schema.object({
   enabled: Schema.boolean().default(false),
   workspace: Schema.string().default(''),
@@ -61,7 +60,7 @@ export function apply(ctx, input) {
       }
       return { ...request, maxTokens: Math.min(request.maxTokens ?? config.primaryMaxTokens, config.primaryMaxTokens) }
     })
-    const recovery = installOutputRecovery(agent, {
+    const recovery = ctx.helper.installOutputRecovery(agent, {
       reasoningEffort: config.recoveryReasoningEffort, maxTokens: config.recoveryMaxTokens,
       resetOnUserInput: true,
       canRecover: () => !lifetime.signal.aborted

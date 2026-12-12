@@ -13,6 +13,60 @@ function fixture(output = 'verified all rows; A=9 B=12', isError = false, callId
 }
 
 describe('completion scope evidence', () => {
+  const keyed = { title: 'Totals', result: 'A=9 B=12', requirement: 'totals', evidenceIds: [] as string[] }
+  const item = { key: 'totals', required: true, checkId: 'check-totals' }
+  const check = { id: item.checkId, status: 'completed', criterion: 'Count the selected rows', evidenceIds: ['saved'], coverage: 'Selected rows only' }
+  const saved = { id: 'saved', provider: 'session-tool', incomplete: true, source: { sessionId: 'session', callId: 'verify' } }
+  function checklist(items = [item], accepted: object = check, record: object = saved) {
+    return { records: [
+      { kind: 'engagement', value: { objective: 'Count the selected rows.', requirements: { items } } },
+      { kind: 'check', value: accepted }, { kind: 'evidence', value: record },
+    ] }
+  }
+  it('reuses the accepted evidence and coverage without rewriting the submitted declaration', () => {
+    const input = { ...manifest, results: [keyed] }
+    const selected = checklist([item, { key: 'extra', required: false, checkId: 'check-extra' }])
+    const packet = completionPacket(input, fixture(), {}, config, selected)
+    expect(packet.status).toBe('ready')
+    expect(JSON.parse(packet.context)).toMatchObject({
+      manifest: { results: [{ requirement: 'totals', evidenceIds: ['saved'] }] },
+      acceptedChecks: [{ key: 'totals', checkId: item.checkId, coverage: check.coverage, criterion: check.criterion }],
+      observations: [{ callId: 'verify' }], savedEvidence: [saved],
+    })
+    expect(input.results[0]?.evidenceIds).toEqual([])
+    for (const evidenceIds of [undefined, ['saved']]) {
+      const explicit = { ...input, results: [{ ...keyed, evidenceIds }] }
+      expect(completionPacket(explicit, fixture(), {}, config, selected).reason).toBe(packet.reason)
+    }
+    expect(completionPacket(input, fixture(), {}, config, checklist([item], { ...check, coverage: 'Other rows' })).reason)
+      .not.toBe(packet.reason)
+  })
+  it('returns missing, duplicate, undeclared, pending and unsupported items before resolving any calls', () => {
+    const session = { snapshotEvents: () => { throw new Error('No need to inspect the call log') } }
+    const submit = (results: object[], selected = checklist()) => completionPacket({ ...manifest, results }, session, {}, config, selected)
+    for (const results of [[manifest.results[0]!], [keyed, keyed], [{ ...keyed, requirement: 'extra' }]])
+      expect(submit(results)).toMatchObject({ status: 'unreviewed', issue: 'invalid-requirement' })
+    expect(submit([keyed], checklist([item, { key: 'labels', required: true, checkId: 'other' }])))
+      .toMatchObject({ status: 'unreviewed', issue: 'missing-requirements', missing: ['labels'] })
+    expect(submit([keyed], checklist([item], { ...check, status: 'planned' })))
+      .toMatchObject({ status: 'unreviewed', issue: 'pending-requirement', requirement: 'totals' })
+    expect(submit([{ ...keyed, evidenceIds: ['other'] }])).toMatchObject({ status: 'unreviewed', issue: 'unmatched-evidence' })
+  })
+  it('retains the requirement for complete raw observations and successful execution even with scoped acceptance', () => {
+    const result = { ...manifest, results: [keyed] }
+    for (const selected of [
+      checklist([item], { ...check, coverage: ' ' }),
+      checklist([item], check, { ...saved, provider: 'other' }),
+      checklist([item], check, { ...saved, failure: 'No rows returned' }),
+      checklist([item], check, { ...saved, request: { callIds: ['verify', 'missing'] } }),
+      checklist([item], { ...check, evidenceIds: ['verify'] }, { ...saved, id: 'verify', source: { ...saved.source, sessionId: 'other' } }),
+    ]) expect(completionPacket(result, fixture(), {}, config, selected).status).toBe('unreviewed')
+    expect(completionPacket(result, fixture('failed', true), {}, config, checklist()).status).toBe('unreviewed')
+    expect(completionPacket(result, fixture(), {}, { ...config, checkTools: ['read_data'] }, checklist()))
+      .toMatchObject({ status: 'unreviewed', unavailable: [{ execution: { status: 'unavailable' } }] })
+    expect(completionPacket({ ...manifest, results: [{ ...keyed, evidenceIds: ['saved'] }] }, fixture(), {}, config,
+      { records: [...view.records, { kind: 'evidence', value: saved }] }).status).toBe('unreviewed')
+  })
   it('offers a source to inspect for a mistyped call ID and requires an exact resubmission', () => {
     const exact = 'call_abc12345aaa'
     const typo = 'call_abc12345aab'

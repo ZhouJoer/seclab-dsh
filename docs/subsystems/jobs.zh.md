@@ -86,6 +86,8 @@ interface JobToolCall {
  * the output ring.
  */
 interface JobSpec {
+  /** Tie this job to explicit user cancellation of the admitting turn. Natural turn completion leaves it running. */
+  cancelWithTurn?: { turn: number; signal: AbortSignal }
   /** Producer kind — also the id prefix (`bash`, …). */
   kind: JobKind
   /** One-line model-facing label (the command; the delegation description). */
@@ -355,6 +357,10 @@ type JobEvent =
   }
   | {
     readonly type: 'settled'
+    /** Suppress automatic delivery after cancellation, retaining manual reads and durable settlement. */
+    readonly suppressNotice?: boolean
+    /** Admitting turn for retracting a queued notice on user cancellation. */
+    readonly noticeTurn?: number
     readonly job: JobView
     readonly cause: JobSettleCause
     /**

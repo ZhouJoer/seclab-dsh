@@ -25,6 +25,8 @@ English | [中文](README.zh.md)
 <a id="use-this-package"></a>
 ## Use this package
 
+A producer can supply the admitting turn number and signal in `JobSpec.cancelWithTurn`. User cancellation of that turn requests cancellation of the job and suppresses automatic wakeup. Settlement and manual output reads remain available. Normal turn completion leaves background work running.
+
 Use this package when you are composing a background-job capability or writing a producer that registers long work. The package itself defines the contract; a composition gets the feature by loading an implementation such as `dsh-jobs-local` and, for the model side, `dsh-tool-jobs`.
 
 ### What a background job gives you

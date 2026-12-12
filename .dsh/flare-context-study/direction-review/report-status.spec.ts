@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { reportAcceptance } from './report-status.mjs'
+import { reportNeedsCorrection } from './report-delivery.mjs'
 
 const user = (seq: number, kind = 'user') => ({ seq, type: 'user/message', data: { source: { kind } } })
 const call = (seq: number, callId: string, name: string, args: object = {}) =>
@@ -51,10 +52,24 @@ describe('report acceptance for the current user request', () => {
   it.each([
     ['premise_check', { action: 'save' }, saved],
     ['security_checkpoint', {}, committed],
+    ['security_progress', { requirement: 'totals', status: 'passed' }, committed],
+    ['security_command', command('progress'), committed],
+    ['security_command', command('finish'), committed],
     ['security_command', command('checkpoint'), saved],
   ] as const)('keeps a %s checkpoint separate from task acceptance', (name, args, value) => {
-    expect(status(user(1), call(2, 'save', name, args), result(3, 'save', value, 2)))
-      .toMatchObject({ kind: 'checkpoint', userSeq: 1, resultSeq: 3 })
+    const records = [user(1), call(2, 'save', name, args), result(3, 'save', value, 2)]
+    const receipt = status(...records)
+    expect(receipt).toMatchObject({ kind: 'checkpoint', userSeq: 1, resultSeq: 3 })
+    expect(reportNeedsCorrection(receipt, '全部任务已完成。')).toBe(true)
+    expect(reportNeedsCorrection(receipt, '已核对前 3 行，其余行待验证。')).toBe(false)
+    expect(status(...records, call(4, 'submit', 'security_complete'), result(5, 'submit', committed, 4)))
+      .toMatchObject({ kind: 'accepted', resultSeq: 5 })
+  })
+
+  it('ignores failed and uncommitted item updates', () => {
+    expect(status(user(1), call(2, 'failed', 'security_progress'), result(3, 'failed', committed, 2, 'CHECK_BUSY'),
+      call(4, 'pending', 'security_command', command('finish')), result(5, 'pending', { committed: false }, 4),
+      call(6, 'unknown', 'security_command', { command: '{' }), result(7, 'unknown', committed, 6))).toBeUndefined()
   })
 
   it('ignores preparation, unrelated tools and prior user requests, including late results', () => {

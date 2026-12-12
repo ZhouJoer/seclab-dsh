@@ -32,6 +32,8 @@ const checkInput = checkSchema.omit({
   attempts: true,
   rationale: true,
   ownerSessionId: true,
+  coverage: true,
+  progress: true,
 })
 const references = { evidenceIds: z.array(text).max(20).default([]), citations: z.array(citationSchema).max(20).optional() }
 const resultInput = taskOutcomeSchema.shape.results.element.extend(references)
@@ -60,7 +62,7 @@ const actions = z.discriminatedUnion('kind', [
     comparison: judgmentComparison.optional().describe('Cite a source. Include controls and coverage limits in the observed result. Use inconclusive when the measurement cannot distinguish the alternatives.'),
   }).strict(),
   z.object({ kind: z.literal('withdraw-judgment'), id: text, reason: text.max(300) }).strict(),
-  z.object({ kind: z.literal('checkpoint'), id: text.optional(), phase: phaseSchema,
+  z.object({ kind: z.literal('checkpoint'), id: text.optional(), phase: phaseSchema, singleObjective: z.boolean().optional(),
     title: text.max(100), reason: z.string().max(300), summary: z.string().max(300), next: z.string().max(300),
     correction: z.union([z.object({ judgmentId: text }).strict(),
       z.object({ checkpointId: text, updatedAt: z.number().int().nonnegative() }).strict()]).optional(),
@@ -71,6 +73,10 @@ const actions = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('import-source'), path: text.describe('Absolute source file or directory in task workspace or import roots; imports only that selection.'), label: text }).strict(),
   z.object({ kind: z.literal('import-member'), assetId: text, path: text.describe('Exact relative file in the workspace or source manifest. Workspace reads stay within its root; source uses saved bytes.'), label: text }).strict(),
   z.object({ kind: z.literal('import-legacy'), path: text, title: text }).strict(),
+  z.object({ kind: z.literal('requirements'), items: z.array(z.object({
+    key: text.max(128), title: text.max(160), assetId: text, criterion: text.max(600),
+    phase: phaseSchema, required: z.boolean().default(true), dependsOn: z.array(text).default([]),
+  }).strict()).min(1).max(30) }).strict(),
   z.object({ kind: z.literal('check'), check: checkInput }).strict(),
   z.object({ kind: z.literal('web-target'), environmentId: text, label: text, pathPrefix: text.default('/') }).strict(),
   z.object({ kind: z.literal('external-web-target'), environmentId: text, label: text,
@@ -85,7 +91,11 @@ const actions = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('report') }).strict(),
   taskOutcomeSchema.extend({ kind: z.literal('complete-task'), results: z.array(resultInput).min(1).max(30) }).strict(),
   z.object({ kind: z.literal('template'), assetId: text }).strict(),
-  z.object({ kind: z.literal('finish'), checkId: text, evidenceIds: z.array(text), rationale: text }).strict(),
+  z.object({ kind: z.literal('progress'), requirement: text.max(128), status: z.enum(['working', 'blocked', 'passed']),
+    summary: text.max(300), next: text.max(300).optional(), reassessment: text.max(300).optional(),
+    coverage: text.max(600).optional(), ...references }).strict(),
+  z.object({ kind: z.literal('finish'), checkId: text, evidenceIds: z.array(text), rationale: text, coverage: text.max(600).optional(),
+    citations: z.array(citationSchema).max(20).optional() }).strict(),
   z.object({ kind: z.literal('reopen'), checkId: text, rationale: text }).strict(),
   z.object({ kind: z.literal('reconcile'), checkId: text, rationale: text }).strict(),
   z.object({ kind: z.literal('finding'), finding: findingSchema.omit({ id: true, engagementId: true }).extend(references) }).strict(),

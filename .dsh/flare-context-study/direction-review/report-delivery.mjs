@@ -50,6 +50,7 @@ export function reportNeedsCorrection(state, text, revision = false) {
 export function installReportDelivery(ctx, canDeliver) {
   const active = new Map()
   const clear = agent => {
+    active.get(agent)?.release?.()
     active.delete(agent)
     for (const message of [...agent.inbox.nextStep, ...agent.inbox.nextTurn]) if (isNotice(message)) agent.inbox.remove(message.id)
   }
@@ -58,11 +59,7 @@ export function installReportDelivery(ctx, canDeliver) {
   })
   ctx.on('agent/inbox/claimed', ({ agent, message, turn }) => {
     if (message.source.kind === 'user') clear(agent)
-    else if (isNotice(message) && canDeliver(agent)) active.set(agent, { turn })
-  })
-  ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
-    const assembled = await next()
-    return active.get(context.agent)?.turn !== undefined ? { ...assembled, tools: [] } : assembled
+    else if (isNotice(message) && canDeliver(agent)) active.set(agent, { turn, release: agent.ctx.tools.restrict({ allow: [] }) })
   })
   ctx.tools.guard(exec => active.get(exec.agent)?.turn !== undefined ? '报告更正只交付已有结果和验收缺口。' : undefined)
   ctx.on('agent/pre-step', async ({ agent, messages, turn }, next) => {

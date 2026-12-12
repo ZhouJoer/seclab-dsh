@@ -93,6 +93,94 @@ async function completionFixture(objective?: string) {
   return { ...fixture, action }
 }
 
+it('registers independent deliverables and revokes dependent acceptance on reopen', async () => {
+  const { controller, assetId, send, action } = await completionFixture()
+  const first = { key: 'totals', title: 'Totals', assetId, phase: 'assessment' as const,
+    criterion: 'Compare the counted rows', required: true, dependsOn: [] as string[] }
+  const second = { ...first, key: 'comparison', dependsOn: ['totals'] }
+  await expect(send({ kind: 'requirements', items: [first, first] })).rejects.toThrow('unique')
+  await expect(send({ kind: 'requirements', items: [{ ...first, dependsOn: ['comparison'] }, second] })).rejects.toThrow('cyclic')
+  await send({ kind: 'requirements', items: [first, second, { ...first, key: 'appendix', required: false }] })
+  const list = controller.projects()[0]!.requirements!.items
+  const evidenceIds = action.results[0]!.evidenceIds
+  const finish = (index: number) => send({ kind: 'finish', checkId: list[index]!.checkId, evidenceIds,
+    rationale: 'The observed range matches', coverage: 'Only the requested range' })
+  await expect(finish(1)).rejects.toThrow('dependencies')
+  await expect(send(action)).rejects.toThrow('requirement key')
+  const results = action.results.map((row, index) => ({ ...row, requirement: list[index]!.key }))
+  await finish(0)
+  await expect(send({ ...action, results })).rejects.toThrow('comparison')
+  await finish(1)
+  await expect(send({ ...action, results: results.slice(0, 1) })).rejects.toThrow('comparison')
+  await send({ ...action, results })
+  expect(controller.projects()[0]!.completion?.status).toBe('saved')
+  await send({ kind: 'reopen', checkId: list[0]!.checkId, rationale: 'Input changed' })
+  expect(controller.projects()[0]!.completion).toBeUndefined()
+  await expect(send({ ...action, results })).rejects.toThrow('totals, comparison')
+})
+
+it('requires a different next check and reassessment when working without new evidence', async () => {
+  const { controller, assetId, send, action } = await completionFixture()
+  const row = { key: 'rows', title: 'Rows', assetId, phase: 'assessment' as const, criterion: 'Count rows',
+    required: true, dependsOn: [] as string[] }
+  await send({ kind: 'requirements', items: [row, { ...row, key: 'compare', dependsOn: ['rows'] }, { ...row, key: 'labels' }] })
+  const work = { kind: 'progress' as const, requirement: 'rows', status: 'working' as const, summary: 'One row matches',
+    evidenceIds: action.results[0]!.evidenceIds, next: 'Check sample' }
+  await send(work)
+  await expect(send(work)).rejects.toThrow('No new evidence')
+  const reassessment = 'One matching row may be a header. Compare the remaining records.'
+  await expect(send({ ...work, reassessment })).rejects.toThrow('change next')
+  await send({ ...work, reassessment, next: 'Read the header' })
+  await expect(send({ ...work, reassessment, next: 'Read it again' })).rejects.toThrow('No new evidence')
+  await expect(send({ ...work, requirement: 'compare' })).rejects.toThrow('dependencies')
+  await send({ ...work, requirement: 'labels' })
+  await send({ ...work, status: 'blocked', next: 'Obtain complete source' })
+  expect(controller.projects()[0]!.completion).toBeUndefined()
+})
+
+it('keeps timed-out evidence for review and blocks redundant assignment', async () => {
+  const { controller, assetId, send } = await harness()
+  const row = { key: 'inventory', title: 'Inventory', assetId, phase: 'recon' as const, criterion: 'Count rows',
+    required: true, dependsOn: [] as string[] }
+  await send({ kind: 'requirements', items: [row, { ...row, key: 'labels' }] })
+  const checkId = controller.projects()[0]!.requirements!.items[0]!.checkId
+  const args = { assetId, role: 'reverse-analyst' as const, task: 'assessment' as const,
+    question: 'Check the sample size', criterion: 'Return the recorded size' }
+  await expect(controller.admitDelegation('parent', 'unbound', args)).rejects.toThrow('checkId')
+  const assignment = await controller.admitDelegation('parent', 'one', { ...args, checkId }, 3)
+  await expect(controller.admitDelegation('parent', 'two', { ...args, checkId })).rejects.toThrow('active assignment')
+  await controller.bindDelegationChild(assignment.id, 'count-child')
+  const capture = async (id: string, isError: boolean) => {
+    const record = await controller.captureAnalysis('count-child', assetId, [id], Buffer.from(JSON.stringify([
+      { type: 'tool/call', data: { name: 'read', callId: id } },
+      { type: 'tool/result', data: { message: { toolCallId: id, isError } } },
+    ])), new AbortController().signal)
+    if (record.kind !== 'evidence') throw new Error('Missing recorded observation')
+    return record.value.id
+  }
+  const failed = await capture('unavailable', true)
+  const partial = await capture('size', false)
+  await controller.settleDelegation(assignment.id, { status: 'cancelled', timedOut: true })
+  expect(controller.delegationForCall('parent', 'one')).toMatchObject({ parentTurn: 3, handoff: {
+    reason: 'timeout', total: 2, evidenceIds: [failed, partial] } })
+  const finish = { kind: 'finish' as const, checkId, evidenceIds: [partial], rationale: 'Verified the requested range' }
+  await expect(send(finish)).rejects.toThrow('review')
+  const retry = { ...args, checkId, retryOf: assignment.id, reason: 'New data is available' }
+  await expect(controller.admitDelegation('parent', 'retry', retry)).rejects.toThrow('disposition')
+  await send({ kind: 'delegation-disposition', delegationId: assignment.id, decision: 'needs-more', reason: 'Missing size' })
+  await expect(controller.admitDelegation('parent', 'retry', retry)).rejects.toThrow('new evidence')
+  await expect(send(finish)).rejects.toThrow('coverage')
+  const coverage = 'Only the first record'
+  await expect(send({ ...finish, coverage, evidenceIds: [failed] })).rejects.toThrow('successful')
+  const next = await controller.admitDelegation('parent', 'retry', { ...retry, inputEvidenceIds: [partial] })
+  expect(next.status).toBe('pending')
+  await controller.settleDelegation(next.id, { status: 'cancelled' })
+  await send({ kind: 'delegation-disposition', delegationId: next.id, decision: 'rejected', reason: 'No additional data' })
+  await send({ ...finish, coverage })
+  expect(controller.view('parent').records.find(item => item.kind === 'check' && item.value.id === checkId)?.value)
+    .toMatchObject({ status: 'completed', coverage, evidenceIds: [partial] })
+})
+
 function judgments(view: WorkbenchView) {
   return view.records.filter(item => item.kind === 'judgment').map(item => item.value)
 }

@@ -1,6 +1,7 @@
 /** Bounded project projections for logged model results. @module */
 import assert from 'node:assert/strict'
 import { z } from 'zod'
+import { requirementProgress } from './requirements.ts'
 import { findingHash } from './assessment.ts'
 import type { FileAsset, SecurityRecord, WorkbenchView } from './model.ts'
 
@@ -16,6 +17,8 @@ interface RecordSummary {
     title?: string
     label?: string
     status?: string
+    requirement?: Pick<ReturnType<typeof requirementProgress>[number], 'key' | 'required' | 'state'> & { waiting: number }
+    handoff?: { total: number; reason: string }
     comparisonOutcome?: string
     replacedBy?: string
     findingHash?: string
@@ -63,6 +66,7 @@ interface RecordDetailPage {
  * @returns identities and metadata, with an explicit continuation.
  */
 export function modelPage(view: WorkbenchView, query: RecordQuery, maxBytes: number): RecordPage {
+  const requirements = requirementProgress(view)
   const current = view.records.find(item => item.kind === 'engagement')?.value.workspaceMaterials
   const records = view.records.filter(item => query.kind === undefined || item.kind === query.kind).filter(item =>
     !current || item.kind !== 'asset' || !('kind' in item.value) || item.value.kind !== 'source'
@@ -71,6 +75,7 @@ export function modelPage(view: WorkbenchView, query: RecordQuery, maxBytes: num
   for (let index = query.offset; index < records.length; index++) {
     const item = records[index]
     assert(item, 'Page index must address an existing record')
+    const requirement = item.kind === 'check' ? requirements.find(row => row.checkId === item.value.id) : undefined
     const projected: RecordPage['records'][number] = { kind: item.kind, value: {
       id: recordId(item), hasDetails: true,
       ...('title' in item.value ? { title: item.value.title.slice(0, 120) } : {}),
@@ -85,6 +90,10 @@ export function modelPage(view: WorkbenchView, query: RecordQuery, maxBytes: num
         ...('origin' in item.value ? { origin: item.value.origin,
           pathPrefix: item.value.pathPrefix, environmentId: item.value.environmentId } : {}),
       } : {}),
+      ...(item.kind === 'check' && requirement ? { assetId: item.value.assetId, requirement: {
+        key: requirement.key, required: requirement.required, state: requirement.state, waiting: requirement.waiting.length } } : {}),
+      ...(item.kind === 'delegation' && item.value.handoff ? { handoff: {
+        total: item.value.handoff.total, reason: item.value.handoff.reason } } : {}),
       ...(item.kind === 'delegation' ? { title: item.value.question.slice(0, 120), role: item.value.role,
         task: item.value.task, assetId: item.value.assetId, checkpointId: item.value.checkpointId,
         ...(item.value.checkId ? { checkId: item.value.checkId } : {}),

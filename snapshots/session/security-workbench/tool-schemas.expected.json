@@ -384,6 +384,10 @@
               "validation"
             ]
           },
+          "singleObjective": {
+            "type": "boolean",
+            "description": "Set true once for a single deliverable before continuing long research. For multiple deliverables register requirements instead."
+          },
           "title": {
             "type": "string",
             "description": "Research direction, at most 100 characters."
@@ -496,7 +500,7 @@
     },
     {
       "name": "security_command",
-      "description": "Submit a JSON security command with operationId, expectedRevision and action. Use the latest returned revision from security_static, security_command or security_scope; concurrent changes can still require a fresh revision. Request security_help with the needed action for its exact fields. Use judge to record an interpretation, its sources, dependencies and optional test comparison independently of a checkpoint. Correct it with replaces or use withdraw-judgment. Both mark dependent judgments stale. Read kind judgment with security_scope. Reserve check and finish for planned criteria. Actions: modules, import, import-source, import-member, checkpoint, judge, withdraw-judgment, template, check, finish, reopen, reconcile, finding, revise-finding, finding-http-reference, conclude, plan, stop, revoke, remember, complete-task, report. Use complete-task only when the requested objective is achieved: submit verdict (plain-sentence answer to the objective), results with title, exact result and evidenceIds, limitations describing the validation actually performed, and noFindingReason when a vulnerability-oriented task records no finding. It saves outcomes only. Report generation is a separate user-triggered action. Use report to generate or retry the same official report when asked; do not use write for a report unless the user explicitly requests an additional file. Use conclude with reviewId to apply a persisted independent review to its finding. Use reconcile only for interrupted checks. Use import-source for an absolute source file or directory; import only the selection authorized by the user. For a member already captured in a source asset, use import-member with source assetId, exact relative path and label. This reuses the immutable snapshot without Host import permissions. Returns committed revision and changed record IDs; read full records with security_scope. Use remember for concise structured retrospectives or reusable experience without reasoning traces or evidence. Plans require checkId, operation, hypothesis, expectedObservation, impact, cleanup and durationMs. Operator approval is separate.",
+      "description": "Submit a JSON security command with operationId, expectedRevision and action. Use the latest returned revision from security_static, security_command or security_scope; concurrent changes can still require a fresh revision. Request security_help with the needed action for its exact fields. Use judge to record an interpretation, its sources, dependencies and optional test comparison independently of a checkpoint. Correct it with replaces or use withdraw-judgment. Both mark dependent judgments stale. Read kind judgment with security_scope. Reserve check and finish for planned criteria. Actions: requirements, progress, delegation-disposition, modules, import, import-source, import-member, checkpoint, judge, withdraw-judgment, template, check, finish, reopen, reconcile, finding, revise-finding, finding-http-reference, conclude, plan, stop, revoke, remember, complete-task, report. Use complete-task only when the requested objective is achieved: submit verdict (plain-sentence answer to the objective), results with title, exact result and evidenceIds, limitations describing the validation actually performed, and noFindingReason when a vulnerability-oriented task records no finding. It saves outcomes only. Report generation is a separate user-triggered action. Use report to generate or retry the same official report when asked; do not use write for a report unless the user explicitly requests an additional file. Use conclude with reviewId to apply a persisted independent review to its finding. Use reconcile only for interrupted checks. Use import-source for an absolute source file or directory; import only the selection authorized by the user. For a member already captured in a source asset, use import-member with source assetId, exact relative path and label. This reuses the immutable snapshot without Host import permissions. Returns committed revision and changed record IDs; read full records with security_scope. Use remember for concise structured retrospectives or reusable experience without reasoning traces or evidence. Plans require checkId, operation, hypothesis, expectedObservation, impact, cleanup and durationMs. Operator approval is separate.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -534,6 +538,10 @@
               "type": "object",
               "additionalProperties": false,
               "properties": {
+                "requirement": {
+                  "type": "string",
+                  "description": "For a checklist, supply its exact item key. Use empty evidenceIds to reuse the evidence already accepted for that item."
+                },
                 "title": {
                   "type": "string",
                   "description": "Result title, at most 160 characters."
@@ -806,6 +814,62 @@
             "description": "Command action kind to inspect; omission returns the full command schema."
           }
         }
+      }
+    },
+    {
+      "name": "security_progress",
+      "description": "Update one registered deliverable in one call. Saves the item and its research summary together. Use passed only with verified evidence. Use working or blocked for unresolved work. No separate checkpoint, capture, finish or revision lookup is needed.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "requirement": {
+            "type": "string",
+            "description": "Exact key from the checklist."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "working",
+              "blocked",
+              "passed"
+            ]
+          },
+          "summary": {
+            "type": "string",
+            "description": "What changed and why it does or does not meet this criterion. At most 300 characters."
+          },
+          "next": {
+            "type": "string",
+            "description": "Required unless passed. Give the remaining uncertainty and the check that would resolve it, or what unblocks work. At most 300 characters."
+          },
+          "reassessment": {
+            "type": "string",
+            "description": "Required to continue working without new evidence. State the prior assumption, possible counterevidence and when to change course. Revise next. At most 300 characters."
+          },
+          "evidenceIds": {
+            "type": "array",
+            "description": "Existing evidence for this asset.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "toolCallIds": {
+            "type": "array",
+            "description": "Committed native calls in this Session. The Host saves the original observations.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "coverage": {
+            "type": "string",
+            "description": "For passed with native or partial evidence, state exactly what the observation establishes and its limits. At most 600 characters."
+          }
+        },
+        "required": [
+          "requirement",
+          "status",
+          "summary"
+        ]
       }
     },
     {

@@ -1,4 +1,5 @@
 /** Browser-safe security workbench types and stateless task-context formatting. @module */
+export { requirementProgress } from './workbench/requirements.ts'
 export { renderTaskContext, resolveTaskContext, taskContextBytes } from './task-context.ts'
 export { analysisModules, resolveModuleSelection } from './analysis-modules.ts'
 export type { AnalysisModule, AnalysisModuleId, ModuleSelection } from './analysis-modules.ts'

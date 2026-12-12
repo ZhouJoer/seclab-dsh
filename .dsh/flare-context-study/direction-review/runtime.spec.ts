@@ -1,3 +1,6 @@
+import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
+import * as NativeRegistry from '@deepseek-ai/dsh-tool-registry-native'
+import { defineContentToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { readFileSync } from 'node:fs'
 import { mkdtemp, mkdir, writeFile } from 'node:fs/promises'
 import { resolve, join } from 'node:path'
@@ -12,7 +15,7 @@ import Sessions, { SessionId } from '@deepseek-ai/dsh-session'
 import Projections from '@deepseek-ai/dsh-session-projection'
 import Llm, { createUserMessage, ReasoningEffortId, ToolCallId, type StreamChunk, type UserMessage } from '@deepseek-ai/dsh-llm'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import Tools, { defineContentToolFixture, defineTool } from '@deepseek-ai/dsh-tools'
+import Tools, { defineTool, projectToolSchema } from '@deepseek-ai/dsh-tools'
 import { ShellExecutor, type ShellExecRequest, type ShellExecSpec, type ShellExecution, type ShellRunResult } from '@deepseek-ai/dsh-shell'
 import * as ToolPwsh from '@deepseek-ai/dsh-tool-pwsh'
 import * as ShellEnv from '@deepseek-ai/dsh-shell-env'
@@ -32,6 +35,7 @@ class AnalysisPhaseFixture extends Service {
   saves = 0
   deliveryGrants: UserMessage[] = []
   beforeView = async () => {}
+  requirements?: { items: { key: string; checkId: string; required: boolean }[] }
   assets: Array<{ id: string; engagementId: string; format: 'other'; inputSource: { kind: 'path'; path: string } }> = []
   objective = 'Count odd and even values in the complete supplied dataset.'
   constructor(ctx: Context) { super(ctx, 'securityWorkbench') }
@@ -43,7 +47,7 @@ class AnalysisPhaseFixture extends Service {
   }
   async view() {
     await this.beforeView()
-    return { records: [{ kind: 'engagement', value: { objective: this.objective } },
+    return { records: [{ kind: 'engagement', value: { objective: this.objective, requirements: this.requirements } },
       ...this.assets.map(value => ({ kind: 'asset', value }))] }
   }
   async saveAnalysisCheckpoint() { return { committed: true, revision: ++this.saves } }
@@ -77,14 +81,14 @@ async function setup(script: ConstructorParameters<typeof MockAdapter>[0], overr
   await ctx.plugin(Loader)
   ctx.loader.builtins.include = Include
   const modules = { llm: Llm, sessions: Sessions, projections: Projections, 'system-prompt': SystemPrompt,
-    tools: Tools, agents: Agents, fs: Fs, 'working-directory': WorkingDirectory, subagents: Subagents,
+    tools: Tools, native: NativeRegistry, agents: Agents, fs: Fs, 'working-directory': WorkingDirectory, subagents: Subagents,
     helper: Helper, 'agent-loop': AgentLoop, direction: Review, 'analysis-phase': AnalysisPhaseFixture,
     shell: ShellFixture, 'shell-env': ShellEnv, pwsh: ToolPwsh }
   for (const [key, module] of Object.entries(modules)) ctx.loader.builtins[key] = module
   const config = { enabled: true, workspace: root, provider: 'mock', model: 'flash-review',
     checkTools: ['evaluate'], adoptionTools: ['evaluate', 'pwsh'], minConsultationIntervalMs: 0, recoveryEnabled: false,
     adoptionReviewEnabled: false, handoffReviewEnabled: false, ...overrides }
-  const plain = ['llm', 'sessions', 'projections', 'system-prompt', 'tools', 'agents', 'fs', 'working-directory', 'subagents', 'shell', 'shell-env', 'pwsh']
+  const plain = ['llm', 'sessions', 'projections', 'system-prompt', 'tools', 'native', 'agents', 'fs', 'working-directory', 'subagents', 'shell', 'shell-env', 'pwsh']
   const yaml = plain.map(key => '- name: cordis:' + key).join('\n') + '\n'
     + '- name: cordis:helper\n  config: {enabled: true, mode: proactive, backend: api, provider: mock, model: manual-large, reasoningEffort: max}\n'
     + '- name: cordis:agent-loop\n  config: {agents: []}\n'
@@ -99,35 +103,35 @@ async function setup(script: ConstructorParameters<typeof MockAdapter>[0], overr
   const agent = await ctx.agentLoop.create(SessionId('review-parent'), { provider: 'mock', model: 'main' }, { cwd: root })
   const hooks = { evaluation: 'EXECUTED_CHECK: all three sampled rows pass; population coverage unknown', fail: false,
     withMetadata: true, execution: {} as Partial<ShellRunResult>, onCheck: (_attempt?: number): void | Promise<void> => {}, completions: 0 }
-  agent.ctx.tools.register(defineContentToolFixture({ name: 'security_complete', description: 'Declare the original objective completed.',
+  ctx.tools.register(defineContentToolFixture({ name: 'security_complete', description: 'Declare the original objective completed.',
     parameters: { summary: { type: 'string' }, limitations: { type: 'string' }, results: { type: 'array', items: { type: 'object', properties: {
-      title: { type: 'string' }, result: { type: 'string' }, toolCallIds: { type: 'array', items: { type: 'string' } },
+      requirement: { type: 'string' }, title: { type: 'string' }, result: { type: 'string' }, toolCallIds: { type: 'array', items: { type: 'string' } },
       evidenceIds: { type: 'array', items: { type: 'string' } },
     }, additionalProperties: false } } }, execute: async () => [{ type: 'text', text: JSON.stringify({ committed: true, revision: ++hooks.completions }) }] }))
-  agent.ctx.tools.register(defineTool({ name: 'evaluate', description: 'Execute a controlled measurement',
+  ctx.tools.register(defineTool({ name: 'evaluate', description: 'Execute a controlled measurement',
     parameters: { attempt: { type: 'number' } }, output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     execute: async args => {
       await hooks.onCheck(args.attempt); if (hooks.fail) throw new Error('measurement process failed')
       return hooks.withMetadata ? { kind: 'foreground', ...shellResult({ stdout: { text: hooks.evaluation, truncated: false }, ...hooks.execution }) }
         : { output: hooks.evaluation }
     } }))
-  agent.ctx.tools.register(defineTool({ name: 'security_checkpoint', description: 'Save an unverified progress handoff.',
+  ctx.tools.register(defineTool({ name: 'security_checkpoint', description: 'Save an unverified progress handoff.',
     parameters: { phase: { type: 'string' }, title: { type: 'string' }, summary: { type: 'string' }, reason: { type: 'string' },
       next: { type: 'string' }, evidenceIds: { type: 'array', items: { type: 'string' } }, findingIds: { type: 'array', items: { type: 'string' } } },
     output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     execute: async () => ({ setupOnly: true }) }))
-  agent.ctx.tools.register(defineContentToolFixture({ name: 'write', description: 'Write a complete local analysis script.',
+  ctx.tools.register(defineContentToolFixture({ name: 'write', description: 'Write a complete local analysis script.',
     parameters: { file_path: { type: 'string' }, content: { type: 'string' }, attempt: { type: 'number' } },
     execute: async args => {
       if (args.file_path !== undefined && args.content !== undefined) await writeFile(args.file_path, args.content)
       return [{ type: 'text', text: 'WRITE_COMPLETED' }]
     } }))
-  agent.ctx.tools.register(defineTool({ name: 'native_observe', description: 'Read original binary field metadata.',
+  ctx.tools.register(defineTool({ name: 'native_observe', description: 'Read original binary field metadata.',
     parameters: { assetId: { type: 'string' } }, output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     execute: async () => ({ evidenceId: 'fixture-native-fields', operation: 'inspect.fields', incomplete: false,
       items: [{ field: 'entryWidth', value: 24, unit: 'bytes' }, { field: 'observedEntryCount', value: 3 }] }) }))
-  for (const name of ['read_data', 'list_directory', 'remember']) {
-    agent.ctx.tools.register(defineContentToolFixture({ name, description: name, parameters: { attempt: { type: 'number' } },
+  for (const name of ['read_data', 'list_directory', 'remember', 'security_help', 'security_progress', 'security_scope']) {
+    ctx.tools.register(defineContentToolFixture({ name, description: name, parameters: { attempt: { type: 'number' } },
       execute: async () => {
         return [{ type: 'text', text: name === 'read_data' ? raw : 'SETUP_ONLY' }]
       } }))
@@ -145,7 +149,7 @@ async function setup(script: ConstructorParameters<typeof MockAdapter>[0], overr
   return { ctx, agent, adapter, root, start, hooks, analysisPhase, shell }
 }
 type Fixture = Awaited<ReturnType<typeof setup>>
-const calls = (f: Fixture) => f.ctx.sessionProjections.stateOf(f.agent.session, 'helper')!.calls
+const calls = (f: Fixture) => f.ctx.helper.state(f.agent).calls
 const stopReasons = (f: Fixture) => f.agent.session.snapshotEvents().filter(e => e.type === 'turn/end').map(e => e.data.reason.kind)
 const partialSampleReport = '部分完成\n已核实：本批抽样的 3 行均为偶数。\n剩余缺口：缺少其余批次的逐行测量，尚未得到全量计数。'
 const baseSteps = () => [toolCallResponse('raw', 'read_data', {}), toolCallResponse('check', 'evaluate', {})]
@@ -180,7 +184,7 @@ const reviewStarted = (f: Fixture) => {
 }
 const projectionFor = (f: Fixture) => {
   const entry = [...f.ctx.loader.entries()].find(e => e.options.name === 'cordis:direction')!
-  return { entry, definition: Review.projection(entry.fiber!.config), config: entry.fiber!.config }
+  return { entry, definition: Review.projection(Review.Config(entry.fiber!.config)), config: Review.Config(entry.fiber!.config) }
 }
 
 const adoptionConfig = { adoptionReviewEnabled: true, handoffReviewEnabled: false, adoptionTools: ['evaluate'],
@@ -701,6 +705,19 @@ describe('automatic adoption and partial handoff through the real loop', () => {
     expect(f.adapter.requests).toHaveLength(1)
   })
 
+  it('excludes help, scope and progress receipts from original source notices and evidence selection', async () => {
+    const f = await setup([toolCallResponse('schema', 'security_help', {}), toolCallResponse('summary', 'security_scope', {}),
+      toolCallResponse('progress', 'security_progress', {}), toolCallResponse('raw', 'read_data', {}),
+      toolCallResponse('inspect', 'premise_check', { action: 'inspect' }), textResponse('One observation recorded.')])
+    f.start(); await f.agent.whenIdle()
+    for (const id of ['schema', 'summary', 'progress']) expect(executedResult(f, id).data.message.isError).toBe(false)
+    const notices = f.agent.session.snapshotEvents().filter(event => event.type === 'user/message'
+      && event.data.source.kind === 'helper-checkpoint' && event.data.source.summary === 'Original source reference')
+    expect(notices).toHaveLength(1)
+    expect(JSON.stringify(notices)).toContain('read_data')
+    expect(responses(f)).toMatchObject([{ status: 'evidence', total: 1, evidence: [{ callId: 'raw' }] }])
+  })
+
   it('uses a visible original-source handle to save without repeating or modifying the raw observation', async () => {
     let f: Fixture
     f = await setup([toolCallResponse('source-sample', 'read_data', { path: 'synthetic-data.bin' }), options => {
@@ -813,7 +830,7 @@ describe('automatic adoption and partial handoff through the real loop', () => {
         const started = f.agent.session.snapshotEvents().findLast(event => event.type === 'helper/auto-start')
         if (started?.type !== 'helper/auto-start' || !started.data.question?.context) throw new Error('Missing adoption review context')
         const context = JSON.parse(started.data.question.context)
-        expect(context.allowedCheckToolSchemas).toEqual(f.agent.ctx.tools.schemas(f.agent).filter(tool => tool.name === 'evaluate'))
+        expect(context.allowedCheckToolSchemas).toEqual([projectToolSchema(f.agent.ctx.tools.get('evaluate', f.agent)!, true)])
         expect(context.allowedCheckToolSchemas).toMatchObject([{ name: 'evaluate', description: 'Execute a controlled measurement',
           parameters: { type: 'object', properties: { attempt: { type: 'number' } } } }])
         expect(options.messages.flatMap(message => message.content).filter(block => block.type === 'text').map(block => block.text).join('\n'))
@@ -1455,6 +1472,17 @@ describe('explicit premise review through the real Cordis Loader', () => {
     expect(f.adapter.requests.filter(request => request.model === 'flash-review')).toHaveLength(1)
   })
 
+  it('rejects a missing checklist key before scheduling any completion consultation', async () => {
+    const manifest = { summary: 'Dataset counted.', limitations: 'Supplied dataset only.',
+      results: [{ title: 'Counts', result: 'Sampled rows counted.', toolCallIds: ['raw', 'check'], evidenceIds: [] }] }
+    const f = await setup([...baseSteps(), toolCallResponse('complete', 'security_complete', manifest), textResponse(partialSampleReport)])
+    f.analysisPhase.requirements = { items: [{ key: 'count', checkId: 'count-check', required: true }] }
+    f.start(); await f.agent.whenIdle()
+    expect(JSON.stringify(executedResult(f, 'complete'))).toContain('invalid-requirement')
+    expect(calls(f)).toHaveLength(0)
+    expect(f.hooks.completions).toBe(0)
+  })
+
   it.each(['allow', 'missing-required-check'] as const)('reuses a complete %s scope review without a second model call', async decision => {
     const manifest = { summary: 'Dataset counted.', limitations: 'Static supplied dataset only.',
       results: [{ title: 'Counts', result: 'Three sampled values are even.', toolCallIds: ['raw', 'check'], evidenceIds: [] }] }
@@ -1507,7 +1535,7 @@ describe('explicit premise review through the real Cordis Loader', () => {
     const release = Promise.withResolvers<void>()
     f.analysisPhase.beforeView = async () => { entered.resolve(); await release.promise }
     const controller = new AbortController()
-    const pending = f.agent.ctx.tools.execute({ name: 'security_complete', callId: ToolCallId('cancelled-reuse'), arguments: manifest,
+    const pending = executeToolFixture(f.agent.ctx, { name: 'security_complete', callId: ToolCallId('cancelled-reuse'), arguments: manifest,
       agent: f.agent, signal: controller.signal })
     await entered.promise
     controller.abort()
@@ -1763,8 +1791,8 @@ describe('explicit premise review through the real Cordis Loader', () => {
     })
     const controller = new AbortController()
     const request = { name: 'advisor', arguments: { reason: 'Measured ambiguity', question: 'What distinguishes the remaining explanations?' }, agent: f.agent, signal: controller.signal }
-    const first = f.agent.ctx.tools.execute({ ...request, callId: ToolCallId('manual-parallel-a') })
-    const second = f.agent.ctx.tools.execute({ ...request, callId: ToolCallId('manual-parallel-b') })
+    const first = executeToolFixture(f.agent.ctx, { ...request, callId: ToolCallId('manual-parallel-a') })
+    const second = executeToolFixture(f.agent.ctx, { ...request, callId: ToolCallId('manual-parallel-b') })
     await entered.promise
     const started = reviewStarted(f)
     release.resolve()
@@ -1793,9 +1821,9 @@ describe('explicit premise review through the real Cordis Loader', () => {
     }, { prepend: true })
     const request = { name: 'advisor', arguments: { reason: 'Measured ambiguity', question: 'What distinguishes the remaining explanations?' },
       agent: f.agent, signal: new AbortController().signal }
-    const delayed = f.agent.ctx.tools.execute({ ...request, callId: ToolCallId('manual-delayed') })
+    const delayed = executeToolFixture(f.agent.ctx, { ...request, callId: ToolCallId('manual-delayed') })
     await admitted.promise
-    const first = await f.agent.ctx.tools.execute({ ...request, callId: ToolCallId('manual-first') })
+    const first = await executeToolFixture(f.agent.ctx, { ...request, callId: ToolCallId('manual-first') })
     expect(first.isError).toBe(false)
     release.resolve()
     const stale = await delayed
@@ -1842,7 +1870,7 @@ describe('explicit premise review through the real Cordis Loader', () => {
     f = await setup([...baseSteps(), () => toolCallResponse('submit', 'premise_check', submission(f)), 'hang-slow', textResponse('Stopped.')])
     const started = reviewStarted(f)
     f.start(); await started
-    const duplicate = await f.agent.ctx.tools.execute({ name: 'premise_check', callId: ToolCallId('concurrent-submit'), arguments: submission(f), agent: f.agent, signal: new AbortController().signal })
+    const duplicate = await executeToolFixture(f.agent.ctx, { name: 'premise_check', callId: ToolCallId('concurrent-submit'), arguments: submission(f), agent: f.agent, signal: new AbortController().signal })
     expect(JSON.parse(duplicate.content.filter(c => c.type === 'text').map(c => c.text).join('')).status).toBe('busy')
     f.agent.cancel({ kind: 'user' }); await f.agent.whenIdle()
     expect(calls(f)).toHaveLength(1)

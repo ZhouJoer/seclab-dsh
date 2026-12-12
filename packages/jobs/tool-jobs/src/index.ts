@@ -224,6 +224,7 @@ function presentJobCall(title: string, kind: 'read' | 'execute', rawInput?: stri
 
 /** A completion notice not yet logged; see the `pending` map in {@link apply}. */
 interface PendingNotice {
+  readonly noticeTurn?: number
   readonly owner: NonNullable<JobView['owner']>
   readonly messageId: MessageId
   /** Whether the notice carries `held`; otherwise `job_output` returns it. */
@@ -279,6 +280,12 @@ export function apply(ctx: Context, config: Config): void {
     })
   }
   ctx.on('session/event', (session, event) => {
+    if (event.type === 'turn/end' && event.data.reason.kind === 'aborted' && event.data.reason.reason.kind === 'user') {
+      for (const notice of pending.values()) {
+        if (notice.owner === session.id && notice.noticeTurn === event.data.turn)
+          ctx.get('agents')?.get(session.id)?.inbox.remove(notice.messageId)
+      }
+    }
     if (event.type !== 'user/message' || event.data.source.kind !== 'tool-jobs') return
     for (const [id, notice] of pending) {
       if (notice.messageId !== event.data.id || notice.owner !== session.id) continue
@@ -374,7 +381,7 @@ export function apply(ctx: Context, config: Config): void {
    * @param event - the settlement to announce.
    */
   const deliverSettlement = (event: SettledEvent): void => {
-    if (event.cause === 'teardown' || event.job.owner === undefined) return
+    if (event.suppressNotice || event.cause === 'teardown' || event.job.owner === undefined) return
     // The destination is the agent registered for the owner session now. An
     // owned job needed the agent registry to start, so the registry is only
     // absent here when it left before settlement — and then no inbox is left.
@@ -399,6 +406,7 @@ export function apply(ctx: Context, config: Config): void {
       },
     })
     pending.set(event.job.id, {
+      ...(event.noticeTurn === undefined ? {} : { noticeTurn: event.noticeTurn }),
       owner: event.job.owner, messageId: message.id, inline: inline !== undefined, ...held === undefined ? {} : { held },
     })
     if (delivery === 'wakeup' && owner.status === 'idle') {

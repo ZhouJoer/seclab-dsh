@@ -1,3 +1,9 @@
+import Fs from '@deepseek-ai/dsh-fs-local'
+import WorkingDirectory from '@deepseek-ai/dsh-working-directory'
+import Helper from '@deepseek-ai/dsh-helper'
+import Subagents from '@deepseek-ai/dsh-subagent'
+import * as NativeRegistry from '@deepseek-ai/dsh-tool-registry-native'
+import { defineContentToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { mkdtemp, mkdir, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -11,8 +17,7 @@ import Sessions, { SessionId } from '@deepseek-ai/dsh-session'
 import Projections from '@deepseek-ai/dsh-session-projection'
 import Llm, { createUserMessage, HarnessError, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import Tools, { defineContentToolFixture } from '@deepseek-ai/dsh-tools'
-import { installOutputRecovery } from '@deepseek-ai/dsh-helper'
+import Tools from '@deepseek-ai/dsh-tools'
 import { MockAdapter, textResponse, maxTokensResponse } from '../../../packages/core/agent-loop/tests/mock-adapter.ts'
 import { HANDOFF_CORRECTION_SUMMARY, installHandoffDelivery } from './handoff-runtime.mjs'
 
@@ -36,11 +41,11 @@ async function setup(script: ConstructorParameters<typeof MockAdapter>[0], recov
   let controller: ReturnType<typeof installHandoffDelivery> | undefined
   const hooks = { enabled: true, autoQueue: true, executed: 0,
     beforeQueue: undefined as undefined | (() => Promise<void>) }
-  const owner = { name: 'handoff-fixture', inject: ['agents'], apply(scope: Context) {
+  const owner = { name: 'handoff-fixture', inject: ['agents', 'helper'], apply(scope: Context) {
     scope.on('agent/created', ({ agent }) => {
       controller = installHandoffDelivery(agent, { canDeliver: () => hooks.enabled })
       if (recovery) {
-        const output = installOutputRecovery(agent, { reasoningEffort: 'low', maxTokens: 8192, resetOnUserInput: true })
+        const output = scope.helper.installOutputRecovery(agent, { reasoningEffort: 'low', maxTokens: 8192, resetOnUserInput: true })
         scope.effect(() => () => output.dispose())
       }
     })
@@ -55,7 +60,7 @@ async function setup(script: ConstructorParameters<typeof MockAdapter>[0], recov
     scope.effect(() => () => controller?.dispose())
   } }
   const modules = { llm: Llm, sessions: Sessions, projections: Projections, prompt: SystemPrompt,
-    tools: Tools, agents: Agents, loop: AgentLoop, correction: owner }
+    tools: Tools, native: NativeRegistry, agents: Agents, fs: Fs, workingDirectory: WorkingDirectory, subagents: Subagents, helper: Helper, loop: AgentLoop, correction: owner }
   for (const [key, module] of Object.entries(modules)) ctx.loader.builtins[key] = module
   const config = Object.keys(modules).map(name => ({ id: name, name: 'cordis:' + name, config: name === 'loop' ? { agents: [] } : {} }))
   const file = join(root, 'cordis.yml')
