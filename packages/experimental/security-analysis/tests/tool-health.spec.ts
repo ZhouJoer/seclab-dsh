@@ -2,6 +2,7 @@
 import { expect, it } from 'vitest'
 import { parseToolDefinition } from '../src/tool-definitions.ts'
 import { toolHealth, toolboxEnvironment } from '../src/tool-health.ts'
+import { toolLocation } from '../src/workbench/process.ts'
 import type { ToolboxTool } from '../src/toolbox-types.ts'
 const row: ToolboxTool = { id: 'java', category: 'runtime', status: 'available', command: 'java', location: 'java',
   version: 'openjdk version "21.0.4"', source: 'operator', detail: '', installUrl: '', invocation: 'shell' }
@@ -32,5 +33,15 @@ it('rejects an inverted compatibility range in an imported definition', () => {
 it('offers external container inspection and installation without lifecycle ownership', () => {
   const environment = { id: 'external', label: 'External Kali', kind: 'docker' as const, cwd: '/workspace', tools: [],
     externalContainer: { name: 'kali', workdir: '/analysis' } }
-  expect(toolboxEnvironment(environment)).toMatchObject({ management: 'external-container', actions: ['inspect', 'install'] })
+  expect(toolboxEnvironment(environment)).toMatchObject({ management: 'external-container', platform: 'linux', actions: ['inspect', 'install'] })
+  expect(toolLocation(environment)).toEqual({ containerId: 'kali', workdir: '/analysis' })
+})
+
+it('keeps Host paths out of managed container locations before startup', () => {
+  const host = { id: 'host', label: 'Host', kind: 'local' as const, cwd: 'C:\\work', tools: [] }
+  expect(toolboxEnvironment(host).platform).toBe(process.platform)
+  expect(toolLocation(host)).toEqual({ workdir: host.cwd })
+  const container = { ...host, kind: 'docker' as const }
+  expect(toolLocation(container)).toEqual({ workdir: '/workspace' })
+  expect(toolLocation({ ...container, containerId: 'owned' })).toEqual({ workdir: '/workspace', containerId: 'owned' })
 })

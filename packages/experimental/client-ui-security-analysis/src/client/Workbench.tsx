@@ -51,8 +51,8 @@ export type WorkbenchProps = Pick<PropsRuntime<'security.workbench.session'>, 's
     /** Open the mining creation page; supplied where the host owns task navigation. */
     beginMining?: (() => void) | undefined
   }
-const settingsTabs = ['environments', 'checks', 'planApprovals', 'reviews', 'knowledge'] as const
-type Tab = typeof settingsTabs[number] | 'overview' | 'findings' | 'reports'
+const settingsTabKeys = ['environments', 'checks', 'planApprovals', 'reviews', 'knowledge'] as const
+type Tab = typeof settingsTabKeys[number] | 'overview' | 'findings' | 'reports'
 const ids = (text: string): string[] =>
   text
     .split(',')
@@ -258,7 +258,7 @@ export function Workbench(props: WorkbenchProps) {
           <div className={css.workspace}>
             <nav className={css.tabs} aria-label={t('title')}>
               <div className={css.primaryTabs}>
-                {settingsTabs.map(item => (
+                {settingsTabKeys.map(item => (
                   <button
                     key={item}
                     aria-pressed={tab === item}

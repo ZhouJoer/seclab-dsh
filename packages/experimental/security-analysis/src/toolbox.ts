@@ -2,7 +2,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { SubprocessExecutableNotFoundError } from '@deepseek-ai/dsh-subprocess'
 import type { SecurityEnvironment, ToolInstallation } from './workbench/providers.ts'
-import { runProcess, requireProcessSuccess, toolInvocation, installation } from './workbench/process.ts'
+import { runProcess, requireProcessSuccess, toolInvocation, toolLocation, installation } from './workbench/process.ts'
 import type { ToolboxInventory, ToolboxTool } from './toolbox-types.ts'
 
 import { builtinToolPack } from './builtin-tools.ts'
@@ -10,7 +10,7 @@ import { orderTools, type ToolDefinition } from './tool-definitions.ts'
 import { resolveCatalog } from './tool-catalog.ts'
 import { toolCandidates } from './tool-candidates.ts'
 import { probeArguments, probeIdentity } from './tool-probes.ts'
-import { toolHealth } from './tool-health.ts'
+import { inventoryTools, toolHealth, toolboxPlatform } from './tool-health.ts'
 export { pythonModuleProbe } from './tool-probes.ts'
 /** Built-in definitions; runtime consumers resolve the operator catalog for each request. */
 export const toolboxCatalog = builtinToolPack.tools
@@ -34,12 +34,11 @@ export async function inspectToolbox(ctx: Context, environment: SecurityEnvironm
   searchDirectories: readonly string[] = []): Promise<ToolboxInventory> {
   environment = { ...environment, tools: structuredClone(environment.tools) }
   const resolved = resolveCatalog([{ ...builtinToolPack, tools: [...catalog], collections: [] }], environment.tools)
-  const entries = orderTools(resolved.tools, toolIds).filter(tool => environment.kind !== 'docker' || tool.id !== 'docker')
-  const container = environment.externalContainer?.name ?? environment.containerId
+  const entries = inventoryTools(environment, orderTools(resolved.tools, toolIds))
+  const platform = toolboxPlatform(environment)
   const inventory: ToolboxInventory = { environmentId: environment.id, kind: environment.kind,
-    runtime: 'ready', detail: '', checkedAt: Date.now(), workdir: environment.externalContainer?.workdir ?? (environment.kind === 'docker'
-      ? environment.webTarget ? '/tmp' : '/workspace' : environment.cwd),
-    ...(container ? { containerId: container } : {}), tools: [] }
+    runtime: 'ready', detail: '', checkedAt: Date.now(), ...toolLocation(environment), tools: [] }
+  const container = inventory.containerId
   const run = async (tool: ToolInstallation, args: string[]) => {
     const selected = environment.tools.find(item => item.id === tool.id)
     const tools = [...environment.tools.filter(item => item.id !== tool.id), { ...selected, ...tool }]
@@ -77,7 +76,7 @@ export async function inspectToolbox(ctx: Context, environment: SecurityEnvironm
       ...(entry.dependency ? { dependency: entry.dependency } : {}) }
     inventory.tools.push(row)
     if (inventory.runtime !== 'ready') { row.reason = 'runtime-unavailable'; continue }
-    if (entry.platforms.length && !entry.platforms.includes(environment.kind === 'docker' ? 'linux' : process.platform as 'win32' | 'linux' | 'darwin')) {
+    if (entry.platforms.length && !entry.platforms.some(os => os === platform)) {
       row.reason = 'unsupported-platform'; row.detail = 'unsupported-platform'; continue
     }
     if (entry.dependencies.some(id => inventory.tools.find(tool => tool.id === id)?.status !== 'available')) {

@@ -780,6 +780,10 @@
               "identity"
             ]
           },
+          "fresh": {
+            "type": "boolean",
+            "description": "Repeat measurement after a tool change or for explicit verification. Otherwise an identical request can return saved evidence."
+          },
           "environmentId": {
             "type": "string",
             "description": "Task-authorized environment for this call; cannot override a fixed binding."
@@ -939,6 +943,10 @@
             "enum": [
               "strings"
             ]
+          },
+          "fresh": {
+            "type": "boolean",
+            "description": "Repeat measurement after a tool change or for explicit verification. Otherwise an identical request can return saved evidence."
           },
           "environmentId": {
             "type": "string",
@@ -1516,6 +1524,10 @@
                 "inventory"
               ]
             },
+            "fresh": {
+              "type": "boolean",
+              "description": "Repeat measurement after a tool change or for explicit verification. Otherwise an identical request can return saved evidence."
+            },
             "environmentId": {
               "type": "string",
               "description": "Task-authorized environment for this call; cannot override a fixed binding."
@@ -2027,6 +2039,10 @@
                 "identity"
               ]
             },
+            "fresh": {
+              "type": "boolean",
+              "description": "Repeat measurement after a tool change or for explicit verification. Otherwise an identical request can return saved evidence."
+            },
             "environmentId": {
               "type": "string",
               "description": "Task-authorized environment for this call; cannot override a fixed binding."
@@ -2255,6 +2271,10 @@
                 "symbols"
               ]
             },
+            "fresh": {
+              "type": "boolean",
+              "description": "Repeat measurement after a tool change or for explicit verification. Otherwise an identical request can return saved evidence."
+            },
             "environmentId": {
               "type": "string",
               "description": "Task-authorized environment for this call; cannot override a fixed binding."
@@ -2436,6 +2456,10 @@
                 "dynamic"
               ]
             },
+            "fresh": {
+              "type": "boolean",
+              "description": "Repeat measurement after a tool change or for explicit verification. Otherwise an identical request can return saved evidence."
+            },
             "environmentId": {
               "type": "string",
               "description": "Task-authorized environment for this call; cannot override a fixed binding."
@@ -2582,6 +2606,10 @@
               "enum": [
                 "strings"
               ]
+            },
+            "fresh": {
+              "type": "boolean",
+              "description": "Repeat measurement after a tool change or for explicit verification. Otherwise an identical request can return saved evidence."
             },
             "environmentId": {
               "type": "string",

@@ -3,6 +3,23 @@ import type { ToolDefinition } from './tool-definitions.ts'
 import type { ToolboxEnvironment, ToolboxTool } from './toolbox-types.ts'
 import type { SecurityEnvironment } from './workbench/providers.ts'
 
+/** Select the operating system used for installation compatibility.
+ * @param environment - configured tool environment.
+ * @returns Linux for container tools or the Host platform for Host executables.
+ */
+export function toolboxPlatform(environment: SecurityEnvironment): string {
+  return environment.kind === 'docker' ? 'linux' : process.platform
+}
+
+/** Exclude the Host Docker launcher from tools that run inside a container.
+ * @param environment - selected execution environment.
+ * @param tools - catalog entries in display or probe order.
+ * @returns tools belonging to the selected runtime.
+ */
+export function inventoryTools(environment: SecurityEnvironment, tools: ToolDefinition[]): ToolDefinition[] {
+  return environment.kind === 'docker' ? tools.filter(tool => tool.id !== 'docker') : tools
+}
+
 /** Describe environment actions without acquiring a runtime or changing its state.
  * @param environment - configured execution world.
  * @returns ownership and supported operator actions.
@@ -10,7 +27,7 @@ import type { SecurityEnvironment } from './workbench/providers.ts'
 export function toolboxEnvironment(environment: SecurityEnvironment): ToolboxEnvironment {
   const management = environment.externalContainer ? 'external-container'
     : environment.kind === 'docker' ? 'managed-container' : environment.kind === 'android' ? 'device' : 'local'
-  return { id: environment.id, label: environment.label, kind: environment.kind, management,
+  return { id: environment.id, label: environment.label, kind: environment.kind, management, platform: toolboxPlatform(environment),
     actions: management === 'managed-container' ? ['inspect', 'start', 'stop', 'install']
       : management === 'device' ? ['inspect'] : ['inspect', 'install'] }
 }

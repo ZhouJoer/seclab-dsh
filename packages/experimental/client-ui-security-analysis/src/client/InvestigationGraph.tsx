@@ -65,27 +65,31 @@ const nodeGap = 28
 const stageGap = 110
 const maxColumnRows = 4
 
-/** Lay out cards in four fixed stage columns, wrapping dense columns so fit-to-view stays readable.
+/** Lay out the four stages in order, reserving space for each stage's wrapped columns.
  * @param topology - stable JSON of stage-ordered card identities.
  * @returns top-left card positions for the visible graph.
  */
 export function investigationPositions(topology: string) {
   const input = JSON.parse(topology) as { columns: string[][] }
   const result = new Map<string, { x: number; y: number }>()
-  input.columns.forEach((column, stage) => {
+  let stageX = 0
+  for (const column of input.columns) {
     const rows = Math.min(maxColumnRows, column.length)
     const columnHeight = rows * nodeHeight + Math.max(0, rows - 1) * nodeGap
     for (const [index, id] of column.entries()) {
       result.set(id, {
-        x: stage * (nodeWidth + stageGap) + Math.floor(index / maxColumnRows) * (nodeWidth + nodeGap),
+        x: stageX + Math.floor(index / maxColumnRows) * (nodeWidth + nodeGap),
         y: (columnHeight - nodeHeight) / 2 + (index % maxColumnRows) * (nodeHeight + nodeGap),
       })
     }
-  })
+    const extraColumns = Math.max(0, Math.ceil(column.length / maxColumnRows) - 1)
+    stageX += nodeWidth + stageGap + extraColumns * (nodeWidth + nodeGap)
+  }
   return result
 }
 type CanvasProps = PropsLocale<typeof NS> & {
   navigation: string
+  filtering: boolean
   nodes: CardNode[]
   edges: Edge[]
 }
@@ -99,7 +103,7 @@ function Canvas(props: CanvasProps) {
     <ReactFlow<CardNode> nodes={props.nodes} edges={props.edges} nodeTypes={nodeTypes} nodesDraggable={false}
       nodesConnectable={false} nodesFocusable={false} edgesFocusable={false} deleteKeyCode={null} fitView minZoom={0.5} maxZoom={1.5}
       defaultEdgeOptions={{ markerEnd: { type: MarkerType.ArrowClosed } }}
-      onlyRenderVisibleElements aria-label={props.t('graphTitle')}>
+      onlyRenderVisibleElements={!props.filtering} aria-label={props.t('graphTitle')}>
       <Background />
     </ReactFlow>
     <div className={css.zoom}>
@@ -117,13 +121,11 @@ function Canvas(props: CanvasProps) {
 export function InvestigationGraph(props: Props) {
   const { t } = props
   const graph = useMemo(() => {
-    const value = investigation(props.view)
+    const value = investigation(props.view, props.activity.usage)
     if (value.direction?.record.kind === 'checkpoint') {
       const id = value.direction.record.value.id
       const brief = props.activity.briefs.find(item => item.checkpointId === id)
       if (brief && brief.updatedAt > value.direction.record.value.updatedAt) value.direction.summary = brief.text
-      value.direction.running = props.activity.usage.some(item => item.checkpointId === id && item.running > 0)
-      if (value.direction.running) value.direction.state = 'running'
     }
     return value
   }, [props.view, props.activity.usage, props.activity.briefs])
@@ -197,7 +199,7 @@ export function InvestigationGraph(props: Props) {
     const chips = query ? memberHits(card) : expanded ? card.members : []
     const state = card.state ? t(card.state) : !graph.edges.some(edge => edge.source === card.id || edge.target === card.id) ? t('graphUnlinked') : ''
     const isJudgment = card.record.kind === 'judgment'
-    return { id: card.id, type: 'investigation', position,
+    return { id: card.id, type: 'investigation', position, width: nodeWidth, height: nodeHeight,
       selected: selected === card.id, data: { title: title(card), summary: card.summary,
         kind: isJudgment ? `${kindLabel(card)} · ${state}` : kindLabel(card), state: isJudgment ? '' : state,
         counts: countLabels(card), attention: card.attention,
@@ -245,10 +247,13 @@ export function InvestigationGraph(props: Props) {
     <div className={css.workspace}>
       <div className={css.visual}>
         {!visible.length ? <p className={css.empty}>{t(graph.cards.length ? 'graphNoMatches' : 'graphEmpty')}</p>
-          : mode === 'graph' ? <ReactFlowProvider><Canvas navigation={JSON.stringify([query, filter, focus, expanded, Boolean(chosen)])} nodes={nodes} edges={edges.map(edge => ({ ...edge,
-            ariaLabel: `${graph.cards.find(card => card.id === edge.source)?.title || t('unavailableReference')} · ${t(edge.relation)} · ${graph.cards.find(card => card.id === edge.target)?.title || t('unavailableReference')}`,
-            style: edge.relation === 'graphOpposes' ? { stroke: 'var(--dsw-alias-state-error-primary)', strokeDasharray: '5 4' } : {},
-            label: edge.source === selected || edge.target === selected || edge.relation === 'graphOpposes' ? t(edge.relation) : undefined }))} t={t} /></ReactFlowProvider>
+          : mode === 'graph' ? <ReactFlowProvider key={JSON.stringify([!!query, filter, focus])}><Canvas
+            filtering={!!query || filter !== 'all' || !!focus}
+            navigation={JSON.stringify([query, filter, focus, expanded, Boolean(chosen)])}
+            nodes={nodes} edges={edges.map(edge => ({ ...edge,
+              ariaLabel: `${graph.cards.find(card => card.id === edge.source)?.title || t('unavailableReference')} · ${t(edge.relation)} · ${graph.cards.find(card => card.id === edge.target)?.title || t('unavailableReference')}`,
+              style: edge.relation === 'graphOpposes' ? { stroke: 'var(--dsw-alias-state-error-primary)', strokeDasharray: '5 4' } : {},
+              label: edge.source === selected || edge.target === selected || edge.relation === 'graphOpposes' ? t(edge.relation) : undefined }))} t={t} /></ReactFlowProvider>
             : <div className={css.list}>{stages.flatMap(stage => visible.filter(card => card.stage === stage).map(card =>
               <button key={card.id} aria-pressed={selected === card.id} onClick={() => { select(card.id) }}>
                 <span className={css.kind}>

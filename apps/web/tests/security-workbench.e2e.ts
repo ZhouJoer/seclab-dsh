@@ -326,6 +326,10 @@ describe('web e2e: Security workbench', () => {
       .filter({ has: page.getByRole('heading', { name: 'Security analysis', exact: true }) })
     await dashboard.getByRole('button', { name: 'Analysis toolbox', exact: true }).click()
     await dashboard.getByText('tshark · Not checked', { exact: true }).waitFor()
+    await dashboard.getByText('Compare static tools by capability', { exact: true }).click()
+    await dashboard.getByLabel('Filter operations').selectOption('decompile')
+    await dashboard.locator('dd').filter({ hasText: 'r2ghidra' }).filter({ hasText: 'ghidra-headless' }).waitFor()
+    expect(await dashboard.getByText('radare2 · Not checked', { exact: true }).count()).toBe(0)
     await dashboard.getByRole('button', { name: 'IoT', exact: true }).click()
     await dashboard.getByText('tshark · Not checked', { exact: true }).waitFor()
     expect(await dashboard.getByText('nuclei · Not checked', { exact: true }).count()).toBe(0)
@@ -525,6 +529,9 @@ describe('web e2e: Security workbench', () => {
     const sourceEvidence = controller.view(agent.id).records.find(item => item.kind === 'evidence' && item.value.provider === 'source')
     if (sourceEvidence?.kind !== 'evidence') throw new Error('Expected source evidence')
     await chatProgress.getByRole('group', { name: 'source ×1' }).waitFor()
+    await chatProgress.getByText('Inspect calls and evidence', { exact: true }).click()
+    await chatProgress.getByText(/Requested environment/).waitFor()
+    await page.screenshot({ path: '.artifacts/security-progress.png' })
     await expect.poll(async () => page.getByTitle('Tools & progress', { exact: true }).textContent()).toContain('1')
     const chatInput = page.locator('[contenteditable="true"],textarea').first()
     await chatInput.fill('Keep this correction draft')
@@ -551,6 +558,8 @@ describe('web e2e: Security workbench', () => {
     await graph.getByText('Live updates', { exact: true }).waitFor()
     await expect.poll(() => graph.locator('button[aria-label]').count()).toBeGreaterThan(0)
     expect(await graph.locator('button[aria-label]').evaluateAll(nodes => nodes.some(node => /[0-9a-f]{8}-[0-9a-f-]{27}/i.test(node.getAttribute('aria-label') ?? '')))).toBe(false)
+    await graph.scrollIntoViewIfNeeded()
+    await page.screenshot({ path: '.artifacts/security-investigation.png' })
     await graph.getByRole('button', { name: 'Finding: Input requires validation', exact: true }).click()
     const graphDetails = graph.getByRole('complementary', { name: 'Investigation details' })
     // The finding card owns its cited observations; its members list opens the original evidence.
@@ -592,6 +601,7 @@ describe('web e2e: Security workbench', () => {
     await activity.getByText('Inspect calls and evidence', { exact: true }).last().click()
     await activity.getByText('Technical details', { exact: true }).last().click()
     await activity.getByText(/web-live-observation/).waitFor()
+    await page.screenshot({ path: '.artifacts/security-calls.png' })
     const assignment = await controller.admitDelegation(agent.id, 'web-delegation', {
       assetId: asset.id, role: 'reviewer', task: 'review', question: 'Check the ownership evidence',
       criterion: 'Identify what the saved observation establishes', reason: 'Independent evidence assessment',
@@ -618,7 +628,9 @@ describe('web e2e: Security workbench', () => {
     await graph.getByText('Additional question 49', { exact: true }).waitFor()
     await graph.getByRole('searchbox', { name: 'Search questions or results' }).fill('source read')
     // A folded observation surfaces through its owning card.
+    await graph.getByRole('button', { name: 'source read', exact: true }).first().waitFor()
     await graph.getByRole('button', { name: 'Finding: Input requires validation', exact: true }).waitFor()
+    await graph.screenshot({ path: '.artifacts/security-search.png' })
     await graph.getByRole('searchbox', { name: 'Search questions or results' }).fill('')
     await dashboard.getByRole('button', { name: 'Findings', exact: true }).click()
     await dashboard.getByRole('heading', { name: 'Input requires validation' }).waitFor()
@@ -721,6 +733,12 @@ describe('web e2e: Security workbench', () => {
     await page.context().setOffline(false)
     await dashboard.getByRole('button', { name: 'Refresh', exact: true }).click()
     await dashboard.getByRole('heading', { name: task.title, exact: true }).waitFor()
+    if (!await dashboard.getByRole('button', { name: 'Tools & progress', exact: true }).isVisible())
+      await dashboard.getByText('More features', { exact: true }).click()
+    await dashboard.getByRole('button', { name: 'Tools & progress', exact: true }).click()
+    await activity.getByText('Live updates', { exact: true }).waitFor()
+    await activity.getByText('Needs attention', { exact: true }).waitFor()
+    await dashboard.getByRole('button', { name: 'Overview', exact: true }).click()
     await dashboard.getByRole('button', { name: 'Stop task', exact: true }).click()
     await dashboard.getByText('This task is stopped.', { exact: false }).waitFor()
     expect(await dashboard.getByRole('button', { name: 'Open linked conversation', exact: true }).count()).toBe(0)
@@ -731,6 +749,7 @@ describe('web e2e: Security workbench', () => {
     await dashboard.getByRole('button', { name: 'Overview', exact: true }).click()
     await dashboard.getByRole('checkbox', { name: 'Blocked checks only' }).check()
     await dashboard.getByRole('button', { name: 'Resolve blocker', exact: true }).click()
+    await assistant.waitFor()
     const focusedCheck = assistant.locator('article').filter({ has: page.getByText('Read selected source', { exact: true }) })
     await focusedCheck.getByRole('button', { name: 'Reconcile and retry', exact: true }).waitFor()
     await expect.poll(() => focusedCheck.evaluate(element => ({

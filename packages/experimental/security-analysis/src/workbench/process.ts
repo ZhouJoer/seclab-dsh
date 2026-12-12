@@ -52,6 +52,17 @@ export function environmentPath(environment: SecurityEnvironment, path: string):
   throw new Error('Provider path is outside the selected container mounts')
 }
 
+/** Locate environment tools independently of container readiness.
+ * @param environment - selected execution environment.
+ * @returns the tool working directory and any configured or acquired container identity.
+ */
+export function toolLocation(environment: SecurityEnvironment): { workdir: string; containerId?: string } {
+  if (environment.kind !== 'docker') return { workdir: environment.cwd }
+  const containerId = environment.externalContainer?.name ?? environment.containerId
+  return { workdir: environment.externalContainer?.workdir ?? (environment.webTarget ? '/tmp' : '/workspace'),
+    ...(containerId ? { containerId } : {}) }
+}
+
 /** Resolve a tool to its Host command and fixed launcher arguments.
  * @param environment - selected execution environment.
  * @param tool - installation selected in that environment.
@@ -63,12 +74,11 @@ export function toolInvocation(environment: SecurityEnvironment, tool: Pick<Tool
 } {
   if (environment.kind !== 'docker' || tool.id === 'docker')
     return { command: tool.command, prefixArgs: [...tool.prefixArgs ?? []] }
-  const container = environment.externalContainer?.name ?? environment.containerId
+  const { workdir, containerId: container } = toolLocation(environment)
   if (!container) throw new Error('Start the configured Docker environment before using its tools')
   const docker = installation(environment, 'docker')
   return { command: docker.command, prefixArgs: [...docker.prefixArgs ?? [], 'exec', '-i', '--workdir',
-    environment.externalContainer?.workdir ?? (environment.webTarget ? '/tmp' : '/workspace'),
-    container, tool.command, ...tool.prefixArgs ?? []] }
+    workdir, container, tool.command, ...tool.prefixArgs ?? []] }
 }
 
 /**

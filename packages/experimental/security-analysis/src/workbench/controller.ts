@@ -12,6 +12,7 @@ import { commandSchema, externalTargetInput, type SecurityCommand } from './comm
 import { correctCheckpoint, reviseJudgments } from './judgments.ts'
 import { dependentIds } from './dependencies.ts'
 import { moduleSelectionSchema, moduleAllowsOperation } from '../analysis-modules.ts'
+import { offlineMetadataTools } from '../tool-adapter-catalog.ts'
 import { taskContextSchema, resolveTaskContext, type TaskContext } from '../task-context.ts'
 import {
   engagementSchema,
@@ -2117,14 +2118,17 @@ export class SecurityController {
    * @param operation - static provider request.
    * @param callId - originating logged call.
    * @param signal - owner cancellation.
+   * @param reuseOfflineMetadata - allow dedicated offline tools to read an identical completed observation.
    * @returns the committed record and whether this caller collected it.
    */
   async observeWithSource(sessionId: string, operation: AnalysisOperation, callId: string,
-    signal: AbortSignal): Promise<ObservationResult> {
-    return this.withArtifactWrite(() => this.observeImpl(sessionId, operation, callId, signal))
+    signal: AbortSignal, reuseOfflineMetadata?: boolean): Promise<ObservationResult> {
+    const reuse = reuseOfflineMetadata === true && operation.provider === 'tool-adapter'
+      && offlineMetadataTools.has(operation.operation.slice(0, operation.operation.indexOf('.')))
+    return this.withArtifactWrite(() => this.observeImpl(sessionId, operation, callId, signal, reuse))
   }
   private async observeImpl(sessionId: string, operation: AnalysisOperation, callId: string,
-    signal: AbortSignal): Promise<ObservationResult> {
+    signal: AbortSignal, reuseOfflineMetadata: boolean): Promise<ObservationResult> {
     const key = sessionId + ':' + callId
     const fingerprint = createHash('sha256').update(JSON.stringify(operation)).digest('hex')
     const existing = this.observations.get(key)
@@ -2132,14 +2136,14 @@ export class SecurityController {
       if (existing.fingerprint !== fingerprint) throw new Error('Observation callId was already used for different input')
       return { record: (await existing.pending).record, collected: false }
     }
-    const pending = this.collectObservation(sessionId, operation, callId, signal, fingerprint)
+    const pending = this.collectObservation(sessionId, operation, callId, signal, fingerprint, reuseOfflineMetadata)
     this.observations.set(key, { fingerprint, pending })
     try { return await pending }
     finally { this.observations.delete(key) }
   }
 
   private async collectObservation(sessionId: string, operation: AnalysisOperation, callId: string,
-    signal: AbortSignal, fingerprint: string): Promise<ObservationResult> {
+    signal: AbortSignal, fingerprint: string, reuseOfflineMetadata: boolean): Promise<ObservationResult> {
     const view = this.view(sessionId)
     const binding = this.binding(sessionId)
     if (!binding) throw new Error('Select a security project first')
@@ -2178,6 +2182,13 @@ export class SecurityController {
         durationMs: this.options.maxDurationMs, maxOutputBytes: this.options.maxOutputBytes }
       const resolved = provider.resolve(operation, context)
       if (resolved.impact !== 'observe') throw new Error('Static observations cannot modify analysis state or targets')
+      if (reuseOfflineMetadata && 'format' in sample.value) {
+        const latest = view.records.findLast(item => item.kind === 'evidence' && !item.value.planId
+          && item.value.source.sessionId === sessionId && item.value.requestHash === fingerprint)
+        if (latest?.kind === 'evidence' && latest.value.method === 'static' && latest.value.observationKind === 'inventory'
+          && !latest.value.incomplete && latest.value.failure === undefined)
+          return { record: latest, collected: false }
+      }
       let result: AnalysisResult
       try { result = await this.runObserved(sessionId, callId, provider, resolved, context, async () => {
         if (operation.provider === 'tool-adapter' && operation.operation !== 'apk.inventory'

@@ -45,7 +45,7 @@ it('shows newly linked task activity in the sidebar without extra conversation c
     },
     followActivity: async function* (id: string, signal: AbortSignal) {
       activitySignal = signal
-      yield { type: 'snapshot' as const, cursor: 1, briefs: [], view: project(id), usage: [
+      yield { type: 'snapshot' as const, cursor: 1, briefs: [], view: project(id), calls: [{ checkpointId: '', total: 1, latestStart: 1, latestChange: 1 }], usage: [
         { checkpointId: '', tool: 'source', verified: true, total: 1, running: 1, completed: 0, failed: 0, cancelled: 0, unknown: 0, incomplete: 0 },
       ] }
       await new Promise<void>((resolve) => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
@@ -77,9 +77,11 @@ it('keeps the chat entry compact and shows a live count before the sidebar opens
       await new Promise<void>((resolve) => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
     }} followActivity={async function* (_id, signal) {
       signals.push(signal)
-      yield { type: 'snapshot', cursor: 1, briefs: [], view: project('Alpha'), usage: [
-        { checkpointId: '', tool: 'radare2', verified: false, total: 37, running: 1, completed: 35, failed: 1, cancelled: 0, unknown: 0, incomplete: 0 },
-      ] }
+      yield { type: 'snapshot', cursor: 1, briefs: [], view: project('Alpha'),
+        calls: [{ checkpointId: '', total: 37, latestStart: 37, latestChange: 37 }], usage: [
+          { checkpointId: '', tool: 'strings', verified: false, total: 1, running: 1, completed: 0, failed: 0, cancelled: 0, unknown: 0, incomplete: 0 },
+          { checkpointId: '', tool: 'radare2', verified: false, total: 37, running: 1, completed: 35, failed: 1, cancelled: 0, unknown: 0, incomplete: 0 },
+        ] }
       await new Promise<void>((resolve) => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
     }} />)
   const entry = await screen.findByTitle('Tools & progress')
@@ -109,7 +111,7 @@ it('reconnects the selection stream and switches to the newly selected project',
     },
     followActivity: async function* (id: string, signal: AbortSignal) {
       followed.push(id)
-      yield { type: 'snapshot' as const, cursor: 0, briefs: [], usage: [], view: project(id) }
+      yield { type: 'snapshot' as const, cursor: 0, briefs: [], calls: [], usage: [], view: project(id) }
       await new Promise<void>((resolve) => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
     },
 
@@ -141,7 +143,7 @@ it('keeps the running indicator visible for a child without counting it as a too
       yield view
       if (!signal.aborted) await new Promise<void>((resolve) => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
     }} followActivity={async function* (_id, signal) {
-      yield { type: 'snapshot', cursor: 0, briefs: [], usage: [], view }
+      yield { type: 'snapshot', cursor: 0, briefs: [], calls: [], usage: [], view }
       if (!signal.aborted) await new Promise<void>((resolve) => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
     }} />)
   await screen.findByRole('img', { name: 'Running' })
@@ -165,7 +167,7 @@ it.each(['completed', 'failed', 'cancelled', 'interrupted'] as const)('clears th
     openProgress={vi.fn()} openDashboard={vi.fn()}
     followSessionView={async function* () { yield view }}
     followActivity={async function* (_id, signal) {
-      yield { type: 'snapshot', cursor: 0, briefs: [], usage: [], view: ++connected > 1 ? finished : view }
+      yield { type: 'snapshot', cursor: 0, briefs: [], calls: [], usage: [], view: ++connected > 1 ? finished : view }
       const abort = () => { update.resolve(undefined) }
       signal.addEventListener('abort', abort, { once: true })
       try {

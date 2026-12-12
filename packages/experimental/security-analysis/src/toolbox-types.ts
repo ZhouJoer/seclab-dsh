@@ -13,6 +13,8 @@ export interface ToolboxEnvironment {
   id: string
   label: string
   kind: ToolboxInventory['kind']
+  /** Tool compatibility platform. Docker uses Linux, local and device tools use the Host OS. */
+  platform?: string
   management?: 'local' | 'managed-container' | 'external-container' | 'device'
   actions?: ('inspect' | 'start' | 'stop' | 'install')[]
 }

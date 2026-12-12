@@ -3,8 +3,9 @@ import type { Context } from '@deepseek-ai/cordis'
 import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
 import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
 import { z } from 'zod'
-import type { SecurityCheckpoint, WorkbenchView } from './model.ts'
+import { operationSchema, type SecurityCheckpoint, type WorkbenchView } from './model.ts'
 import type { ProjectCoverage } from './coverage.ts'
+import type { ToolboxEnvironment, ToolboxInventory } from '../toolbox-types.ts'
 
 /** Identifies an observed invocation rather than an analyst claim. */
 export type SecurityActivityId = Branded<'SecurityActivity'>
@@ -24,7 +25,7 @@ const briefSchema = z.object({
 }).strict()
 /** Latest visible coordinator response for one direction; it never establishes a finding. */
 export type SecurityActivityBrief = z.infer<typeof briefSchema>
-/** Counts refer to invocation records, not findings or tool installation checks. */
+/** Tool counts overlap when one observed invocation names several tools. */
 export interface SecurityToolUsage {
   checkpointId: string
   tool: string
@@ -37,17 +38,42 @@ export interface SecurityToolUsage {
   unknown: number
   incomplete: number
 }
+/** Distinct invocations in one direction. Settlements and evidence links advance the change cursor only. */
+export interface SecurityDirectionUsage {
+  checkpointId: string
+  total: number
+  latestStart: number
+  latestChange: number
+}
 /** Bounded details selected from the activity cursor visible to a client. */
 export interface SecurityActivityPage {
-  items: SecurityActivity[]
+  items: (SecurityActivity & { requestEnvironmentId?: string })[]
   next: number | null
   through: number
 }
+/** Read-only environment preview. Runtime observations are cached and never trigger inspection. */
+export interface SecurityPlacement {
+  environments: (ToolboxEnvironment & { runtime: ToolboxInventory['runtime'] })[]
+  routes: { tool: string; environmentId: string; fixed: boolean }[]
+}
 /** A subscription starts with a snapshot; subsequent frames replace only the changed projection. */
 export type SecurityActivityFrame =
-  | { type: 'snapshot'; cursor: number; view: WorkbenchView; coverage?: ProjectCoverage; usage: SecurityToolUsage[]; briefs: SecurityActivityBrief[] }
-  | { type: 'activity'; cursor: number; usage: SecurityToolUsage[]; briefs: SecurityActivityBrief[] }
-  | { type: 'project'; view: WorkbenchView; coverage?: ProjectCoverage }
+  | { type: 'snapshot'; cursor: number; view: WorkbenchView; coverage?: ProjectCoverage; placement?: SecurityPlacement; calls: SecurityDirectionUsage[]; usage: SecurityToolUsage[]; briefs: SecurityActivityBrief[] }
+  | { type: 'activity'; cursor: number; calls: SecurityDirectionUsage[]; usage: SecurityToolUsage[]; briefs: SecurityActivityBrief[] }
+  | { type: 'project'; view: WorkbenchView; coverage?: ProjectCoverage; placement?: SecurityPlacement }
+
+/** Only a complete provider request identifies its environment. Other records may contain clipped command text. */
+function invocationDetail(row: SecurityActivity): SecurityActivityPage['items'][number] {
+  if (!row.verified) return row
+  let parameters: unknown
+  try { parameters = JSON.parse(row.parameters) }
+  catch (error) {
+    if (error instanceof SyntaxError) return row
+    throw error
+  }
+  const operation = operationSchema.safeParse(parameters)
+  return operation.success ? { ...row, requestEnvironmentId: operation.data.environmentId } : row
+}
 
 /** Serialized activity persistence; committed changes wake project-scoped followers. */
 export class SecurityActivityStore {
@@ -270,9 +296,19 @@ export class SecurityActivityStore {
    * @returns separate counts for verified requests and unverified tool references.
    */
   usage(project: string): SecurityToolUsage[] {
+    return this.summarize(project).usage
+  }
+
+  private summarize(project: string) {
     const groups = new Map<string, SecurityToolUsage>()
+    const directions = new Map<string, SecurityDirectionUsage>()
     for (const row of this.records.values()) {
       if (row.projectId !== project) continue
+      const direction = directions.get(row.checkpointId) ?? { checkpointId: row.checkpointId, total: 0, latestStart: 0, latestChange: 0 }
+      direction.total++
+      direction.latestStart = Math.max(direction.latestStart, row.startCursor)
+      direction.latestChange = Math.max(direction.latestChange, row.cursor)
+      directions.set(row.checkpointId, direction)
       for (const tool of row.tools) {
         const key = JSON.stringify([row.checkpointId, tool, row.verified])
         const group = groups.get(key) ?? { checkpointId: row.checkpointId, tool, verified: row.verified,
@@ -282,7 +318,7 @@ export class SecurityActivityStore {
         groups.set(key, group)
       }
     }
-    return [...groups.values()]
+    return { usage: [...groups.values()], calls: [...directions.values()] }
   }
 
   /** Read bounded details, retaining the client's first-page cutoff across pagination.
@@ -297,7 +333,7 @@ export class SecurityActivityStore {
     const selected = [...this.records.values()].filter(row => row.projectId === project && row.checkpointId === checkpointId
       && row.startCursor <= through)
     selected.sort((a, b) => b.startCursor - a.startCursor)
-    return { items: structuredClone(selected.slice(offset, offset + limit)), through,
+    return { items: structuredClone(selected.slice(offset, offset + limit).map(invocationDetail)), through,
       next: offset + limit < selected.length ? offset + limit : null }
   }
 
@@ -319,13 +355,13 @@ export class SecurityActivityStore {
     const aborted = () =>{  wake() }
     signal.addEventListener('abort', aborted, { once: true })
     try {
-      yield { type: 'snapshot', cursor: this.cursor, view: view(), usage: this.usage(project), briefs: this.projectBriefs(project) }
+      yield { type: 'snapshot', cursor: this.cursor, view: view(), ...this.summarize(project), briefs: this.projectBriefs(project) }
       while (!signal.aborted && !this.closing) {
         const pending = Promise.withResolvers<void>()
         wake = () =>{  pending.resolve() }
         if (dirty.activity) {
           dirty.activity = false
-          yield { type: 'activity', cursor: this.cursor, usage: this.usage(project), briefs: this.projectBriefs(project) }
+          yield { type: 'activity', cursor: this.cursor, ...this.summarize(project), briefs: this.projectBriefs(project) }
         }
         else if (dirty.project) { dirty.project = false; yield { type: 'project', view: view() } }
         else await pending.promise

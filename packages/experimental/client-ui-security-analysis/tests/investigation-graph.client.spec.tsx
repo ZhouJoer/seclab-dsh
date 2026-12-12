@@ -14,7 +14,7 @@ it('keeps the checkpoint summary in the inspector when the closing brief is only
   vi.stubGlobal('matchMedia', () => ({ matches: true }))
   render(<InvestigationGraph renderFactorySlot={() => null} view={archiveCheckpointFixture()} project="project"
     t={makeTranslate(en, common)} projectArtifact={vi.fn()} openChild={vi.fn()} openPlans={vi.fn()}
-    activity={{ usage: [], connected: true, error: '', retry: vi.fn(), briefs: [
+    activity={{ calls: [], usage: [], connected: true, error: '', retry: vi.fn(), briefs: [
       { projectId: 'project', checkpointId: 'directory', updatedAt: 3, text: '## Closing notes', next: '' },
     ] }} />)
   fireEvent.click(screen.getByRole('button', { name: /Read archive directory/u }))
@@ -30,7 +30,7 @@ it('follows replacements, dependencies and evidence while keeping past dispositi
   const read = vi.fn(async () => JSON.stringify({ text: 'Archive entry details', truncated: false }))
   render(<InvestigationGraph renderFactorySlot={() => null} view={archiveJudgmentFixture()} project="project"
     t={makeTranslate(en, common)} projectArtifact={read} openChild={vi.fn()} openPlans={vi.fn()}
-    activity={{ usage: [], briefs: [], connected: true, error: '', retry: vi.fn() }} />)
+    activity={{ calls: [], usage: [], briefs: [], connected: true, error: '', retry: vi.fn() }} />)
   fireEvent.click(screen.getByRole('button', { name: /Superseded.*appendix is missing/u }))
   const detail = within(screen.getByRole('complementary'))
   fireEvent.click(detail.getByRole('button', { name: /Replaced by.*Current judgment/u }))
@@ -58,7 +58,7 @@ it('links the cited direction version and keeps the original excerpt when that d
   const view = archiveJudgmentFixture()
   const graph = () => <InvestigationGraph renderFactorySlot={() => null} view={{ ...view }} project="project"
     t={makeTranslate(en, common)} projectArtifact={vi.fn()} openChild={vi.fn()} openPlans={vi.fn()}
-    activity={{ usage: [], briefs: [], connected: true, error: '', retry: vi.fn() }} />
+    activity={{ calls: [], usage: [], briefs: [], connected: true, error: '', retry: vi.fn() }} />
   const panel = render(graph())
   fireEvent.click(screen.getByRole('button', { name: /Progress at the time.*Read archive directory/u }))
   const detail = within(screen.getByRole('complementary'))
@@ -75,14 +75,37 @@ it('links the cited direction version and keeps the original excerpt when that d
   expect(detail.getByText('The four pages have not been read.')).toBeTruthy()
 })
 
-it('wraps a crowded stage column into bounded-height sub-columns', () => {
+it('keeps adjacent stages clear of every wrapped column', () => {
   const checks = Array.from({ length: 10 }, (_, index) => `check:${index}`)
-  const placed = investigationPositions(JSON.stringify({ columns: [['asset:root'], checks, [], []] }))
+  const validation = Array.from({ length: 5 }, (_, index) => `validation:${index}`)
+  const placed = investigationPositions(JSON.stringify({ columns: [['asset:root'], checks, validation, ['outcome']] }))
   const points = checks.map(id => placed.get(id)!)
   expect(new Set(points.map(point => point.x)).size).toBe(3)
   expect(Math.max(...points.map(point => point.y)) - Math.min(...points.map(point => point.y))).toBeLessThan(600)
   expect(placed.get('asset:root')).toEqual({ x: 0, y: 0 })
-  expect(placed.get('check:0')!.x).toBeGreaterThan(placed.get('asset:root')!.x)
+  const stageStride = placed.get('check:0')!.x - placed.get('asset:root')!.x
+  expect(stageStride).toBeGreaterThan(240)
+  expect(placed.get('validation:0')!.x - placed.get('check:9')!.x).toBe(stageStride)
+  expect(placed.get('outcome')!.x - placed.get('validation:4')!.x).toBe(stageStride)
+})
+
+it('filters directions by active calls even after a later direction has been saved', () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: true }))
+  const view = investigationFixture()
+  const graph = (running: 0 | 1) => <InvestigationGraph renderFactorySlot={() => null} view={view} project="project"
+    t={makeTranslate(en, common)} projectArtifact={vi.fn()} openChild={vi.fn()} openPlans={vi.fn()}
+    activity={{ calls: [], briefs: [], connected: true, error: '', retry: vi.fn(), usage: [
+      { checkpointId: 'first', tool: 'source', verified: true, total: 1, running,
+        completed: 1 - running, failed: 0, cancelled: 0, unknown: 0, incomplete: 0 },
+    ] }} />
+  const panel = render(graph(1))
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'running' } })
+  expect(screen.getByRole('button', { name: /Running.*Locate entry point/u })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: /Inspect authorization/u })).toBeNull()
+  expect(screen.getByText('Inspect authorization')).toBeTruthy()
+  panel.rerender(graph(0))
+  expect(screen.getByText(en.graphNoMatches)).toBeTruthy()
+  expect(screen.queryByText(en.running, { selector: 'span' })).toBeNull()
 })
 
 it('opens a finding, its basis check and the original observation in three selections without changing the project', async () => {
@@ -90,7 +113,7 @@ it('opens a finding, its basis check and the original observation in three selec
   const read = vi.fn(async () => JSON.stringify({ text: 'invoice.owner is never compared', truncated: true }))
   const view = investigationFixture()
   render(<InvestigationGraph renderFactorySlot={() => null} view={view} project="project" t={makeTranslate(en, common)} projectArtifact={read}
-    activity={{ usage: [], briefs: [], connected: true, error: '', retry: vi.fn() }} openChild={vi.fn()} openPlans={vi.fn()} />)
+    activity={{ calls: [], usage: [], briefs: [], connected: true, error: '', retry: vi.fn() }} openChild={vi.fn()} openPlans={vi.fn()} />)
   expect(read).not.toHaveBeenCalled()
   const finding = screen.getAllByRole('button').find(button => button.textContent?.includes('Missing ownership check'))!
   fireEvent.click(finding)
@@ -111,7 +134,7 @@ it('retains a selected folded observation through view updates and discards a la
   vi.stubGlobal('matchMedia', () => ({ matches: true }))
   const pending = Promise.withResolvers<string>()
   const props = { view: investigationFixture(), project: 'project', t: makeTranslate(en, common), projectArtifact: vi.fn(() => pending.promise),
-    activity: { usage: [], briefs: [], connected: true, error: '', retry: vi.fn() }, openChild: vi.fn(), openPlans: vi.fn() }
+    activity: { calls: [], usage: [], briefs: [], connected: true, error: '', retry: vi.fn() }, openChild: vi.fn(), openPlans: vi.fn() }
   const mounted = render(<InvestigationGraph renderFactorySlot={() => null} {...props} />)
   fireEvent.click(screen.getAllByRole('button').find(button => button.textContent?.includes('Missing ownership check'))!)
   fireEvent.click(within(screen.getByRole('complementary')).getByRole('button', { name: /Partial response/ }))
@@ -127,7 +150,7 @@ it('keeps an explicitly focused card visible and explains a binary preview', asy
   vi.stubGlobal('matchMedia', () => ({ matches: true }))
   render(<InvestigationGraph renderFactorySlot={() => null} view={investigationFixture()} project="project" t={makeTranslate(en, common)}
     projectArtifact={async () => JSON.stringify({ text: '', truncated: false, binary: true })}
-    activity={{ usage: [], briefs: [], connected: true, error: '', retry: vi.fn() }} openChild={vi.fn()} openPlans={vi.fn()} />)
+    activity={{ calls: [], usage: [], briefs: [], connected: true, error: '', retry: vi.fn() }} openChild={vi.fn()} openPlans={vi.fn()} />)
   const check = screen.getAllByRole('button').find(button => button.textContent?.includes('Read handler'))!
   fireEvent.click(check)
   const detail = screen.getByRole('complementary')

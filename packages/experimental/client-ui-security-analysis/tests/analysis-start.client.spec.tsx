@@ -136,6 +136,8 @@ it('requires an explicit nonlocal choice and never submits after an import failu
   expect(screen.getByRole('button', { name: zh.startAnalysis }).hasAttribute('disabled')).toBe(true)
   expect(screen.getByText(zh.analysisOptions).closest('details')?.open).toBe(true)
   fireEvent.change(screen.getByLabelText(zh.environment), { target: { value: 'container' } })
+  expect(screen.getByText(zh.runOn + ' Container')).toBeTruthy()
+  expect(screen.queryByText(new RegExp(zh.additionalEnvironment))).toBeNull()
   api.prepare.mockRejectedValueOnce(new Error('Material exceeds limit'))
   fireEvent.click(screen.getByRole('button', { name: zh.startAnalysis }))
   await screen.findByRole('alert')
@@ -162,6 +164,8 @@ it('prefers a Docker environment for a declared HTTP target and adds the local b
   const targets = screen.getByText(zh.httpTargets).closest('details')!
   targets.open = true
   fireEvent.change(screen.getByLabelText(zh.httpOrigin), { target: { value: 'http://127.0.0.1:18082/' } })
+  expect(screen.getByText(zh.runOn + ' Container')).toBeTruthy()
+  expect(screen.getByText(zh.additionalEnvironment + ' Host')).toBeTruthy()
   fireEvent.change(screen.getByLabelText(zh.analysisRequest), { target: { value: 'Capture the flags' } })
   fireEvent.click(screen.getByRole('button', { name: zh.startAnalysis }))
   await waitFor(() => { expect(api.started).toHaveBeenCalledOnce() })

@@ -64,12 +64,12 @@ import { installNativeAnalysis } from './native-analysis.ts'
 import { installActivityObserver } from './activity-observer.ts'
 import { SecurityActivityStore, type SecurityActivityFrame, type SecurityActivityPage } from './workbench/activity.ts'
 import { analysisDirectory, ANALYSIS_FILES_GUIDANCE } from './analysis-workspace.ts'
-import { TOOL_DISCOVERY_GUIDANCE } from './analysis-tools.ts'
+import { fileDecisionContext, TOOL_DISCOVERY_GUIDANCE } from './analysis-tools.ts'
 import { ToolCatalog, type ToolCatalogSnapshot, type ToolPackPreview } from './tool-catalog.ts'
 import { discoverTools, toolPreferencesSchema, type ToolPreferences, type ToolPreferenceOptions } from './tool-definitions.ts'
 import { LocalToolConfiguration, browseToolFiles, toolConfigurationInput } from './tool-configuration.ts'
 import { ghidraJavaExecutable, ghidraLauncherPin } from './ghidra-launcher.ts'
-import { compactToolInventory, modelToolDefinition, modelToolInventory, toolAdapters } from './tool-adapter-catalog.ts'
+import { compactToolInventory, modelToolDefinition, modelToolInventory, offlineMetadataTools, toolAdapters } from './tool-adapter-catalog.ts'
 import { ToolAdapterProvider, type ToolAdapterLimits } from './tool-adapter-provider.ts'
 import { registerToolAdapters } from './tool-adapter-tools.ts'
 import { adapterResultPage } from './tool-adapter-results.ts'
@@ -83,7 +83,8 @@ import { ToolInstallationSelections } from './tool-installation-settings.ts'
 import { listGhidraHeadlessCaches, removeGhidraHeadlessCache, type GhidraHeadlessCache } from './ghidra-headless.ts'
 import { toolInstallationConfig, type ToolInstallationConfig } from './tool-installation-config.ts'
 export { SecurityToolInstallations } from './tool-installations.ts'
-import { toolboxEnvironment, toolHealth } from './tool-health.ts'
+import { inventoryTools, toolboxEnvironment, toolHealth } from './tool-health.ts'
+import { toolLocation } from './workbench/process.ts'
 import { modelPage, recordDetail, commandReceipt, sourceEvidenceLines, type CommandReceipt } from './workbench/model-view.ts'
 import { SourceProvider } from './workbench/source.ts'
 import { BinaryProvider } from './workbench/binary.ts'
@@ -1173,6 +1174,8 @@ export default class SecurityWorkbench extends TypertRemoteService {
       if (message.source.kind !== 'user' || !('rpcId' in message.source)) return
       await this.prepareAnalysis(agent)
     })
+    // Current-turn results already reach the model directly. Keep the earlier evidence index stable between tool calls.
+    const fileDecisions = new Map<SessionId, { scope: string; text: string }>()
     ctx.on('session/event', (session, event) => {
       if (event.type === 'assistant/message') {
         const content = event.data.message.content
@@ -1193,6 +1196,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
         }
       }
       if (event.type === 'turn/start' || event.type === 'turn/end') {
+        fileDecisions.delete(session.id)
         this.turnBriefs.delete(session.id)
         this.intakeCandidates.delete(session.id)
       } else if (event.type === 'user/message') {
@@ -1208,7 +1212,11 @@ export default class SecurityWorkbench extends TypertRemoteService {
         if (candidate?.message.id === event.data.id) candidate.committed = true
       }
     })
-    ctx.on('agent/disposed', ({ agent }) => { this.intakeCandidates.delete(agent.id); this.turnBriefs.delete(agent.id) })
+    ctx.on('agent/disposed', ({ agent }) => {
+      this.intakeCandidates.delete(agent.id)
+      this.turnBriefs.delete(agent.id)
+      fileDecisions.delete(agent.id)
+    })
     ctx.on('tools/execute', async (exec, next) => {
       if (!exec.agent || exec.signal.aborted) return next()
       const agent = exec.agent
@@ -1302,6 +1310,29 @@ export default class SecurityWorkbench extends TypertRemoteService {
       text: ({ agent }) => {
         const directory = agent && analysisDirectory(agent.session.header.cwd, this.controller?.binding(agent.id))
         return directory ? 'Generated analysis files: analysisDirectory=' + JSON.stringify(directory.replaceAll('\\', '/')) + '. User-requested deliverables follow the requested layout.' : ''
+      },
+    })
+    ctx.systemPrompt.context({ name: 'security:file-decisions', order: ctx.systemPrompt.getContextOrder('SANDBOX_POLICY'),
+      interpolate: false,
+      text: ({ agent }) => {
+        if (!agent || !this.controller) return ''
+        const binding = this.controller.binding(agent.id)
+        if (!binding) return ''
+        const scope = JSON.stringify([binding.engagementId, binding.role, binding.assetIds])
+        const prior = fileDecisions.get(agent.id)
+        if (prior?.scope === scope) return prior.text
+        const view = this.controller.view(agent.id)
+        const project = view.records.find(item => item.kind === 'engagement')?.value
+        if (!project || project.stopped || !view.records.some(item => item.kind === 'asset' && 'format' in item.value)) return ''
+        const selection = this.controller.moduleSelection(agent.id)
+        const available = this.toolConfiguration.taskAdapters(project.environmentIds).filter(adapter =>
+          offlineMetadataTools.has(adapter.id) && moduleAllowsTool(adapter.toolName, selection)
+          && adapter.operations.some(operation => canObserve(binding.role, 'tool-adapter', adapter.id + '.' + operation))
+          && ['ready', 'unchecked'].includes(this.adapterHealth(adapter).status))
+        const ids = new Set(available.map(adapter => adapter.id))
+        const text = fileDecisionContext(view, ids, config.activityPageSize, config.modelResultBytes)
+        if (agent.status === 'running') fileDecisions.set(agent.id, { scope, text })
+        return text
       },
     })
     ctx.systemPrompt.context({ name: 'security:tool-preferences', order: ctx.systemPrompt.getContextOrder('SANDBOX_POLICY'),
@@ -2228,7 +2259,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
     const observed = measured?.key === this.toolObservationKey(environment) ? measured.inventory : undefined
     return { environments: environments.map(toolboxEnvironment), inventory: {
       environmentId: environment.id, kind: environment.kind, runtime: 'unchecked', detail: '', checkedAt: 0,
-      workdir: environment.cwd, ...observed, tools: catalog.tools.map((tool) => {
+      ...toolLocation(environment), ...observed, tools: inventoryTools(environment, catalog.tools).map((tool) => {
         const row = observed?.tools.find(item => item.id === tool.id)
         if (row) return row
         const pin = environment.tools.find(pin => pin.id === tool.id)
@@ -2496,6 +2527,18 @@ export default class SecurityWorkbench extends TypertRemoteService {
     }
     return result
   }
+  private placement(view: WorkbenchView) {
+    const ids = view.records.find(item => item.kind === 'engagement')?.value.environmentIds ?? []
+    const routes = this.toolConfiguration.taskAdapters(ids).flatMap(adapter =>
+      offlineMetadataTools.has(adapter.id) && adapter.environmentId && adapter.status === 'unchecked'
+        ? [{ tool: adapter.id, environmentId: adapter.environmentId, fixed: adapter.bindingSource !== 'none' }] : [])
+    const environments = this.config.environments.filter(env => ids.includes(env.id)).map((env) => {
+      const observation = this.toolObservations.get(env.id)
+      const runtime = observation?.key === this.toolObservationKey(env) ? observation.inventory.runtime : 'unchecked' as const
+      return { ...toolboxEnvironment(env), runtime }
+    })
+    return { environments, routes }
+  }
   /** Follow committed activity and research directions for an authenticated operator.
    * @param projectId - selected project.
    * @param signal - subscription cancellation.
@@ -2509,7 +2552,14 @@ export default class SecurityWorkbench extends TypertRemoteService {
     const journal = this.journal
     for await (const frame of this.activity.follow(projectId, () => controller.projectView(projectId),
       listener => journal.subscribe(projectId, listener), AbortSignal.any([signal, this.shutdown.signal]))) {
-      yield frame.type === 'activity' ? frame : { ...frame, coverage: deriveProjectCoverage(frame.view.records, frame.view.revision) }
+      if (frame.type === 'activity') { yield frame; continue }
+      let placement
+      try { placement = this.placement(frame.view) }
+      catch (error) {
+        this.ctx.logger.warn('Cannot preview task environments: %s', String(error))
+      }
+      yield { ...frame, ...(placement ? { placement } : {}),
+        coverage: deriveProjectCoverage(frame.view.records, frame.view.revision) }
     }
   }
   /** Read committed skill exposure and loads for current and historical task Sessions.

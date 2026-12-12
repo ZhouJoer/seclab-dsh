@@ -11,10 +11,40 @@ import { en } from '../src/client/locales.ts'
 import { archiveCheckpointFixture, archiveJudgmentFixture, investigationFixture } from './investigation-fixture.client.ts'
 
 afterEach(cleanup)
+it('shows offline choices, warns about newer calls and reopens a failed page without losing the direction', async () => {
+  const view = archiveCheckpointFixture()
+  const direction = view.records.find(item => item.kind === 'checkpoint')!.value
+  direction.activityCursor = 1
+  view.records.unshift(recordSchema.parse({ kind: 'engagement', value: { id: 'project', title: 'Archive',
+    objective: 'Check the directory', environmentIds: ['local', 'box'], stopped: false, maxAttempts: 3 } }))
+  const activityDetails = vi.fn(async () => ({ items: [], next: null, through: 3 }))
+    .mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ items: [], next: null, through: 2 })
+  render(<ActivityTimeline project="project" view={view} openChild={vi.fn()} activityDetails={activityDetails}
+    activity={{ connected: true, usage: [], briefs: [], error: '', retry: vi.fn(),
+      calls: [{ checkpointId: direction.id, total: 1, latestStart: 2, latestChange: 3 }],
+      placement: { environments: [{ id: 'local', label: 'Host', kind: 'local', platform: 'win32', runtime: 'ready' },
+        { id: 'box', label: 'Fixture', kind: 'docker', platform: 'linux', runtime: 'unchecked' }],
+      routes: [{ tool: 'file', environmentId: 'box', fixed: false }, { tool: 'nm', environmentId: 'local', fixed: true }] } }}
+    skillUsage={async () => ({ items: [], unavailableSessions: [], unattributedReads: 0 })} t={makeTranslate(en, common)} />)
+  expect(screen.getByText(/Host · Windows/)).toBeTruthy()
+  expect(screen.getByText(/Fixture · Linux/)).toBeTruthy()
+  fireEvent.click(screen.getByText(en.activityRoutes))
+  expect(screen.getByText('file → box').parentElement?.textContent).toContain(en.activityAuto)
+  expect(screen.getByText('nm → local').parentElement?.textContent).toContain(en.activityFixed)
+  expect(screen.getByText(en.activitySince)).toBeTruthy()
+  fireEvent.click(screen.getByText(en.activityDetails))
+  await screen.findByText(en.activityDetailsFailed)
+  fireEvent.click(screen.getByText(en.activityRefresh))
+  await screen.findByText(en.activityStale)
+  fireEvent.click(screen.getByText(en.activityRefresh))
+  await waitFor(() => { expect(screen.queryByText(en.activityStale)).toBeNull() })
+  expect(activityDetails).toHaveBeenCalledTimes(3)
+})
+
 it('retains the observed archive scope beside a later closing note', async () => {
   const view = archiveCheckpointFixture()
   render(<ActivityPanel project="project" view={view} changed={vi.fn()} openChild={vi.fn()}
-    followActivity={async function* () { yield { type: 'snapshot', view, cursor: 1, usage: [],
+    followActivity={async function* () { yield { type: 'snapshot', view, cursor: 1, calls: [], usage: [],
       briefs: [{ projectId: 'project', checkpointId: 'directory', updatedAt: 3, text: 'Reading paused.', next: '' }] } }}
     skillUsage={async () => ({ items: [], unavailableSessions: [], unattributedReads: 0 })}
     activityDetails={async () => ({ items: [], next: null, through: 0 })}
@@ -36,7 +66,7 @@ it('shows historical scope at its saved revision when the current note changes o
   const earlier = { ...current, revision: 2, observation: { ...current.observation, unknown: 'The appendix length still needs checking.' } }
   const timeline = (history?: WorkbenchView['observationHistory']) => <ActivityTimeline project="project"
     view={history ? { ...view, revision: 7, observationHistory: history } : view}
-    activity={{ connected: true, usage: [], briefs: [], error: '', retry: vi.fn() }} openChild={vi.fn()}
+    activity={{ connected: true, calls: [], usage: [], briefs: [], error: '', retry: vi.fn() }} openChild={vi.fn()}
     skillUsage={async () => ({ items: [], unavailableSessions: [], unattributedReads: 0 })}
     activityDetails={async () => ({ items: [], next: null, through: 0 })} t={makeTranslate(en, common)} />
   const panel = render(timeline())
@@ -68,7 +98,7 @@ it('shows historical scope at its saved revision when the current note changes o
 it('keeps withdrawn premises and superseded judgments labeled in project progress', async () => {
   const openEvidence = vi.fn()
   const timeline = (view: WorkbenchView) => <ActivityTimeline project="project" view={view}
-    activity={{ connected: true, usage: [], briefs: [], error: '', retry: vi.fn() }} openChild={vi.fn()} openEvidence={openEvidence}
+    activity={{ connected: true, calls: [], usage: [], briefs: [], error: '', retry: vi.fn() }} openChild={vi.fn()} openEvidence={openEvidence}
     skillUsage={async () => ({ items: [], unavailableSessions: [], unattributedReads: 0 })}
     activityDetails={async () => ({ items: [], next: null, through: 0 })} t={makeTranslate(en, common)} />
   const panel = render(timeline(archiveCheckpointFixture()))
@@ -105,7 +135,7 @@ it('updates counts during a turn without adding a stage and preserves a return t
   let deliver: (frame: SecurityActivityFrame) => void = () => { throw new Error('Subscription not ready') }
   const changed = vi.fn()
   const followActivity = async function* (_project: string, signal: AbortSignal) {
-    yield { type: 'snapshot' as const, briefs: [], view, cursor: 0, usage: [] }
+    yield { type: 'snapshot' as const, briefs: [], view, cursor: 0, calls: [], usage: [] }
     while (!signal.aborted) {
       const pending = Promise.withResolvers<SecurityActivityFrame | undefined>()
       deliver = (frame) =>{  pending.resolve(frame) }
@@ -125,9 +155,9 @@ it('updates counts during a turn without adding a stage and preserves a return t
   await screen.findByText('Live updates')
   const usage = { checkpointId: 'third', tool: 'ghidra', verified: true, total: 1, running: 1,
     completed: 0, failed: 0, cancelled: 0, unknown: 0, incomplete: 0 }
-  await act(async () => { deliver({ type: 'activity', briefs: [], cursor: 1, usage: [usage] }) })
+  await act(async () => { deliver({ type: 'activity', briefs: [], cursor: 1, calls: [{ checkpointId: 'third', total: 1, latestStart: 1, latestChange: 1 }], usage: [usage] }) })
   expect(screen.getByRole('group', { name: 'ghidra ×1' }).textContent).toContain('Running 1')
-  await act(async () => { deliver({ type: 'activity', briefs: [], cursor: 2, usage: [{ ...usage, running: 0, failed: 1 }] }) })
+  await act(async () => { deliver({ type: 'activity', briefs: [], cursor: 2, calls: [{ checkpointId: 'third', total: 1, latestStart: 1, latestChange: 2 }], usage: [{ ...usage, running: 0, failed: 1 }] }) })
   expect(screen.getByRole('group', { name: 'ghidra ×1' }).textContent).toContain('Failed 1')
   expect(screen.getAllByRole('heading', { level: 4 })).toHaveLength(3)
   expect(screen.getAllByText('A new caller needs inspection').every(element => !element.closest('details'))).toBe(true)
@@ -142,7 +172,7 @@ it('combines totals while retaining confirmed and unverified identities', async 
   const usage = { checkpointId: 'first', tool: 'radare2', verified: true, total: 1, running: 0,
     completed: 1, failed: 0, cancelled: 0, unknown: 0, incomplete: 0 }
   const followActivity = async function* () {
-    yield { type: 'snapshot' as const, briefs: [], view, cursor: 1, usage: [usage,
+    yield { type: 'snapshot' as const, briefs: [], view, cursor: 1, calls: [{ checkpointId: 'first', total: 3, latestStart: 3, latestChange: 3 }], usage: [usage,
       { ...usage, verified: false, total: 2, completed: 1, failed: 1 }] }
   }
   render(<ActivityPanel project="project" view={view} changed={() => {}} followActivity={followActivity}
@@ -178,8 +208,8 @@ it('aborts an old project stream and ignores its late frames', async () => {
   await waitFor(() =>{  expect(waits).toHaveLength(2) })
   expect(waits[0]!.signal.aborted).toBe(true)
   await act(async () => {
-    waits[0]!.done.resolve({ type: 'snapshot', briefs: [], cursor: 1, usage: [], view: { revision: 99, records: [] } })
-    waits[1]!.done.resolve({ type: 'snapshot', briefs: [], cursor: 2, usage: [], view: { revision: 2, records: [] } })
+    waits[0]!.done.resolve({ type: 'snapshot', briefs: [], cursor: 1, calls: [], usage: [], view: { revision: 99, records: [] } })
+    waits[1]!.done.resolve({ type: 'snapshot', briefs: [], cursor: 2, calls: [], usage: [], view: { revision: 2, records: [] } })
   })
   expect(props.changed).toHaveBeenCalledExactlyOnceWith({ revision: 2, records: [] })
 })

@@ -13,7 +13,7 @@ export type { AnalysisScript, AnalysisScriptId, AnalysisScriptKind, AnalysisScri
 export type { WorkbenchView, SecurityRecord, AnalysisOperation } from './workbench/model.ts'
 export type { SecurityDelegation, SecurityDelegationId } from './workbench/model.ts'
 export type { CheckCoverage, ProjectCoverage } from './workbench/coverage.ts'
-export type { SecurityActivity, SecurityActivityBrief, SecurityActivityFrame, SecurityActivityPage, SecurityToolUsage } from './workbench/activity.ts'
+export type { SecurityActivity, SecurityActivityBrief, SecurityActivityFrame, SecurityActivityPage, SecurityDirectionUsage, SecurityPlacement, SecurityToolUsage } from './workbench/activity.ts'
 export type { SecurityCommand } from './workbench/commands.ts'
 export type { ToolboxDirectory, ToolboxInventory, ToolboxTool, ToolboxAdapter, ToolboxConfiguration, ToolboxConfigurationResult, ToolboxFiles, ToolboxInstallation } from './toolbox-types.ts'
 export type { ToolboxCheck, ToolboxEnvironment } from './toolbox-types.ts'

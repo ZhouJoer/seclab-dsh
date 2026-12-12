@@ -72,10 +72,10 @@ export function ConversationProgressEntry(props: EntryProps) {
             setView(previous => frame.view.revision >= previous.revision ? frame.view : previous)
           }
           if (frame.type === 'project') continue
-          setCount(frame.usage.reduce((sum, row) => sum + row.total, 0))
+          setCount(frame.calls.reduce((sum, row) => sum + row.total, 0))
           setRunning(frame.usage.some(row => row.running > 0))
         }
-        if (!abort.signal.aborted) setCount(undefined)
+        if (!abort.signal.aborted) { setCount(undefined); setRunning(false) }
       } catch (_error) { if (!abort.signal.aborted) { setCount(undefined); setRunning(false) } }
     })()
     return () => { abort.abort() }
@@ -84,7 +84,7 @@ export function ConversationProgressEntry(props: EntryProps) {
   return <div className={css.progressLauncher}>
     <button title={props.t('activityEntry')} onClick={() => { props.openProgress() }}>
       <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 12V8m5 4V3m5 9V6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>
-      {props.t('activityTools')} <span className={css.countBadge}>{error ? '—' : count ?? '—'}</span>
+      {props.t('activityCalls')} <span className={css.countBadge}>{error ? '—' : count ?? '—'}</span>
       {(running || childRunning) && <span className={css.runningDot} role="img" aria-label={props.t('running')} />}
     </button>
     <button onClick={() => { props.openDashboard(project, props.sessionId) }}>{props.t('dashboardEntry')}</button>

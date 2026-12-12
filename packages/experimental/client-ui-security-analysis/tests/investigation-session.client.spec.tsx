@@ -3,7 +3,7 @@
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type { WorkbenchView } from '@deepseek-ai/dsh-experimental-security-analysis/client'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import { en as common } from '@deepseek-ai/dsh-client-locale/src/locales/en.ts'
@@ -25,12 +25,13 @@ it('projects the canonical recorded Session result with its saved relationships'
   if (!recorded?.data.message) throw new Error('Missing recorded report result')
   const result = JSON.parse(recorded.data.message.content.map(block => block.text).join('')) as { restoredProject: WorkbenchView }
   result.restoredProject.records = result.restoredProject.records.map(record => recordSchema.parse(record))
-  expect(investigation(result.restoredProject).edges.map(edge => edge.relation))
-    .toEqual([])
+  const graph = investigation(result.restoredProject)
+  expect(graph.edges.map(edge => edge.relation)).toEqual([])
   vi.stubGlobal('matchMedia', () => ({ matches: true }))
-  render(<InvestigationGraph renderFactorySlot={() => null} view={result.restoredProject} project="recorded" t={makeTranslate(en, common)}
-    projectArtifact={vi.fn()} openChild={vi.fn()} openPlans={vi.fn()}
-    activity={{ usage: [], briefs: [], connected: true, error: '', retry: vi.fn() }} />)
+  const props = { renderFactorySlot: () => null, view: result.restoredProject, project: 'recorded', t: makeTranslate(en, common),
+    projectArtifact: vi.fn(), openChild: vi.fn(), openPlans: vi.fn() }
+  const activity = { calls: [], usage: [], briefs: [], connected: true, error: '', retry: vi.fn() }
+  const panel = render(<InvestigationGraph {...props} activity={activity} />)
   expect(screen.getAllByRole('button').map(button => button.textContent)).toMatchInlineSnapshot(`
     [
       "Investigation",
@@ -43,4 +44,16 @@ it('projects the canonical recorded Session result with its saved relationships'
       "Conclusions · Research direction补充侦察已导入混合材料，尚无安全结论。",
     ]
   `)
+
+  const latest = result.restoredProject.records.filter(record => record.kind === 'checkpoint').at(-1)!
+  const call = { checkpointId: latest.value.id, tool: 'source', verified: true,
+    total: 1, running: 1, completed: 0, failed: 0, cancelled: 0, unknown: 0, incomplete: 0 }
+  panel.rerender(<InvestigationGraph {...props} activity={{ ...activity, usage: [call] }} />)
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'running' } })
+  expect(screen.getAllByRole('button', { name: /Research direction/u }).map(button => button.textContent)).toMatchInlineSnapshot(`
+    [
+      "Conclusions · Research direction · Running补充侦察已导入混合材料，尚无安全结论。",
+    ]
+  `)
+  expect(screen.getByText(en.running, { selector: 'span' })).toBeTruthy()
 })

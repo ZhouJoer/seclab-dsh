@@ -2,6 +2,7 @@
 import { z } from 'zod'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { AdapterResult } from './tool-adapter-results.ts'
+import { fitAdapterItems } from './adapter-item-budget.ts'
 
 const count = z.number().int().nonnegative()
 const abi = z.union([z.literal('disabled'), z.object({ policy: z.string().max(64), functions: count, definitions: count }).strict()])
@@ -62,7 +63,7 @@ export function retainGhidraEvidence(result: Omit<AdapterResult, 'raw'>, raw: Re
   const process = raw.process && typeof raw.process === 'object' && !Array.isArray(raw.process) ? raw.process : null
   const flags = { processOutput: process?.truncated === true, diagnostics: false, analysisProfile: false, items: false }
   const retainedRaw: Record<string, JsonValue> = { ...raw, truncation: flags }
-  const saved = { ...result, items: [...result.items], raw: retainedRaw }
+  const saved = { ...result, raw: retainedRaw }
   let bytes = Buffer.from(JSON.stringify(saved))
   if (bytes.length > maxBytes && process && (process.stdout || process.stderr)) {
     flags.processOutput = true
@@ -83,11 +84,14 @@ export function retainGhidraEvidence(result: Omit<AdapterResult, 'raw'>, raw: Re
     saved.raw.selected = null
     bytes = Buffer.from(JSON.stringify(saved))
   }
-  while (bytes.length > maxBytes && saved.items.length) {
+  if (bytes.length > maxBytes && saved.items.length) {
     flags.items = true
     saved.incomplete = true
-    saved.items.pop()
-    saved.raw.nextOffset = offset !== undefined && saved.items.length ? offset + saved.items.length : null
+    const nextOffset = (count: number) => offset !== undefined && count ? offset + count : null
+    saved.raw.nextOffset = nextOffset(0)
+    const metadataBytes = Buffer.byteLength(JSON.stringify({ ...saved, items: [] }))
+    saved.items = fitAdapterItems(saved.items.slice(0, -1), maxBytes - metadataBytes, nextOffset)
+    saved.raw.nextOffset = nextOffset(saved.items.length)
     bytes = Buffer.from(JSON.stringify(saved))
   }
   if (bytes.length > maxBytes) throw new Error('Ghidra query metadata exceeds the evidence budget')

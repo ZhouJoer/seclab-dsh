@@ -107,6 +107,19 @@ it('keeps unverified CLI candidates separate and recovers interrupted work witho
   expect(recovered.usage('foreign')).toEqual([])
 })
 
+it('shows the recorded environment only for complete verified provider requests', async () => {
+  const { activity } = await harness()
+  const parameters = JSON.stringify({ provider: 'source', operation: 'read', environmentId: 'local', assetId: 'example',
+    parameters: { path: 'notes.txt' }, impact: 'observe' })
+  await activity.start({ ...invocation('provider'), parameters })
+  await activity.start({ ...invocation('text'), parameters, verified: false })
+  await activity.start({ ...invocation('incomplete'), parameters: parameters.slice(0, -1) })
+  await activity.start({ ...invocation('unresolved'), parameters: '{"environmentId":"kali"}' })
+  expect(activity.page('project', 'recon', 0, 10).items.map(item => [item.callId, item.requestEnvironmentId])).toEqual([
+    ['unresolved', undefined], ['incomplete', undefined], ['text', undefined], ['provider', 'local'],
+  ])
+})
+
 it('paginates at a stable creation cutoff while older calls settle and new calls arrive', async () => {
   const { activity } = await harness()
   const first = await activity.start(invocation('1'))
@@ -150,18 +163,20 @@ it('streams committed starts and results, reconnects with a baseline and closes 
   const abort = new AbortController()
   onTestFinished(() =>{  abort.abort() })
   const stream = activity.follow('project', () => ({ revision: 0, records: [] }), () => () => {}, abort.signal)[Symbol.asyncIterator]()
-  expect((await stream.next()).value?.type).toBe('snapshot')
+  expect((await stream.next()).value).toMatchObject({ type: 'snapshot', calls: [] })
   const pending = stream.next()
   await activity.start(invocation('foreign', 'other'))
-  const row = await activity.start(invocation('call'))
-  expect((await pending).value).toMatchObject({ type: 'activity', usage: [expect.objectContaining({ running: 1 })] })
+  const row = await activity.start({ ...invocation('call'), tools: ['first', 'second'], verified: false })
+  const start = { checkpointId: 'recon', total: 1, latestStart: row.startCursor, latestChange: row.cursor }
+  expect((await pending).value).toMatchObject({ type: 'activity', calls: [start], usage: [{ running: 1 }, { running: 1 }] })
   await activity.finish(row.id, { status: 'completed', incomplete: false, detail: 'observed' })
-  expect((await stream.next()).value).toMatchObject({ type: 'activity', usage: [expect.objectContaining({ completed: 1 })] })
+  const settled = { ...start, latestChange: row.cursor + 1 }
+  expect((await stream.next()).value).toMatchObject({ type: 'activity', calls: [settled], usage: [{ completed: 1 }, { completed: 1 }] })
   const closed = stream.next(); abort.abort()
   expect((await closed).done).toBe(true)
   const retry = new AbortController()
   const next = activity.follow('project', () => ({ revision: 0, records: [] }), () => () => {}, retry.signal)[Symbol.asyncIterator]()
-  expect((await next.next()).value).toMatchObject({ type: 'snapshot', usage: [expect.objectContaining({ total: 1 })] })
+  expect((await next.next()).value).toMatchObject({ type: 'snapshot', calls: [settled], usage: [{ total: 1 }, { total: 1 }] })
   retry.abort(); await next.return?.()
 })
 

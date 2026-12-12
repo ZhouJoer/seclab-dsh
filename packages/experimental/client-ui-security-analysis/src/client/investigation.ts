@@ -1,10 +1,22 @@
 /** Read-only investigation cards and structural relations derived from committed domain references. @module */
-import type { SecurityRecord, WorkbenchView } from '@deepseek-ai/dsh-experimental-security-analysis/client'
+import type { SecurityRecord, SecurityToolUsage, WorkbenchView } from '@deepseek-ai/dsh-experimental-security-analysis/client'
 import type { SecurityKey } from './locales.ts'
 
 type GraphRecord = Extract<SecurityRecord, { kind: 'engagement' | 'asset' | 'check' | 'checkpoint' | 'judgment' | 'delegation' | 'evidence' | 'execution' | 'finding' | 'plan' | 'review' | 'report' }>
 /** A saved interpretation and the references recorded with it. */
 export type Judgment = Extract<GraphRecord, { kind: 'judgment' }>['value']
+type Direction = Extract<GraphRecord, { kind: 'checkpoint' }>['value']
+
+/** Resolve ties in update and creation time in favor of the later record in the committed view.
+ * @param current - latest direction seen so far.
+ * @param next - subsequent direction in record order.
+ * @returns the more recent direction for the graph and progress panel.
+ */
+export function latestDirection(current: Direction, next: Direction): Direction {
+  return next.updatedAt > current.updatedAt || (next.updatedAt === current.updatedAt && next.createdAt >= current.createdAt)
+    ? next : current
+}
+
 /** Status labels describe the life of a judgment independently of the analyst's comparison. */
 export const judgmentStates = {
   active: 'judgmentActive', withdrawn: 'judgmentWithdrawn', superseded: 'judgmentSuperseded', stale: 'judgmentStale',
@@ -83,7 +95,7 @@ export interface Investigation {
   cards: InvestigationCard[]
   edges: InvestigationEdge[]
   missing: Map<string, number>
-  /** Latest saved research direction, rendered as a banner instead of a card. */
+  /** Latest saved research direction, also shown in the banner. */
   direction: InvestigationItem | undefined
 }
 
@@ -166,9 +178,11 @@ function itemOf(record: GraphRecord, view: WorkbenchView): InvestigationItem | u
 
 /** Project one committed revision onto cards, their folded records and structural relations.
  * @param view - one committed project revision.
+ * @param usage - tool counts for each direction when live activity is available.
  * @returns stable cards, card-level references, missing-reference counts and the current research direction.
  */
-export function investigation(view: WorkbenchView): Investigation {
+export function investigation(view: WorkbenchView, usage: readonly SecurityToolUsage[] = []): Investigation {
+  const runningDirections = new Set(usage.filter(row => row.running > 0).map(row => row.checkpointId))
   const items = new Map<string, InvestigationItem>()
   let direction: InvestigationItem | undefined
   for (const record of view.records) {
@@ -189,11 +203,12 @@ export function investigation(view: WorkbenchView): Investigation {
     }
     items.set(item.id, item)
     if (record.kind === 'checkpoint') {
+      if (runningDirections.has(record.value.id)) {
+        item.running = true
+        item.state = 'running'
+      }
       const current = direction?.record
-      const later = current === undefined || current.kind !== 'checkpoint'
-        || record.value.updatedAt > current.value.updatedAt
-        || (record.value.updatedAt === current.value.updatedAt && record.value.createdAt > current.value.createdAt)
-      if (later) direction = item
+      if (current?.kind !== 'checkpoint' || latestDirection(current.value, record.value) === record.value) direction = item
     }
   }
   const planCheck = new Map<string, string>()

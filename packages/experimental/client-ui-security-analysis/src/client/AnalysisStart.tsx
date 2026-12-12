@@ -142,8 +142,9 @@ export function AnalysisStart(props: AnalysisStartProps) {
       }} />}
 
     {props.environments.length === 0 ? !props.disabled && <p role="alert" className={css.error}>{t('noAnalysisEnvironment')}</p> : <>
-      <p className={css.summaryHint}>{environmentId
-        ? `${t('runOn')} ${props.environments.find(item => item.id === environmentId)?.label ?? environmentId}` : t('chooseAnalysisEnvironment')}</p>
+      {environmentId ? environmentIds.map((id, index) => <p className={css.summaryHint} key={id}>
+        {t(index ? 'additionalEnvironment' : 'runOn')} {props.environments.find(item => item.id === id)?.label ?? id}
+      </p>) : <p className={css.summaryHint}>{t('chooseAnalysisEnvironment')}</p>}
       <details open={!environmentId}><summary>{t('analysisOptions')}</summary>
         <label className={css.field}>{t('environment')}<select value={environmentId} disabled={locked}
           onChange={(event) => { setEnvironment(event.target.value) }}><option value="">{t('notSelected')}</option>

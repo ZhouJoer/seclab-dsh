@@ -6,7 +6,7 @@ import { z } from 'zod'
 import type { LocalToolConfiguration } from './tool-configuration.ts'
 import type { SecurityController } from './workbench/controller.ts'
 import { operationSchema } from './workbench/model.ts'
-import { toolAdapters } from './tool-adapter-catalog.ts'
+import { offlineMetadataTools, toolAdapters } from './tool-adapter-catalog.ts'
 import { adapterResultPage } from './tool-adapter-results.ts'
 import { parseAdapterParameters } from './tool-adapter-provider.ts'
 import { analysisFailure } from './analysis-failure.ts'
@@ -24,8 +24,10 @@ export function registerToolAdapters(ctx: Context, options: {
   pending: Set<Promise<unknown>>
 }): void {
   for (const adapter of toolAdapters) {
+    const offline = offlineMetadataTools.has(adapter.id)
     const parameters: ParameterSchemaSpec = { assetId: { type: 'string', required: true, description: 'Imported file asset ID.' },
       operation: { type: 'string', required: true, enum: [...adapter.operations] },
+      ...(offline ? { fresh: { type: 'boolean' as const, description: 'Repeat measurement after a tool change or for explicit verification. Otherwise an identical request can return saved evidence.' } } : {}),
       environmentId: { type: 'string', description: 'Task-authorized environment for this call; cannot override a fixed binding.' }, ...adapter.parameters }
     ctx.effect(() => ctx.tools.register(defineTool({ name: adapter.toolName,
       description: adapter.description + ' Uses operator configuration and saves evidence. '
@@ -42,8 +44,9 @@ export function registerToolAdapters(ctx: Context, options: {
         const sessionId = exec.agent.id
         const run = async () => {
           const controller = await options.ready
-          const { assetId, operation, environmentId, ...parameters } = z.looseObject({
+          const { assetId, operation, environmentId, fresh, ...parameters } = z.looseObject({
             assetId: z.string().min(1), operation: z.string(), environmentId: z.string().min(1).optional(),
+            fresh: offline ? z.boolean().optional() : z.never().optional(),
           }).parse(args)
           if (!adapter.operations.some(candidate => candidate === operation)) throw new Error('Unsupported operation for ' + adapter.toolName)
           if (adapter.provider === 'tool-adapter') parseAdapterParameters(adapter.id + '.' + operation, parameters)
@@ -58,7 +61,7 @@ export function registerToolAdapters(ctx: Context, options: {
             assetId, environmentId: admitted?.success ? admitted.data.environmentId
               : settings.route(adapter.id, project.value.environmentIds, environmentId), parameters, impact: 'observe' })
           const { record: evidence, collected } = await controller.observeWithSource(sessionId, request, exec.callId,
-            AbortSignal.any([exec.signal, options.signal]))
+            AbortSignal.any([exec.signal, options.signal]), offline && !fresh)
             .catch((error: unknown) => {
               const saved = controller.view(sessionId).records.find(record => record.kind === 'evidence'
               && record.value.source.sessionId === sessionId && record.value.source.callId === exec.callId)

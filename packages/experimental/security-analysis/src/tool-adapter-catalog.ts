@@ -3,6 +3,9 @@ import type { ToolDefinition } from './tool-definitions.ts'
 import type { ToolboxInventory } from './toolbox-types.ts'
 import type { SecurityEnvironment } from './workbench/providers.ts'
 
+/** Read-only file metadata adapters eligible for task placement and exact historical reuse. */
+export const offlineMetadataTools: ReadonlySet<string> = new Set(['file', 'strings', 'readelf', 'nm', 'apk'])
+
 /** Each adapter accepts task parameters, never an executable or command program. */
 export const staticToolAdapters = [
   { id: 'apk', operations: ['inventory'], description: 'List bounded APK members without extracting them.', parameters: {} },

@@ -11645,7 +11645,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SecurityActivityFrame',
-    declaration: 'export type SecurityActivityFrame = {\n    type: \'snapshot\';\n    cursor: number;\n    view: WorkbenchView;\n    coverage?: ProjectCoverage;\n    usage: SecurityToolUsage[];\n    briefs: SecurityActivityBrief[];\n} | {\n    type: \'activity\';\n    cursor: number;\n    usage: SecurityToolUsage[];\n    briefs: SecurityActivityBrief[];\n} | {\n    type: \'project\';\n    view: WorkbenchView;\n    coverage?: ProjectCoverage;\n};',
+    declaration: 'export type SecurityActivityFrame = {\n    type: \'snapshot\';\n    cursor: number;\n    view: WorkbenchView;\n    coverage?: ProjectCoverage;\n    placement?: SecurityPlacement;\n    calls: SecurityDirectionUsage[];\n    usage: SecurityToolUsage[];\n    briefs: SecurityActivityBrief[];\n} | {\n    type: \'activity\';\n    cursor: number;\n    calls: SecurityDirectionUsage[];\n    usage: SecurityToolUsage[];\n    briefs: SecurityActivityBrief[];\n} | {\n    type: \'project\';\n    view: WorkbenchView;\n    coverage?: ProjectCoverage;\n    placement?: SecurityPlacement;\n};',
   },
   {
     name: 'SecurityActivityId',
@@ -11653,7 +11653,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SecurityActivityPage',
-    declaration: 'export interface SecurityActivityPage {\n    items: SecurityActivity[];\n    next: number | null;\n    through: number;\n}',
+    declaration: 'export interface SecurityActivityPage {\n    items: (SecurityActivity & {\n        requestEnvironmentId?: string;\n    })[];\n    next: number | null;\n    through: number;\n}',
   },
   {
     name: 'SecurityActivityStore',
@@ -11672,12 +11672,20 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export class SecurityController {\n    readonly providers: ProviderRegistry<AnalysisProvider>;\n    readonly environments: ProviderRegistry<{\n        id: string;\n        manager: EnvironmentManager;\n    }>;\n    readonly laboratories: ProviderRegistry<{\n        id: string;\n        action(projectId: string, action: string, laboratoryId?: string): Promise<WorkbenchView>;\n    }>;\n    laboratoriesView(): Laboratory[];\n    async saveLaboratory(input: Laboratory): Promise<Laboratory>;\n    constructor(private readonly journal: SecurityJournal, readonly artifacts: ArtifactStore, readonly options: WorkbenchOptions, readonly activity?: SecurityActivityStore, private readonly removeImprovements?: (project: string) => Promise<void>, private readonly cancelImprovements?: (project: string) => Promise<void>, private readonly readCitation?: (sessionId: string, reference: CitationRequest, signal: AbortSignal) => Promise<ResolvedCitation>);\n    checkpointId(sessionId: string): string;\n    trackDelegation(project: string, controller: AbortController, done: Promise<unknown>): () => void;\n    async manageEnvironment<T>(environmentId: string, run: (signal: AbortSignal) => Promise<T>, project: string = \'\'): Promise<T>;\n    async releaseEnvironments(environmentIds: readonly string[], release: () => Promise<void>): Promise<void>;\n    binding(sessionId: string): SessionBinding | undefined;\n    analysisProject(sessionId: string): string | undefined;\n    analysisAsset(sessionId: string, assetId: string): s /* …truncated — full shape in source */',
   },
   {
+    name: 'SecurityDirectionUsage',
+    declaration: 'export interface SecurityDirectionUsage {\n    checkpointId: string;\n    total: number;\n    latestStart: number;\n    latestChange: number;\n}',
+  },
+  {
     name: 'SecurityEnvironment',
     declaration: 'export interface SecurityEnvironment {\n    id: string;\n    kind: \'local\' | \'docker\' | \'android\';\n    label: string;\n    cwd: string;\n    deviceId?: string;\n    image?: string;\n    externalContainer?: {\n        name: string;\n        workdir: string;\n    } | undefined;\n    tools: ToolInstallation[];\n    discovery?: {\n        searchDirs: string[];\n    } | undefined;\n    resolvedImageId?: string;\n    containerId?: string;\n    exchangeRoot?: string;\n    webTarget?: {\n        origin: string;\n        instanceId: string;\n        networkId: string;\n        address: string;\n        laboratoryId: string;\n        target: string;\n        targetImageId: string;\n    };\n    manifest?: {\n        recipe: string;\n        imageId: string;\n        tools: Record<string, string>;\n        templates: Record<string, string>;\n    };\n}',
   },
   {
     name: 'SecurityJournal',
     declaration: 'export interface SecurityJournal {\n    view(): WorkbenchView;\n    checkpointObservationHistory(projectId: string): CheckpointObservationHistory;\n    sessionProjects(): Map<string, Set<string>>;\n    mainSession(projectId: string): string | undefined;\n    subscribeAll(listener: () => void): () => void;\n    subscribe(project: string, listener: () => void): () => void;\n    subscribeSelection(session: string, listener: () => void): () => void;\n    hasCommitted(operationId: string, input: unknown): boolean;\n    commit(operationId: string, expectedRevision: number | {\n        revision: number;\n        projectId: string;\n        sessionId: string;\n    } | undefined, input: unknown, produce: (view: WorkbenchView) => Promise<SecurityRecord[]> | SecurityRecord[]): Promise<WorkbenchView>;\n    purge(operationId: string, expectedRevision: number, projectId: string, plan: (removed: SecurityRecord[], retained: SecurityRecord[]) => Promise<string[]>): Promise<void>;\n    pendingPurges(): {\n        projectId: string;\n        artifacts: string[];\n    }[];\n    finishPurge(projectId: string): Promise<void>;\n    close(): Promise<void>;\n}',
+  },
+  {
+    name: 'SecurityPlacement',
+    declaration: 'export interface SecurityPlacement {\n    environments: (ToolboxEnvironment & {\n        runtime: ToolboxInventory[\'runtime\'];\n    })[];\n    routes: {\n        tool: string;\n        environmentId: string;\n        fixed: boolean;\n    }[];\n}',
   },
   {
     name: 'SecurityProjectSummary',
@@ -13253,7 +13261,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ToolboxEnvironment',
-    declaration: 'export interface ToolboxEnvironment {\n    id: string;\n    label: string;\n    kind: ToolboxInventory[\'kind\'];\n    management?: \'local\' | \'managed-container\' | \'external-container\' | \'device\';\n    actions?: (\'inspect\' | \'start\' | \'stop\' | \'install\')[];\n}',
+    declaration: 'export interface ToolboxEnvironment {\n    id: string;\n    label: string;\n    kind: ToolboxInventory[\'kind\'];\n    platform?: string;\n    management?: \'local\' | \'managed-container\' | \'external-container\' | \'device\';\n    actions?: (\'inspect\' | \'start\' | \'stop\' | \'install\')[];\n}',
   },
   {
     name: 'ToolboxFiles',

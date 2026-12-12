@@ -68,7 +68,7 @@ function harness(extra: object = {}, directory = taskDirectory([alpha.value, bet
     observe: vi.fn(async (_id: string, _input: string) => ({ revision: 2, records: [alpha, evidence] })),
     project: vi.fn(async (id: string): Promise<WorkbenchView> => ({ revision: 1, records: id === 'Alpha' ? [alpha, evidence] : [beta] })),
     followActivity: async function* (id: string, signal: AbortSignal) {
-      yield { type: 'snapshot' as const, briefs: [], cursor: 0, view: { revision: 1, records: id === 'Alpha' ? [alpha, evidence] : [beta] }, usage: [] }
+      yield { type: 'snapshot' as const, briefs: [], cursor: 0, view: { revision: 1, records: id === 'Alpha' ? [alpha, evidence] : [beta] }, calls: [], usage: [] }
       if (!signal.aborted) await new Promise<void>((resolve) =>{  signal.addEventListener('abort', () =>{  resolve() }, { once: true }) })
     },
 
@@ -599,7 +599,7 @@ it('analyzes imported captures from materials and opens the resulting evidence',
     artifact: { sha256: 'b'.repeat(64), size: 24, mediaType: 'application/octet-stream' }, format: 'other', identity: 'measured' } })
   const { api, props } = harness({
     project: vi.fn(async () => ({ revision: 1, records: [alpha, asset] })),
-    followActivity: async function* () { yield { type: 'snapshot', briefs: [], cursor: 0, view: { revision: 1, records: [alpha, asset] }, usage: [] } },
+    followActivity: async function* () { yield { type: 'snapshot', briefs: [], cursor: 0, view: { revision: 1, records: [alpha, asset] }, calls: [], usage: [] } },
     deviceDirectory: vi.fn(async () => ({ environments: [{ id: 'local', label: 'Windows', kind: 'local' }],
       inventory: { environmentId: 'local', checkedAt: 0, checks: [], devices: [] } })),
   })
@@ -627,7 +627,7 @@ it('opens the native workspace chat without requesting imported materials', asyn
   const { api, props } = harness({
     project: vi.fn(async () => snapshot),
     followActivity: async function* (_id: string, signal: AbortSignal) {
-      yield { type: 'snapshot' as const, briefs: [], cursor: 0, view: snapshot, usage: [] }
+      yield { type: 'snapshot' as const, briefs: [], cursor: 0, view: snapshot, calls: [], usage: [] }
       if (!signal.aborted) await new Promise<void>((resolve) => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
     },
   })

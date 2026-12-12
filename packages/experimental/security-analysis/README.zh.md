@@ -76,7 +76,9 @@ kind: "package-reference"
 
 用户也可通过 `/security` 查看状态，或通过 `/security <JSON command>` 提交相同的修订检查命令。`security_help` 可通过可选 `action` 仅返回该动作的命令 schema；省略时返回完整 schema。静态采集回执包含可用于后续命令的当前修订号；发生并发修改时仍需刷新。模型不能批准计划或共享经验。普通命令必须携带稳定的操作 ID 和已观察修订号；停止与撤销只减少执行权限，因此接受较旧修订号。
 
-专用只读工具接收已导入文件的 assetId 和语义参数；[适配器目录](src/tool-adapter-catalog.ts)定义操作。调用通过 AnalysisProvider 进入 controller.observe，保留角色、项目范围、租约和证据。模型不提供可执行文件或环境 ID。首轮调查说明列出原生工具的适用场景。radare2 可查看文件元数据和局部反汇编，r2ghidra 插件可反编译单个函数，Ghidra Headless 可复用同一分析项目，查询相关函数和交叉引用。ADB 设备与包查询、Wi-Fi/BLE 离线分析使用各自既有 provider。配置与环境支持见 [Provider 设计](#provider-design)；Shell 和 security_static 继续可用。
+专用只读工具接收已导入文件的 assetId 和语义参数；[适配器目录](src/tool-adapter-catalog.ts)定义操作。调用通过 AnalysisProvider 进入 controller.observe，保留角色、项目范围、租约和证据。模型只能选择任务授权的环境，不能指定可执行文件。证据保存与分页按完整 JSON 的 UTF-8 字节数保留连续条目，计入分隔符和游标。翻页读取已保存的条目不会重新执行工具。首轮调查说明列出原生工具的适用场景。radare2 可查看文件元数据和局部反汇编，r2ghidra 插件可反编译单个函数，Ghidra Headless 可复用同一分析项目，查询相关函数和交叉引用。ADB 设备与包查询、Wi-Fi/BLE 离线分析使用各自既有 provider。配置与环境支持见 [Provider 设计](#provider-design)；Shell 和 security_static 继续可用。
+
+继续对话时，Agent 会看到权限范围内最近使用的文件、相关二进制和适配器证据 ID、覆盖状态，以及适用于当前问题的已配置工具。需要补充细节时，先用 `security_evidence` 读取原始记录，再决定是否换用其他后端。`file`、`strings`、`readelf`、`nm` 和 `apk` 专用入口会在同一会话内复用相同请求最近一次完整的静态清单。文件资产、参数和解析后的执行环境都必须一致。最近一次失败或结果不完整时，系统会重新采集。复用页标有 `source: saved-evidence`，保留原证据 ID、环境和工具版本，执行次数不增加。工具更新或需要独立核验时，可以要求重新测量，Agent 会用新的调用 ID 传入 `fresh: true`。
 
 调用 `security_r2ghidra` 时传入函数入口地址。适配器在独立 radare2 进程内分析该入口，将反编译器报告的错误保留为不完整证据。若标注使响应超限，而伪代码本身能完整放入结果页，模型会直接收到完整伪代码。反编译最多可采集制品字节上限允许的输出。重复保留标注会超限时优先保留伪代码，丢弃原始输出会标记证据不完整。函数超过采集上限时需分段反汇编。
 
@@ -84,7 +86,7 @@ kind: "package-reference"
 
 对于已适配工具，security_capabilities 提供专用接口及操作。指定 toolIds、details 和 native: true，可加载未覆盖操作或不支持环境的既有高级流程。security_environment 默认省略已适配工具的启动配置；native: true 返回实测启动配置，外部容器库存始终保留该信息。操作员库存保留完整安装信息。导入定义不能替换默认语义接口。既有 Provider 和 Shell 流程继续可用，不会静默切换执行环境。
 
-在工具箱配置安装和可选的固定环境。toolConfiguration.path 保存 version 为 1 的 JSON：installations 依次以环境 ID、工具 ID 为键，bindings 将适配器绑定 ID 映射到环境 ID。每项安装包含 command、prefixArgs 和 versionArgs。toolConfiguration.environmentId 指定旧扁平文件所属本机环境；首次保存写入带版本格式。部署中的 environments[].tools 和 toolAdapters.bindings 提供默认值。未绑定适配器继承任务唯一的兼容环境。保存比较修订版本并原子替换文件；检测失败不修改配置。运行中的操作保留安装快照。
+在工具箱配置安装和可选的固定环境。toolConfiguration.path 保存 version 为 1 的 JSON：installations 依次以环境 ID、工具 ID 为键，bindings 将适配器绑定 ID 映射到环境 ID。每项安装包含 command、prefixArgs 和 versionArgs。toolConfiguration.environmentId 指定旧扁平文件所属本机环境；首次保存写入带版本格式。部署中的 environments[].tools 和 toolAdapters.bindings 提供默认值。保存比较修订版本并原子替换文件；检测失败不修改配置。运行中的操作保留安装快照。
 
 部署安装与绑定无需 toolConfiguration 即可运行；可选文件保存操作员修改。bind 与 reset-binding 只更新路由。安装检查搜索 PATH、Windows Git 相邻的工具目录，本机环境 provider 配置的 `searchDirectories`，以及所选本机环境的 `discovery.searchDirs`。配置可写且修订未变化时，唯一通过验证的本机安装会自动保存；多个候选需要操作者选择。显式安装不会回退到其他命令。Python 模块使用所选解释器检查。发现过程不安装软件，也不选择分析方法：适配器提供能力，Skill 指导方法，模型最终决策。工具专用环境变量及非空 searchPaths 不作为配置来源；旧的空 searchPaths 仍可读取。
 
@@ -319,7 +321,7 @@ flowchart LR
 
 适配器负责发现与配置解析。Provider 负责参数校验、分析语义和证据内容。环境 provider 负责执行位置及既有生命周期规则；控制器负责项目范围、角色、租约和审批。只读适配器使用 `observe`。数据库修改、插桩及其他计划操作继续经过既有计划准备、审批和 `security_execute`；只读工具不接受这些操作。已批准计划保留解析后的身份，执行时不重新选择默认值。
 
-安装按环境配置一次。显式适配绑定优先；未绑定时，请求继承任务唯一的兼容环境。存在多个兼容环境时要求显式绑定。解析不会因为依赖缺失而选择其他环境，首次请求一次列出全部缺失的安装配置。修改绑定不编辑安装、不探测软件、不启动容器。Ghidra headless 要求所选 Java 可执行文件与发行版；ADB 要求环境设备 ID；离线抓包分析同时依赖 Python 和 TShark。依赖分别检测，缺少可选插件不会禁用其运行时的其他操作。
+安装按环境配置一次。固定绑定优先，单次请求与绑定冲突时会被拒绝。两者均未指定时，`file`、`strings`、`readelf`、`nm` 和 `apk` 按任务顺序选择第一个平台兼容、已配置全部依赖的授权环境。其他适配器仅在任务中只有一个兼容环境时继承该环境。执行失败不会自动换环境重试。修改绑定不编辑安装、不探测软件、不启动容器。Ghidra headless 要求所选 Java 可执行文件与发行版；ADB 要求环境设备 ID；离线抓包分析同时依赖 Python 和 TShark。依赖分别检测，缺少可选插件不会禁用其运行时的其他操作。
 
 目录导入保留源树快照，并自动将其中二进制成员注册为文件资产，保留父资产身份。旧任务可调用 `security_command` 的 `import-member` 操作，指定源树资产 ID 和精确清单路径。这直接读取校验后的已保存字节，无需复制文件或扩大 `importRoots`；被排除成员和其他项目仍不可访问。返回的文件资产可用于 binary 和专用 provider。源代码文本继续支持按行读取和搜索。模型不得重复重试配置未变的失败，也不能将身份检测成功视为分析完成。
 

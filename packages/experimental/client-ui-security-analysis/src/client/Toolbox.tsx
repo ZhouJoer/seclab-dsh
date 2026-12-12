@@ -24,7 +24,7 @@ export interface ToolboxActions extends ToolConfigurationActions, ToolPackAction
   ghidraCaches?: Parameters<typeof ToolboxCache>[0]['read']
 }
 
-/** Render measured tool availability and manual installation references.
+/** Render installations for the loaded environment. Switching environments and retrying reads never run probes.
  * @param props - inventory reader and localized labels.
  * @returns environment selector and categorized installations.
  */
@@ -47,63 +47,104 @@ export function Toolbox(props: ToolboxActions & { notifyImprovement?: (text: str
 }
 
 function ToolInstallations(props: ToolboxActions & { notifyImprovement?: (text: string) => void } & PropsLocale<typeof NS>) {
-  const { toolboxDirectory, toolboxInventory, toolboxConfiguration, configureTool, toolboxFiles, t } = props
+  const { toolboxDirectory, toolboxInventory, toolboxConfiguration, toolboxEnvironment, configureTool, toolboxFiles, t } = props
   const [environment, setEnvironment] = useState<string>()
   const [revision, setRevision] = useState(0)
   const [directory, setDirectory] = useState<ToolboxDirectory>()
   const [busy, setBusy] = useState(false)
   const [checking, setChecking] = useState('')
-  const [error, setError] = useState('')
+  const [error, setError] = useState<{ messageKey: 'toolDirectoryFailed' | 'toolRuntimeFailed' | 'toolInspectionFailed'; detail: string }>()
   const [configuration, setConfiguration] = useState<ToolboxConfiguration>()
   const [editing, setEditing] = useState<string>()
   const [catalog, setCatalog] = useState<ToolCatalogSnapshot>()
   const [tag, setTag] = useState(''), [pack, setPack] = useState(''), [query, setQuery] = useState('')
   const [domain, setDomain] = useState('all')
+  const [operation, setOperation] = useState('')
   const [state, setState] = useState('all')
   const generation = useRef(0)
   useEffect(() => {
     let current = true
     generation.current++
-    setBusy(true); setError('')
+    setBusy(true); setError(undefined); setChecking(''); setConfiguration(undefined)
     void toolboxDirectory(environment).then(async (value) => {
       const [settings, definitions] = await Promise.all([toolboxConfiguration(value.inventory.environmentId), props.toolCatalog()])
       if (current) { setDirectory(value); setConfiguration(settings); setCatalog(definitions) }
     }).catch(
-      (error: unknown) => { if (current) setError(error instanceof Error ? error.message : String(error)) })
+      (error: unknown) => { if (current) setError({ messageKey: 'toolDirectoryFailed', detail: String(error) }) })
       .finally(() => { if (current) setBusy(false) })
     return () => { current = false; generation.current++ }
   }, [environment, revision, toolboxDirectory, toolboxConfiguration, props.toolCatalog])
-  const inventory = directory?.inventory
-  const visible = inventory?.tools.filter((tool) => {
-    const definition = catalog?.tools.find(item => item.id === tool.id)
+  const inventory = configuration && (environment === undefined || environment === directory?.inventory.environmentId)
+    ? directory?.inventory : undefined
+  const selected = directory?.environments.find(item => item.id === inventory?.environmentId)
+  const management = { local: 'toolHost', 'managed-container': 'toolManagedContainer',
+    'external-container': 'toolExternalContainer', device: 'toolDeviceEnvironment' } as const
+  const platformName = (platform: string) => platform === 'win32' ? t('toolWindows')
+    : platform === 'linux' ? t('toolLinux') : platform === 'darwin' ? t('toolMacOS') : platform
+  const definitions = new Map(catalog?.tools.map(item => [item.id, item]))
+  const capabilities = new Map<string, string[]>()
+  for (const adapter of configuration?.adapters ?? []) {
+    if (!['radare2', 'r2ghidra', 'ghidra-headless'].includes(adapter.id)) continue
+    for (const name of adapter.operations) {
+      const ids = capabilities.get(name) ?? []
+      ids.push(adapter.id)
+      capabilities.set(name, ids)
+    }
+  }
+  const matchingTools = capabilities.get(operation)
+  const visible = inventory?.tools.flatMap((tool) => {
+    const definition = definitions.get(tool.id)
+    const platforms = definition?.platforms ?? []
+    const unsupported = tool.reason === 'unsupported-platform' || (selected?.platform !== undefined
+      && platforms.length > 0 && !platforms.some(platform => platform === selected.platform))
     const inDomain = domain === 'all' || (domain === 'general'
       ? ['runtime', 'utility', 'custom'].includes(tool.category)
       : tool.category === domain || definition?.tags.includes(domain)
         || catalog?.collections.find(item => item.id === domain)?.toolIds.includes(tool.id))
     const inState = state === 'all' || state === 'configured' && tool.configured
-      || state === 'unchecked' && tool.status === 'not-checked'
-      || state === 'attention' && (tool.status === 'error' || tool.status === 'missing'
+      || state === 'unchecked' && !unsupported && tool.status === 'not-checked'
+      || state === 'attention' && (unsupported || tool.status === 'error' || tool.status === 'missing'
         || !!tool.reason && tool.reason !== 'unchecked')
-    return inDomain && inState && (!tag || definition?.tags.includes(tag))
+    return (!matchingTools || matchingTools.includes(tool.id)) && inDomain && inState && (!tag || definition?.tags.includes(tag))
       && (!pack || catalog?.packs.find(item => item.id === pack)?.tools.some(item => item.id === tool.id))
       && (!query || [tool.id, definition?.label, definition?.description, ...definition?.tags ?? []]
         .join(' ').toLowerCase().includes(query.toLowerCase()))
+      ? [{ tool, definition, unsupported, platforms }] : []
   }) ?? []
-  const check = async (ids: string[]) => {
+  const checkable = visible.filter(row => !row.unsupported).map(row => row.tool.id)
+  const check = async (environmentId: string, ids: string[]) => {
+    if (!ids.length) return
     const current = generation.current
-    setBusy(true); setError('')
+    setBusy(true); setError(undefined); setChecking(ids.length === 1 ? ids[0] ?? '' : String(ids.length))
     try {
-      for (const id of ids) {
-        if (generation.current !== current) return
-        setChecking(id)
-        const result = await toolboxInventory(inventory?.environmentId, [id])
-        const settings = await toolboxConfiguration(result.inventory.environmentId)
-        if (generation.current === current) setConfiguration(settings)
-        if (generation.current === current) setDirectory(value => value && ({ ...result, inventory: { ...result.inventory,
-          tools: value.inventory.tools.map(tool => result.inventory.tools.find(item => item.id === tool.id) ?? tool) } }))
-      }
-    } catch (error) { if (generation.current === current) setError(String(error)) }
+      const result = await toolboxInventory(environmentId, ids)
+      if (generation.current !== current) return
+      const settings = await toolboxConfiguration(environmentId)
+      if (generation.current !== current) return
+      const measured = new Map(result.inventory.tools.map(item => [item.id, item]))
+      setConfiguration(settings)
+      setDirectory(value => value && ({ ...result, inventory: { ...result.inventory,
+        tools: value.inventory.tools.map(tool => measured.get(tool.id) ?? tool) } }))
+    } catch (error) { if (generation.current === current) setError({ messageKey: 'toolInspectionFailed', detail: String(error) }) }
     finally { if (generation.current === current) { setBusy(false); setChecking('') } }
+  }
+  const changeRuntime = async (environmentId: string, action: 'start' | 'stop') => {
+    if (!toolboxEnvironment) return
+    const current = generation.current
+    setBusy(true); setError(undefined)
+    let changed = false
+    try {
+      const result = await toolboxEnvironment(environmentId, action)
+      if (generation.current !== current) return
+      changed = true
+      const settings = await toolboxConfiguration(environmentId)
+      if (generation.current === current) { setDirectory(result); setConfiguration(settings) }
+    } catch (error) {
+      if (generation.current === current) {
+        setConfiguration(undefined)
+        setError({ messageKey: changed ? 'toolDirectoryFailed' : 'toolRuntimeFailed', detail: String(error) })
+      }
+    } finally { if (generation.current === current) setBusy(false) }
   }
   const states = { available: 'toolAvailable', missing: 'toolMissing', error: 'toolProbeError', 'not-checked': 'toolUnchecked' } as const
   const categories = { runtime: 'toolRuntime', reverse: 'toolReverse', device: 'toolDevice', web: 'toolWeb', utility: 'toolUtility', custom: 'toolCustom' } as const
@@ -112,15 +153,61 @@ function ToolInstallations(props: ToolboxActions & { notifyImprovement?: (text: 
     unavailable: 'toolAdapterUnavailable', ready: 'toolAdapterReady' } as const
   return <section aria-label={t('toolbox')}>
     <p>{t('toolboxHelp')}</p>
+    <div className={css.card}>
+      <label className={css.field}>{t('toolEnvironment')}
+        <select disabled={busy || editing !== undefined} value={environment ?? directory?.inventory.environmentId ?? ''}
+          onChange={(event) => { setEnvironment(event.target.value); setConfiguration(undefined); setOperation('') }}>
+          {!directory && <option value="">{t('toolUnchecked')}</option>}
+          {directory?.environments.map(item => <option key={item.id} value={item.id}>
+            {item.label} · {item.management ? t(management[item.management]) : item.kind}{item.platform && ' · ' + platformName(item.platform)}
+          </option>)}
+        </select>
+      </label>
+      {inventory && <>
+        <dl className={css.planFacts}>
+          <dt>{t('toolEnvironmentId')}</dt><dd><code>{inventory.environmentId}</code></dd>
+          {inventory.containerId && <><dt>{t('toolContainerName')}</dt><dd><code>{inventory.containerId}</code></dd></>}
+          <dt>{t('toolWorkdir')}</dt><dd><code>{inventory.workdir}</code></dd>
+        </dl>
+        <p>{t(inventory.runtime === 'unchecked' ? 'toolUnchecked' : inventory.runtime === 'ready' ? 'toolRuntimeReady'
+          : inventory.runtime === 'stopped' ? 'toolRuntimeStopped' : 'toolRuntimeUnavailable')}
+        {inventory.checkedAt > 0 && <> · {t('toolCheckedAt')} {new Date(inventory.checkedAt).toLocaleString()}</>}</p>
+        {inventory.detail && <p>{inventory.detail}</p>}
+        {inventory.kind === 'docker' && <p className={css.summaryHint}>{t('toolContainerPathsHint')}</p>}
+        {selected?.management === 'external-container' && <p className={css.summaryHint}>{t('toolExternalLimits')}</p>}
+      </>}
+      {busy && <p role="status">{checking ? <>{t('toolInspecting')} <code>{checking}</code></> : t('toolDirectoryBusy')}</p>}
+      {error && <div role="alert"><p>{t(error.messageKey)}</p>
+        <details><summary>{t('installationErrorDetails')}</summary><pre>{error.detail}</pre></details></div>}
+      <button disabled={busy || editing !== undefined} onClick={() => { setRevision(value => value + 1) }}>
+        {t(error?.messageKey === 'toolDirectoryFailed' ? 'toolDirectoryRetry' : 'refresh')}
+      </button>
+      {toolboxEnvironment && inventory && selected?.actions?.filter(action => action === 'start' || action === 'stop')
+        .map(action => <button key={action} disabled={busy || editing !== undefined}
+          onClick={() => void changeRuntime(inventory.environmentId, action)}>
+          {t(action === 'start' ? 'toolStartEnvironment' : 'toolStopEnvironment')}</button>)}
+    </div>
     <div className={`${css.segments} ${css.toolDomains}`} role="group" aria-label={t('toolDomain')}>
       {([['all', 'toolAll'], ['reverse', 'toolDomainReverse'], ['web', 'toolWeb'],
         ['iot', 'toolDomainIot'], ['general', 'toolDomainGeneral']] as const)
         .map(([value, label]) => <button key={value} aria-pressed={domain === value}
-          onClick={() => { setDomain(value) }}>{t(label)}</button>)}
+          onClick={() => { setDomain(value); setOperation('') }}>{t(label)}</button>)}
     </div>
+    {!!capabilities.size && (domain === 'all' || domain === 'reverse') && <details className={css.card}>
+      <summary>{t('toolCapabilityIndex')}{matchingTools && ' · ' + operation}</summary>
+      <p className={css.summaryHint}>{t('toolCapabilityHint')}</p>
+      <label className={css.field}>{t('toolCapabilityFilter')}
+        <select value={operation} onChange={(event) => { setOperation(event.target.value) }}>
+          <option value="">{t('toolCapabilityAll')}</option>
+          {[...capabilities].map(([name, ids]) => <option key={name} value={name}>{name} · {ids.length}</option>)}
+        </select>
+      </label>
+      <dl className={css.planFacts}>{[...capabilities].filter(([name]) => !matchingTools || name === operation)
+        .flatMap(([name, ids]) => [<dt key={'op-' + name}>{name}</dt>, <dd key={'tools-' + name}>{ids.join(' · ')}</dd>])}</dl>
+    </details>}
     {catalog && <ToolPacks {...props} catalog={catalog} changed={() => { setRevision(value => value + 1) }} />}
-    {props.installationActions && directory && <ToolInstallationManager actions={props.installationActions}
-      environmentId={directory.inventory.environmentId} environments={directory.environments} t={t}
+    {props.installationActions && inventory && directory && <ToolInstallationManager actions={props.installationActions}
+      environmentId={inventory.environmentId} environments={directory.environments} t={t}
       onChanged={() => { setRevision(value => value + 1) }}
       {...props.notifyImprovement ? { notify: props.notifyImprovement } : {}} />}
     <label className={css.field}>{t('toolPurposeSearch')}<input value={query} onChange={(event) => { setQuery(event.target.value) }} /></label>
@@ -134,15 +221,9 @@ function ToolInstallations(props: ToolboxActions & { notifyImprovement?: (text: 
     <label className={css.field}>{t('toolPackFilter')}<select value={pack} onChange={(event) => { setPack(event.target.value) }}><option value="">{t('toolAll')}</option>
       {catalog?.packs.map(pack => <option key={pack.id} value={pack.id}>{pack.label}</option>)}
     </select></label>
-    <button disabled={busy || !visible.length} onClick={() => void check(visible.map(tool => tool.id))}>{t('toolCheckFiltered')}</button>
-    <label className={css.field}>{t('toolEnvironment')}
-      <select disabled={busy || editing !== undefined} value={environment ?? inventory?.environmentId ?? ''} onChange={(event) => { setEnvironment(event.target.value) }}>
-        {!directory && <option value="">{t('toolUnchecked')}</option>}
-        {directory?.environments.map(item => <option key={item.id} value={item.id}>{item.label} · {item.kind}</option>)}
-      </select>
-    </label>
-    <button disabled={busy || editing !== undefined} onClick={() => { setRevision(value => value + 1) }}>{t('refresh')}</button>
-    {configuration?.editable && <button disabled={busy || editing !== undefined} onClick={() => { setEditing('') }}>{t('toolAddInstallation')}</button>}
+    {inventory && <button disabled={busy || !checkable.length}
+      onClick={() => void check(inventory.environmentId, checkable)}>{t('toolCheckFiltered')}</button>}
+    {inventory && configuration?.editable && <button disabled={busy || editing !== undefined} onClick={() => { setEditing('') }}>{t('toolAddInstallation')}</button>}
     {editing !== undefined && configuration && inventory && <ToolSettings key={inventory.environmentId + ':' + editing}
       environmentId={inventory.environmentId} configuration={configuration} selectedId={editing}
       detected={inventory.tools.find(tool => tool.id === editing)}
@@ -159,32 +240,19 @@ function ToolInstallations(props: ToolboxActions & { notifyImprovement?: (text: 
               ? { ...item, status: 'not-checked' as const, command: '', location: '', version: '', detail: '' } : item), tool] } }))
         } else { setEditing(undefined); setRevision(value => value + 1) }
       }} />}
-    {busy && <p role="status">{t('toolInspecting')} <code>{checking}</code></p>}
-    {error && <p role="alert">{error}</p>}
-    {inventory && (!environment || environment === inventory.environmentId) && <>
-      <p>{t(inventory.runtime === 'unchecked' ? 'toolUnchecked' : inventory.runtime === 'ready' ? 'toolRuntimeReady' : inventory.runtime === 'stopped' ? 'toolRuntimeStopped' : 'toolRuntimeUnavailable')}</p>
-      {inventory.checkedAt > 0 && <p>{t('toolCheckedAt')} {new Date(inventory.checkedAt).toLocaleString()}</p>}
-      <code>{inventory.containerId ?? inventory.workdir}</code>
-      {inventory.detail && <p>{inventory.detail}</p>}
-      {inventory.kind === 'docker' && <p>{t('toolContainerPathsHint')}</p>}
-      {props.toolboxEnvironment && directory.environments.find(item => item.id === inventory.environmentId)?.actions
-        ?.filter(action => action === 'start' || action === 'stop').map(action => <button key={action} disabled={busy}
-          onClick={() => {
-            setBusy(true); setError('')
-            void props.toolboxEnvironment?.(inventory.environmentId, action).then((value) => { setDirectory(value) })
-              .catch((error: unknown) => { setError(String(error)) }).finally(() => { setBusy(false) })
-          }}>{t(action === 'start' ? 'toolStartEnvironment' : 'toolStopEnvironment')}</button>)}
+    {inventory && <>
       {!visible.length && <p>{t('toolNoMatches')}</p>}
-      {Object.entries(categories).filter(([category]) => visible.some(tool => tool.category === category))
+      {Object.entries(categories).filter(([category]) => visible.some(({ tool }) => tool.category === category))
         .map(([category, label]) => <section key={category} aria-label={t(label)}>
           <h3>{t(label)}</h3>
-          {visible.filter(tool => tool.category === category).map((tool) => {
+          {visible.filter(({ tool }) => tool.category === category).map(({ tool, definition, unsupported, platforms }) => {
             const adapter = configuration?.adapters?.find(item => item.id === tool.id)
             return <article key={tool.id} className={css.card}>
-              <strong>{catalog?.tools.find(item => item.id === tool.id)?.label ?? tool.id} · {t(states[tool.status])}</strong>
-              <p>{catalog?.tools.find(item => item.id === tool.id)?.description}</p>
+              <strong>{definition?.label ?? tool.id} · {t(unsupported ? 'toolUnsupportedPlatform' : states[tool.status])}</strong>
+              {!!platforms.length && <p>{t('toolSupportedPlatforms')} · {platforms.map(platformName).join(', ')}</p>}
+              <p>{definition?.description}</p>
               <p>{adapter ? t(adapterStates[adapter.status]) : tool.provider ? t(invocations.provider) : t('toolNotAdapted')}</p>
-              <button disabled={busy} onClick={() => void check([tool.id])}>{t('toolCheckSelection')}</button>
+              <button disabled={busy || unsupported} onClick={() => void check(inventory.environmentId, [tool.id])}>{t('toolCheckSelection')}</button>
               {configuration?.editable && (tool.invocation !== 'provider' || adapter) &&
                 <button disabled={busy || editing !== undefined} onClick={() => {
                   setEditing(adapter && adapter.bindingId === adapter.id ? tool.id : tool.dependency ?? tool.id)
@@ -208,7 +276,7 @@ function ToolInstallations(props: ToolboxActions & { notifyImprovement?: (text: 
                 {tool.dependency && <p>{t('toolDependency')} {tool.dependency}</p>}
                 {tool.detail === 'dependency-unavailable' && <p>{t('toolDependencyMissing')}</p>}
                 {tool.detail === 'configuration-required' && <p>{t('toolConfigurationRequired')}</p>}
-                {(tool.version.includes('\n') || (tool.detail && !['dependency-unavailable', 'configuration-required'].includes(tool.detail))) &&
+                {(tool.version.includes('\n') || (tool.detail && !['dependency-unavailable', 'configuration-required', 'unsupported-platform'].includes(tool.detail))) &&
             <details><summary>{t('toolDiagnostics')}</summary><pre>{tool.version}{'\n'}{tool.detail}</pre></details>}
                 {tool.checks?.map(check => <p key={check.kind}>{t(({ installation: 'toolCheckInstallation', compatibility: 'toolCheckCompatibility',
                   connection: 'toolCheckConnection', target: 'toolCheckTarget' } as const)[check.kind])}: {t(({ passed: 'toolHealthPassed',

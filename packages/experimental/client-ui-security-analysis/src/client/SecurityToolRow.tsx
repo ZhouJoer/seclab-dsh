@@ -25,9 +25,20 @@ export function SecurityToolRow(props: ToolCallViewProps & PropsLocale<typeof NS
   const { toolName, t } = props
   const output = props.phase === 'result' ? props.block.content.map(item => item.type === 'text' ? item.text : JSON.stringify(item)).join('\n') : ''
   let summary = ''
+  let source = ''
+  let incomplete = false
   try {
     const value: unknown = JSON.parse(output)
     if (typeof value === 'object' && value !== null) {
+      incomplete = 'incomplete' in value && value.incomplete === true
+      if (props.phase === 'result' && !props.block.isError) {
+        if (toolName === 'security_evidence' || ('source' in value && value.source === 'saved-evidence')) source = t('activityRead')
+        else if (toolName === 'security_ghidra_headless' && 'analysisSource' in value) {
+          if (value.analysisSource === 'resident-program') source = t('activitySession')
+          if (value.analysisSource === 'saved-project') source = t('activityCache')
+          if (value.analysisSource === 'fresh-import') source = t('activityImport')
+        }
+      }
       if ('summary' in value && typeof value.summary === 'string') summary = value.summary.slice(0, 180)
       else if ('committed' in value && value.committed === true) summary = t('toolSaved')
       else if ('total' in value && typeof value.total === 'number') summary = t('toolRecords') + ': ' + String(value.total)
@@ -39,7 +50,9 @@ export function SecurityToolRow(props: ToolCallViewProps & PropsLocale<typeof NS
   const state = props.phase !== 'result' ? t('toolRunning') : props.block.isError ? t('toolFailed')
     : t(toolName === 'security_delegate' ? 'toolDispatched' : 'toolDone')
   return <div className={css.row} data-tool={toolName}>
-    <strong>{t(labels[toolName] ?? 'toolSecurity')}</strong><span>{state}</span>{summary && <span>{summary}</span>}
+    <strong>{labels[toolName] ? t(labels[toolName]) : toolName.replace(/^security_/u, '')}</strong>
+    <span>{state}</span>{source && <span>{source}</span>}{incomplete && <span>{t('activityIncomplete')}</span>}
+    {summary && <span>{summary}</span>}
     {output && <details><summary>{t('toolDetails')}</summary><pre>{output}</pre></details>}
   </div>
 }

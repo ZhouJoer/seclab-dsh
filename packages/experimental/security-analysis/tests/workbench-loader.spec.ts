@@ -1003,6 +1003,17 @@ else throw new Error('Unexpected Docker operation: ' + op)
     expect(model.requests[0]?.tools?.some(tool => tool.name === 'security_apk')).toBe(false)
     expect(model.requests[1]?.tools?.some(tool => tool.name === 'security_apk')).toBe(true)
     expect(model.requests[1]?.tools?.some(tool => tool.name === 'security_ghidra_headless')).toBe(false)
+    expect(JSON.stringify(model.requests[0]?.messages)).not.toContain('package members → security_apk inventory')
+    agent.followup(webPrompt('Which saved observation lists package members?'))
+    await agent.whenIdle()
+    const messages = model.requests.at(-1)!.messages
+    expect(messages.some(message => message.content.some(part => part.type === 'text'
+      && part.text.includes('package members → security_apk inventory')))).toBe(false)
+    const inventory = controller.view(agent.id).records.find(item => item.kind === 'evidence' && item.value.operation === 'apk.inventory')
+    if (inventory?.kind !== 'evidence') throw new Error('Missing saved inventory')
+    const hint = JSON.stringify({ evidenceId: inventory.value.id, operation: 'apk.inventory', status: 'complete' })
+    expect(messages.some(message => message.role === 'user'
+      && message.content.some(part => part.type === 'text' && part.text.includes(hint)))).toBe(true)
   }, 30_000)
 
   it('refreshes module skills and tools after committed selection and keeps manual choices operator-owned', async () => {
@@ -1407,6 +1418,56 @@ else if (args.includes('--output')) {
     expect(controller.activity!.usage(controller.binding(agent.id)!.engagementId).find(row => row.tool === id)?.completed).toBe(1)
   })
 
+  it('reuses complete offline metadata across calls and collects again on a changed request, refresh or failure', async () => {
+    const { ctx, agent, controller, model } = await load(false, 0, { adapters: true, installations: [
+      { id: 'strings', command: process.execPath, prefixArgs: ['-e', 'console.log("0000 fixture")', '--'],
+        versionArgs: ['--version'], source: 'Fixture' },
+    ] })
+    const send = operator(controller, agent)
+    await send({ kind: 'create', title: 'Metadata', objective: 'Read printable text', environmentIds: ['local'], maxAttempts: 3 })
+    const path = join(agent.session.header.cwd!, 'fixture.bin')
+    await writeFile(path, 'fixture')
+    await send({ kind: 'import', path, label: 'Fixture' })
+    const view = () => controller.view(agent.id)
+    const asset = view().records.find(item => item.kind === 'asset')!
+    model.scopeCalls = 0
+    agent.followup(webPrompt('Which tool can show printable text with offsets?'))
+    await agent.whenIdle()
+    expect(model.requests[0]!.messages.some(message => message.content.some(part => part.type === 'text'
+      && part.text.includes('printable text with offsets → security_strings strings')))).toBe(true)
+    const run = vi.spyOn(controller.providers.get('tool-adapter'), 'run')
+    const query = (id: string, options: Record<string, unknown> = {}) => execute(ctx, agent, 'security_strings',
+      { assetId: asset.value.id, operation: 'strings', minLength: 4, ...options }, id)
+    const first = await query('original')
+    expect(first.isError, JSON.stringify(first)).toBe(false)
+    const saved = view().records.find(item => item.kind === 'evidence')!
+    const revision = view().revision
+    const repeat = await query('repeat')
+    expect(repeat.isError).toBe(false)
+    expect(JSON.parse(repeat.content.filter(block => block.type === 'text').map(block => block.text).join('')))
+      .toMatchObject({ source: 'saved-evidence', evidenceId: saved.value.id, environmentId: 'local', items: [{ text: 'fixture' }] })
+    expect(view().revision).toBe(revision)
+    expect(run).toHaveBeenCalledOnce()
+    expect(controller.activity!.usage(controller.binding(agent.id)!.engagementId)).toMatchObject([{ tool: 'strings', total: 1 }])
+    const complete = run.mock.settledResults[0]
+    if (complete?.type !== 'fulfilled') throw new Error('Expected a complete first measurement')
+    run.mockResolvedValue(complete.value)
+    expect((await query('outside', { environmentId: 'other' })).isError).toBe(true)
+    expect((await query('changed', { minLength: 5 })).isError).toBe(false)
+    expect((await query('forced', { fresh: true })).isError).toBe(false)
+    expect(run).toHaveBeenCalledTimes(3)
+    run.mockRejectedValueOnce(new Error('Fixture interrupted'))
+    expect((await query('interrupted', { fresh: true })).isError).toBe(true)
+    expect((await query('retry')).isError).toBe(false)
+    expect(run).toHaveBeenCalledTimes(5)
+    const partial = { ...JSON.parse(Buffer.from(complete.value.bytes).toString()) as Record<string, unknown>, incomplete: true }
+    run.mockResolvedValueOnce({ ...complete.value, incomplete: true, bytes: Buffer.from(JSON.stringify(partial)) })
+    expect((await query('partial', { fresh: true })).isError).toBe(false)
+    expect((await query('after-partial')).isError).toBe(false)
+    expect(run).toHaveBeenCalledTimes(7)
+    expect(view().records.filter(item => item.kind === 'evidence')).toHaveLength(7)
+  })
+
   it('runs deployment-only adapters and rejects model installation overrides before spawning', async () => {
     const installation = { id: 'file', command: process.execPath, prefixArgs: ['-e', 'console.log("fixture file")', '--'],
       versionArgs: ['--version'], source: 'Deployment' }
@@ -1426,7 +1487,7 @@ else if (args.includes('--output')) {
     const args = { assetId: asset.value.id, operation: 'identity' }
     const result = await execute(ctx, agent, 'security_radare2', args, 'deployment-call')
     expect(result.isError, JSON.stringify(result)).toBe(false)
-    for (const override of [{ command: 'other' }, { environmentId: 'other' }, { count: 4 }])
+    for (const override of [{ command: 'other' }, { environmentId: 'other' }, { count: 4 }, { fresh: false }])
       expect((await execute(ctx, agent, 'security_radare2', { ...args, ...override }, JSON.stringify(override))).isError).toBe(true)
     expect(controller.activity!.usage(controller.binding(agent.id)!.engagementId)).toEqual([
       expect.objectContaining({ tool: 'radare2', completed: 1 }),
@@ -1453,6 +1514,20 @@ else if (args.includes('--output')) {
     const afterRemoval = await service.configureTool('local', JSON.stringify({ action: 'remove', id: 'radare2', revision: installation.configuration.revision }))
     expect(afterRemoval.configuration.adapters?.find(item => item.id === 'radare2')?.status).toBe('unconfigured')
     expect(service.toolboxDirectory('local').inventory.tools.find(item => item.id === 'radare2')?.status).toBe('not-checked')
+  })
+
+  it('shows the configured external workdir without probing or starting the container', async () => {
+    const { ctx } = await load(false, 0, { externalKali: true, installations: [
+      { id: 'docker', command: process.execPath, versionArgs: ['--version'], source: 'fixture' },
+    ] })
+    const spawn = vi.spyOn(ctx.subprocess, 'spawn')
+    const { environments, inventory } = ctx.securityWorkbench.toolboxDirectory('kali')
+    expect(environments).toContainEqual(expect.objectContaining({ id: 'local', platform: process.platform }))
+    expect(environments).toContainEqual(expect.objectContaining({ id: 'kali', platform: 'linux', management: 'external-container' }))
+    expect(inventory).toMatchObject({ environmentId: 'kali', runtime: 'unchecked', containerId: 'fixture-kali', workdir: '/tmp' })
+    expect(inventory.tools.some(tool => tool.id === 'docker')).toBe(false)
+    expect(ctx.securityWorkbench.toolboxDirectory('local').inventory.tools.some(tool => tool.id === 'docker')).toBe(true)
+    expect(spawn).not.toHaveBeenCalled()
   })
 
   it('adopts an explicitly checked Ghidra pair and retains it after an invalid replacement', async () => {

@@ -39,6 +39,22 @@ it('shows a short static result while keeping its raw record collapsed', () => {
   expect(raw.closest('details')?.open).toBe(true)
 })
 
+it.each([
+  ['tool-query', 'saved-project', zh.activityCache],
+  ['tool-query', 'resident-program', zh.activitySession],
+  ['tool-query', 'fresh-import', zh.activityImport],
+  ['saved-evidence', 'resident-program', zh.activityRead],
+])('labels %s from %s separately from output completeness', (source, analysisSource, label) => {
+  const name = 'security_ghidra_headless'
+  const block: ToolResultNode = { kind: 'tool-result', seq: 1, time: 1, callId: 'offline',
+    name, args: PartialArguments.fromText('{}'), call: { name, argsRaw: '{}' }, callTime: 0, isError: false, subCalls: [],
+    content: [{ type: 'text', text: JSON.stringify({ source, analysisSource, incomplete: true }) }] }
+  const props = { phase: 'result', block, callId: 'offline', toolName: name, t: makeTranslate(zh) } as Parameters<typeof SecurityToolRow>[0]
+  const view = render(<SecurityToolRow {...props} />)
+  expect(view.getByText(label)).toBeTruthy()
+  expect(view.getByText(zh.activityIncomplete)).toBeTruthy()
+})
+
 it.each([false, true])('distinguishes dispatch from completion and preserves dispatch errors (error=%s)', (isError) => {
   const block: ToolResultNode = { kind: 'tool-result', seq: 1, time: 1, callId: 'delegate',
     name: 'security_delegate', args: PartialArguments.fromText('{}'),

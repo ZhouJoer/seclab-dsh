@@ -1,5 +1,11 @@
 /** Operator installation management labels. @module */
 export const installationZh = {
+  toolHost: '本机', toolManagedContainer: 'DSH 管理的容器', toolExternalContainer: '外部容器', toolDeviceEnvironment: '设备',
+  toolEnvironmentId: '环境 ID', toolContainerName: '容器', toolWorkdir: '工作目录',
+  toolWindows: 'Windows', toolLinux: 'Linux', toolMacOS: 'macOS',
+  toolUnsupportedPlatform: '当前平台不支持', toolSupportedPlatforms: '支持的平台',
+  toolDirectoryBusy: '正在更新工具箱…', toolDirectoryFailed: '无法读取此环境的工具信息', toolDirectoryRetry: '重新读取',
+  toolRuntimeFailed: '未能确认容器状态，请检查环境后刷新', toolInspectionFailed: '工具检测失败，请查看详情',
   installationManage: '安装与维护工具', installationRoot: '统一安装目录', installationRootHelp: '后续工具安装到此目录，可跨项目复用。更改目录不会移动或删除已有工具。',
   installationChooseDirectory: '选择目录', installationSaveRoot: '保存安装目录', installationChooseCurrent: '使用此目录', installationParent: '上一级',
   installationRecipe: '工具包', installationAction: '操作', installationInstall: '安装', installationRepair: '修复', installationUpgrade: '更新',
@@ -18,6 +24,12 @@ export const installationZh = {
 
 /** English labels share the complete Chinese key set. */
 export const installationEn: Record<keyof typeof installationZh, string> = {
+  toolHost: 'Local host', toolManagedContainer: 'DSH-managed container', toolExternalContainer: 'External container', toolDeviceEnvironment: 'Device',
+  toolEnvironmentId: 'Environment ID', toolContainerName: 'Container', toolWorkdir: 'Working directory',
+  toolWindows: 'Windows', toolLinux: 'Linux', toolMacOS: 'macOS',
+  toolUnsupportedPlatform: 'Unsupported on this platform', toolSupportedPlatforms: 'Supported platforms',
+  toolDirectoryBusy: 'Updating toolbox…', toolDirectoryFailed: 'Could not load tools for this environment', toolDirectoryRetry: 'Reload tools',
+  toolRuntimeFailed: 'Container state is uncertain. Check the environment and refresh.', toolInspectionFailed: 'Tool inspection failed. Review the details.',
   installationManage: 'Install and maintain tools', installationRoot: 'Shared installation directory', installationRootHelp: 'Future tools install here and can be reused across projects. Changing this directory does not move or remove existing tools.',
   installationChooseDirectory: 'Choose directory', installationSaveRoot: 'Save installation directory', installationChooseCurrent: 'Use this directory', installationParent: 'Parent directory',
   installationRecipe: 'Tool package', installationAction: 'Action', installationInstall: 'Install', installationRepair: 'Repair', installationUpgrade: 'Upgrade',

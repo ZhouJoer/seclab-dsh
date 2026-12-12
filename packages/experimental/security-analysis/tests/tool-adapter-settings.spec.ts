@@ -132,9 +132,29 @@ it('describes the same routes available to a task without exposing bindings outs
   expect(localOnly.find(adapter => adapter.id === 'apk')).toMatchObject({ environmentId: 'local', status: 'unchecked' })
   const file = settings.taskAdapters(['local', 'box']).find(adapter => adapter.id === 'file')
   expect(file).toMatchObject({ environmentIds: ['local', 'box'], status: 'unconfigured' })
-  expect(file?.detail).toContain('Select environmentId')
+  expect(file?.detail).toContain('required installation')
   expect(settings.taskAdapters([]).find(adapter => adapter.id === 'file')).toMatchObject({ environmentIds: [], status: 'unavailable' })
   expect(() => settings.route('radare2', [])).toThrow('outside the task')
+})
+
+it('previews offline metadata routes in task order and preserves explicit choices and fixed bindings', () => {
+  const { local, docker } = fixture()
+  const pin = { id: 'file', command: process.execPath, source: 'fixture', versionArgs: ['--version'] }
+  docker.tools.push(pin)
+  const external: SecurityEnvironment = { ...docker, id: 'external', externalContainer: { name: 'fixture', workdir: '/tmp' } }
+  const scope = ['external', 'local', 'box']
+  const settings = new LocalToolConfiguration(undefined, local, undefined, [local, docker, external])
+  expect(settings.route('file', scope)).toBe('box')
+  const liveTools = local.tools
+  expect(settings.taskAdapters(scope).find(item => item.id === 'file')?.environmentId).toBe('box')
+  expect(local.tools).toBe(liveTools)
+  expect(() => settings.route('file', scope, 'local')).toThrow('installation')
+  local.tools.push(pin)
+  const both = new LocalToolConfiguration(undefined, local, undefined, [local, docker, external])
+  expect(both.route('file', scope)).toBe('local')
+  expect(both.route('file', ['box', 'local'])).toBe('box')
+  expect(both.route('file', scope, 'box')).toBe('box')
+  expect(new LocalToolConfiguration(undefined, local, undefined, [local, docker], { file: 'box' }).route('file', scope)).toBe('box')
 })
 
 it('routes builtin, device and multiple-installation adapters without making builtins executable installations', async () => {

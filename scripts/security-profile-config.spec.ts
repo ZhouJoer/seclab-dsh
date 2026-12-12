@@ -3,7 +3,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { readProfileManifest } from '../packages/boot/app-boot/src/profile.ts'
-import { prepareSecurityProfile } from './security-profile-config.ts'
+import { prepareSecurityProfile, securityLaunchArgs } from './security-profile-config.ts'
+
+it('collects security overlays before Web options and respects the argument terminator', () => {
+  expect(securityLaunchArgs(['--port', '3081', '--patch', 'picker.yml', '--no-open', '--patch=b.yml', '--', '--patch']))
+    .toEqual(['--profile', 'security', '--patch', 'picker.yml', '--patch=b.yml', '--port', '3081', '--no-open', '--', '--patch'])
+  expect(() => securityLaunchArgs(['--port', '3081', '--patch', '--no-open'])).toThrow('--patch needs a path')
+})
 
 it('adds security as editable bundle layers and preserves user configuration across repeated launches', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'dsh-security-profile-'))

@@ -74,7 +74,7 @@ it('keeps task intake and operator tools in the launched profile and resolves it
       taskIntake: {
         workspaces: [],
         defaultEnvironmentIds: ['local'],
-        maxAttempts: 3,
+        maxAttempts: 12,
       },
       environments: environmentsValue,
     })

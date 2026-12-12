@@ -16,6 +16,8 @@
 
 `ToolboxDirectory` 包含已配置的环境选项和一份实测或显式未检测的 `ToolboxInventory`。其中的 `ToolboxTool` 条目分别描述可用性、调用方式和可选 provider 集成。可用 Docker 工具提供宿主 `command` 和 `prefixArgs`，并在 `installation` 中保留原始容器可执行文件与参数，供配置持久化使用。这些只读观察不属于项目证据或执行权限；字段定义见[工具箱类型](../../packages/experimental/security-analysis/src/toolbox-types.ts)。
 
+`ToolboxEnvironment.platform` 表示执行平台。`SecurityActivityFrame` 的快照和项目更新通过 `placement` 预览任务环境、最近的检测状态及离线工具默认选择，无需启动容器。快照和活动更新中的 `calls` 按方向统计独立调用，`latestStart` 标记新调用，`latestChange` 还包含完成及证据更新。仅当已验证调用的完整请求可解析时，`SecurityActivityPage` 的对应条目才包含 `requestEnvironmentId`。
+
 `ToolboxConfiguration.adapters` 包含共享 provider 与操作声明、可选安装身份、独立依赖、支持环境 ID、绑定来源和前置条件。服务适配器无需可执行文件。健康状态为临时观测，不授予权限。`configureTool` 将路由修改与安装修改分开；[Provider 设计](../../packages/experimental/security-analysis/README.zh.md#provider-design)维护解析、资产复用和原生发现规则。
 
 `ctx.securityToolInstallations` 管理共享安装目录、不可变计划和持久化操作。`ToolInstallationRequest` 选择已注册配方、环境和动作；`ToolInstallationPlan` 固定来源、步骤、目标目录及必需确认。`ToolInstallationOperation` 记录进度和已验证结果，`ToolInstallationFrame` 通过游标和缺口标志提供保留日志。`ManagedToolInstallation` 回执与项目 `SecurityToolPin` 选择相互独立。[安装类型](../../packages/experimental/security-analysis/src/tool-installation-types.ts)定义身份和恢复状态；[账本 schema](../../packages/experimental/security-analysis/src/tool-installation-store.ts)验证版本化的 home 存储。
