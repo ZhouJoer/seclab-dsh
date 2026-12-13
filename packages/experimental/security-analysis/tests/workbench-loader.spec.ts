@@ -475,7 +475,10 @@ it('keeps the requested section after a read and rejects single-goal saves and o
   const view = await ctx.securityWorkbench.view(agent)
   expect(view.priorWork).toBeUndefined()
   expect(view.objectiveSource?.items.map(row => row.key)).toEqual(['12.1', '12.2'])
-  expect(JSON.stringify(model.requests[1]?.messages)).toContain('Register these required keys')
+  const instructions = JSON.stringify(model.requests[1]?.messages)
+  expect(instructions).toContain('Register these required keys')
+  expect(instructions).toContain('operationId')
+  expect(instructions).toContain('dependsOn')
   expect(controller.projects()[0]!.completion).toBeUndefined()
   expect(view.records.some(row => row.kind === 'checkpoint')).toBe(false)
   const assetId = view.records.find(row => row.kind === 'asset')!.value.id
@@ -3988,8 +3991,9 @@ it('requires a scope decision before extending research and remembers the single
   expect(controller.view(agent.id).records.filter(row => row.kind === 'checkpoint').map(row => row.value.singleObjective)).toEqual([true])
 })
 
-it('requires one item update before more collection and reuses native results for final acceptance', async () => {
-  const { agent, controller, model } = await load(false, 0, { native: true, analysisProgressCalls: 1 })
+it.each([false, true])('requires one item update before more collection and reuses native results for final acceptance (manual Advisor %s)', async (manual) => {
+  const { agent, controller, model } = await load(false, 0, { native: true, advisor: manual, analysisProgressCalls: 1 })
+  if (manual) agent.session.append('helper/policy', { enabled: true, mode: 'normal' })
   await controller.createWorkspaceTask(agent.id, 'progress-fixture', agent.session.header.cwd!,
     { title: 'Inventory', environmentIds: ['local'] }, async () => ({ maxAttempts: 1 }))
   const assetId = controller.view(agent.id).records.find(row => row.kind === 'asset')!.value.id
@@ -4014,6 +4018,10 @@ it('requires one item update before more collection and reuses native results fo
   const view = controller.view(agent.id)
   const saved = controller.projects()[0]!.completion
   expect(saved?.results.map(row => row.evidenceIds.length)).toEqual([1, 1])
+  expect(JSON.stringify(model.requests[6]?.messages)).toContain('Submit security_complete once')
+  expect(saved?.limitations).toContain('Fixture only.')
+  expect(saved?.limitations.includes('未自动复核')).toBe(manual)
+  expect(JSON.stringify(results[6]).includes('未自动复核')).toBe(manual)
   const checks = view.records.filter(row => row.kind === 'check')
   expect(checks.every(row => row.value.status === 'completed' && !row.value.progress)).toBe(true)
   const directions = view.records.filter(row => row.kind === 'checkpoint')
@@ -4061,6 +4069,7 @@ it('allows an unfinished item handoff during budget wrap-up without accepting or
   expect(view.records.find(row => row.kind === 'check')?.value, JSON.stringify(replies)).toMatchObject({ status: 'planned', progress: { blocked: true } })
   expect(controller.projects()[0]!.completion).toBeUndefined()
   expect(JSON.stringify(model.requests[2]?.messages)).toContain('Obtain both rows.')
+  expect(JSON.stringify(model.requests[2]?.messages)).toContain('dependsOn')
   expect(JSON.stringify(model.requests[2]?.messages)).toContain('A permitted save action succeeded')
   await expect(operator(controller, agent)({ kind: 'progress', requirement: 'compare', status: 'working',
     summary: 'Compare', next: 'Read both rows' })).rejects.toThrow('dependencies')

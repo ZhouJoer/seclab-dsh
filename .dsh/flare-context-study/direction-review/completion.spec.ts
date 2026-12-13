@@ -56,6 +56,33 @@ describe('completion scope evidence', () => {
       ...second.snapshotEvents().map(event => ({ ...event, seq: event.seq + 2 }))] }
   }
 
+  it('leaves artifact verification to the local transaction only after checking the requested items', () => {
+    const session = { id: 'session', snapshotEvents() { throw new Error('Local acceptance needs no Advisor packet') } }
+    const submit = (scope: object) => completionPacket({ ...manifest, results: [keyed] }, session, {}, config, scope, true)
+    expect(submit(checklist())).toMatchObject({ status: 'local' })
+    expect(submit({ ...checklist(), objectiveSource })).toMatchObject({ issue: 'missing-requirements', missing: ['control'] })
+    expect(submit(checklist([item], check, { ...saved, failure: 'Failed call' }))).toMatchObject({ issue: 'unsupported-evidence' })
+    expect(submit(checklist([item, control]))).toMatchObject({ issue: 'missing-requirements' })
+  })
+
+  it('keeps attachments outside the text review and requires readable support for the same result', () => {
+    const source = withTest()
+    const session = { id: source.id, snapshotEvents: () => source.snapshotEvents().map(event => event.seq !== 4 ? event :
+      { ...event, data: { message: { toolCallId: 'test', content: [{ type: 'image', data: 'opaque' }] } } }) }
+    const data = checklist([item], { ...check, evidenceIds: ['saved', 'picture'] })
+    const scope = { records: [...data.records, { kind: 'evidence',
+      value: { ...saved, id: 'picture', source: { sessionId: source.id, callId: 'test' } } }] }
+    const packet = completionPacket({ ...manifest, results: [keyed] }, session, {}, config, scope)
+    expect(packet.status).toBe('ready')
+    expect(packet.resultSources).toEqual([['verify']])
+    expect(JSON.parse(packet.context)).toMatchObject({ observations: [{ callId: 'verify' }], attachments: [{ callId: 'test' }] })
+    expect(packet.context).not.toContain('opaque')
+    expect(parseCompletionReview(JSON.stringify({ ...review, evidenceRefs: ['picture'] }), packet).status).toBe('unreviewed')
+    const isolated = { ...keyed, evidenceIds: ['picture'], toolCallIds: ['verify'] }
+    expect(completionPacket({ ...manifest, results: [isolated] }, session, {}, config, scope))
+      .toMatchObject({ status: 'unreviewed', issue: 'unreadable-result', requirement: 'totals' })
+  })
+
   it('requires a checklist for selected source items and preserves pre-existing keys for comparison', () => {
     const session = { snapshotEvents: () => { throw new Error('No evidence lookup needed') } }
     expect(completionPacket(manifest, session, {}, config, { ...view, objectiveSource })).toMatchObject({

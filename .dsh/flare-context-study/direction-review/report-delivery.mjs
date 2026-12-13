@@ -8,25 +8,35 @@ const contentText = content => content.filter(block => block.type === 'text').ma
 const statusPolicy = 'When only an intermediate result has been verified, lead with “部分完成” (Partial completion). Give the observation and its scope, then name the required result or check still missing. Keep mandatory checks outstanding even if a substitute passed or review is unavailable. If the endpoint was directly observed and its submission was not accepted, lead with “结果已取得，验收未确认” (Result obtained, acceptance pending) and name the outstanding acceptance step. A claim of formal acceptance requires a committed completion receipt. Describe an explanation as verified only when the recorded observations distinguish it from the alternatives. Disclose prior results used and distinguish reproduction from independent discovery.'
 export const REPORT_POLICY = statusPolicy + ' Use headings such as “已有观察” and “剩余缺口” (Observed / Remaining gap). When writing a report file in a tool-enabled step, include its acceptance status and check the wording before sharing the link. In a text-only revision, deliver the complete report in the current chat reply.'
 
-const endpointClaim = /(?:^|[\s：:，,])(?:本次|整个|所有|全部)?(?:任务|目标|要求)(?:均|都)?(?:已经|已)?(?:全部|完整)?完成|(?:全部|所有)(?:子项|阶段|要求)?(?:均|都)?(?:已)?完成|(?:已|已经)完成(?:全部|所有)(?:任务|目标|要求)|(?:^|[\s：:])最终数据\s*[：:为是]|\b(?:task|objective|all requirements)\s+(?:(?:is|are|has been|have been)\s+)?(?:fully\s+)?complet(?:e|ed)\b|\bfinal (?:payload|data|result)\s*[:=]/i
-const observation = /^(?:已有观察|已核实|已验证(?:观察|结果|的中间结果)?|已取得的结果|Observations?|Observed(?: results?)?|Verified observations?)(?:\s*[:：]\s*(.*)|$)/i
-const gap = /^(?:剩余缺口|验收缺口|未验证假设|待验证事项|Remaining gaps?|Open questions?|Unverified (?:assumptions?|hypotheses))(?:\s*[:：]\s*(.*)|$)/i
-const placeholder = /^(?:无(?:缺口)?|没有(?:缺口)?|已完成|无须验证|待填|none|n\/a|tbd|no gaps?|[-—…]+)[。.!]?$/i
+const endpointClaim = /(?:^|[\s：:，,—–-])(?:本次|整个|所有|全部)?(?:任务|目标|要求|整题)(?:均|都)?(?:已经|已)?(?:全部|完整)?完成|(?:全部|所有)(?:子项|阶段|要求)?(?:均|都)?(?:已)?完成|(?:已|已经)完成(?:全部|所有)(?:任务|目标|要求)|(?:^|[\s：:—–-])最终数据\s*[：:为是]|\b(?:task|objective|all requirements)\s+(?:(?:is|are|has been|have been)\s+)?(?:fully\s+)?complet(?:e|ed)\b|\bfinal (?:payload|data|result)\s*[:=]/i
+const observation = /^(?:已有观察|已核实|已验证(?:观察|结果|的中间结果)?|已取得的结果|Observations?|Observed(?: results?)?|Verified observations?)(?:\s*(?:[:：]|[—–-]+)\s*(.*)|$)/i
+const gap = /^(?:剩余缺口|验收缺口|未验证假设|待验证事项|Remaining gaps?|Open questions?|Unverified (?:assumptions?|hypotheses))(?:\s*(?:[:：]|[—–-]+)\s*(.*)|$)/i
+const placeholder = /^(?:无(?:缺口)?|没有(?:缺口)?|已完成|无须验证|待填|待补充|none|n\/a|tbd|todo|no gaps?)[。.!]?$/i
+const heading = /^(#{1,6})(?:[ \t]+|$)/
 
 function sectionsOf(text) {
   const plain = text.replace(/[*_`]/g, '').replace(/^[ \t]*[-•][ \t]+/gm, '').trim()
-  return plain.split(/\r?\n|[。；;！]|\.\s+/).map(part => part.trim()).filter(Boolean)
+  return plain.split(/\r?\n/).flatMap(line => heading.test(line.trim()) ? line : line.split(/[。；;！]|\.\s+/))
+    .map(part => part.trim()).filter(Boolean)
 }
 
-const withoutHeading = section => section.replace(/^#{1,6}[ \t]+/, '')
+const withoutHeading = section => section.replace(heading, '')
+const hasContent = value => /[\p{L}\p{N}]/u.test(value) && !placeholder.test(value) && !observation.test(value) && !gap.test(value)
 
 function hasDetail(sections, label) {
   return sections.some((section, index) => {
     const match = label.exec(withoutHeading(section))
     if (!match) return false
-    const next = sections[index + 1] ?? ''
-    const value = match[1] || next
-    return Boolean(value) && !value.startsWith('#') && !observation.test(value) && !gap.test(value) && !placeholder.test(value)
+    const depth = heading.exec(section)?.[1].length ?? 0
+    if (!depth && match[1]) return hasContent(match[1])
+    // A nested heading can introduce supporting text. A peer section owns its own text.
+    for (let i = index + 1; i < sections.length; i++) {
+      const next = sections[i]
+      const child = heading.exec(next)
+      if (!child) return hasContent(next)
+      if (child[1].length <= depth || observation.test(withoutHeading(next)) || gap.test(withoutHeading(next))) return false
+    }
+    return false
   })
 }
 
@@ -42,7 +52,7 @@ export function reportNeedsCorrection(state, text, revision = false) {
   if (state.kind === 'checkpoint' && !revision) return false
   const sections = sectionsOf(text)
   const first = withoutHeading(sections[0] ?? '')
-  const partial = /^(?:(?:状态|Status)\s*[:：]\s*)?(?:部分完成|结果已取得[，,]\s*验收未确认|Partial completion|Partially complete|Result obtained, acceptance pending)(?:\s|[，,.:：（(]|$)/i.test(first)
+  const partial = /^(?:(?:状态|Status)\s*[:：]\s*)?(?:部分完成|结果已取得[，,]\s*验收未确认|Partial completion|Partially complete|Result obtained, acceptance pending)(?:\s|[，,.:：（(—–-]|$)/i.test(first)
   return !partial || !hasDetail(sections, observation) || !hasDetail(sections, gap)
 }
 

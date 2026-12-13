@@ -43,7 +43,7 @@ function checkResults(items, manifest, records) {
   for (const result of manifest.results) {
     const item = expected.get(result.requirement)
     if (!item) return { issue: 'invalid-requirement', requirement: result.requirement,
-      message: '每条结果必须填写已登记且未重复使用的 requirement 键。' }
+      message: '每条结果必须填写已登记且未重复使用的 requirement 键。复用已验收证据时，evidenceIds 和 toolCallIds 都填 []。' }
     expected.delete(item.key)
     const check = checks.get(item.checkId)
     if (check?.status !== 'completed') return { issue: 'pending-requirement', requirement: item.key,
@@ -54,7 +54,7 @@ function checkResults(items, manifest, records) {
       message: '结果须引用本项已验收的证据。evidenceIds 填空数组可复用本项验收记录。' }
     for (const id of result.evidenceIds) {
       const source = evidence.get(id)
-      if (!source || source.incomplete && (source.provider !== 'session-tool' || !check.coverage?.trim() || !check.evidenceIds.includes(id)))
+      if (!source || source.failure !== undefined || source.incomplete && (source.provider !== 'session-tool' || !check.coverage?.trim() || !check.evidenceIds.includes(id)))
         return { issue: 'unsupported-evidence', requirement: item.key, evidenceId: id,
           message: '证据缺失或不完整。局部调用记录必须已由本项验收并注明覆盖范围。' }
     }
@@ -77,7 +77,7 @@ function completionReferenceIssue(issue, pairs, callIds) {
 }
 
 /** Attach complete cited records, including older turns, without accepting their interpretation as fact. */
-export function completionPacket(args, session, state, config, view) {
+export function completionPacket(args, session, state, config, view, local = false) {
   const parsed = manifestSchema.safeParse(args)
   if (!parsed.success) return { status: 'invalid-manifest', message: 'Completion requires summary, results with citations, and limitations.' }
   const manifest = parsed.data
@@ -90,6 +90,14 @@ export function completionPacket(args, session, state, config, view) {
     message: '原始材料有多项必答要求。用 security_command requirements 按原键登记，再用 security_progress 逐项验收已有证据。' }
   const checklist = project.requirements && checkResults(project.requirements.items, manifest, view.records)
   if (checklist?.issue) return { status: 'unreviewed', ...checklist }
+  if (local && checklist) {
+    const required = new Set(checklist.accepted.filter(item => item.required).map(item => item.key))
+    const missing = objectiveSource?.items.filter(item => !required.has(item.key)).map(item => item.key) ?? []
+    if (missing.length) return { status: 'unreviewed', issue: 'missing-requirements', missing,
+      message: '原始要求中仍有未验收的必答项。' }
+    // The Host reopens the stored artifacts and validates every cited call inside the commit.
+    return { status: 'local', revision: view.revision }
+  }
   if (manifest.results.some(result => !result.evidenceIds)) return { status: 'invalid-manifest', message: 'Completion requires evidenceIds for each result.' }
   const evidenceIds = [...new Set(manifest.results.flatMap(result => result.evidenceIds))]
   const records = view.records.filter(item => item.kind === 'evidence' && evidenceIds.includes(item.value.id))
@@ -116,15 +124,25 @@ export function completionPacket(args, session, state, config, view) {
       .map(issue => completionReferenceIssue(issue, all, callIds)) }
   if (records.some(record => record.value.failure !== undefined || !checklist && record.value.incomplete)) return { status: 'unreviewed',
     message: '引用的已存证据标记为不完整或失败，不能据此声明任务已完成。保存部分进展或提供完整验证。' }
-  const unavailable = pairs.filter(pair => pair.isError || pair.recordedPartial || pair.nonTextBlocks
+  const unavailable = pairs.filter(pair => pair.isError || pair.recordedPartial
     || config.checkTools.includes(pair.name) && pair.execution?.status !== 'completed')
   if (unavailable.length) return { status: 'unreviewed', message: '引用包含失败、未完整记录或未确认执行的结果，不能将其作为完成验证。读取已有完整结果或执行窄范围验证。',
     unavailable: unavailable.map(pair => evidenceBinding(session, pair, config)) }
-  const observations = pairs.map(pair => ({ ...evidenceBinding(session, pair, config), arguments: pair.arguments.text, output: pair.result.text }))
+  const attachments = pairs.filter(pair => pair.nonTextBlocks)
+  const readable = pairs.filter(pair => !pair.nonTextBlocks)
+  const aliases = referenceAliases(readable)
+  const resultSources = resultRefs.map(refs => refs.filter(ref => Object.hasOwn(aliases, ref)).map(ref => aliases[ref]))
+  const unsupported = resultSources.findIndex(refs => !refs.length)
+  if (unsupported >= 0) return { status: 'unreviewed', issue: 'unreadable-result', resultIndex: unsupported,
+    requirement: manifest.results[unsupported].requirement,
+    message: '本项仅有非文本依据。自动复核需要该项的可读实测结果，附件不能单独替代。无需新建同名检查。' }
+  const observations = readable.map(pair => ({ ...evidenceBinding(session, pair, config), arguments: pair.arguments.text, output: pair.result.text }))
   const savedEvidence = records.map(record => record.value)
   const context = JSON.stringify({ objective, objectiveSource, priorWork, manifest, acceptedChecks: checklist?.accepted,
     submissionStatus: '拟提交，尚未保存；仅宿主成功执行提交后才有保存回执。',
     coverage: '原始观察与主模型提交分开。保存的evidence只包含已存记录，若不足以判断请报告缺口。',
+    ...(attachments.length && { attachments: attachments.map(pair => evidenceBinding(session, pair, config)),
+      attachmentScope: '附件仅列元数据，未读取内容，不可作为复核依据。若可读观察不能直接支持某项要求，报告缺口。' }),
     observations, savedEvidence })
   const requestBytes = Buffer.byteLength(context)
   if (requestBytes > config.completionMaxRequestBytes) {
@@ -140,9 +158,8 @@ export function completionPacket(args, session, state, config, view) {
       largestSources: sources.sort((a, b) => b.bytes - a.bytes).slice(0, 3),
       message: '请按 largestSources 定位占用最大的来源，改用能支持同一主张的完整短输出，并保留必需证据。manifestBytes 表示完成声明本身占用的字节。' }
   }
-  const aliases = referenceAliases(pairs)
-  return { status: 'ready', context, refs: pairs.map(pair => pair.callId), referenceAliases: aliases,
-    resultSources: resultRefs.map(refs => refs.map(ref => aliases[ref])),
+  return { status: 'ready', context, refs: readable.map(pair => pair.callId), referenceAliases: aliases,
+    resultSources,
     reason: COMPLETION_REASON + createHash('sha256').update(context).digest('hex') }
 }
 

@@ -28,7 +28,7 @@ function acceptanceGap(result, code) {
     return '当前策略未启用自动复核，整体验收尚未确认。'
   if (['objective-items-missing', 'missing-requirements', 'pending-requirement', 'invalid-requirement'].includes(result.issue))
     return '原始要求尚未逐项验收，须保留所有未验证的必答项。'
-  if (['uncited-result', 'unmatched-evidence', 'unsupported-evidence', 'incomplete-item-review', 'unmatched-item-review'].includes(result.issue))
+  if (['uncited-result', 'unreadable-result', 'unmatched-evidence', 'unsupported-evidence', 'incomplete-item-review', 'unmatched-item-review'].includes(result.issue))
     return '部分结果缺少与该项验收条件对应的核验依据，其他项的成功不能替代。'
   if (result.issue === 'packet-over-budget' || result.referenceIssues?.length || result.missing?.length || result.unavailable?.length)
     return '已提交的来源未通过完成证据检查，仍需能覆盖目标终点的完整记录。'

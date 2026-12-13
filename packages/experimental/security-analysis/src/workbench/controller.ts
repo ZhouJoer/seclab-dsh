@@ -73,6 +73,7 @@ import {
 export { commandSchema, type SecurityCommand } from './commands.ts'
 
 const text = z.string().trim().min(1)
+const acceptedGuidance = 'Reuse accepted evidence in security_complete with the original requirement key and empty evidenceIds and toolCallIds. Use reopen only to change acceptance. It also resets dependent checks.'
 
 function checkpointProblem(input: unknown, issue: z.core.$ZodIssue): string {
   let path = ''
@@ -109,6 +110,8 @@ export interface WorkbenchOptions extends ReportLimits {
   maxArtifactBytes: number
   /** Import budget for one source tree; omitted uses DEFAULT_SOURCE_LIMITS. APK members and derived files keep maxDerivedAssets. */
   sourceLimits?(): SourceLimits
+  /** Whether this coordinator explicitly uses the manual Advisor for checklist acceptance. */
+  localChecklist?(sessionId: string): boolean
 }
 
 interface ObservationResult {
@@ -956,7 +959,8 @@ export class SecurityController {
    * @param signal - cancellation of a pending model-generated report.
    * @param onStopped - operator carrier cancellation after durable stop, before awaiting resource cleanup.
    * @param defaultTaskContext - workspace snapshot resolved after idempotent replay, only when creation omits context.
-   * @returns committed project state.
+   * @returns committed project state. Registration and progress reject a stale project or Session selection.
+   * @throws A conflicting checklist command leaves acceptance and saved evidence unchanged.
    */
   async command(sessionId: string, input: unknown, operator: boolean = false,
     signal: AbortSignal = new AbortController().signal, onStopped?: (project: string) => void,
@@ -1017,7 +1021,7 @@ export class SecurityController {
     if (action.kind === 'report' || action.kind === 'complete-task') return this.createReport(sessionId, command, operator, signal)
     const savesProgress = action.kind === 'checkpoint' || action.kind === 'progress' || action.kind === 'finish'
     const written: { checkpoint?: SecurityCheckpoint; after: number } = { after: 0 }
-    const checkpointBinding = savesProgress ? this.requireBinding(this.journal.view(), sessionId) : undefined
+    const checkpointBinding = savesProgress || action.kind === 'requirements' ? this.requireBinding(this.journal.view(), sessionId) : undefined
     const committed = await this.journal.commit(
       command.operationId,
       action.kind === 'stop' || action.kind === 'revoke' ? undefined : checkpointBinding
@@ -1330,6 +1334,19 @@ export class SecurityController {
             asset(action.check.assetId)
             evidence(action.check.evidenceIds, action.check.assetId)
             for (const id of action.check.dependencies) scoped('check', id)
+            if (project.requirements) {
+              const dependencies = new Set(action.check.dependencies)
+              const matches = project.requirements.items.filter((row) => {
+                const existing = scoped('check', row.checkId)
+                return existing.kind === 'check' && existing.value.assetId === action.check.assetId
+                  && existing.value.title === action.check.title && existing.value.criterion === action.check.criterion
+                  && existing.value.dependencies.length === dependencies.size
+                  && existing.value.dependencies.every(id => dependencies.has(id))
+              })
+              if (matches.length) throw new HarnessError(
+                `This check matches a registered requirement (${matches.map(row => row.key).join(', ')}). Use security_progress for unfinished items. ${acceptedGuidance}`,
+                'DUPLICATE_REQUIREMENT_CHECK')
+            }
             return [
               {
                 kind: 'check',
@@ -1373,11 +1390,14 @@ export class SecurityController {
           case 'progress':
           case 'finish':
           case 'reconcile': {
-            const checkId = action.kind === 'progress'
-              ? project.requirements?.items.find(row => row.key === action.requirement)?.checkId : action.checkId
+            const requirement = project.requirements?.items.find(row =>
+              action.kind === 'progress' ? row.key === action.requirement : row.checkId === action.checkId)
+            const checkId = action.kind === 'progress' ? requirement?.checkId : action.checkId
             if (!checkId) throw new HarnessError('Select a registered requirement key from security_scope', 'UNKNOWN_REQUIREMENT')
             const item = scoped('check', checkId)
             if (item.kind !== 'check') throw new Error('Check required')
+            if (requirement && item.value.status === 'completed')
+              throw new HarnessError(`Requirement ${requirement.key} already passed. ${acceptedGuidance}`, 'REQUIREMENT_ALREADY_ACCEPTED')
             if (action.kind === 'reconcile') {
               if (item.value.status !== 'interrupted' && item.value.status !== 'blocked')
                 throw new Error('Only interrupted or blocked checks need reconciliation')
@@ -1385,14 +1405,14 @@ export class SecurityController {
             }
             const check = item.value
             if (check.status !== 'planned') throw new Error('Only a reconciled, idle check can be completed')
+            if (requirement) this.dependencies(view, check)
             const passing = action.kind === 'finish' || action.status === 'passed'
             const rationale = action.kind === 'finish' ? action.rationale : action.summary
             const next = action.kind === 'progress' && !passing ? action.next : undefined
             if (!passing && !next) throw new HarnessError('State the remaining check or unblock condition in next', 'MISSING_NEXT')
             if (passing && !action.evidenceIds.length && !action.citations?.length) throw new Error('Completion requires evidence')
             evidence(action.evidenceIds, check.assetId)
-            this.dependencies(view, check)
-            const linked = project.requirements?.items.some(row => row.checkId === check.id)
+            if (!requirement) this.dependencies(view, check)
             const cited = action.citations?.length
               ? await this.citedEvidence(view, sessionId, check.assetId, action.evidenceIds, action.citations, signal)
               : { records: [], ids: [...new Set(action.evidenceIds)] }
@@ -1404,7 +1424,7 @@ export class SecurityController {
                 (!reassessment || check.progress.reassessment === reassessment || check.progress.next === next))
                 throw new HarnessError('No new evidence. Reassess the assumption and counterevidence in reassessment and change next, or mark the item blocked.', 'PROGRESS_STALLED')
             }
-            if (passing && linked) {
+            if (passing && requirement) {
               await validateSupport({ ...view, records: [...view.records, ...cited.records] }, {
                 kind: 'finish', checkId, evidenceIds: cited.ids, rationale, coverage: action.coverage,
               }, this.artifacts, this.activity)
@@ -1415,7 +1435,7 @@ export class SecurityController {
               ? { ...base, status: 'completed', evidenceIds: cited.ids, rationale, ...(action.coverage && { coverage: action.coverage }) }
               : { ...base, progress: { summary: rationale, next: next ?? '', ...(reassessment && { reassessment }), blocked: action.status === 'blocked' } }
             const records: SecurityRecord[] = [...cited.records, { kind: 'check', value }]
-            if (linked) {
+            if (requirement) {
               const current = view.records.filter(row => row.kind === 'checkpoint' && row.value.engagementId === project.id).at(-1)
               const prior = current?.kind === 'checkpoint' ? current.value : undefined
               const same = prior?.checkId === check.id ? prior : undefined
@@ -1562,14 +1582,20 @@ export class SecurityController {
     if (checkpointBinding && this.activity && written.checkpoint?.activityCursor !== undefined) {
       const checkpoint = written.checkpoint
       const references: string[] = []
+      const itemCheckpoints = new Set<string>()
       for (const row of committed.records) {
+        if (row.kind === 'checkpoint' && row.value.engagementId === checkpoint.engagementId && row.value.checkId)
+          itemCheckpoints.add(row.value.id)
         if (row.kind !== 'evidence' || row.value.source.sessionId !== sessionId || !checkpoint.evidenceIds.includes(row.value.id)) continue
-        references.push(row.value.source.callId)
-        await this.activity.attachEvidence(checkpoint.engagementId, sessionId, [row.value.source.callId], row.value.id)
+        const calls = row.value.request.callIds
+        const callIds = row.value.provider === 'session-tool' && Array.isArray(calls) && calls.every(id => typeof id === 'string')
+          ? calls : [row.value.source.callId]
+        references.push(...callIds)
+        await this.activity.attachEvidence(checkpoint.engagementId, sessionId, callIds, row.value.id)
       }
       for (const note of checkpoint.observations ?? []) if (note.sessionId === sessionId) references.push(note.callId)
       await this.activity.assignProgress(checkpoint.engagementId, sessionId, checkpoint.id,
-        written.after, written.checkpoint.activityCursor, references.length ? references : undefined)
+        written.after, written.checkpoint.activityCursor, checkpoint.checkId || references.length ? references : undefined, itemCheckpoints)
     }
     if (action.kind === 'stop' || action.kind === 'revoke') {
       const project = this.binding(sessionId)?.engagementId
@@ -1670,6 +1696,11 @@ export class SecurityController {
           const results = []
           requireScope(current, action, this.requested?.(sessionId, current))
           const accepted = current.requirements && assertCoverage(view, current.requirements, outcome.results)
+          const local = !saved && action.kind === 'complete-task' && !!accepted && this.options.localChecklist?.(sessionId)
+          const notice = local ? '已通过分项与证据的本地校验，未自动复核。' : ''
+          const limitations = local ? [notice, outcome.limitations].filter(Boolean).join('\n') : outcome.limitations
+          if (limitations.length > 3000)
+            throw new HarnessError('Shorten limitations to leave room for the local acceptance notice.', 'INVALID_REQUIREMENT_RESULT')
           for (const result of outcome.results) {
             const references = result.evidenceIds.length || !result.requirement ? result.evidenceIds
               : accepted?.get(result.requirement) ?? []
@@ -1686,6 +1717,16 @@ export class SecurityController {
               sessionId, assetId, [], citations, combined) : { ids: [], records: [] }
             cited.ids = [...new Set([...references, ...cited.ids])]
             if (!cited.ids.length) throw new Error('A result requires an observed citation or saved evidence')
+            if (local) {
+              const item = current.requirements?.items.find(row => row.key === result.requirement)
+              const check = view.records.find(row => row.kind === 'check' && row.value.id === item?.checkId)
+              assert(check?.kind === 'check', 'Each accepted result has a registered check')
+              await validateSupport({ ...view, records: [...view.records, ...records, ...cited.records] }, {
+                kind: 'finish', checkId: check.value.id, evidenceIds: cited.ids, coverage: check.value.coverage,
+                rationale: check.value.rationale,
+              }, this.artifacts, this.activity)
+              combined.throwIfAborted()
+            }
             records.push(...cited.records)
             results.push({ title: result.title, result: result.result, evidenceIds: cited.ids,
               ...(result.requirement ? { requirement: result.requirement } : {}) })
@@ -1693,14 +1734,17 @@ export class SecurityController {
           for (const recommendation of outcome.recommendations ?? []) if (!view.records.some(record => record.kind === 'finding' &&
             record.value.id === recommendation.findingId && record.value.engagementId === project.id && record.value.status !== 'refuted')) throw new Error('Recommendation cites a foreign finding')
           const findings = view.records.filter(record => record.kind === 'finding' && record.value.engagementId === project.id)
-          const detail = action.kind === 'complete-task' && !findings.length && !outcome.noFindingReason && vulnerabilityObjective.test(current.objective)
+          if (local && !this.options.localChecklist?.(sessionId))
+            throw new HarnessError('Advisor policy changed during validation. Submit under the current policy.', 'COMPLETION_REVIEW_STALE')
+          const advisory = action.kind === 'complete-task' && !findings.length && !outcome.noFindingReason && vulnerabilityObjective.test(current.objective)
             ? 'Vulnerability-oriented task completed without a recorded finding or a noFindingReason coverage statement; record established weaknesses with security_command (finding), or submit noFindingReason describing what was examined.'
             : ''
           return [...records, { kind: 'engagement', value: { ...current, completion: taskCompletionSchema.parse({
             operationId: command.operationId,
             verdict: outcome.verdict, noFindingReason: outcome.noFindingReason,
             summary: outcome.summary, methods: outcome.methods, analysis: outcome.analysis, recommendations: outcome.recommendations,
-            results, limitations: outcome.limitations, status: action.kind === 'complete-task' ? 'saved' : 'running', detail, updatedAt: Date.now(),
+            results, limitations, status: action.kind === 'complete-task' ? 'saved' : 'running',
+            detail: [notice, advisory].filter(Boolean).join('\n'), updatedAt: Date.now(),
             checkpointId: action.kind === 'complete-task'
               ? view.records.filter(record => record.kind === 'checkpoint').filter(record => record.value.engagementId === project.id).at(-1)?.value.id
               : current.completion?.checkpointId,
@@ -1880,11 +1924,15 @@ export class SecurityController {
     return environment
   }
   private dependencies(view: WorkbenchView, check: CheckStep): void {
-    for (const id of check.dependencies) {
-      const item = view.records.find(item => item.kind === 'check' && item.value.id === id)
-      if (item?.kind !== 'check' || item.value.status !== 'completed')
-        throw new Error('Check dependencies are incomplete')
-    }
+    const missing = check.dependencies.filter(id => !view.records.some(item =>
+      item.kind === 'check' && item.value.id === id && item.value.status === 'completed'))
+    if (!missing.length) return
+    const items = this.project(view, check.engagementId).requirements?.items
+    const requirement = items?.find(row => row.checkId === check.id)
+    if (!items || !requirement) throw new Error('Check dependencies are incomplete')
+    const keys = items.filter(row => missing.includes(row.checkId)).map(row => row.key)
+    throw new HarnessError(`Check dependencies are incomplete for ${requirement.key}. Use security_progress to pass ${keys.join(', ')} before retrying ${requirement.key}.`,
+      'REQUIREMENT_DEPENDENCIES_INCOMPLETE')
   }
   /**
    * Recover unsettled checks without repeating any external operation.

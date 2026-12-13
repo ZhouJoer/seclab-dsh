@@ -562,9 +562,12 @@ export async function apply(ctx, input) {
     const view = await ctx.securityWorkbench.view(agent)
     exec.signal.throwIfAborted()
     if (!localAvailable(agent)) return { status: 'unreviewed', message: '读取目标期间任务已失效，不提交旧完成声明。' }
-    const packet = completionPacket(manifest, agent.session, state, config, view)
-    if (packet.status !== 'ready') return packet
     const helper = ctx.helper.state(agent)
+    const local = helper?.enabled === true && helper.mode === 'normal'
+    if (local && (active.has(agent.id) || helper.calls.some(call => call.status === 'running')))
+      return { status: 'unreviewed', message: '已有咨询运行中，请等待其结束后提交。' }
+    const packet = completionPacket(manifest, agent.session, state, config, view, local)
+    if (packet.status !== 'ready') return packet
     const prior = helper?.calls.findLast(call => call.question?.reason === packet.reason && call.status !== 'running')
     if (prior) return prior.status === 'completed' && prior.answer
       ? { ...parseCompletionReview(prior.answer, packet), packetReason: packet.reason, reused: true }
@@ -609,6 +612,12 @@ export async function apply(ctx, input) {
     if (manifest === undefined) return next()
     const verdict = await reviewCompletion(manifest, exec)
     exec.signal.throwIfAborted()
+    if (verdict.status === 'local') {
+      const helper = ctx.helper.state(exec.agent)
+      if (localAvailable(exec.agent) && helper?.enabled && helper.mode === 'normal'
+        && !active.has(exec.agent.id) && !helper.calls.some(call => call.status === 'running')) return next()
+      throw new HarnessError('本地验收期间顾问策略或用户请求已变化，请按当前目标重新提交。', 'COMPLETION_REVIEW_STALE')
+    }
     if (verdict.status === 'reviewed' && verdict.decision === 'allow' && localAvailable(exec.agent)) {
       const currentView = await ctx.securityWorkbench.view(exec.agent)
       exec.signal.throwIfAborted()

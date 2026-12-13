@@ -36,6 +36,7 @@ class AnalysisPhaseFixture extends Service {
   deliveryGrants: UserMessage[] = []
   beforeView = async () => {}
   requirements?: { items: { key: string; checkId: string; required: boolean }[] }
+  acceptedRows: { kind: string; value: object }[] = []
   objectiveSource?: { callId: string; items: { key: string; text: string }[] }
   assets: Array<{ id: string; engagementId: string; format: 'other'; inputSource: { kind: 'path'; path: string } }> = []
   objective = 'Count odd and even values in the complete supplied dataset.'
@@ -49,7 +50,7 @@ class AnalysisPhaseFixture extends Service {
   async view() {
     await this.beforeView()
     return { objectiveSource: this.objectiveSource, records: [{ kind: 'engagement', value: { objective: this.objective, requirements: this.requirements } },
-      ...this.assets.map(value => ({ kind: 'asset', value }))] }
+      ...this.acceptedRows, ...this.assets.map(value => ({ kind: 'asset', value }))] }
   }
   async saveAnalysisCheckpoint() { return { committed: true, revision: ++this.saves } }
 }
@@ -1471,6 +1472,27 @@ describe('explicit premise review through the real Cordis Loader', () => {
     expect(calls(f)).toMatchObject([{ status: 'completed' }])
     expect(responses(f).map(response => response.status)).toEqual(['advice', 'duplicate'])
     expect(f.adapter.requests.filter(request => request.model === 'flash-review')).toHaveLength(1)
+  })
+
+  it.each(['normal', 'disabled', 'pending'] as const)('respects %s policy and item status before committing a checklist', async mode => {
+    const manifest = { summary: 'Rows counted.', limitations: 'Sample only.',
+      results: [{ requirement: 'count', title: 'Count', result: 'Three rows.', toolCallIds: [], evidenceIds: [] }] }
+    const f = await setup([...baseSteps(), toolCallResponse('complete', 'security_complete', manifest),
+      textResponse(mode === 'normal' ? 'Local acceptance only.' : partialSampleReport)])
+    f.agent.session.append('helper/policy', { enabled: mode !== 'disabled', mode: 'normal' })
+    f.analysisPhase.requirements = { items: [{ key: 'count', checkId: 'count-check', required: true }] }
+    f.analysisPhase.acceptedRows = [
+      { kind: 'check', value: { id: 'count-check', status: mode === 'pending' ? 'planned' : 'completed',
+        criterion: 'Count all sampled rows', coverage: 'Sample only', evidenceIds: ['record'] } },
+      { kind: 'evidence', value: { id: 'record', provider: 'session-tool', incomplete: true,
+        source: { sessionId: f.agent.id, callId: 'raw' } } },
+    ]
+    f.start(); await f.agent.whenIdle()
+    expect(f.hooks.completions).toBe(mode === 'normal' ? 1 : 0)
+    expect(executedResult(f, 'complete').data.message.isError).toBe(mode !== 'normal')
+    expect(calls(f)).toHaveLength(0)
+    expect(stopReasons(f)).toEqual(['completed'])
+    expect(f.adapter.requests).toHaveLength(4)
   })
 
   it('rejects a missing checklist key before scheduling any completion consultation', async () => {

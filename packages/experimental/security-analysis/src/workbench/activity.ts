@@ -268,16 +268,18 @@ export class SecurityActivityStore {
    * @param after - exclusive lower bound for calls since the previous checkpoint.
    * @param through - inclusive snapshot cutoff, also applied to explicitly cited calls.
    * @param callIds - when supplied, only these calls qualify, including those at or before the lower bound.
+   * @param itemCheckpoints - preserve counts already assigned to these checklist items. Omit to allow reassignment.
    * @returns completion after persistence and notification. Retrying skips calls already assigned to this direction.
    */
   assignProgress(projectId: string, sessionId: string, checkpointId: string, after: number, through: number,
-    callIds?: readonly string[]): Promise<void> {
+    callIds?: readonly string[], itemCheckpoints?: ReadonlySet<string>): Promise<void> {
     const cited = callIds && new Set(callIds)
     return this.enqueue(async () => {
       const before = this.cursor
       try {
         for (const value of this.records.values()) {
           if (value.projectId !== projectId || value.sessionId !== sessionId || value.checkpointId === checkpointId ||
+            itemCheckpoints?.has(value.checkpointId) ||
             value.startCursor > through || (cited ? !cited.has(value.callId) : value.startCursor <= after)) continue
           await this.persist({ ...value, checkpointId })
         }

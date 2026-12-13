@@ -14,6 +14,7 @@ import { CheckpointQuoteError } from '../src/citations.ts'
 import { commandReceipt } from '../src/workbench/model-view.ts'
 import { sourceManifestSchema } from '../src/workbench/source.ts'
 import { ArtifactStore } from '../src/workbench/artifacts.ts'
+import { SecurityActivityStore } from '../src/workbench/activity.ts'
 import { SecurityController } from '../src/workbench/controller.ts'
 import type { SecurityEnvironment } from '../src/workbench/providers.ts'
 import { BinaryProvider } from '../src/workbench/binary.ts'
@@ -117,6 +118,100 @@ it('registers independent deliverables and revokes dependent acceptance on reope
   await send({ kind: 'reopen', checkId: list[0]!.checkId, rationale: 'Input changed' })
   expect(controller.projects()[0]!.completion).toBeUndefined()
   await expect(send({ ...action, results })).rejects.toThrow('totals, comparison')
+})
+
+it('rechecks artifacts and the active policy before saving local acceptance', async () => {
+  const { controller, assetId, root, send, action } = await completionFixture()
+  const row = { key: 'total', title: 'Total', assetId, phase: 'assessment' as const, criterion: 'Count all rows',
+    required: true, dependsOn: [] }
+  await send({ kind: 'requirements', items: [row] })
+  const result = action.results[0]!
+  await send({ kind: 'progress', requirement: row.key, status: 'passed', summary: 'Count recorded.', evidenceIds: result.evidenceIds })
+  const finish = { ...action, results: [{ ...result, requirement: row.key, evidenceIds: [] }] }
+  controller.options.localChecklist = vi.fn().mockReturnValueOnce(true).mockReturnValue(false)
+  await expect(send(finish)).rejects.toMatchObject({ code: 'COMPLETION_REVIEW_STALE' })
+  controller.options.localChecklist = () => true
+  await expect(send({ ...finish, limitations: 'x'.repeat(3000) })).rejects.toMatchObject({ code: 'INVALID_REQUIREMENT_RESULT' })
+  const evidence = controller.view('parent').records.find(record => record.kind === 'evidence')!
+  await writeFile(join(root, 'artifacts', evidence.value.artifact.sha256), 'modified after acceptance')
+  await expect(send(finish)).rejects.toThrow('Artifact identity mismatch')
+  expect(controller.projects()[0]?.completion).toBeUndefined()
+})
+
+it('keeps accepted evidence when a coordinator retries progress, reconciliation or check creation', async () => {
+  const { controller, assetId, send, action } = await completionFixture()
+  const row = { key: 'rows', title: 'Rows', assetId, phase: 'assessment' as const, criterion: 'Count rows',
+    required: true, dependsOn: [] }
+  await send({ kind: 'requirements', items: [row] })
+  const checkId = controller.projects()[0]!.requirements!.items[0]!.checkId
+  const evidenceIds = action.results[0]!.evidenceIds
+  const passed = { kind: 'progress' as const, requirement: row.key, status: 'passed' as const, summary: 'Rows counted', evidenceIds }
+  await send(passed)
+  const saved = controller.view('parent')
+  const guidance = 'Reuse accepted evidence in security_complete with the original requirement key and empty evidenceIds and toolCallIds. Use reopen only to change acceptance. It also resets dependent checks.'
+  const accepted = { name: 'HarnessError', code: 'REQUIREMENT_ALREADY_ACCEPTED', message: 'Requirement rows already passed. ' + guidance }
+  await expect(send({ ...passed, evidenceIds: [] })).rejects.toMatchObject(accepted)
+  await expect(send({ kind: 'reconcile', checkId, rationale: 'Fix references' })).rejects.toMatchObject(accepted)
+  await expect(send({ kind: 'finish', checkId, rationale: 'Fix references', evidenceIds })).rejects.toMatchObject(accepted)
+  await expect(send({ kind: 'check', check: { assetId, title: row.title, criterion: row.criterion, phase: row.phase,
+    dependencies: [], evidenceIds: [] } })).rejects.toMatchObject({ name: 'HarnessError', code: 'DUPLICATE_REQUIREMENT_CHECK',
+    message: 'This check matches a registered requirement (rows). Use security_progress for unfinished items. ' + guidance })
+  expect(controller.view('parent')).toEqual(saved)
+  await send({ ...action, results: [{ ...action.results[0]!, requirement: row.key, evidenceIds: [] }] })
+  expect(controller.projects()[0]!.completion?.results[0]?.evidenceIds).toEqual(evidenceIds)
+})
+
+it('reports only outstanding prerequisite keys and matches checks by asset, title, criterion and dependency set', async () => {
+  const { controller, assetId, send, action, root } = await completionFixture()
+  const row = { key: 'rows', title: 'Rows', assetId, phase: 'assessment' as const, criterion: 'Count rows',
+    required: true, dependsOn: [] as string[] }
+  const compare = { ...row, key: 'compare', title: 'Compare', criterion: 'Compare row labels', dependsOn: ['rows', 'labels'] }
+  await send({ kind: 'requirements', items: [row, { ...row, key: 'labels', title: 'Labels' }, compare] })
+  const [rows, labels] = controller.projects()[0]!.requirements!.items
+  const pass = (requirement: string, evidenceIds = action.results[0]!.evidenceIds) => send({ kind: 'progress', requirement,
+    status: 'passed', summary: 'Count verified', evidenceIds })
+  const waiting = (keys: string) => expect(pass('compare', [])).rejects.toMatchObject({ name: 'HarnessError',
+    code: 'REQUIREMENT_DEPENDENCIES_INCOMPLETE',
+    message: `Check dependencies are incomplete for compare. Use security_progress to pass ${keys} before retrying compare.` })
+  await waiting('rows, labels')
+  await pass('rows')
+  await waiting('labels')
+  await pass('labels')
+  await pass('compare')
+  const check = { assetId, title: compare.title, criterion: compare.criterion, phase: compare.phase,
+    dependencies: [labels!.checkId, rows!.checkId], evidenceIds: [] }
+  await expect(send({ kind: 'check', check })).rejects.toMatchObject({ name: 'HarnessError', code: 'DUPLICATE_REQUIREMENT_CHECK' })
+  const path = join(root, 'another.txt')
+  await writeFile(path, 'Another source')
+  const imported = await send({ kind: 'import', path, label: 'Second source' })
+  const other = imported.records.find(item => item.kind === 'asset' && item.value.id !== assetId)
+  if (other?.kind !== 'asset') throw new Error('Missing second source')
+  for (const patch of [{ assetId: other.value.id }, { title: 'Another comparison' }, { criterion: 'Compare row sizes' },
+    { dependencies: [rows!.checkId] }]) await send({ kind: 'check', check: { ...check, ...patch } })
+  expect(controller.view('parent').records.filter(item => item.kind === 'check')).toHaveLength(7)
+})
+
+it('allows independent repeated checks without a checklist', async () => {
+  const { controller, assetId, send } = await harness()
+  const check = { assetId, title: 'Rows', criterion: 'Count rows', phase: 'assessment' as const, dependencies: [], evidenceIds: [] }
+  await send({ kind: 'check', check })
+  await send({ kind: 'check', check })
+  expect(controller.view('parent').records.filter(item => item.kind === 'check')).toHaveLength(2)
+})
+
+it('registers against the selected project revision while another project changes', async () => {
+  const { controller, assetId, send, journal } = await harness()
+  const original = controller.binding('parent')!.engagementId
+  const action = { kind: 'requirements', items: [{ key: 'rows', title: 'Rows', assetId, phase: 'assessment',
+    criterion: 'Count rows', required: true, dependsOn: [] }] }
+  const expectedRevision = journal.view().revision
+  await send({ kind: 'create', title: 'Separate', objective: 'Review labels', environmentIds: ['local'], maxAttempts: 1 }, true, 'other')
+  await controller.command('parent', { operationId: 'register', expectedRevision, action })
+  expect(controller.projects().find(project => project.id === original)?.requirements?.items[0]?.key).toBe('rows')
+  await expect(controller.command('parent', { operationId: 'stale', expectedRevision, action })).rejects.toThrow('state changed')
+  const beforeSelection = journal.view().revision
+  await send({ kind: 'select', engagementId: original }, true, 'other')
+  await expect(controller.command('other', { operationId: 'switched', expectedRevision: beforeSelection, action })).rejects.toThrow('state changed')
 })
 
 it('requires a different next check and reassessment when working without new evidence', async () => {
@@ -2474,4 +2569,40 @@ it('restricts child evidence references to its own or explicitly assigned observ
   await controller.bindDelegationChild(assigned.id, 'assigned-child')
   await send(finding(parentEvidence), false, 'assigned-child')
   expect(controller.view('parent').records.filter(item => item.kind === 'finding')).toHaveLength(2)
+})
+
+it('counts all calls in a shared log once under the first item that cites it', async () => {
+  const { ctx, journal, artifacts, controller: owner, assetId, send } = await harness()
+  const activity = await SecurityActivityStore.open(ctx)
+  const controller = new SecurityController(journal, artifacts, owner.options, activity)
+  onTestFinished(async () => { await controller.dispose(); await activity.close() })
+  const projectId = controller.binding('parent')!.engagementId
+  const item = { key: 'rows', title: 'Rows', assetId, phase: 'assessment' as const, criterion: 'Count rows',
+    required: true, dependsOn: [] }
+  await send({ kind: 'requirements', items: [item, { ...item, key: 'labels', title: 'Labels' }] })
+  const record = async (callId: string, checkpointId: string) => {
+    const row = await activity.start({ projectId, sessionId: 'parent', callId, checkpointId,
+      tools: ['script'], parameters: '{}', verified: false })
+    await activity.finish(row.id, { status: 'completed', detail: '', incomplete: false })
+  }
+  await record('list', 'initial')
+  await record('count', '')
+  await record('unrelated', '')
+  const log = await controller.captureAnalysis('parent', assetId, ['list', 'count'], Buffer.from('[]'), new AbortController().signal)
+  if (log.kind !== 'evidence') throw new Error('Expected a saved log')
+  const progress = (requirement: string, evidenceIds: string[]) => controller.command('parent', {
+    operationId: randomUUID(), expectedRevision: journal.view().revision,
+    action: { kind: 'progress', requirement, status: 'working', summary: 'Reading the table', next: 'Check totals', evidenceIds },
+  })
+  await progress('rows', [])
+  expect(activity.invocation('parent', 'unrelated')?.checkpointId).toBe('')
+  await progress('rows', [log.value.id])
+  const first = controller.checkpointId('parent')
+  const before = activity.progress(projectId, 'parent').cursor
+  const view = await progress('labels', [log.value.id])
+  expect(activity.progress(projectId, 'parent').cursor).toBe(before)
+  expect(activity.page(projectId, first, 0, 10).items.map(row => row.callId)).toEqual(['count', 'list'])
+  expect(activity.page(projectId, '', 0, 10).items.map(row => row.callId)).toEqual(['unrelated'])
+  expect(view.records.filter(row => row.kind === 'checkpoint').map(row => row.value.evidenceIds))
+    .toEqual([[log.value.id], [log.value.id]])
 })

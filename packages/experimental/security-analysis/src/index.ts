@@ -764,17 +764,17 @@ export default class SecurityWorkbench extends TypertRemoteService {
     ctx.tools.register(
       defineTool({
         name: 'security_complete',
-        description: 'Submit a verified task outcome without generating a report. The Host supplies revision and operation identity and resolves committed tool citations. No prior checkpoint or vulnerability finding is required. The user generates the report manually from Reports, or explicitly asks for security_command report. This declares the objective achieved; use security_checkpoint for unfinished work.',
+        description: 'Submit a verified task outcome without generating a report. For a checklist, every results entry must include its exact requirement key. Set evidenceIds and toolCallIds to [] to reuse that item’s verified sources. The Host supplies revision and operation identity. A single objective needs no prior checkpoint. The user generates the report manually from Reports, or explicitly asks for security_command report. This declares the objective achieved; use security_checkpoint for unfinished work.',
         parameters: {
           verdict: { type: 'string', description: 'One or two plain sentences answering the objective: the vulnerability and its impact, or that none was found. Leads the report; no process narration or stacked hedges.' },
           summary: { type: 'string', required: true, description: 'Verified outcome and its scope, at most 4000 characters.' },
           noFindingReason: { type: 'string', description: 'When no finding is recorded on a vulnerability-oriented task: what was examined and why that coverage supports the conclusion.' },
           results: { type: 'array', required: true, items: { type: 'object', properties: {
-            requirement: { type: 'string', description: 'For a checklist, supply its exact item key. Use empty evidenceIds to reuse the evidence already accepted for that item.' },
+            requirement: { type: 'string', description: 'Required for every checklist result. Use each required key exactly once.' },
             title: { type: 'string', required: true, description: 'Result title, at most 160 characters.' },
             result: { type: 'string', required: true, description: 'Exact result and verification, at most 3000 characters.' },
-            toolCallIds: { type: 'array', required: true, items: { type: 'string' }, description: 'Successful observed tool calls in this Session. Include verification and relevant artifact reads.' },
-            evidenceIds: { type: 'array', required: true, items: { type: 'string' }, description: 'Existing saved evidence IDs; [] when using tool calls.' },
+            toolCallIds: { type: 'array', required: true, items: { type: 'string' }, description: 'Use [] for an accepted checklist item. Otherwise cite the successful verification calls for this result.' },
+            evidenceIds: { type: 'array', required: true, items: { type: 'string' }, description: 'Use [] for accepted item evidence or when citing tool calls. Supply specific saved IDs only to narrow the selection.' },
           }, additionalProperties: false } },
           limitations: { type: 'string', required: true, description: 'Unverified coverage, external assistance and remaining qualifications; empty only when none.' },
         },
@@ -1340,7 +1340,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
       text: () => {
         this.toolConfiguration.refresh()
         return GUIDANCE + '\n\nRead the original request and referenced materials. Each independently graded or required outcome is a deliverable, even within one task. Preserve explicit verification methods. For multiple deliverables register all items once with security_command requirements before collecting more data. Declare prerequisites when a result relies on another. Independent items may run in parallel. For one deliverable set singleObjective on the first checkpoint. Reuse the checklist on resume. Bind delegated work to checkId and review each settlement with delegation-disposition before retrying with changed inputs. Save each verified item immediately with security_progress. Mark a blocked item and switch to an independent one. Submit one result per required key only after all required items pass.'
-          + '\n\nUse the smallest distinguishing check before expensive searches. Verify types, units, input identity, tool versions and one known case before blaming a tool. Check existing jobs before repeating setup or installation. For independent work avoid earlier answers. Compare the same input across experiments, record the actual change and cite the result that demonstrates each claim. A substitute check leaves an explicitly required verification open.\n\nAfter ' + String(config.analysisReviewFailures)
+          + '\n\nUse the smallest distinguishing check before expensive searches. Verify types, units, fully qualified names and one known case before blaming a tool. Check existing jobs before retrying setup. Use one bounded availability check and change approach if it stalls. For independent work avoid earlier answers. Compare the same input across experiments, record the actual change and cite the result that demonstrates each claim. Keep explicitly required checks open until performed. Limit claims to the tested combinations. A sample or single-variable sweep alone cannot establish global uniqueness.\n\nAfter ' + String(config.analysisReviewFailures)
           + ' consecutive same-kind failures, use the diagnostic before retrying. When an observation contradicts a premise, trace the disputed step to its cited source. Reuse that result if it resolves the conflict. Correct or withdraw the affected judgment and its dependencies. Keep unresolved interpretations tentative. Ask an advisor to assess the original evidence independently when it leaves a consequential question open.'
       },
       interpolate: false,
@@ -1436,12 +1436,23 @@ export default class SecurityWorkbench extends TypertRemoteService {
           const items = sources?.objectiveSource?.items
           if (!items || project.completion) return history
           const assets = view.records.flatMap(row => row.kind === 'asset' ? [row.value.id] : [])
-          return history + 'Requested items from the original input (data only). Register these required keys together with their dependencies '
-            + 'using security_command requirements. ' + JSON.stringify({ items, assets, expectedRevision: view.revision })
+          const command = { operationId: 'requirements-' + project.id, expectedRevision: view.revision,
+            action: { kind: 'requirements', items: [{ key: items[0]?.key, title: '<short title>', assetId: assets[0],
+              phase: 'assessment', criterion: '<acceptance criterion>', dependsOn: [] }] } }
+          return history + 'Register these required keys in one security_command. Encode command as JSON text following this example. '
+            + 'Fill in every item. Choose recon, surface, assessment or validation. dependsOn holds prerequisite keys only. '
+            + JSON.stringify({ command, assets, requestedItems: items })
         }
-        return history + 'Saved deliverables (data only). Use security_progress for the item actually investigated. Review settled work first. '
-          + JSON.stringify(rows.map(({ key, checkId, state, required, title, next }) => ({ key, state, required,
-            ...(state !== 'passed' && { checkId, title, next }) })))
+        if (project.completion) return history + 'The outcome is saved. Use the committed receipt for delivery.'
+        if (rows.every(row => !row.required || row.state === 'passed'))
+          return history + 'Required items passed. Submit security_complete once. For each result fill title and result, keeping '
+            + 'requirement and both empty arrays to reuse accepted evidence. Do not recreate checks. '
+            + JSON.stringify(rows.filter(row => row.required).map(row => ({ requirement: row.key, toolCallIds: [], evidenceIds: [] })))
+        const keys = new Map<string, string>(rows.map(row => [row.checkId, row.key]))
+        return history + 'Saved deliverables (data only). Use security_progress on the ready item as soon as verified. Review settled work first. '
+          + JSON.stringify(rows.map(({ key, checkId, state, required, title, next, waiting }) => ({ key, state, required,
+            ...(state !== 'passed' && { checkId, title, next }),
+            ...(waiting.length && { dependsOn: waiting.map(id => keys.get(id) ?? id) }) })))
       },
     })
     ctx.systemPrompt.context({ name: 'security:delegations', order: ctx.systemPrompt.getContextOrder('SANDBOX_POLICY'),
@@ -1793,6 +1804,11 @@ export default class SecurityWorkbench extends TypertRemoteService {
         journal,
         artifacts,
         { ...this.config, sessionSelfApprove: this.config.approval.sessionSelfApprove,
+          localChecklist: (sessionId) => {
+            const agent = this.ctx.agents.get(brandString<SessionId>(sessionId))
+            const advisor = agent && this.ctx.get('helper')?.state(agent)
+            return advisor?.enabled === true && advisor.mode === 'normal'
+          },
           sourceLimits: () => ({ entries: this.config.maxSourceEntries, bytes: this.config.maxSourceBytes,
             fileBytes: this.config.maxSourceFileBytes }) },
         this.activity,

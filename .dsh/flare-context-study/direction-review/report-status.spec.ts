@@ -18,6 +18,38 @@ const command = (kind: string) => ({ command: JSON.stringify({ operationId: 'run
 const policy = { status: 'unreviewed', message: '当前用户策略未启用自动复核。完成声明未审核；可保存部分进展并交付已验证结果。', saved: false }
 const required = 'COMPLETION_REVIEW_REQUIRED'
 
+describe('qualification of unaccepted reports', () => {
+  const pending = { kind: 'unaccepted' }
+  const observations = '## 已有观察\n### 1. 样本\n**本批抽样**的三行均为偶数。'
+  const gap = '## 剩余缺口\n### 未覆盖范围\n- 其余两批尚未计数。'
+  const report = '结果已取得，验收未确认——第一批已测。\n\n' + observations + '\n' + gap
+
+  it.each([
+    report,
+    '**结果已取得，验收未确认** —— 等待正式回执。\r\n## 已有观察：\r\n### 数据\r\n#### 首批\r\n三行均通过。\r\n' + gap,
+    '部分完成——已核对首批。\n已有观察——三行均通过。\n剩余缺口—其余两批尚未核对。',
+    'Partial completion–one batch checked.\n## Observations\n### First batch\nThree rows passed.\n## Remaining gap\nTwo batches remain.',
+  ])('accepts a scoped draft and revision with concrete details', text => {
+    expect(reportNeedsCorrection(pending, text)).toBe(false)
+    expect(reportNeedsCorrection(pending, text, true)).toBe(false)
+  })
+
+  it.each([
+    '## 已有观察\n### 1. 空标题\n' + gap,
+    '## 已有观察\n### 子项\n- 待补充\n' + gap,
+    '## 已有观察\n## 其他说明\n使用三份数据。\n' + gap,
+    '## 已有观察\n### 剩余缺口\n未测其余两批。',
+    '已有观察：\n剩余缺口：未测其余两批。',
+    observations + '\n## 剩余缺口\n### **验收**',
+    observations + '\n## 剩余缺口\n### 验收\nN/A',
+    observations + '\n## 剩余缺口\n### 验收\n---\n## 其他说明\n三行通过。',
+    observations + '\n## 剩余缺口\n# 附件\n只有第一批。',
+    observations + '\n' + gap + '\n结论——任务已完成。',
+  ])('rejects empty or conflicting sections without borrowing adjacent text', text => {
+    expect(reportNeedsCorrection(pending, '部分完成——核对首批。\n' + text, true)).toBe(true)
+  })
+})
+
 describe('report acceptance for the current user request', () => {
   it.each([['objective-items-missing', '必答项'], ['unmatched-item-review', '核验依据']])('retains the item gap for %s', (issue, gap) => {
     const rejected = { status: 'unreviewed', issue, saved: false }

@@ -516,7 +516,7 @@
     },
     {
       "name": "security_complete",
-      "description": "Submit a verified task outcome without generating a report. The Host supplies revision and operation identity and resolves committed tool citations. No prior checkpoint or vulnerability finding is required. The user generates the report manually from Reports, or explicitly asks for security_command report. This declares the objective achieved; use security_checkpoint for unfinished work.",
+      "description": "Submit a verified task outcome without generating a report. For a checklist, every results entry must include its exact requirement key. Set evidenceIds and toolCallIds to [] to reuse that item’s verified sources. The Host supplies revision and operation identity. A single objective needs no prior checkpoint. The user generates the report manually from Reports, or explicitly asks for security_command report. This declares the objective achieved; use security_checkpoint for unfinished work.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -540,7 +540,7 @@
               "properties": {
                 "requirement": {
                   "type": "string",
-                  "description": "For a checklist, supply its exact item key. Use empty evidenceIds to reuse the evidence already accepted for that item."
+                  "description": "Required for every checklist result. Use each required key exactly once."
                 },
                 "title": {
                   "type": "string",
@@ -552,14 +552,14 @@
                 },
                 "toolCallIds": {
                   "type": "array",
-                  "description": "Successful observed tool calls in this Session. Include verification and relevant artifact reads.",
+                  "description": "Use [] for an accepted checklist item. Otherwise cite the successful verification calls for this result.",
                   "items": {
                     "type": "string"
                   }
                 },
                 "evidenceIds": {
                   "type": "array",
-                  "description": "Existing saved evidence IDs; [] when using tool calls.",
+                  "description": "Use [] for accepted item evidence or when citing tool calls. Supply specific saved IDs only to narrow the selection.",
                   "items": {
                     "type": "string"
                   }

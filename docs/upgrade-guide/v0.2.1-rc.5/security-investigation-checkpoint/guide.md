@@ -1,6 +1,6 @@
 ---
 kind: upgrade-guide
-description: "Upgrade the security workbench before storing observation notes or versioned judgments. Earlier readers reject the new records."
+description: "Older security workbench Hosts reject journals containing observation notes, judgments or checklist records."
 ---
 
 # Security workbench checkpoints and versioned judgments
@@ -9,16 +9,18 @@ English | [中文](guide.zh.md)
 
 ## Change
 
-A checkpoint can include an optional `observations` list. Each note preserves a quoted tool result, its Session and result sequence, and the author's description of the scope and remaining uncertainty. The current Host reads earlier checkpoints with this field absent. Once a commit contains the field, older Hosts reject the journal during startup. This applies even to an empty list. Clearing notes in a later commit keeps the original commit in the journal.
+The Host reads earlier checkpoints. Optional `observations` preserve tool quotes, Session and result sequence, scope and uncertainty. The journal can also store `judgment` records and fields for item progress, acceptance and delegation handoffs. Older Hosts cannot open journals containing these additions, even an empty `observations` list. Clearing notes or withdrawing judgments leaves earlier commits intact.
 
-The first saved interpretation adds a `judgment` record to the workbench journal. Hosts without this record type cannot open the journal even after all judgments are withdrawn. Existing checkpoints remain readable. Create judgments and dependencies explicitly for older summaries.
+After `analysisProgressCalls` unreported calls, further collection or delegation requires a progress update. Cancelling a coordinator turn cancels assignments started in that turn and retains committed evidence.
 
-Item progress, acceptance and delegation handoffs add optional fields to the journal. After `analysisProgressCalls` unreported invocations, further collection or delegation requires a progress update. Older Hosts cannot open journals containing these fields. Cancelling a coordinator turn now cancels security assignments started in that turn and retains committed evidence.
+Checklist registration checks the selected project and Session selection for changes. Other projects can advance independently. A `check` that duplicates a registered item is rejected. Calls shared through evidence keep their first explicit item assignment and count once.
 
 ## Migration
 
-1. Stop the Host before upgrading and back up the complete `$DSH_HOME/security` directory, including any SQLite journal files. If your profile stores the `security_workbench` domain elsewhere, include that store in the stopped backup.
-2. Upgrade the Host and Client together and open an existing task to verify its checkpoints are readable. Existing callers may omit `observations` to keep the current direction’s notes or send `[]` to clear the current list. Project history reconstructs earlier notes from existing commits, including notes that were subsequently replaced or cleared.
-3. At a direction review or handoff, read the saved summary and any open check's criterion with `security_scope`. A saved note preserves what the tool returned. Finishing the check requires supporting evidence. Work may continue within the existing budget and permissions while the criterion remains open. At handoff, reconcile any calls after the summary. Correct a mistaken interpretation by replacing the note for the same excerpt in the current list. Earlier commits remain available.
-4. For existing multi-part tasks, check `security_scope` for a checklist. Register missing deliverables with `requirements`, record item progress and acceptance with `security_progress`, and use the corresponding `requirement` keys in final results. When the task selects numbered items in a referenced document, use the keys from the original text. A single-objective declaration cannot dismiss those items. For long tasks with one deliverable, set `singleObjective` to true once on a checkpoint. When continuing an item without new evidence, include `reassessment` and change `next`.
-5. To return to an older Host after writing any new field or record, stop the Host and keep a separate copy of the newer store. Restore the pre-upgrade backup before starting the older Host. Verify that an existing task and its checkpoints open as of the backup date.
+1. Stop the Host. Back up all of `$DSH_HOME/security`, including SQLite journals and any separate `security_workbench` store.
+2. Upgrade the Host and Client together. Open an existing task and verify its checkpoints. Omit `observations` to keep the current notes or pass `[]` to clear them. Replace a mistaken interpretation for the same quote in the current list. Project history retains replaced and cleared notes. Add judgments and dependencies explicitly for older summaries.
+3. At handoff, check `security_scope` for open criteria and review calls since the last summary. A quote records an observation. Acceptance requires supporting evidence. Continue within existing permissions and budgets.
+4. For multiple deliverables, register a missing checklist once with `security_command` and `requirements`. Preserve original numbered keys. Use `security_progress` for each item. Continuing without new evidence requires `reassessment` and a changed `next`. A single objective needs no checklist. For long tasks, set `singleObjective` to true once on a checkpoint. This cannot waive numbered deliverables.
+5. If submission fails, correct the result using its original `requirement` key. Pass empty `evidenceIds` and `toolCallIds` to reuse accepted evidence. Use `reopen` only to change acceptance because it resets dependent checks.
+6. With Advisor enabled in `normal` mode, verify that all required items and their evidence pass local validation. Check that the saved `limitations` retain your qualifications and state that no automatic review ran. With the local review plugin, `proactive` requires automatic review. Turning Advisor `off` does not enable local acceptance.
+7. To downgrade, stop the Host, keep a separate copy of the newer store and restore the backup. Start the older Host and verify a task and its checkpoints as of the backup date.
