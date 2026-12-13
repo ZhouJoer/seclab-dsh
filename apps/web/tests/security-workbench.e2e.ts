@@ -541,6 +541,39 @@ describe('web e2e: Security workbench', () => {
     expect(await panel.getByText('Check the second line', { exact: false }).count()).toBe(0)
     await panel.locator('summary').filter({ hasText: 'Calls · 1' }).click()
     await page.screenshot({ path: '.artifacts/checklist-progress.png' })
+    await controller.command(agent.id, { operationId: 'compare-entries', expectedRevision: controller.view(agent.id).revision,
+      action: { kind: 'progress', requirement: 'compare', status: 'passed', summary: 'The two lines differ',
+        coverage: 'Both lines', evidenceIds: [evidence.value.id] } })
+    await controller.command(agent.id, { operationId: 'save-inventory', expectedRevision: controller.view(agent.id).revision,
+      action: { kind: 'complete-task', summary: 'Reviewed the uploaded inventory', limitations: 'This catalog only',
+        results: [{ requirement: 'count', title: 'Entry count', result: 'Two entries', evidenceIds: [] },
+          { requirement: 'compare', title: 'Entry comparison', result: 'Different entries', evidenceIds: [] }] } })
+    await panel.getByText('Required items accepted 2 / 2').waitFor()
+    await page.getByRole('button', { name: 'Security analysis', exact: true }).click()
+    const dashboard = page.getByRole('region', { name: 'Security analysis', exact: true })
+      .filter({ has: page.getByRole('heading', { name: 'Security analysis', exact: true }) })
+    await dashboard.getByRole('button', { name: /Review inventory/ }).click()
+    await dashboard.getByText('More features', { exact: true }).click()
+    await dashboard.getByRole('button', { name: 'Investigation', exact: true }).click()
+    const graph = dashboard.getByRole('region', { name: 'Investigation', exact: true })
+    const outcome = graph.getByRole('button', { name: 'Task outcome: Review inventory', exact: true })
+    await outcome.click()
+    const detail = graph.getByRole('complementary', { name: 'Investigation details' })
+    const comparison = detail.getByRole('region', { name: 'Entry comparison', exact: true })
+    await comparison.getByRole('button', { name: /Accepted.*Compare both entries/ }).waitFor()
+    await expect.poll(async () => {
+      const [button, panel] = await Promise.all([outcome.boundingBox(), detail.boundingBox()])
+      return !!button && !!panel && button.x + button.width <= panel.x
+    }).toBe(true)
+    await graph.screenshot({ path: '.artifacts/checklist-investigation.png' })
+    await graph.getByRole('button', { name: 'List', exact: true }).click()
+    await page.setViewportSize({ width: 420, height: 1280 })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+    await detail.evaluate((node) => { node.scrollIntoView({ block: 'center' }) })
+    await detail.getByRole('button', { name: 'Close', exact: true }).click({ trial: true })
+    await detail.screenshot({ path: '.artifacts/checklist-investigation-list.png' })
+    await comparison.getByRole('button').filter({ hasText: evidence.value.title }).click()
+    await detail.getByRole('heading', { name: evidence.value.title, exact: true }).waitFor()
     expect(tripwire.pageErrors).toEqual([])
   })
 

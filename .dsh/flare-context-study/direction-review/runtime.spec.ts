@@ -36,6 +36,7 @@ class AnalysisPhaseFixture extends Service {
   deliveryGrants: UserMessage[] = []
   beforeView = async () => {}
   requirements?: { items: { key: string; checkId: string; required: boolean }[] }
+  objectiveSource?: { callId: string; items: { key: string; text: string }[] }
   assets: Array<{ id: string; engagementId: string; format: 'other'; inputSource: { kind: 'path'; path: string } }> = []
   objective = 'Count odd and even values in the complete supplied dataset.'
   constructor(ctx: Context) { super(ctx, 'securityWorkbench') }
@@ -47,7 +48,7 @@ class AnalysisPhaseFixture extends Service {
   }
   async view() {
     await this.beforeView()
-    return { records: [{ kind: 'engagement', value: { objective: this.objective, requirements: this.requirements } },
+    return { objectiveSource: this.objectiveSource, records: [{ kind: 'engagement', value: { objective: this.objective, requirements: this.requirements } },
       ...this.assets.map(value => ({ kind: 'asset', value }))] }
   }
   async saveAnalysisCheckpoint() { return { committed: true, revision: ++this.saves } }
@@ -1481,6 +1482,33 @@ describe('explicit premise review through the real Cordis Loader', () => {
     expect(JSON.stringify(executedResult(f, 'complete'))).toContain('invalid-requirement')
     expect(calls(f)).toHaveLength(0)
     expect(f.hooks.completions).toBe(0)
+  })
+
+  it('requires the independent source items even if the coordinator presents a single summary', async () => {
+    const manifest = { summary: 'Counted.', limitations: 'One batch.',
+      results: [{ title: 'Total', result: 'Three even rows.', toolCallIds: ['raw'], evidenceIds: [] }] }
+    const f = await setup([...baseSteps(), toolCallResponse('complete', 'security_complete', manifest), textResponse(partialSampleReport)])
+    f.analysisPhase.objectiveSource = { callId: 'raw', items: [{ key: 'count', text: 'Count rows' }, { key: 'sample', text: 'Verify sample' }] }
+    f.start(); await f.agent.whenIdle()
+    expect(JSON.stringify(executedResult(f, 'complete'))).toContain('objective-items-missing')
+    expect(calls(f)).toHaveLength(0)
+    expect(f.hooks.completions).toBe(0)
+  })
+
+  it('reviews all result lines in a single consultation and reuses the item-linked decision', async () => {
+    const manifest = { summary: 'Sample counted.', limitations: 'Sample rows only.', results: [
+      { title: 'Sample size', result: 'Three rows.', toolCallIds: ['raw'], evidenceIds: [] },
+      { title: 'Parity', result: 'All even.', toolCallIds: ['check'], evidenceIds: [] },
+    ] }
+    const f = await setup([...baseSteps(), toolCallResponse('first', 'security_complete', manifest),
+      textResponse(JSON.stringify({ decision: 'allow', rationale: 'Sample scope is documented.', nextCheck: '',
+        resultSupport: [{ ref: 'raw', basis: 'Three records.' }, { ref: 'check', basis: 'All pass.' }] })),
+      toolCallResponse('second', 'security_complete', manifest), textResponse('The three sampled rows were even.')])
+    f.analysisPhase.objectiveSource = { callId: 'raw', items: [{ key: 'sample', text: 'Check the sample size and its parity.' }] }
+    f.start(); await f.agent.whenIdle()
+    expect(calls(f)).toHaveLength(1)
+    expect(JSON.stringify(calls(f))).toContain('Check the sample size and its parity.')
+    expect(f.hooks.completions).toBe(2)
   })
 
   it.each(['allow', 'missing-required-check'] as const)('reuses a complete %s scope review without a second model call', async decision => {

@@ -1,5 +1,6 @@
 /** Security command validation and durable project authority. @module */
 import { resolve } from 'node:path'
+import { requireScope } from '../objective-source.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -200,6 +201,7 @@ export class SecurityController {
     private readonly removeImprovements?: (project: string) => Promise<void>,
     private readonly cancelImprovements?: (project: string) => Promise<void>,
     private readonly readCitation?: (sessionId: string, reference: CitationRequest, signal: AbortSignal) => Promise<ResolvedCitation>,
+    private readonly requested?: (sessionId: string, project: Engagement) => WorkbenchView['objectiveSource'],
   ) {}
   /** Resolve the direction captured at delegation, or the coordinator's current direction.
    * @param sessionId - bound analysis Session.
@@ -1100,6 +1102,7 @@ export class SecurityController {
             })
           }
           case 'checkpoint': {
+            requireScope(project, action, this.requested?.(sessionId, project))
             evidence(action.evidenceIds)
             const checkpoints = view.records.filter(item => item.kind === 'checkpoint')
               .filter(item => item.value.engagementId === project.id).map(item => item.value)
@@ -1319,6 +1322,7 @@ export class SecurityController {
           case 'requirements': {
             if (project.requirements || project.completion)
               throw new HarnessError('This project already has requirements or a saved outcome', 'REQUIREMENTS_LOCKED')
+            requireScope(project, action, this.requested?.(sessionId, project))
             for (const item of action.items) asset(item.assetId)
             return createRequirements(project, action)
           }
@@ -1664,6 +1668,7 @@ export class SecurityController {
           assert(outcome, 'Report retry retains its task outcomes')
           const records: SecurityRecord[] = []
           const results = []
+          requireScope(current, action, this.requested?.(sessionId, current))
           const accepted = current.requirements && assertCoverage(view, current.requirements, outcome.results)
           for (const result of outcome.results) {
             const references = result.evidenceIds.length || !result.requirement ? result.evidenceIds

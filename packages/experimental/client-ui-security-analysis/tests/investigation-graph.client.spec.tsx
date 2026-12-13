@@ -6,7 +6,7 @@ import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import { en as common } from '@deepseek-ai/dsh-client-locale/src/locales/en.ts'
 import { InvestigationGraph, investigationPositions } from '../src/client/InvestigationGraph.tsx'
 import { en } from '../src/client/locales.ts'
-import { archiveCheckpointFixture, archiveJudgmentFixture, investigationFixture } from './investigation-fixture.client.ts'
+import { archiveCheckpointFixture, archiveJudgmentFixture, investigationFixture, inventoryFixture } from './investigation-fixture.client.ts'
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
@@ -81,6 +81,7 @@ it('keeps adjacent stages clear of every wrapped column', () => {
   const placed = investigationPositions(JSON.stringify({ columns: [['asset:root'], checks, validation, ['outcome']] }))
   const points = checks.map(id => placed.get(id)!)
   expect(new Set(points.map(point => point.x)).size).toBe(3)
+  expect(points[0]!.y + points[3]!.y).toBe(0)
   expect(Math.max(...points.map(point => point.y)) - Math.min(...points.map(point => point.y))).toBeLessThan(600)
   expect(placed.get('asset:root')).toEqual({ x: 0, y: 0 })
   const stageStride = placed.get('check:0')!.x - placed.get('asset:root')!.x
@@ -161,4 +162,63 @@ it('keeps an explicitly focused card visible and explains a binary preview', asy
   expect(screen.queryByRole('button', { name: /Material.*Invoice service/ })).toBeNull()
   fireEvent.keyDown(detail, { key: 'Escape' })
   expect(screen.queryByRole('complementary')).toBeNull()
+})
+
+it('opens the original evidence for each historical statement without suggesting item acceptance', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: true }))
+  render(<InvestigationGraph renderFactorySlot={() => null} view={inventoryFixture(false)} project="project"
+    t={makeTranslate(en, common)} projectArtifact={async () => JSON.stringify({ text: 'red and blue', truncated: false })}
+    openChild={vi.fn()} openPlans={vi.fn()} activity={{ calls: [], usage: [], briefs: [], connected: true, error: '', retry: vi.fn() }} />)
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Both colors appear' } })
+  fireEvent.click(screen.getByRole('button', { name: /Task outcome.*Inventory/u }))
+  const detail = within(screen.getByRole('complementary'))
+  expect(detail.getByText('No item-level acceptance recorded')).toBeTruthy()
+  expect(detail.getByRole('button', { name: /Direction at submission.*Final review/u })).toBeTruthy()
+  expect(detail.getAllByRole('button', { name: /Catalog lines/u })).toHaveLength(2)
+  const result = within(detail.getByRole('region', { name: 'Compare entries result' }))
+  fireEvent.click(result.getByRole('button', { name: /Catalog lines/u }))
+  await detail.findByText('red and blue')
+})
+
+it('navigates check progress, the previous direction and each accepted result', () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: true }))
+  render(<InvestigationGraph renderFactorySlot={() => null} view={inventoryFixture(true)} project="project"
+    t={makeTranslate(en, common)} projectArtifact={vi.fn()} openChild={vi.fn()} openPlans={vi.fn()}
+    activity={{ calls: [], usage: [], briefs: [], connected: true, error: '', retry: vi.fn() }} />)
+  fireEvent.click(screen.getByRole('button', { name: /Task outcome.*Inventory/u }))
+  const detail = within(screen.getByRole('complementary'))
+  const result = within(detail.getByRole('region', { name: 'Compare entries result' }))
+  expect(detail.queryByText(en.graphNoChecklist)).toBeNull()
+  fireEvent.click(result.getByRole('button', { name: /Accepted.*Compare entries/u }))
+  expect(detail.getByText('Current entries')).toBeTruthy()
+  fireEvent.click(detail.getByRole('button', { name: /Saved progress.*Final review/u }))
+  expect(detail.getByRole('button', { name: /Progress for.*Compare entries/u })).toBeTruthy()
+  fireEvent.click(detail.getByRole('button', { name: /Previous direction.*First review/u }))
+  expect(detail.getByRole('heading', { name: 'First review' })).toBeTruthy()
+})
+
+it('surfaces a blocker, changed assumption and next action before acceptance', () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: true }))
+  const view = inventoryFixture(true)
+  delete view.records.find(row => row.kind === 'engagement')!.value.completion
+  const checks = view.records.filter(row => row.kind === 'check')
+  for (const { value } of checks) {
+    value.status = 'planned'
+    value.evidenceIds = []
+    value.rationale = ''
+    delete value.coverage
+  }
+  const check = checks[0]!.value
+  check.progress = { summary: 'Only part of the catalog loaded', blocked: true, next: 'Request a complete copy',
+    reassessment: 'The final page may be missing' }
+  render(<InvestigationGraph renderFactorySlot={() => null} view={view} project="project"
+    t={makeTranslate(en, common)} projectArtifact={vi.fn()} openChild={vi.fn()} openPlans={vi.fn()}
+    activity={{ calls: [], usage: [], briefs: [], connected: true, error: '', retry: vi.fn() }} />)
+  expect(screen.getByRole('button', { name: /Waiting for prerequisites.*Compare entries/u })).toBeTruthy()
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'attention' } })
+  fireEvent.click(screen.getByRole('button', { name: /Blocked.*Count entries/u }))
+  const detail = within(screen.getByRole('complementary'))
+  expect(detail.getByText('Only part of the catalog loaded')).toBeTruthy()
+  expect(detail.getByText('Request a complete copy')).toBeTruthy()
+  expect(detail.getByText('The final page may be missing')).toBeTruthy()
 })

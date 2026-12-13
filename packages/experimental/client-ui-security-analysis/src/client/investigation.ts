@@ -1,4 +1,5 @@
 /** Read-only investigation cards and structural relations derived from committed domain references. @module */
+import { requirementProgress } from '@deepseek-ai/dsh-experimental-security-analysis/client'
 import type { SecurityRecord, SecurityToolUsage, WorkbenchView } from '@deepseek-ai/dsh-experimental-security-analysis/client'
 import type { SecurityKey } from './locales.ts'
 
@@ -33,6 +34,12 @@ export function citedDirection(view: WorkbenchView, judgment: Judgment): Securit
   return view.records.find(item => item.kind === 'checkpoint' && item.value.id === source.id && item.value.updatedAt === source.updatedAt)
 }
 
+/** Checklist state labels shared by the activity panel and investigation. */
+export const requirementStates = {
+  passed: 'itemPassed', waiting: 'itemWaiting', working: 'itemInProgress', blocked: 'itemBlocked',
+  review: 'itemReview', ready: 'itemReady',
+} as const satisfies Record<ReturnType<typeof requirementProgress>[number]['state'], SecurityKey>
+
 type JudgmentLink = { kind: 'judgment' | 'evidence'; id: string; relation: SecurityKey; outgoing: boolean }
 
 /** Orient dependencies and replacements from the earlier record to the later judgment.
@@ -56,6 +63,9 @@ export function judgmentReferences(judgment: Judgment): JudgmentLink[] {
 export function relativeRelation(relation: SecurityKey, outgoing: boolean): SecurityKey {
   if (!outgoing && relation === 'judgmentUsedBy') return 'judgmentDependsOn'
   if (!outgoing && relation === 'judgmentReplacedBy') return 'judgmentReplaces'
+  if (!outgoing && relation === 'graphNextDirection') return 'graphPreviousDirection'
+  if (!outgoing && relation === 'graphProgress') return 'graphProgressFor'
+  if (!outgoing && relation === 'graphSubmitted') return 'graphSubmittedFrom'
   return relation
 }
 /** A readable domain record; its stable identity is never used as display text. */
@@ -70,6 +80,8 @@ export interface InvestigationItem {
 }
 /** A card owns the records that answer one material, check, finding or saved conclusion. */
 export interface InvestigationCard extends InvestigationItem {
+  /** The outcome preserves each submitted statement and its own references, including shared evidence. */
+  results: { title: string; result: string; check?: InvestigationItem; evidenceIds: string[] }[]
   stage: 'material' | 'assessment' | 'validation' | 'conclusion'
   /** Records folded into this card, in creation order; each stays directly selectable. */
   members: InvestigationItem[]
@@ -117,7 +129,7 @@ function itemOf(record: GraphRecord, view: WorkbenchView): InvestigationItem | u
       const outcome = record.value.completion
       if (!outcome) return undefined
       title = record.value.title; summary = outcome.summary ?? outcome.results.map(result => result.result).join('\n')
-      state = 'completed'
+      state = !record.value.requirements && outcome.results.length > 1 ? 'graphSaved' : 'completed'
       break
     }
     case 'asset': title = record.value.label; summary = 'kind' in record.value && (record.value.kind === 'web' || record.value.kind === 'external-web') ? record.value.origin : ''; break
@@ -130,9 +142,10 @@ function itemOf(record: GraphRecord, view: WorkbenchView): InvestigationItem | u
       break
     case 'check': {
       const value = record.value
-      title = value.title; summary = value.rationale || value.criterion
-      state = value.status; running = value.status === 'running'
-      attention = value.status === 'blocked' || value.status === 'interrupted'
+      title = value.title; summary = value.progress?.summary ?? (value.rationale || value.criterion)
+      state = value.status === 'planned' && value.progress ? value.progress.blocked ? 'itemBlocked' : 'itemInProgress' : value.status
+      running = value.status === 'running'
+      attention = value.status === 'blocked' || value.status === 'interrupted' || state === 'itemBlocked'
       break
     }
     case 'delegation': {
@@ -182,6 +195,7 @@ function itemOf(record: GraphRecord, view: WorkbenchView): InvestigationItem | u
  * @returns stable cards, card-level references, missing-reference counts and the current research direction.
  */
 export function investigation(view: WorkbenchView, usage: readonly SecurityToolUsage[] = []): Investigation {
+  const checklist = new Map(requirementProgress(view).map(row => [row.checkId, row]))
   const runningDirections = new Set(usage.filter(row => row.running > 0).map(row => row.checkpointId))
   const items = new Map<string, InvestigationItem>()
   let direction: InvestigationItem | undefined
@@ -202,6 +216,14 @@ export function investigation(view: WorkbenchView, usage: readonly SecurityToolU
       continue
     }
     items.set(item.id, item)
+    if (record.kind === 'check') {
+      const row = checklist.get(record.value.id)
+      if (row) {
+        item.state = requirementStates[row.state]
+        item.summary = row.rationale || row.criterion
+        item.attention ||= row.state === 'blocked' || row.state === 'review'
+      }
+    }
     if (record.kind === 'checkpoint') {
       if (runningDirections.has(record.value.id)) {
         item.running = true
@@ -224,6 +246,17 @@ export function investigation(view: WorkbenchView, usage: readonly SecurityToolU
   }
   // Each folded record names the card that owns it. Two passes keep the assignment
   // independent of record order: evidence consults delegation owners resolved first.
+  const shared = new Set<string>()
+  const checkForEvidence = new Map<string, string>()
+  for (const record of view.records) {
+    if (record.kind === 'judgment') for (const id of record.value.evidenceIds) shared.add(id)
+    if (record.kind !== 'check') continue
+    for (const id of record.value.evidenceIds) {
+      const previous = checkForEvidence.get(id)
+      if (previous && previous !== record.value.id) shared.add(id)
+      checkForEvidence.set(id, record.value.id)
+    }
+  }
   const ownerOf = new Map<string, string>()
   const has = (id: string) => items.has(id)
   for (const record of view.records) {
@@ -273,7 +306,7 @@ export function investigation(view: WorkbenchView, usage: readonly SecurityToolU
     if (record.kind !== 'evidence') continue
     const id = key('evidence', record.value.id)
     if (!items.has(id)) continue
-    if (view.records.some(item => item.kind === 'judgment' && item.value.evidenceIds.includes(record.value.id))) {
+    if (shared.has(record.value.id)) {
       ownerOf.set(id, id)
       continue
     }
@@ -285,10 +318,10 @@ export function investigation(view: WorkbenchView, usage: readonly SecurityToolU
   for (const [id, item] of items) {
     if (ownerOf.get(id) !== id) continue
     const record = item.record
-    const stage = record.kind === 'asset' ? 'material'
+    const stage = record.kind === 'asset' || record.kind === 'evidence' ? 'material'
       : record.kind === 'check' && record.value.phase === 'validation' ? 'validation'
         : record.kind === 'check' ? 'assessment' : 'conclusion'
-    const card: InvestigationCard = { ...item, stage, members: [],
+    const card: InvestigationCard = { ...item, stage, members: [], results: [],
       counts: { members: 0, plans: 0, executions: 0, observations: 0, reviews: 0, delegations: 0 } }
     cards.push(card)
     cardOf.set(id, card)
@@ -328,14 +361,47 @@ export function investigation(view: WorkbenchView, usage: readonly SecurityToolU
     if (record?.kind !== 'evidence') return undefined
     const checkId = record.value.checkId ?? (record.value.planId !== undefined ? planCheck.get(record.value.planId) : undefined)
     if (checkId !== undefined) return checkId
-    const listing = view.records.find(item => item.kind === 'check' && item.value.evidenceIds.includes(evidenceId))
-    return listing?.kind === 'check' ? listing.value.id : undefined
+    return shared.has(evidenceId) ? undefined : checkForEvidence.get(evidenceId)
+  }
+  const cite = (card: InvestigationCard, ids: readonly string[], primary?: string) => {
+    for (const id of new Set(ids)) {
+      const source = ownerOf.get(key('evidence', id)) ?? key('evidence', id)
+      if (source !== primary && source !== card.id) link(card.id, source, card.id, 'graphBasis')
+    }
   }
   for (const card of cards) {
     const record = card.record
-    if (record.kind === 'check') {
+    if (record.kind === 'engagement') {
+      const { requirements, completion } = record.value
+      const at = completion?.checkpointId
+      if (at) link(card.id, key('checkpoint', at), card.id, 'graphAtSubmission')
+      for (const result of completion?.results ?? []) {
+        const item = requirements?.items.find(row => row.key === result.requirement)
+        const check = item && items.get(key('check', item.checkId))
+        if (item) link(card.id, key('check', item.checkId), card.id, 'graphSubmitted')
+        else if (result.requirement) missing.set(card.id, (missing.get(card.id) ?? 0) + 1)
+        card.results.push({ ...result, ...(check && { check }) })
+        cite(card, result.evidenceIds, check?.id)
+      }
+      for (const member of card.members) {
+        if (member.record.kind !== 'report') continue
+        const report = member.record.value
+        if (report.checkpointId && report.checkpointId !== at)
+          link(card.id, key('checkpoint', report.checkpointId), card.id, 'graphAtReport')
+        cite(card, report.evidenceIds ?? [])
+      }
+    } else if (record.kind === 'checkpoint') {
+      const { checkId, previousCheckpointId, evidenceIds } = record.value
+      const origin = checkId && key('check', checkId)
+      if (origin) link(card.id, origin, card.id, 'graphProgress')
+      if (previousCheckpointId) link(card.id, key('checkpoint', previousCheckpointId), card.id, 'graphNextDirection')
+      cite(card, evidenceIds, origin)
+    } else if (record.kind === 'evidence') {
+      link(card.id, key('asset', topAsset(record.value.assetId)), card.id, 'graphSubject')
+    } else if (record.kind === 'check') {
       link(card.id, key('asset', topAsset(record.value.assetId)), card.id, 'graphExamines')
       for (const id of record.value.dependencies) link(card.id, key('check', id), card.id, 'graphDepends')
+      cite(card, record.value.evidenceIds)
     } else if (record.kind === 'judgment') {
       if (record.value.checkpoint && citedDirection(view, record.value)) {
         link(card.id, key('checkpoint', record.value.checkpoint.id), card.id, 'graphBasis')
@@ -357,6 +423,7 @@ export function investigation(view: WorkbenchView, usage: readonly SecurityToolU
           missing.set(card.id, (missing.get(card.id) ?? 0) + 1)
     }
   }
+  for (const card of cards) if (missing.has(card.id)) card.attention = true
   return { cards, edges, missing, direction }
 }
 
@@ -383,8 +450,5 @@ function evidenceOwner(view: WorkbenchView, evidence: Extract<SecurityRecord, { 
     && (item.value.report?.evidenceIds ?? []).includes(evidence.id))
   if (citingDelegation?.kind === 'delegation')
     return ownerOf.get(key('delegation', citingDelegation.value.id)) ?? key('asset', topAsset(evidence.assetId))
-  const citingCompletion = view.records.find(item => item.kind === 'engagement'
-    && item.value.completion?.results.some(result => result.evidenceIds.includes(evidence.id)))
-  if (citingCompletion?.kind === 'engagement') return key('engagement', citingCompletion.value.id)
   return key('asset', topAsset(evidence.assetId))
 }

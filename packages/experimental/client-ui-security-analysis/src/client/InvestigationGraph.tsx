@@ -1,6 +1,6 @@
 /** Readable investigation graph and accessible list over the same committed records. @module */
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ReactFlow, ReactFlowProvider, Background, Handle, Position, MarkerType, useReactFlow, type Edge, type Node, type NodeProps } from '@xyflow/react'
+import { ReactFlow, ReactFlowProvider, Background, Handle, Position, MarkerType, useReactFlow, useStore, type Edge, type Node, type NodeProps } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import type { PropsRenderFactories, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { WorkbenchView } from '@deepseek-ai/dsh-experimental-security-analysis/client'
@@ -79,7 +79,7 @@ export function investigationPositions(topology: string) {
     for (const [index, id] of column.entries()) {
       result.set(id, {
         x: stageX + Math.floor(index / maxColumnRows) * (nodeWidth + nodeGap),
-        y: (columnHeight - nodeHeight) / 2 + (index % maxColumnRows) * (nodeHeight + nodeGap),
+        y: (nodeHeight - columnHeight) / 2 + (index % maxColumnRows) * (nodeHeight + nodeGap),
       })
     }
     const extraColumns = Math.max(0, Math.ceil(column.length / maxColumnRows) - 1)
@@ -95,10 +95,13 @@ type CanvasProps = PropsLocale<typeof NS> & {
 }
 function Canvas(props: CanvasProps) {
   const flow = useReactFlow<CardNode>()
+  const width = useStore(state => state.width)
+  const height = useStore(state => state.height)
   useEffect(() => {
+    if (!width || !height) return
     const frame = requestAnimationFrame(() => { void flow.fitView({ padding: .15 }) })
     return () => { cancelAnimationFrame(frame) }
-  }, [props.navigation])
+  }, [props.navigation, width, height])
   return <div className={css.canvas}>
     <ReactFlow<CardNode> nodes={props.nodes} edges={props.edges} nodeTypes={nodeTypes} nodesDraggable={false}
       nodesConnectable={false} nodesFocusable={false} edgesFocusable={false} deleteKeyCode={null} fitView minZoom={0.5} maxZoom={1.5}
@@ -162,6 +165,7 @@ export function InvestigationGraph(props: Props) {
     ? card.members.filter(member => matching(`${member.title} ${member.summary}`)) : []
   const matches = (card: InvestigationCard) => !query
     || matching(`${card.title} ${card.summary}`) || memberHits(card).length > 0
+    || card.results.some(result => matching(`${result.title} ${result.result}`))
   const branch = new Set<string>(focus ? [focus] : graph.cards.map(card => card.id))
   if (focus) {
     const queue = [focus]
@@ -174,7 +178,9 @@ export function InvestigationGraph(props: Props) {
     && matches(card))
   const visibleIds = new Set(visible.map(card => card.id))
   const edges = graph.edges.filter(edge => visibleIds.has(edge.source) && visibleIds.has(edge.target))
-  const topology = JSON.stringify({ columns: stages.map(stage => visible.filter(card => card.stage === stage).map(card => card.id)) })
+  const columns = stages.map(stage => visible.filter(card => card.stage === stage && card.record.kind !== 'engagement').map(card => card.id))
+  const conclusions = visible.filter(card => card.record.kind === 'engagement').map(card => card.id)
+  const topology = JSON.stringify({ columns: [...columns, conclusions].filter(column => column.length) })
   const placed = useMemo(() => investigationPositions(topology), [topology])
   const title = (node: InvestigationItem) => node.record.kind === 'report'
     ? `${t('revision')} ${node.record.value.revision}` : node.title || t('unavailableReference')
@@ -184,7 +190,9 @@ export function InvestigationGraph(props: Props) {
   const countLabels = (card: InvestigationCard): { label: string; count: number }[] => {
     const counts = card.counts
     const entries: { key: SecurityKey; count: number }[] = [
-      { key: 'graphMemberAssets', count: counts.members - counts.plans - counts.executions - counts.observations - counts.reviews - counts.delegations },
+      { key: 'graphResults', count: card.results.length },
+      { key: 'graphMemberAssets', count: card.members.filter(member => member.record.kind === 'asset').length },
+      { key: 'reports', count: card.members.filter(member => member.record.kind === 'report').length },
       { key: 'graphPlan', count: counts.plans },
       { key: 'graphExecution', count: counts.executions },
       { key: 'graphEvidence', count: counts.observations },
@@ -208,8 +216,18 @@ export function InvestigationGraph(props: Props) {
   })
   const adjacency = ownerCard === undefined ? [] : graph.edges.filter(edge => edge.source === ownerCard.id || edge.target === ownerCard.id)
   const related = adjacency.flatMap((edge) => {
+    if (chosen?.record.kind === 'engagement' && edge.relation === 'graphSubmitted') return []
     const card = graph.cards.find(node => node.id === (edge.source === ownerCard?.id ? edge.target : edge.source))
     return card ? [{ edge, card }] : []
+  })
+  const reference = (source: InvestigationItem) => <button className={css.reference} key={source.id}
+    onClick={() => { select(source.id) }}>
+    <small>{kindLabel(source)}{source.state && <> · {t(source.state)}</>}</small><span>{title(source)}</span>
+  </button>
+  const cited = (ids: readonly string[]) => [...new Set(ids)].map((id) => {
+    const source = all.find(item => item.record.kind === 'evidence' && item.record.value.id === id)
+    if (!source || (chosen === ownerCard && ownerCard?.members.some(item => item.id === source.id))) return null
+    return reference(source)
   })
   const memberGroups = (card: InvestigationCard): { label: SecurityKey; members: InvestigationItem[] }[] => {
     const groups: { key: SecurityKey; kinds: InvestigationItem['record']['kind'][]; members: InvestigationItem[] }[] = [
@@ -249,10 +267,11 @@ export function InvestigationGraph(props: Props) {
         {!visible.length ? <p className={css.empty}>{t(graph.cards.length ? 'graphNoMatches' : 'graphEmpty')}</p>
           : mode === 'graph' ? <ReactFlowProvider key={JSON.stringify([!!query, filter, focus])}><Canvas
             filtering={!!query || filter !== 'all' || !!focus}
-            navigation={JSON.stringify([query, filter, focus, expanded, Boolean(chosen)])}
+            navigation={JSON.stringify([query, filter, focus, expanded])}
             nodes={nodes} edges={edges.map(edge => ({ ...edge,
               ariaLabel: `${graph.cards.find(card => card.id === edge.source)?.title || t('unavailableReference')} · ${t(edge.relation)} · ${graph.cards.find(card => card.id === edge.target)?.title || t('unavailableReference')}`,
-              style: edge.relation === 'graphOpposes' ? { stroke: 'var(--dsw-alias-state-error-primary)', strokeDasharray: '5 4' } : {},
+              style: edge.relation === 'graphOpposes' ? { stroke: 'var(--dsw-alias-state-error-primary)', strokeDasharray: '5 4' }
+                : edge.relation === 'graphNextDirection' ? { strokeDasharray: '5 4' } : {},
               label: edge.source === selected || edge.target === selected || edge.relation === 'graphOpposes' ? t(edge.relation) : undefined }))} t={t} /></ReactFlowProvider>
             : <div className={css.list}>{stages.flatMap(stage => visible.filter(card => card.stage === stage).map(card =>
               <button key={card.id} aria-pressed={selected === card.id} onClick={() => { select(card.id) }}>
@@ -271,11 +290,29 @@ export function InvestigationGraph(props: Props) {
           ? <JudgmentDetails key={chosen.id} judgment={chosen.record.value} view={props.view} t={t} />
           : <><h4>{t('graphResult')}</h4>
             {chosen.record.kind === 'checkpoint' && hasJudgments && <p>{t('judgmentStageHint')}</p>}
-            <p>{chosen.summary || t('activityNoConclusion')}</p></>}
-        {chosen.record.kind === 'engagement' && <p>{chosen.record.value.completion?.limitations}</p>}
+            {(chosen.record.kind !== 'engagement' || chosen.record.value.completion?.summary) &&
+              <p>{chosen.summary || t('activityNoConclusion')}</p>}</>}
+        {chosen.record.kind === 'engagement' && ownerCard && <>
+          {chosen.record.value.completion?.limitations && <p>{chosen.record.value.completion.limitations}</p>}
+          {ownerCard.results.length > 1 && !chosen.record.value.requirements && <p>{t('graphNoChecklist')}</p>}
+          {ownerCard.results.map((result, index) => <section className={css.result} key={index} aria-label={result.title}>
+            <h4>{result.title}</h4>
+            <p>{result.result}</p>
+            {result.check && reference(result.check)}
+            {cited(result.evidenceIds)}
+          </section>)}
+        </>}
+        {chosen.record.kind === 'check' && <>
+          {chosen.record.value.criterion !== chosen.summary && <><h4>{t('criterion')}</h4><p>{chosen.record.value.criterion}</p></>}
+          {chosen.record.value.progress?.reassessment && <><h4>{t('graphReassessment')}</h4><p>{chosen.record.value.progress.reassessment}</p></>}
+          {chosen.record.value.progress?.next && <><h4>{t('activityNext')}</h4><p>{chosen.record.value.progress.next}</p></>}
+          {chosen.record.value.coverage && <><h4>{t('graphConditions')}</h4><p>{chosen.record.value.coverage}</p></>}
+          {cited(chosen.record.value.evidenceIds)}
+        </>}
         {chosen.record.kind === 'checkpoint' && <><CheckpointNotes checkpoint={chosen.record.value}
           brief={props.activity.briefs.find(item => item.checkpointId === chosen.record.value.id)} t={t} />
-        <h4>{t('activityNext')}</h4><p>{chosen.record.value.next}</p><p>{chosen.record.value.reason}</p></>}
+        {chosen.record.value.next && <><h4>{t('activityNext')}</h4><p>{chosen.record.value.next}</p></>}
+        {chosen.record.value.reason && <p>{chosen.record.value.reason}</p>}{cited(chosen.record.value.evidenceIds)}</>}
         {chosen.record.kind === 'finding' && <><h4>{t('graphConditions')}</h4><p>{chosen.record.value.conditions}</p></>}
         {chosen.record.kind === 'review' && <><p>{t('graphHistoricalReview')}</p><p>{chosen.record.value.uncertainty}</p></>}
         {chosen.record.kind === 'delegation' && <>
@@ -300,11 +337,10 @@ export function InvestigationGraph(props: Props) {
         </>}
         {ownerCard && ownerCard.id === chosen.id && memberGroups(ownerCard).map(group => <div key={group.label}>
           <h4>{t(group.label)}（{group.members.length}）</h4>
-          {group.members.map(member => <button className={css.reference} key={member.id} onClick={() =>{  select(member.id) }}>
-            <small>{t(kinds[member.record.kind])}{member.state && <> · {t(member.state)}</>}</small><span>{title(member)}</span></button>)}
+          {group.members.map(reference)}
         </div>)}
-        <h4>{t('graphRelated')}</h4>
-        {!related.length && <p>{t('graphUnlinked')}</p>}
+        {(related.length > 0 || !adjacency.length) && <h4>{t('graphRelated')}</h4>}
+        {!adjacency.length && <p>{t('graphUnlinked')}</p>}
         {related.map(({ edge, card }) => <button className={css.reference} key={edge.id} onClick={() =>{  select(card.id) }}>
           <small>{t(edge.source === ownerCard?.id ? 'graphOutgoing' : 'graphIncoming')} · {t(relativeRelation(edge.relation, edge.source === ownerCard?.id))}
             {card.record.kind === 'judgment' && card.state && <> · {t(card.state)}</>}</small><span>{title(card)}</span></button>)}

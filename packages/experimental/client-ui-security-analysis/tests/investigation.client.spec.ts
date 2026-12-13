@@ -2,7 +2,7 @@
 import { expect, it } from 'vitest'
 import { recordSchema } from '@deepseek-ai/dsh-experimental-security-analysis/src/workbench/model.ts'
 import { investigation } from '../src/client/investigation.ts'
-import { investigationFixture } from './investigation-fixture.client.ts'
+import { investigationFixture, inventoryFixture } from './investigation-fixture.client.ts'
 
 it('derives cards and structural edges from recorded references, not time or shared assets', () => {
   const graph = investigation(investigationFixture())
@@ -93,4 +93,42 @@ it('folds saved outcomes and reports into one conclusion card', () => {
   const report = deliveredCard.members.find(member => member.id === 'report:result')!
   expect(report).toMatchObject({ state: 'reportDelivered', running: false })
   expect(delivered.cards.some(card => card.id === 'report:result')).toBe(false)
+})
+
+it('links historical statements to their material and submission context without asserting an item check', () => {
+  const view = inventoryFixture(false)
+  const graph = investigation(view)
+  expect(graph.cards.map(card => card.id)).toEqual(['asset:catalog', 'engagement:project', 'checkpoint:last'])
+  expect(graph.edges).toEqual([
+    expect.objectContaining({ source: 'checkpoint:last', target: 'engagement:project', relation: 'graphAtSubmission' }),
+    expect.objectContaining({ source: 'asset:catalog', target: 'engagement:project', relation: 'graphBasis' }),
+  ])
+  const outcome = graph.cards.find(card => card.id === 'engagement:project')!
+  expect(outcome.state).toBe('graphSaved')
+  expect(outcome.results.map(row => row.check)).toEqual([undefined, undefined])
+  expect(graph.missing.size).toBe(0)
+  const engagement = view.records.find(row => row.kind === 'engagement')!.value
+  delete engagement.completion!.checkpointId
+  view.records = view.records.filter(row => row.kind !== 'evidence')
+  const incomplete = investigation(view)
+  expect(incomplete.edges).toEqual([])
+  expect(incomplete.missing.has('engagement:project')).toBe(true)
+  expect(incomplete.cards.find(card => card.id === 'engagement:project')?.attention).toBe(true)
+})
+
+it('keeps shared evidence distinct from check dependencies and separates direction order from support', () => {
+  const graph = investigation(inventoryFixture(true))
+  const reading = graph.cards.find(card => card.id === 'evidence:catalog-read')!
+  expect(graph.edges.filter(edge => edge.source === reading.id).map(edge => edge.target).sort())
+    .toEqual(['check:check-0', 'check:check-1', 'checkpoint:last', 'engagement:project'])
+  expect(graph.edges.filter(edge => edge.relation === 'graphDepends')).toHaveLength(1)
+  expect(graph.edges).toEqual(expect.arrayContaining([
+    expect.objectContaining({ source: 'asset:catalog', target: reading.id, relation: 'graphSubject' }),
+    expect.objectContaining({ source: 'check:check-1', target: 'checkpoint:last', relation: 'graphProgress' }),
+    expect.objectContaining({ source: 'checkpoint:previous', target: 'checkpoint:last', relation: 'graphNextDirection' }),
+    expect.objectContaining({ source: 'check:check-0', target: 'engagement:project', relation: 'graphSubmitted' }),
+  ]))
+  const outcome = graph.cards.find(card => card.id === 'engagement:project')!
+  expect(outcome.results.map(row => row.check?.id)).toEqual(['check:check-0', 'check:check-1'])
+  expect(graph.missing.size).toBe(0)
 })

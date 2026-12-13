@@ -1,5 +1,6 @@
 /** Real Loader composition for scoped evidence, workflow, and tool enforcement. */
 import { mkdtemp, mkdir, rm, writeFile, readFile, readdir } from 'node:fs/promises'
+import { analysisDirectory } from '../src/analysis-workspace.ts'
 import * as fileOperations from 'node:fs/promises'
 import * as chokidar from 'chokidar'
 import { tmpdir } from 'node:os'
@@ -417,6 +418,73 @@ function operator(controller: Awaited<Security['ready']>, agent: Agent) {
     operationId: JSON.stringify(action), expectedRevision: controller.view(agent.id).revision, action,
   }, true)
 }
+
+it('rereads a stale edit target after repeated mismatches without blocking other files', async () => {
+  const { ctx, agent, controller } = await load(false, 0, { native: true })
+  const root = agent.session.header.cwd!
+  await controller.createWorkspaceTask(agent.id, 'edit-scope', root,
+    { title: 'Maintain inventory', environmentIds: ['local'] }, async () => ({ maxAttempts: 1 }))
+  const path = join(root, 'list.txt')
+  const other = join(root, 'second.txt')
+  await writeFile(path, 'data')
+  await writeFile(other, 'valid')
+  const read = (file_path: string) => execute(ctx, agent, 'read', { file_path }, randomUUID())
+  const change = (file_path: string, old_string: string) =>
+    execute(ctx, agent, 'edit', { file_path, old_string, new_string: 'updated' }, randomUUID())
+  await read(path)
+  for (const text of ['stale', 'guess']) expect(await change(path, text)).toMatchObject({
+    isError: true, error: { info: { code: 'FS_EDIT_NOT_FOUND' } },
+  })
+  await read(other)
+  expect((await change(other, 'valid')).isError).toBe(false)
+  expect(await change(path, 'guess again')).toMatchObject({ isError: true,
+    error: { info: { name: 'HarnessError', code: 'STALE_EDIT_INPUT' } } })
+  await read(path)
+  expect((await change(path, 'data')).isError).toBe(false)
+})
+
+it('keeps the requested section after a read and rejects single-goal saves and omitted items', async () => {
+  const { ctx, agent, controller, model } = await load(false, 0, { native: true })
+  const root = agent.session.header.cwd!
+  const path = join(root, 'assignment.md')
+  const text = 'Work independently on section 12 in @assignment.md'
+  await controller.createWorkspaceTask(agent.id, 'scope-reader', root,
+    { title: 'Reading list', environmentIds: ['local'] }, async () => ({ maxAttempts: 1 }))
+  await writeFile(path, '## 02 Manuals\n- 2.1 List pages\n- 2.2 Verify links\n## 12 Archive\n- **12.1** List records\n- **12.2** Compare records\n')
+  await writeFile(join(root, 'solution.md'), 'prior answer')
+  const directory = analysisDirectory(root, controller.binding(agent.id))!
+  await mkdir(directory, { recursive: true })
+  await writeFile(join(directory, 'solution.md'), 'current notes')
+  const checkpoint = { phase: 'recon', title: 'Data', reason: 'Sample', summary: 'One record',
+    next: 'Compare', singleObjective: true, evidenceIds: [], findingIds: [] }
+  model.nativeCalls = [
+    { name: 'read', args: { file_path: path } },
+    { name: 'read', args: { file_path: join(directory, 'solution.md').replaceAll('\\', '/') } },
+    { name: 'read', args: { file_path: join(root, 'solution.md') } },
+    { name: 'security_checkpoint', args: checkpoint },
+    { name: 'security_complete', args: { summary: 'Only first', limitations: '', results: [
+      { title: 'One', result: 'Sample', toolCallIds: ['native-1'], evidenceIds: [] },
+    ] } },
+  ]
+  agent.followup(webPrompt(text))
+  await agent.whenIdle()
+  const results = agent.session.snapshotEvents().filter(event => event.type === 'tool/result').map(event => event.data.message)
+  expect(results.map(row => row.isError), JSON.stringify(results)).toEqual([false, false, true, true, true])
+  expect(JSON.stringify(results[2])).toContain('independent work')
+  expect(JSON.stringify(results[4])).toContain('Register the requested items')
+  const view = await ctx.securityWorkbench.view(agent)
+  expect(view.priorWork).toBeUndefined()
+  expect(view.objectiveSource?.items.map(row => row.key)).toEqual(['12.1', '12.2'])
+  expect(JSON.stringify(model.requests[1]?.messages)).toContain('Register these required keys')
+  expect(controller.projects()[0]!.completion).toBeUndefined()
+  expect(view.records.some(row => row.kind === 'checkpoint')).toBe(false)
+  const assetId = view.records.find(row => row.kind === 'asset')!.value.id
+  const row = { key: '12.1', title: 'List', criterion: 'List records', phase: 'recon', assetId }
+  const send = operator(controller, agent)
+  await expect(send({ kind: 'requirements', items: [row] })).rejects.toThrow('12.2')
+  await send({ kind: 'requirements', items: [row, { ...row, key: '12.2', dependsOn: ['12.1'] }] })
+  expect(controller.projects()[0]!.requirements?.items).toHaveLength(2)
+})
 
 it('stops repeated invalid checklists and accepts corrected dependencies in the same turn', async () => {
   const { ctx, agent, controller } = await load()

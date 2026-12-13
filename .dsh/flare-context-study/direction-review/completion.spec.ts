@@ -15,7 +15,7 @@ function fixture(output = 'verified all rows; A=9 B=12', isError = false, callId
 describe('completion scope evidence', () => {
   const keyed = { title: 'Totals', result: 'A=9 B=12', requirement: 'totals', evidenceIds: [] as string[] }
   const item = { key: 'totals', required: true, checkId: 'check-totals' }
-  const check = { id: item.checkId, status: 'completed', criterion: 'Count the selected rows', evidenceIds: ['saved'], coverage: 'Selected rows only' }
+  const check = { id: item.checkId, title: 'Sample totals', status: 'completed', criterion: 'Count the selected rows', evidenceIds: ['saved'], coverage: 'Selected rows only' }
   const saved = { id: 'saved', provider: 'session-tool', incomplete: true, source: { sessionId: 'session', callId: 'verify' } }
   function checklist(items = [item], accepted: object = check, record: object = saved) {
     return { records: [
@@ -30,7 +30,8 @@ describe('completion scope evidence', () => {
     expect(packet.status).toBe('ready')
     expect(JSON.parse(packet.context)).toMatchObject({
       manifest: { results: [{ requirement: 'totals', evidenceIds: ['saved'] }] },
-      acceptedChecks: [{ key: 'totals', checkId: item.checkId, coverage: check.coverage, criterion: check.criterion }],
+      acceptedChecks: [{ key: 'totals', required: true, checkId: item.checkId, title: check.title,
+        coverage: check.coverage, criterion: check.criterion, evidenceIds: [saved.id] }],
       observations: [{ callId: 'verify' }], savedEvidence: [saved],
     })
     expect(input.results[0]?.evidenceIds).toEqual([])
@@ -41,6 +42,75 @@ describe('completion scope evidence', () => {
     expect(completionPacket(input, fixture(), {}, config, checklist([item], { ...check, coverage: 'Other rows' })).reason)
       .not.toBe(packet.reason)
   })
+  const objectiveSource = { callId: 'read-request', items: [
+    { key: 'totals', text: 'Count the selected rows.' }, { key: 'control', text: 'Run the supplied test and attach its output.' },
+  ] }
+  const control = { key: 'control', checkId: 'control-check', required: true }
+  const review = { decision: 'allow', rationale: 'All requested outcomes have direct support.', nextCheck: '' }
+  const sample = { ref: 'r2', basis: 'Observed both totals.' }
+  const baseline = { ref: 'r4', basis: 'The requested test ran on the same input.' }
+  function withTest() {
+    const first = fixture()
+    const second = fixture('Original comparison passed', false, 'test')
+    return { id: first.id, snapshotEvents: () => [...first.snapshotEvents(),
+      ...second.snapshotEvents().map(event => ({ ...event, seq: event.seq + 2 }))] }
+  }
+
+  it('requires a checklist for selected source items and preserves pre-existing keys for comparison', () => {
+    const session = { snapshotEvents: () => { throw new Error('No evidence lookup needed') } }
+    expect(completionPacket(manifest, session, {}, config, { ...view, objectiveSource })).toMatchObject({
+      status: 'unreviewed', issue: 'objective-items-missing', missing: ['totals', 'control'],
+    })
+    const packet = completionPacket({ ...manifest, results: [keyed] }, fixture(), {}, config, { ...checklist(), objectiveSource })
+    expect(JSON.parse(packet.context)).toMatchObject({ objectiveSource, acceptedChecks: [{ key: item.key }] })
+  })
+
+  it('binds each reviewed item to its accepted sources even if the declaration also cites a different successful result', () => {
+    const selected = checklist([item, control])
+    const accepted = { ...selected, objectiveSource, priorWork: [{ callId: 'report', path: 'previous/output.md' }],
+      records: [...selected.records, { kind: 'check', value: { ...check, id: control.checkId,
+        title: 'Control run', criterion: 'Compare to baseline', evidenceIds: ['test-id'] } },
+      { kind: 'evidence', value: { ...saved, id: 'test-id', source: { sessionId: 'session', callId: 'test' } } }] }
+    const declaration = { ...manifest, verdict: 'Recovered', results: [{ ...keyed, toolCallIds: ['test'] },
+      { ...keyed, title: 'Control', result: 'Passed', requirement: control.key }] }
+    const packet = completionPacket(declaration, withTest(), {}, config, accepted)
+    expect(JSON.parse(packet.context)).toMatchObject({ objectiveSource, priorWork: accepted.priorWork,
+      manifest: { verdict: 'Recovered' }, acceptedChecks: [{ key: item.key, evidenceIds: [saved.id] },
+        { key: control.key, criterion: 'Compare to baseline', evidenceIds: ['test-id'] }] })
+    expect(completionPacket(declaration, withTest(), {}, config, { ...accepted, priorWork: [] }).reason).not.toBe(packet.reason)
+    expect(completionPacket(declaration, withTest(), {}, config, { ...accepted,
+      objectiveSource: { ...objectiveSource, items: [objectiveSource.items[0], { ...objectiveSource.items[1], text: 'New condition' }] },
+    }).reason).not.toBe(packet.reason)
+    const verdict = (details: object) => parseCompletionReview(JSON.stringify({ ...review, ...details }), packet)
+    expect(verdict({ evidenceRefs: ['verify', 'test'] })).toMatchObject({ status: 'unreviewed', issue: 'incomplete-item-review' })
+    expect(verdict({ resultSupport: [baseline, baseline] })).toMatchObject({ status: 'unreviewed', issue: 'unmatched-item-review', resultIndex: 0 })
+    expect(verdict({ resultSupport: [sample, { ...baseline, ref: 'missing' }] }).status).toBe('unreviewed')
+    expect(verdict({ resultSupport: [{ ...sample, ref: saved.id }, baseline] })).toMatchObject({ status: 'reviewed',
+      decision: 'allow', evidenceRefs: ['verify', 'test'] })
+    expect(verdict({ decision: 'missing-required-check', evidenceRefs: ['verify'], nextCheck: 'Verify the test input.' }))
+      .toMatchObject({ status: 'reviewed', decision: 'missing-required-check' })
+  })
+
+  it('accepts several result lines for one objective and reuses one observation across distinct claims', () => {
+    const input = { ...manifest, results: [manifest.results[0], { ...manifest.results[0], title: 'Second total' }] }
+    const selected = { ...view, objectiveSource: { items: objectiveSource.items.slice(0, 1) } }
+    const packet = completionPacket(input, fixture(), {}, config, selected)
+    expect(packet.status).toBe('ready')
+    expect(parseCompletionReview(JSON.stringify({ ...review, resultSupport: [sample, { ...sample, basis: 'Includes the depot.' }] }), packet))
+      .toMatchObject({ status: 'reviewed', evidenceRefs: ['verify'] })
+    expect(completionPacket({ ...input, results: [input.results[0], { ...input.results[1], toolCallIds: [] }] }, fixture(), {}, config, selected))
+      .toMatchObject({ status: 'unreviewed', issue: 'uncited-result', resultIndex: 1 })
+  })
+
+  it('limits a single checklist result to the evidence accepted for the item', () => {
+    const declaration = { ...manifest, results: [{ ...keyed, toolCallIds: ['test'] }] }
+    const packet = completionPacket(declaration, withTest(), {}, config, checklist())
+    expect(parseCompletionReview(JSON.stringify({ ...review, evidenceRefs: ['verify'] }), packet).status).toBe('reviewed')
+    for (const evidenceRefs of [undefined, ['test']]) {
+      expect(parseCompletionReview(JSON.stringify({ ...review, evidenceRefs }), packet).status).toBe('unreviewed')
+    }
+  })
+
   it('returns missing, duplicate, undeclared, pending and unsupported items before resolving any calls', () => {
     const session = { snapshotEvents: () => { throw new Error('No need to inspect the call log') } }
     const submit = (results: object[], selected = checklist()) => completionPacket({ ...manifest, results }, session, {}, config, selected)

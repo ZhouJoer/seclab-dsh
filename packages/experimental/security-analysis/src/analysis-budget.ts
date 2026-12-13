@@ -42,6 +42,7 @@ interface TurnBudget {
   stepsSinceReview: number
   previousBatchFailed: boolean
   failedShellExecutions: number
+  missedEdit?: { path: string; count: number }
   rejected?: { fingerprint: string; count: number }
   failureHintSent?: boolean
   lastScheduledHint?: string
@@ -52,7 +53,9 @@ interface TurnBudget {
   batchFailed?: boolean
 }
 
-const invalidInputs = new Set(['INVALID_ARGS', 'INVALID_REQUIREMENTS', 'INVALID_REQUIREMENT_RESULT', 'INVALID_CHECKPOINT', 'INVALID_JUDGMENT'])
+const fileArgument = z.object({ file_path: z.string() })
+const invalidInputs = new Set(['INVALID_ARGS', 'INVALID_REQUIREMENTS', 'INVALID_REQUIREMENT_RESULT', 'INVALID_CHECKPOINT', 'INVALID_JUDGMENT',
+  'REQUIREMENTS_NEEDED', 'PROGRESS_STALLED'])
 
 function inputFingerprint(name: string, args: unknown): string {
   return createHash('sha256').update(JSON.stringify([name, args])).digest('hex')
@@ -241,7 +244,10 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig, roleOf
   ctx.on('session/event', (session, event) => {
     if (event.type === 'turn/end') {
       const state = turns.get(session.id)
-      if (state) delete state.rejected
+      if (state) {
+        delete state.rejected
+        delete state.missedEdit
+      }
       if (state && config.analysisTurnTokens > 0 && roleOf(session.id) !== undefined
         && (state.closing || state.used >= config.analysisTurnTokens)) {
         state.closing = true
@@ -283,6 +289,10 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig, roleOf
       state.rejected.fingerprint === inputFingerprint(exec.name, exec.arguments))
       return { reason: 'Identical invalid input was rejected repeatedly. Correct the fields using the previous error before retrying.',
         info: { name: 'HarnessError', code: 'REPEATED_INVALID_INPUT' } }
+    if (exec.name === 'edit' && state?.missedEdit && state.missedEdit.count >= config.analysisReviewFailures &&
+      fileArgument.safeParse(exec.arguments).data?.file_path === state.missedEdit.path)
+      return { reason: 'Repeated edit mismatches. Read the current file and select a unique exact excerpt before retrying.',
+        info: { name: 'HarnessError', code: 'STALE_EDIT_INPUT' } }
     if (!state?.closing) return undefined
     if (state.deliveryOnly) return 'Analysis final delivery cannot execute tools. Return the conclusion, limitations and next action from existing observations.'
     if (exec.agent && cleanupTools.has(exec.name) && allowsCleanup(exec.agent, state, exec.name, exec.arguments)) return undefined
@@ -315,6 +325,13 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig, roleOf
     }
     const state = exec.agent && turns.get(exec.agent.id)
     const code = result.isError ? result.error.info?.code : undefined
+    if (exec.agent && ['edit', 'read', 'write'].includes(exec.name) && roleOf(exec.agent.id) !== undefined) {
+      const path = fileArgument.safeParse(exec.arguments).data?.file_path
+      if (path && exec.name === 'edit' && (code === 'FS_EDIT_NOT_FOUND' || code === 'FS_AMBIGUOUS_EDIT')) {
+        const budget = stateFor(exec.agent.id)
+        budget.missedEdit = { path, count: budget.missedEdit?.path === path ? budget.missedEdit.count + 1 : 1 }
+      } else if (!result.isError && state?.missedEdit && path === state.missedEdit.path) delete state.missedEdit
+    }
     if (exec.agent && code && invalidInputs.has(code) && roleOf(exec.agent.id) !== undefined) {
       const budget = stateFor(exec.agent.id)
       const fingerprint = inputFingerprint(exec.name, exec.arguments)

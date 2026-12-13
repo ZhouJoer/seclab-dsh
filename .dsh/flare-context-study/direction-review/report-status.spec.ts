@@ -19,6 +19,13 @@ const policy = { status: 'unreviewed', message: '当前用户策略未启用自�
 const required = 'COMPLETION_REVIEW_REQUIRED'
 
 describe('report acceptance for the current user request', () => {
+  it.each([['objective-items-missing', '必答项'], ['unmatched-item-review', '核验依据']])('retains the item gap for %s', (issue, gap) => {
+    const rejected = { status: 'unreviewed', issue, saved: false }
+    const receipt = status(user(1), call(2, 'completion', 'security_complete'), result(3, 'completion', rejected, 2, required),
+      call(4, 'progress', 'security_progress'), result(5, 'progress', committed, 4))
+    expect(receipt).toMatchObject({ kind: 'unaccepted', resultSeq: 3, gap: expect.stringContaining(gap) })
+  })
+
   it('retains the last policy rejection after a saved checkpoint and an invalid citation', () => {
     const receipt = status(user(12), call(499, 'progress', 'security_checkpoint'), result(500, 'progress', saved, 499),
       call(504, 'first', 'security_complete'),

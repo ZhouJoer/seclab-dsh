@@ -618,7 +618,7 @@ export async function apply(ctx, input) {
       throw new HarnessError('完成复核期间目标或证据已改变，未采用旧复核结果。按当前目标保存部分进度或重新验证；本次未提交完成。', 'COMPLETION_REVIEW_STALE')
     }
     throw new HarnessError(JSON.stringify({ ...verdict, saved: false,
-      disposition: '未保存任务完成。提交前可修正引用或补充必需证据。现在交付时，按原目标逐项写出已有观察和剩余缺口；仅有中间证据时，正文和所交付文件均标为“部分完成”。若终点已直接观察但未获验收，保留该结果并说明验收缺口。' }), 'COMPLETION_REVIEW_REQUIRED')
+      disposition: '未保存任务完成。仅在修正引用或补充必需证据后重试。替换引用必须支持该项原主张。交付时按原目标逐项写出已有观察和剩余缺口，替代实验或复核不可用均不能将必需项改成可选。仅有中间证据时，正文和所交付文件均标为“部分完成”。若终点已直接观察但未获验收，保留该结果并说明验收缺口。' }), 'COMPLETION_REVIEW_REQUIRED')
   }, { prepend: true })
   ctx.on('tools/pre-execute', async (exec, next) => {
     const decision = await next()

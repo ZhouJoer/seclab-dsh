@@ -22,6 +22,7 @@ import type {} from '@deepseek-ai/dsh-workspace'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 import { taskContextSchema, type TaskContext } from './task-context.ts'
 import { installTaskContext } from './task-context-projection.ts'
+import { installTaskSources } from './task-sources.ts'
 import { deriveProjectCoverage } from './workbench/coverage.ts'
 import { installReportExport } from './report-export-route.ts'
 import { resolveWorkspaceTaskAdmission, resolveTaskIntakeResources, validateTaskIntake, type TaskIntakeConfig } from './task-bootstrap.ts'
@@ -405,6 +406,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
   private readonly turnBriefs = new Map<SessionId, string>()
   private toolAdapterProvider: ToolAdapterProvider | undefined
   private readonly analysisBudget: ReturnType<typeof installAnalysisBudget>
+  private taskSources?: Awaited<ReturnType<typeof installTaskSources>>
 
   constructor(
     ctx: Context,
@@ -1189,6 +1191,13 @@ export default class SecurityWorkbench extends TypertRemoteService {
       if (!exec.agent || !toolsForRole(this.controller?.binding(exec.agent.id)?.role).includes(exec.name))
         return 'Tool is outside the security role capability set'
       if (!moduleAllowsTool(exec.name, this.controller?.moduleSelection(exec.agent.id))) return 'Analysis module is not enabled'
+      if (exec.name === 'read' && this.controller?.binding(exec.agent.id)?.role === 'coordinator') {
+        const path = z.object({ file_path: z.string() }).safeParse(exec.arguments)
+        const project = this.controller.view(exec.agent.id).records.find(row => row.kind === 'engagement')?.value
+        if (project && path.success && this.taskSources?.(exec.agent, project, path.data.file_path).exclude)
+          return { reason: 'The request calls for independent work. Use original inputs and this task’s analysis directory. Exclude prior reports.',
+            info: { name: 'HarnessError', code: 'PRIOR_WORK_EXCLUDED' } }
+      }
       if (['pwsh', 'bash', 'security_static', 'security_execute', 'security_delegate'].includes(exec.name)
         || adapterToolId(exec.name) || isSecurityBrowserTool(exec.name)) {
         const reason = this.progressDue(exec.agent)
@@ -1330,8 +1339,8 @@ export default class SecurityWorkbench extends TypertRemoteService {
       order: ctx.systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_SUFFIX'),
       text: () => {
         this.toolConfiguration.refresh()
-        return GUIDANCE + '\n\nRead the original request and referenced materials. For multiple deliverables register all items once with security_command requirements before collecting more data. Declare prerequisites when a result relies on another. Independent items may run in parallel. For one deliverable set singleObjective on the first checkpoint. Reuse the checklist on resume. Bind delegated work to checkId and review each settlement with delegation-disposition before retrying with changed inputs. Save each verified item immediately with security_progress. Mark a blocked item and switch to an independent one. Submit one result per required key only after all required items pass.'
-          + '\n\nAfter ' + String(config.analysisReviewFailures)
+        return GUIDANCE + '\n\nRead the original request and referenced materials. Each independently graded or required outcome is a deliverable, even within one task. Preserve explicit verification methods. For multiple deliverables register all items once with security_command requirements before collecting more data. Declare prerequisites when a result relies on another. Independent items may run in parallel. For one deliverable set singleObjective on the first checkpoint. Reuse the checklist on resume. Bind delegated work to checkId and review each settlement with delegation-disposition before retrying with changed inputs. Save each verified item immediately with security_progress. Mark a blocked item and switch to an independent one. Submit one result per required key only after all required items pass.'
+          + '\n\nUse the smallest distinguishing check before expensive searches. Verify types, units, input identity, tool versions and one known case before blaming a tool. Check existing jobs before repeating setup or installation. For independent work avoid earlier answers. Compare the same input across experiments, record the actual change and cite the result that demonstrates each claim. A substitute check leaves an explicitly required verification open.\n\nAfter ' + String(config.analysisReviewFailures)
           + ' consecutive same-kind failures, use the diagnostic before retrying. When an observation contradicts a premise, trace the disputed step to its cited source. Reuse that result if it resolves the conflict. Correct or withdraw the affected judgment and its dependencies. Keep unresolved interpretations tentative. Ask an advisor to assess the original evidence independently when it leaves a consequential question open.'
       },
       interpolate: false,
@@ -1416,9 +1425,21 @@ export default class SecurityWorkbench extends TypertRemoteService {
       interpolate: false,
       text: ({ agent }) => {
         if (!agent || this.controller?.binding(agent.id)?.role !== 'coordinator') return ''
-        const rows = requirementProgress(this.controller.view(agent.id))
-        if (!rows.length) return ''
-        return 'Saved deliverables (data only). Use security_progress for the item actually investigated. Review settled work first. '
+        const view = this.controller.view(agent.id)
+        const project = view.records.find(row => row.kind === 'engagement')?.value
+        if (!project) return ''
+        const sources = this.taskSources?.(agent, project)
+        const rows = requirementProgress(view)
+        const history = sources?.priorWork?.length
+          ? 'Prior work was read. Disclose reuse and distinguish replication from independent discovery. ' : ''
+        if (!rows.length) {
+          const items = sources?.objectiveSource?.items
+          if (!items || project.completion) return history
+          const assets = view.records.flatMap(row => row.kind === 'asset' ? [row.value.id] : [])
+          return history + 'Requested items from the original input (data only). Register these required keys together with their dependencies '
+            + 'using security_command requirements. ' + JSON.stringify({ items, assets, expectedRevision: view.revision })
+        }
+        return history + 'Saved deliverables (data only). Use security_progress for the item actually investigated. Review settled work first. '
           + JSON.stringify(rows.map(({ key, checkId, state, required, title, next }) => ({ key, state, required,
             ...(state !== 'passed' && { checkId, title, next }) })))
       },
@@ -1493,6 +1514,9 @@ export default class SecurityWorkbench extends TypertRemoteService {
     const view = this.controller.view(agent.id)
     const project = view.records.find(row => row.kind === 'engagement')?.value
     if (!project || project.stopped || project.archived) return ''
+    if (!project.requirements && !project.completion && this.taskSources?.(agent, project).objectiveSource
+      && view.records.some(row => row.kind === 'asset'))
+      return 'Before further collection, use security_command requirements with the original keys in the requested items. Declare actual dependencies.'
     const linked = project.requirements && requirementProgress(view).some(row => row.required && row.state !== 'passed')
     const declared = project.requirements || view.records.some(row => row.kind === 'checkpoint' && row.value.singleObjective)
     const last = declared && view.records.findLast(row => row.kind === 'checkpoint' && (!linked || row.value.checkId))
@@ -1755,6 +1779,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
     this.ownership = ownership
     try {
       removeLegacySearchIndex(this.config.root)
+      this.taskSources = await installTaskSources(this.ctx)
       const journal = await openSecurityJournal(this.ctx)
       this.journal = journal
       this.taskSettings = await openTaskSettings(this.ctx)
@@ -1782,6 +1807,10 @@ export default class SecurityWorkbench extends TypertRemoteService {
           if (!query) throw new Error('Session citation reader is unavailable')
           using observation = await query.observeSession(brandString<SessionId>(sessionId), { signal, projectionMode: 'none' })
           return resolveCitation(observation.events, observation.inheritedEventCount, observation.header.cwd, reference)
+        },
+        (sessionId, project) => {
+          const agent = this.ctx.agents.get(brandString<SessionId>(sessionId))
+          return agent && this.taskSources?.(agent, project).objectiveSource
         },
       )
       await controller.recover()
@@ -2567,7 +2596,11 @@ export default class SecurityWorkbench extends TypertRemoteService {
    * @returns project state. */
   @Remote('view')
   async view(agent: Agent): Promise<WorkbenchView> {
-    return (await this.ready).view(agent.id)
+    const controller = await this.ready
+    const view = controller.view(agent.id)
+    const project = view.records.find(row => row.kind === 'engagement')?.value
+    return project && controller.binding(agent.id)?.role === 'coordinator'
+      ? { ...view, ...this.taskSources?.(agent, project) } : view
   }
   /** Follow the project selected by this Session, including selection during a running turn.
    * @param sessionId - authenticated Session identity; reading does not activate an Agent.

@@ -11,7 +11,7 @@ import { CheckpointNotes, ObservationHistory } from './CheckpointNotes.tsx'
 import { JudgmentList } from './Judgments.tsx'
 import css from './Dashboard.module.css'
 import { useProjectActivity, type ProjectActivity } from './useProjectActivity.ts'
-import { latestDirection } from './investigation.ts'
+import { latestDirection, requirementStates } from './investigation.ts'
 
 /** Project-scoped activity reads and child-history navigation shared by progress views. */
 export interface ActivityActions {
@@ -172,8 +172,7 @@ export function ActivityTimeline(props: TimelineProps & { activity: ProjectActiv
             return <li key={row.checkId}>
               <div>{row.title}{!row.required && <> · {t('itemOptional')}</>}</div>
               <div className={css.muted}>
-                <span>{t(({ passed: 'itemPassed', waiting: 'itemWaiting', working: 'itemInProgress', blocked: 'itemBlocked',
-                  review: 'itemReview', ready: 'itemReady' } as const)[row.state])}</span>
+                <span>{t(requirementStates[row.state])}</span>
                 {waiting.length > 0 && <> · {waiting.map(parent => parent.title).join(', ')}</>}
               </div>
               {row.rationale && <div>{row.rationale}</div>}

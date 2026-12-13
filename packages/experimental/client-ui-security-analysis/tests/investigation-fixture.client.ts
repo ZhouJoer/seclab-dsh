@@ -60,3 +60,39 @@ export function investigationFixture(): WorkbenchView {
   ]
   return { revision: 5, records: records.map(record => recordSchema.parse(record)) }
 }
+
+/** Two statements share a reading in projects with and without item verification.
+ * @param checklist - include registered checks with matching direction and result references.
+ * @returns committed inventory records.
+ */
+export function inventoryFixture(checklist: boolean): WorkbenchView {
+  const asset = { kind: 'asset', value: { id: 'catalog', engagementId: 'project', label: 'Input catalog',
+    kind: 'workspace', root: '/catalog' } }
+  const rows = ['Count entries', 'Compare entries'].map((title, index) => ({
+    title, key: 'key-' + String(index), checkId: 'check-' + String(index), result: index ? 'Both colors appear' : 'Two entries',
+  }))
+  const completion = { status: 'saved', detail: '', updatedAt: 4, summary: 'Catalog reviewed', limitations: 'One catalog',
+    checkpointId: 'last', results: rows.map(row => ({ ...(checklist && { requirement: row.key }),
+      title: row.title + ' result', result: row.result, evidenceIds: ['catalog-read'] })) }
+  const direction = { engagementId: 'project', phase: 'recon', summary: 'Compared records', reason: '', next: '',
+    evidenceIds: [], findings: [], createdAt: 2, updatedAt: 2 }
+  const records = [
+    asset,
+    { kind: 'engagement', value: { id: 'project', title: 'Inventory', objective: 'Review catalog',
+      environmentIds: ['local'], maxAttempts: 1, stopped: false, completion,
+      ...(checklist && { requirements: { version: 1, items: rows.map(({ key, checkId }) => ({ key, checkId, required: true })) } }) } },
+    ...(checklist ? rows.map((row, index) => ({ kind: 'check', value: {
+      id: row.checkId, engagementId: 'project', assetId: 'catalog', title: row.title,
+      phase: 'recon', criterion: 'Inspect the catalog', dependencies: index ? ['check-0'] : [],
+      evidenceIds: ['catalog-read'], status: 'completed', attempts: 1, rationale: row.result, coverage: 'Current entries',
+    } })) : []),
+    ...(checklist ? [{ kind: 'checkpoint', value: { ...direction, id: 'previous', title: 'First review', checkId: 'check-0' } }] : []),
+    { kind: 'checkpoint', value: { ...direction, id: 'last', title: 'Final review', updatedAt: 3,
+      ...(checklist && { previousCheckpointId: 'previous', checkId: 'check-1', evidenceIds: ['catalog-read'] }) } },
+    { kind: 'evidence', value: { id: 'catalog-read', engagementId: 'project', assetId: 'catalog', title: 'Catalog lines',
+      summary: 'Two rows', provider: 'source', operation: 'read', toolVersion: '1', request: {}, incomplete: false,
+      artifact: { sha256: 'a'.repeat(64), size: 20, mediaType: 'text/plain' },
+      source: { sessionId: 'session', callId: 'call' }, createdAt: 1 } },
+  ]
+  return { revision: 4, records: records.map(record => recordSchema.parse(record)) }
+}

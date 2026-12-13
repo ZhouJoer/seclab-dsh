@@ -485,6 +485,10 @@ export interface WorkbenchView {
   records: SecurityRecord[]
   /** Bounded observation history for a single authorized project. */
   observationHistory?: CheckpointObservationHistory
+  /** Explicit user-selected items for a live coordinator's completion review. */
+  objectiveSource?: { callId?: string | undefined; items: { key: string; text: string }[] }
+  /** Earlier outputs read as context, independent of this task's verified observations. */
+  priorWork?: { callId: string; path: string }[]
 }
 
 /** One owned laboratory generation. */
