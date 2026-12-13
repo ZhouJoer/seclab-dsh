@@ -54,7 +54,9 @@ kind: "package-reference"
 
 每条清单结果都要标明原 `requirement` 键。提交失败后修正结果，将 `evidenceIds` 和 `toolCallIds` 都设为空数组，即可复用该项已验收的证据。仅在需要改变验收结论时使用 `reopen`，它会撤销下游验收和当前整体完成状态。
 
-Advisor 已启用且为 `normal` 模式时，清单中的全部必答项和每条提交结果的对应证据通过本地校验后，整题即可完成。Host 在 `limitations` 开头注明未自动复核，保留原有限制说明，两者合计不得超过 3,000 字符。使用本地复核插件时，`proactive` 模式仍需自动复核。将 Advisor 设为 `off` 不会启用本地验收。
+在已启用复核插件且符合条件的会话中，默认的 `/review-method local` 对照已保存的证据逐条核验结果，也适用于无清单的单目标任务。证据只覆盖部分范围时，在分项的 `coverage` 中注明范围，单目标任务用 `limitations` 说明。失败的调用不能作为本地验收依据。`/review-method combined` 采用相同的最终校验，仅对关键前提使用模型复核。这两种方式都会在 `limitations` 开头注明最终结果未自动复核，提示与原说明合计不得超过 3,000 字符。
+
+`/review-method model` 由插件调用独立模型进行最终复核。无论选择哪种方式或是否加载复核插件，提交时都须满足引用有效、全部必答项已通过且有对应结果的要求。校验期间切换复核方式需重新提交。重启任务时分别保留复核方式与 Advisor 设置。
 
 通过 `security_capabilities kind:scripts` 发现内置脚本；使用 `scriptIds` 和 `details` 获取调用参考。工具发现保留未启用模块中的候选并说明模块前置条件，不会开启执行权限。适配器接受任务环境内的单次 `environmentId` 选择，并保留固定绑定。`security_environment cached:true` 读取已有观察而不进行探测；未检查项仍保持未检查状态。操作员可通过 `manageProject` 的 `add-environments` 为已有项目追加已配置环境。
 

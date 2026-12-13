@@ -43,6 +43,9 @@ export interface ApiConsultationRecovery {
 /** How actively the main model is prompted to seek advice. */
 export type HelperMode = 'normal' | 'proactive'
 
+/** Independent task review. Combined uses model review for critical premises and local final validation. */
+export type ReviewMethod = 'local' | 'model' | 'combined'
+
 /** User-owned route sampled at each consultation. */
 export interface HelperSettings {
   enabled: boolean
@@ -82,6 +85,7 @@ export interface AutomaticHelperCall extends Omit<HelperCall, 'callId' | 'rootCa
 export interface HelperState {
   enabled: boolean | null
   mode: HelperMode
+  reviewMethod?: ReviewMethod | undefined
   calls: (HelperCall | AutomaticHelperCall)[]
 }
 
@@ -106,8 +110,8 @@ declare module '@deepseek-ai/dsh-session/types' {
   interface SessionEventMap {
     /** Exact native trace identity associated with a model or automatic consultation. */
     'helper/codex-trace': (Pick<HelperCall, 'callId' | 'rootCallId'> | { consultationId: ConsultationId }) & { childSessionId: SessionId }
-    /** User-selected availability; log-only, applied before tool assembly. */
-    'helper/policy': { enabled: boolean; mode?: HelperMode }
+    /** Advisor policy and optional task review selection. Omission preserves the previous review method. */
+    'helper/policy': { enabled: boolean; mode?: HelperMode; reviewMethod?: ReviewMethod }
     /** Accepted consultation, including its exact selected route. */
     'helper/start': HelperCall
     /** Settled consultation, including provider-reported usage when available. */

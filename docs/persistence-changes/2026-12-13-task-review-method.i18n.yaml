@@ -1,0 +1,28 @@
+# Bilingual-pair consistency record for 2026-12-13-task-review-method.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/persistence-changes/2026-12-13-task-review-method.md
+/:
+  en: 3d5a424ae7d7e46b
+  zh: c22a8e4a62d8cc1a
+/2026-12-13-task-review-method:
+  en: 9f8defb8d6705c65
+  zh: 7625240a7efc2948
+/2026-12-13-task-review-method/summary:
+  en: 72341e6ef2038a52
+  zh: 00e28c710ca4b34a
+/2026-12-13-task-review-method/table-of-contents:
+  en: 6cf314a069ceb451
+  zh: 9adff678e9ecab3b
+/2026-12-13-task-review-method/declaration:
+  en: 6907136f28e48c90
+  zh: 02f8298485f3d8e7
+/2026-12-13-task-review-method/compatibility:
+  en: 94f74faba0882383
+  zh: c7744f7f1aeabf7b
+/2026-12-13-task-review-method/verification:
+  en: 3f3ee2f6db46aad3
+  zh: 44b6debe13b80afc
+/2026-12-13-task-review-method/dev-note:
+  en: b75c8458928b72b9
+  zh: 003ba4e17b4b5269

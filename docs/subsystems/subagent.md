@@ -513,6 +513,13 @@ Helper runtime, authenticated native-account methods and scoped tool ownership.
 
 ```ts cordis-catalog
 /**
+ * Enable task review controls for matching top-level sessions. The owner cancels its reviews on disposal.
+ * @param eligible Test whether the reviewer handles the task in this session.
+ * @returns Disposer that revokes this registration.
+ */
+registerReviewer(eligible: (agent: Agent) => boolean): () => void
+
+/**
  * Read the committed Advisor state for one live Agent.
  * @param agent Agent whose Session supplies the projection state.
  * @returns Committed Advisor state for the Agent.
@@ -581,6 +588,17 @@ installOutputRecovery(agent: Agent, options: OutputRecoveryOptions): OutputRecov
  * @returns Final advice after the child has been released and the result logged.
  */
 consultAutomatically(args: ConsultationQuestion, agent: Agent, signal: AbortSignal, consultationId: ConsultationId, apiOptions?: ApiConsultationOptions): Promise<string>
+
+/**
+ * Review supplied evidence without tools under the task's independent review selection.
+ * @param args Question and cited evidence supplied by the reviewer.
+ * @param agent Top-level session with an active task reviewer.
+ * @param signal Reviewer cancellation, including selection changes and plugin disposal.
+ * @param consultationId Unique identity for usage accounting.
+ * @param apiOptions Explicit reviewer model and delivery limits.
+ * @returns Independent response after child cleanup and logging.
+ */
+consultForReview(args: ConsultationQuestion, agent: Agent, signal: AbortSignal, consultationId: ConsultationId, apiOptions: ApiConsultationOptions): Promise<string>
 ```
 
 Types: [Agent](core.md) · [Session](session.md)

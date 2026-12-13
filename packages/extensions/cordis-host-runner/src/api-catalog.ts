@@ -2433,6 +2433,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Helper runtime, authenticated native-account methods and scoped tool ownership.',
     methods: [
       {
+        signature: 'registerReviewer(eligible: (agent: Agent) => boolean): () => void',
+        description: 'Enable task review controls for matching top-level sessions. The owner cancels its reviews on disposal.',
+        parameters: [{ name: 'eligible', description: 'Test whether the reviewer handles the task in this session.' }],
+        returns: 'Disposer that revokes this registration.',
+      },
+      {
         signature: 'state(agent: Agent): HelperState',
         description: 'Read the committed Advisor state for one live Agent.',
         parameters: [{ name: 'agent', description: 'Agent whose Session supplies the projection state.' }],
@@ -2484,6 +2490,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Consult an adviser from a Host plugin in an enabled proactive session. Omitted options use saved settings and read-only tools. Complete API options select a fresh child for this call without changing saved settings or session policy. Tool-free calls append their advisory role to the inherited system policy. A complete prompt or override that removes this role fails before inference. Explicit recovery permits one tool-free delivery turn after known incomplete output. Its input, output and elapsed time count toward the same consultation; caller deadlines cover both turns. Failures reject after child cleanup; unknown outcomes are not retried.',
         parameters: [{ name: 'args', description: 'Self-contained question and evidence.' }, { name: 'agent', description: 'Top-level owner of the consultation and its log.' }, { name: 'signal', description: 'Cancellation owned by the caller, including plugin disposal.' }, { name: 'consultationId', description: 'Unique identity, allocated before invoking this operation.' }, { name: 'apiOptions', description: 'Optional complete API route, output budget, tool access and delivery policy.' }],
         returns: 'Final advice after the child has been released and the result logged.',
+      },
+      {
+        signature: 'consultForReview(args: ConsultationQuestion, agent: Agent, signal: AbortSignal, consultationId: ConsultationId, apiOptions: ApiConsultationOptions): Promise<string>',
+        description: 'Review supplied evidence without tools under the task\'s independent review selection.',
+        parameters: [{ name: 'args', description: 'Question and cited evidence supplied by the reviewer.' }, { name: 'agent', description: 'Top-level session with an active task reviewer.' }, { name: 'signal', description: 'Reviewer cancellation, including selection changes and plugin disposal.' }, { name: 'consultationId', description: 'Unique identity for usage accounting.' }, { name: 'apiOptions', description: 'Explicit reviewer model and delivery limits.' }],
+        returns: 'Independent response after child cleanup and logging.',
       },
     ],
   },
@@ -9493,7 +9505,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Helper',
-    declaration: 'export class Helper extends TypertRemoteService {\n    static inject;\n    static Config;\n    constructor(ctx: Context, private readonly config: Config);\n    state(agent: Agent): HelperState;\n    outputRecoveryState(session: Session): OutputRecoveryState;\n    installOutputRecovery(agent: Agent, options: OutputRecoveryOptions): OutputRecoveryController;\n    @Remote\n    settings(): HelperSettings;\n    @Remote\n    account(): Promise<{\n        loggedIn: boolean;\n        email?: string;\n        planType?: string;\n        login?: {\n            loginId: string;\n            status: \'pending\' | \'completed\' | \'failed\';\n            error?: string;\n        };\n    }>;\n    @Remote\n    codexModels(): Promise<Array<{\n        id: string;\n        name: string;\n        efforts: string[];\n    }>>;\n    @Remote\n    login(): Promise<{\n        authUrl: string;\n        loginId: string;\n    }>;\n    @Remote\n    cancelLogin(loginId: string): Promise<void>;\n    consultAutomatically(args: ConsultationQuestion, agent: Agent, signal: AbortSignal, consultationId: ConsultationId, apiOptions?: ApiConsultationOptions): Promise<string>;\n}',
+    declaration: 'export class Helper extends TypertRemoteService {\n    static inject;\n    static Config;\n    constructor(ctx: Context, private readonly config: Config);\n    registerReviewer(eligible: (agent: Agent) => boolean): () => void;\n    state(agent: Agent): HelperState;\n    outputRecoveryState(session: Session): OutputRecoveryState;\n    installOutputRecovery(agent: Agent, options: OutputRecoveryOptions): OutputRecoveryController;\n    @Remote\n    settings(): HelperSettings;\n    @Remote\n    account(): Promise<{\n        loggedIn: boolean;\n        email?: string;\n        planType?: string;\n        login?: {\n            loginId: string;\n            status: \'pending\' | \'completed\' | \'failed\';\n            error?: string;\n        };\n    }>;\n    @Remote\n    codexModels(): Promise<Array<{\n        id: string;\n        name: string;\n        efforts: string[];\n    }>>;\n    @Remote\n    login(): Promise<{\n        authUrl: string;\n        loginId: string;\n    }>;\n    @Remote\n    cancelLogin(loginId: string): Promise<void>;\n    consultAutomatically(args: ConsultationQuestion, agent: Agent, signal: AbortSignal, consultationId: ConsultationId, apiOptions?: ApiConsultationOptions): Promise<string>;\n    consultForReview(args: ConsultationQuestion, agent: Agent, signal: AbortSignal, consultationId: ConsultationId, apiOptions: ApiConsultationOptions): Promise<string>;\n}',
   },
   {
     name: 'HelperCall',
@@ -9509,7 +9521,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'HelperState',
-    declaration: 'export interface HelperState {\n    enabled: boolean | null;\n    mode: HelperMode;\n    calls: (HelperCall | AutomaticHelperCall)[];\n}',
+    declaration: 'export interface HelperState {\n    enabled: boolean | null;\n    mode: HelperMode;\n    reviewMethod?: ReviewMethod | undefined;\n    calls: (HelperCall | AutomaticHelperCall)[];\n}',
   },
   {
     name: 'HookBudget',
@@ -11458,6 +11470,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ReviewDecision',
     declaration: 'export type ReviewDecision = \'approved\' | \'changes-requested\' | \'review-required\' | \'none\';',
+  },
+  {
+    name: 'ReviewMethod',
+    declaration: 'export type ReviewMethod = \'local\' | \'model\' | \'combined\';',
   },
   {
     name: 'ReviewVerdict',
@@ -13905,7 +13921,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WorkbenchOptions',
-    declaration: 'export interface WorkbenchOptions extends ReportLimits {\n    taskContextMaxBytes: number;\n    importRoots: string[];\n    environments: SecurityEnvironment[];\n    maxDurationMs: number;\n    approvalTtlMs: number;\n    sessionSelfApprove: boolean;\n    maxDerivedAssets: number;\n    maxArtifactBytes: number;\n    sourceLimits?(): SourceLimits;\n    localChecklist?(sessionId: string): boolean;\n}',
+    declaration: 'export interface WorkbenchOptions extends ReportLimits {\n    taskContextMaxBytes: number;\n    importRoots: string[];\n    environments: SecurityEnvironment[];\n    maxDurationMs: number;\n    approvalTtlMs: number;\n    sessionSelfApprove: boolean;\n    maxDerivedAssets: number;\n    maxArtifactBytes: number;\n    sourceLimits?(): SourceLimits;\n    reviewMethod?(sessionId: string): HelperState[\'reviewMethod\'];\n}',
   },
   {
     name: 'WorkbenchView',

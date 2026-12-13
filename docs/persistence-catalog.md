@@ -48,7 +48,7 @@ The [format references](persistence-changes/historical-formats/README.md) cover 
 | `event:helper/auto-start` | event | `5213af0084150cd0c98f10f85cea07da08266983306dbd8b5509ea79e697d08c` | [`{ type: "helper/auto-start" }`](#persistence-type-sha256-5213af0084150cd0c98f10f85cea07da08266983306dbd8b5509ea79e697d08c) |
 | `event:helper/codex-trace` | event | `f12574b201f3c42fb53289c254bcdb9c66ef94a9810094ebae794679f8be6f17` | [`{ type: "helper/codex-trace" }`](#persistence-type-sha256-f12574b201f3c42fb53289c254bcdb9c66ef94a9810094ebae794679f8be6f17) |
 | `event:helper/end` | event | `981edc915b5cff1dd70b832d6fea868aac2663de19d687d4aa1706d96eace38a` | [`{ type: "helper/end" }`](#persistence-type-sha256-981edc915b5cff1dd70b832d6fea868aac2663de19d687d4aa1706d96eace38a) |
-| `event:helper/policy` | event | `2ace9654216e50a8b81b998999e43986a8270ba6027cc473a7d33dc97894f2c8` | [`{ type: "helper/policy" }`](#persistence-type-sha256-2ace9654216e50a8b81b998999e43986a8270ba6027cc473a7d33dc97894f2c8) |
+| `event:helper/policy` | event | `955ace3c4c73646f4bbaa77de55253a542d408e56856311bdf2cd4a94b1de79c` | [`{ type: "helper/policy" }`](#persistence-type-sha256-955ace3c4c73646f4bbaa77de55253a542d408e56856311bdf2cd4a94b1de79c) |
 | `event:helper/start` | event | `9e1743f5f9e6caebffafb5012ad8d5b843a9c4fafade8ec79e56675bf56f4d68` | [`{ type: "helper/start" }`](#persistence-type-sha256-9e1743f5f9e6caebffafb5012ad8d5b843a9c4fafade8ec79e56675bf56f4d68) |
 | `event:hook/invoked` | event | `8a6e1ec9e8db346b0e02f027db73c07a94f067a26d40c1aef1abd09c47ce7ba0` | [`{ type: "hook/invoked" }`](#persistence-type-sha256-8a6e1ec9e8db346b0e02f027db73c07a94f067a26d40c1aef1abd09c47ce7ba0) |
 | `event:hook/result` | event | `e75916628f3f10c2d50658bd143052a46285fbf1a9a700ba54947614603d26b4` | [`{ type: "hook/result" }`](#persistence-type-sha256-e75916628f3f10c2d50658bd143052a46285fbf1a9a700ba54947614603d26b4) |
@@ -625,7 +625,7 @@ Source: [`packages/goal/goal/src/domain.ts:66`](../packages/goal/goal/src/domain
 'helper/auto-end': AutomaticHelperCall
 ```
 
-Source: [`packages/subagent/helper/src/types.ts:118`](../packages/subagent/helper/src/types.ts)
+Source: [`packages/subagent/helper/src/types.ts:122`](../packages/subagent/helper/src/types.ts)
 
 <a id="helperauto-start--log-only"></a>
 
@@ -636,7 +636,7 @@ Source: [`packages/subagent/helper/src/types.ts:118`](../packages/subagent/helpe
 'helper/auto-start': AutomaticHelperCall
 ```
 
-Source: [`packages/subagent/helper/src/types.ts:116`](../packages/subagent/helper/src/types.ts)
+Source: [`packages/subagent/helper/src/types.ts:120`](../packages/subagent/helper/src/types.ts)
 
 <a id="helpercodex-trace--log-only"></a>
 
@@ -647,7 +647,7 @@ Source: [`packages/subagent/helper/src/types.ts:116`](../packages/subagent/helpe
 'helper/codex-trace': (Pick<HelperCall, 'callId' | 'rootCallId'> | { consultationId: ConsultationId }) & { childSessionId: SessionId }
 ```
 
-Source: [`packages/subagent/helper/src/types.ts:108`](../packages/subagent/helper/src/types.ts)
+Source: [`packages/subagent/helper/src/types.ts:112`](../packages/subagent/helper/src/types.ts)
 
 <a id="helperend--log-only"></a>
 
@@ -658,18 +658,18 @@ Source: [`packages/subagent/helper/src/types.ts:108`](../packages/subagent/helpe
 'helper/end': HelperCall
 ```
 
-Source: [`packages/subagent/helper/src/types.ts:114`](../packages/subagent/helper/src/types.ts)
+Source: [`packages/subagent/helper/src/types.ts:118`](../packages/subagent/helper/src/types.ts)
 
 <a id="helperpolicy--log-only"></a>
 
 #### `helper/policy` — log-only
 
 ```ts persistence-catalog
-/** User-selected availability; log-only, applied before tool assembly. */
-'helper/policy': { enabled: boolean; mode?: HelperMode }
+/** Advisor policy and optional task review selection. Omission preserves the previous review method. */
+'helper/policy': { enabled: boolean; mode?: HelperMode; reviewMethod?: ReviewMethod }
 ```
 
-Source: [`packages/subagent/helper/src/types.ts:110`](../packages/subagent/helper/src/types.ts)
+Source: [`packages/subagent/helper/src/types.ts:114`](../packages/subagent/helper/src/types.ts)
 
 <a id="helperstart--log-only"></a>
 
@@ -680,7 +680,7 @@ Source: [`packages/subagent/helper/src/types.ts:110`](../packages/subagent/helpe
 'helper/start': HelperCall
 ```
 
-Source: [`packages/subagent/helper/src/types.ts:112`](../packages/subagent/helper/src/types.ts)
+Source: [`packages/subagent/helper/src/types.ts:116`](../packages/subagent/helper/src/types.ts)
 
 ### `hook/*`
 
@@ -1798,6 +1798,14 @@ SHA-256: `15495614ccfa9cbdeefb0ec2abd76406435f4c6ff3dae42acae8e09ef42025c9`
 
 `"codex"`
 
+<a id="persistence-type-sha256-90a9dbec3f84669f68a488c67820f932bee633b265fdd5039b3a93c0db60d918"></a>
+
+### `"combined"`
+
+SHA-256: `90a9dbec3f84669f68a488c67820f932bee633b265fdd5039b3a93c0db60d918`
+
+`"combined"`
+
 <a id="persistence-type-sha256-8cdd3fdd295cee53035de16a1b23411716f75e9f994fe9510cac5d7fef605c76"></a>
 
 ### `"command/done"`
@@ -2443,6 +2451,14 @@ SHA-256: `611cae9a3539733aa0c42f66035a7d90f19dcbbdfb5d9e3b628b13705253942d`
 SHA-256: `4ae007ed190a72c92138b22d059b83208079c7551ca13fb59ae8cf5e23693964`
 
 `"llm/retry-started"`
+
+<a id="persistence-type-sha256-37754fa5ccea9aa18bcd31a960af027770bdaadbdded927360422f702215a798"></a>
+
+### `"local"`
+
+SHA-256: `37754fa5ccea9aa18bcd31a960af027770bdaadbdded927360422f702215a798`
+
+`"local"`
 
 <a id="persistence-type-sha256-68141cbe3994a5ffcd064c07c75996538437fd9dbf77ce8a2927e89ec577fabe"></a>
 
@@ -3764,7 +3780,7 @@ Array of [`AssistantStreamRecord`](#persistence-type-sha256-33341aac09312300de5a
 
 SHA-256: `6d720a301791cd4b603030c487ccbcd8643e67b3eeb4741e4ffd45f4ec9778a2`
 
-Sources: [`packages/subagent/helper/src/types.ts:73`](../packages/subagent/helper/src/types.ts)
+Sources: [`packages/subagent/helper/src/types.ts:76`](../packages/subagent/helper/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -4296,7 +4312,7 @@ Sources: [`packages/session/session-persistence-jsonl/src/format.ts:84`](../pack
 
 SHA-256: `9ce0186442220e528049c61150a415049934f58651ec0ba0b1260478fa5ea3f0`
 
-Sources: [`packages/subagent/helper/src/types.ts:59`](../packages/subagent/helper/src/types.ts)
+Sources: [`packages/subagent/helper/src/types.ts:62`](../packages/subagent/helper/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -6565,6 +6581,18 @@ One of:
 - `"normal"`
 - `"proactive"`
 
+<a id="persistence-type-sha256-3e39e4c9890b3e3ebfdb03ff38d9ba992e9968f6cb96bc38afcb58f99608fdf9"></a>
+
+### `union (3 variants)`
+
+SHA-256: `3e39e4c9890b3e3ebfdb03ff38d9ba992e9968f6cb96bc38afcb58f99608fdf9`
+
+One of:
+
+- `"combined"`
+- `"local"`
+- `"model"`
+
 <a id="persistence-type-sha256-4157e98c202406c5f9f2c057e0a9bbbf87945bbdec5da679929a9a184a7a526c"></a>
 
 ### `union (3 variants)`
@@ -7310,18 +7338,19 @@ Sources: [`packages/team/agent-team/src/types.ts:177`](../packages/team/agent-te
 |---|---|---|
 | `enabled` | required | `boolean` |
 
-<a id="persistence-type-sha256-10c718f140b61d60b8d2f0ea3618b280a5d4e8cdfd2e1aa973107e5b21f5f006"></a>
+<a id="persistence-type-sha256-80eb23c7e53aef6be57438281e81a80263d318149178b0108c6482aa443c382a"></a>
 
-### `{ enabled, mode? }`
+### `{ enabled, mode?, reviewMethod? }`
 
-SHA-256: `10c718f140b61d60b8d2f0ea3618b280a5d4e8cdfd2e1aa973107e5b21f5f006`
+SHA-256: `80eb23c7e53aef6be57438281e81a80263d318149178b0108c6482aa443c382a`
 
-Sources: [`packages/subagent/helper/src/types.ts:110`](../packages/subagent/helper/src/types.ts)
+Sources: [`packages/subagent/helper/src/types.ts:114`](../packages/subagent/helper/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
 | `enabled` | required | `boolean` |
 | `mode` | optional | [`union (2 variants)`](#persistence-type-sha256-d6c6e028791736a0509f78a59bfc1ff3d2a10767311aec0ddb97f84ad67c48c0) |
+| `reviewMethod` | optional | [`union (3 variants)`](#persistence-type-sha256-3e39e4c9890b3e3ebfdb03ff38d9ba992e9968f6cb96bc38afcb58f99608fdf9) |
 
 <a id="persistence-type-sha256-9e41386b3a0c9572b0d63078492ebb3997da7d3a830d44e0259418bd02f4bcb2"></a>
 
@@ -10089,17 +10118,17 @@ SHA-256: `981edc915b5cff1dd70b832d6fea868aac2663de19d687d4aa1706d96eace38a`
 | `time` | required | `number` |
 | `type` | required | `"helper/end"` |
 
-<a id="persistence-type-sha256-2ace9654216e50a8b81b998999e43986a8270ba6027cc473a7d33dc97894f2c8"></a>
+<a id="persistence-type-sha256-955ace3c4c73646f4bbaa77de55253a542d408e56856311bdf2cd4a94b1de79c"></a>
 
 <a id="persistence-type-eventhelperpolicy"></a>
 
 ### `{ type: "helper/policy" }`
 
-SHA-256: `2ace9654216e50a8b81b998999e43986a8270ba6027cc473a7d33dc97894f2c8`
+SHA-256: `955ace3c4c73646f4bbaa77de55253a542d408e56856311bdf2cd4a94b1de79c`
 
 | Property | Presence | Type |
 |---|---|---|
-| `data` | required | [`{ enabled, mode? }`](#persistence-type-sha256-10c718f140b61d60b8d2f0ea3618b280a5d4e8cdfd2e1aa973107e5b21f5f006) |
+| `data` | required | [`{ enabled, mode?, reviewMethod? }`](#persistence-type-sha256-80eb23c7e53aef6be57438281e81a80263d318149178b0108c6482aa443c382a) |
 | `ignorable` | optional | `true` |
 | `seq` | required | `number` |
 | `time` | required | `number` |

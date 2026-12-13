@@ -15,6 +15,8 @@ After `analysisProgressCalls` unreported calls, further collection or delegation
 
 Checklist registration checks the selected project and Session selection for changes. Other projects can advance independently. A `check` that duplicates a registered item is rejected. Calls shared through evidence keep their first explicit item assignment and count once.
 
+The review plugin now uses a [separate task setting](../../../persistence-changes/2026-12-13-task-review-method.md). After upgrading, proactive Advisor no longer starts task reviews automatically. Update the plugin with the Host.
+
 ## Migration
 
 1. Stop the Host. Back up all of `$DSH_HOME/security`, including SQLite journals and any separate `security_workbench` store.
@@ -22,5 +24,5 @@ Checklist registration checks the selected project and Session selection for cha
 3. At handoff, check `security_scope` for open criteria and review calls since the last summary. A quote records an observation. Acceptance requires supporting evidence. Continue within existing permissions and budgets.
 4. For multiple deliverables, register a missing checklist once with `security_command` and `requirements`. Preserve original numbered keys. Use `security_progress` for each item. Continuing without new evidence requires `reassessment` and a changed `next`. A single objective needs no checklist. For long tasks, set `singleObjective` to true once on a checkpoint. This cannot waive numbered deliverables.
 5. If submission fails, correct the result using its original `requirement` key. Pass empty `evidenceIds` and `toolCallIds` to reuse accepted evidence. Use `reopen` only to change acceptance because it resets dependent checks.
-6. With Advisor enabled in `normal` mode, verify that all required items and their evidence pass local validation. Check that the saved `limitations` retain your qualifications and state that no automatic review ran. With the local review plugin, `proactive` requires automatic review. Turning Advisor `off` does not enable local acceptance.
+6. If the task has a reviewer, choose a method in the composer. New tasks and sessions without a selection use `/review-method local`. Choose `/review-method model` to retain independent checks of critical premises and completion, or `/review-method combined` for independent premise review and local final validation. Switching Advisor modes leaves this choice unchanged. Check that local completion retains your qualifications in `limitations` and states that the final result received no model review.
 7. To downgrade, stop the Host, keep a separate copy of the newer store and restore the backup. Start the older Host and verify a task and its checkpoints as of the backup date.

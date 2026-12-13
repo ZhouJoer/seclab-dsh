@@ -1665,6 +1665,9 @@ describe('headless recorded-session snapshots', () => {
             }
             if (scenario.name === 'research-interpretation') {
               const events = parseSessionLog(actualLogs[0]!.content)
+              expect(events.filter(event => event.type === 'helper/policy')).toMatchObject([
+                { data: { mode: 'normal', reviewMethod: 'local' } }, { data: { mode: 'normal', reviewMethod: 'combined' } },
+              ])
               const results = events.flatMap(event => event.type === 'tool/result' ? [event.data.message] : [])
               expect(results.map(result => [result.toolCallId, result.isError])).toEqual([
                 ['source', false], ['measure', false], ['dependent', true], ['check-full', false], ['count-rows', false],
@@ -1761,6 +1764,9 @@ describe('headless recorded-session snapshots', () => {
             if (scenario.name === 'team-task-inbox') verifyTeamTaskInbox(actualLogs)
             if (scenario.name === 'helper') {
               const events = parseSessionLog(actualLogs[0]!.content)
+              expect(events.filter(event => event.type === 'helper/policy')).toMatchObject([
+                { data: { reviewMethod: 'local' } }, { data: { reviewMethod: 'combined' } },
+              ])
               expect(events.filter(event => event.type === 'tool/result' && event.data.message.toolCallId.startsWith('call_probe'))).toHaveLength(2)
               expect(events.filter(event => event.type === 'user/message' && event.data.source.kind === 'helper-checkpoint')).toHaveLength(0)
               expect(events.filter(event => event.type === 'helper/auto-end')).toMatchObject([

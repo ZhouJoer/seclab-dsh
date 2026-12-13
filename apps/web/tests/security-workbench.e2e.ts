@@ -67,6 +67,34 @@ describe('web e2e: Security workbench', () => {
     await browser?.close()
     await scaffold?.close()
   })
+  it('selects task review independently of Advisor before the first message', async () => {
+    const agent = scaffold.ctx.agents.list()[0]!
+    const review = page.getByRole('button', { name: /^Review · / })
+    expect(await review.count()).toBe(0)
+    const unregister = scaffold.ctx.helper.registerReviewer(candidate => candidate.id === agent.id)
+    try {
+      await page.getByRole('button', { name: 'Review · Local checks' }).waitFor()
+      await review.click()
+      await page.getByRole('menuitem', { name: /^Combined/ }).click()
+      await page.getByRole('button', { name: 'Review · Combined' }).waitFor()
+      expect(scaffold.ctx.helper.state(agent)).toMatchObject({ reviewMethod: 'combined', enabled: false, calls: [] })
+      await page.getByRole('button', { name: /^Advisor: Off/ }).click()
+      await page.getByRole('menuitem', { name: 'Normal', exact: true }).click()
+      await page.getByRole('button', { name: /^Advisor: Normal/ }).waitFor()
+      await review.click()
+      await page.getByRole('menuitem', { name: /^Independent model/ }).click()
+      await page.getByRole('button', { name: 'Review · Independent model' }).waitFor()
+      expect(scaffold.ctx.helper.state(agent)).toMatchObject({ reviewMethod: 'model', enabled: true, mode: 'normal', calls: [] })
+      await page.reload()
+      await page.getByRole('button', { name: 'Review · Independent model' }).waitFor()
+      await review.click()
+      await page.getByRole('menuitem', { name: /^Local checks/ }).click()
+      await page.getByRole('button', { name: 'Review · Local checks' }).waitFor()
+      expect(scaffold.ctx.helper.state(agent)).toMatchObject({ reviewMethod: 'local', enabled: true, calls: [] })
+      expect(tripwire.pageErrors).toEqual([])
+    } finally { unregister() }
+  })
+
   it('restores archived tasks directly from the deleted list without leaving it', async () => {
     const agent = scaffold.ctx.agents.list()[0]!
     const controller = await scaffold.ctx.securityWorkbench.ready

@@ -1804,10 +1804,9 @@ export default class SecurityWorkbench extends TypertRemoteService {
         journal,
         artifacts,
         { ...this.config, sessionSelfApprove: this.config.approval.sessionSelfApprove,
-          localChecklist: (sessionId) => {
+          reviewMethod: (sessionId) => {
             const agent = this.ctx.agents.get(brandString<SessionId>(sessionId))
-            const advisor = agent && this.ctx.get('helper')?.state(agent)
-            return advisor?.enabled === true && advisor.mode === 'normal'
+            return agent && this.ctx.get('helper')?.state(agent).reviewMethod
           },
           sourceLimits: () => ({ entries: this.config.maxSourceEntries, bytes: this.config.maxSourceBytes,
             fileBytes: this.config.maxSourceFileBytes }) },
@@ -2051,13 +2050,17 @@ export default class SecurityWorkbench extends TypertRemoteService {
     if (result.sessionId !== receipt.sessionId) throw new Error('Restart destination is no longer blank; reload the task')
     const model = agent.model.current()
     if (model) await sessions.selectModel({ ...model, sessionId: receipt.sessionId })
-    const advisor = this.ctx.get('helper')?.state(agent)
-    if (advisor) {
+    const settings = this.ctx.get('helper')?.state(agent)
+    if (settings) {
       const destination = this.ctx.agents.get(receipt.sessionId)
       const commands = this.ctx.get('commands')
-      assert(destination && commands, 'Restoring Advisor requires an active destination and Commands service')
-      const restored = await commands.execute(destination, '/advisor ' + (advisor.enabled ? advisor.mode : 'off'), [], this.shutdown.signal)
+      assert(destination && commands, 'Restoring task settings requires an active destination and Commands service')
+      const restored = await commands.execute(destination, '/advisor ' + (settings.enabled ? settings.mode : 'off'), [], this.shutdown.signal)
       if (restored?.result.kind !== 'success') throw new Error('Could not restore the task Advisor setting')
+      if (settings.reviewMethod) {
+        const review = await commands.execute(destination, '/review-method ' + settings.reviewMethod, [], this.shutdown.signal)
+        if (review?.result.kind !== 'success') throw new Error('Could not restore the task review method')
+      }
     }
     const preferences = structuredClone(this.preferences.get(agent.id) ?? { toolIds: [], tags: [], collectionIds: [] })
     await this.taskSettings.savePreferences(receipt.sessionId, preferences)

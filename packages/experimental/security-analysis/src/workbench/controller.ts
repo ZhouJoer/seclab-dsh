@@ -5,6 +5,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
+import type { HelperState } from '@deepseek-ai/dsh-helper/types'
 import assert from 'node:assert/strict'
 import { z } from 'zod'
 import { CheckpointQuoteError, type CitationRequest, type ResolvedCitation } from '../citations.ts'
@@ -110,8 +111,8 @@ export interface WorkbenchOptions extends ReportLimits {
   maxArtifactBytes: number
   /** Import budget for one source tree; omitted uses DEFAULT_SOURCE_LIMITS. APK members and derived files keep maxDerivedAssets. */
   sourceLimits?(): SourceLimits
-  /** Whether this coordinator explicitly uses the manual Advisor for checklist acceptance. */
-  localChecklist?(sessionId: string): boolean
+  /** Active review method for this coordinator. Without a reviewer, only the workbench's basic checks apply. */
+  reviewMethod?(sessionId: string): HelperState['reviewMethod']
 }
 
 interface ObservationResult {
@@ -1426,7 +1427,7 @@ export class SecurityController {
             }
             if (passing && requirement) {
               await validateSupport({ ...view, records: [...view.records, ...cited.records] }, {
-                kind: 'finish', checkId, evidenceIds: cited.ids, rationale, coverage: action.coverage,
+                checkId, evidenceIds: cited.ids, coverage: action.coverage,
               }, this.artifacts, this.activity)
             }
             signal.throwIfAborted()
@@ -1667,6 +1668,7 @@ export class SecurityController {
     }
     if (project.stopped || project.archived) throw new Error('Resume the task before generating its report')
     if (command.expectedRevision > snapshot.revision) throw new Error('Security state changed; reload before retrying')
+    const method = command.action.kind === 'complete-task' ? this.options.reviewMethod?.(sessionId) : undefined
     const expectedRevision = { revision: command.expectedRevision, projectId: project.id, sessionId }
     const recordsOf = (view: WorkbenchView) => view.records.filter(record => record.kind !== 'binding' && record.kind !== 'report' &&
       (record.kind === 'engagement' ? record.value.id : record.value.engagementId) === project.id)
@@ -1696,8 +1698,9 @@ export class SecurityController {
           const results = []
           requireScope(current, action, this.requested?.(sessionId, current))
           const accepted = current.requirements && assertCoverage(view, current.requirements, outcome.results)
-          const local = !saved && action.kind === 'complete-task' && !!accepted && this.options.localChecklist?.(sessionId)
-          const notice = local ? '已通过分项与证据的本地校验，未自动复核。' : ''
+          const local = method === 'local' || method === 'combined'
+          const notice = local ? '已通过' + (accepted ? '分项与证据' : '证据') + '的本地校验，最终结果未自动复核。'
+            + (method === 'combined' ? '模型复核仅适用于关键前提。' : '') : ''
           const limitations = local ? [notice, outcome.limitations].filter(Boolean).join('\n') : outcome.limitations
           if (limitations.length > 3000)
             throw new HarnessError('Shorten limitations to leave room for the local acceptance notice.', 'INVALID_REQUIREMENT_RESULT')
@@ -1719,11 +1722,10 @@ export class SecurityController {
             if (!cited.ids.length) throw new Error('A result requires an observed citation or saved evidence')
             if (local) {
               const item = current.requirements?.items.find(row => row.key === result.requirement)
-              const check = view.records.find(row => row.kind === 'check' && row.value.id === item?.checkId)
-              assert(check?.kind === 'check', 'Each accepted result has a registered check')
+              const check = item && view.records.find(row => row.kind === 'check' && row.value.id === item.checkId)
               await validateSupport({ ...view, records: [...view.records, ...records, ...cited.records] }, {
-                kind: 'finish', checkId: check.value.id, evidenceIds: cited.ids, coverage: check.value.coverage,
-                rationale: check.value.rationale,
+                checkId: item?.checkId, evidenceIds: cited.ids,
+                coverage: check?.kind === 'check' ? check.value.coverage : outcome.limitations.trim(),
               }, this.artifacts, this.activity)
               combined.throwIfAborted()
             }
@@ -1734,8 +1736,8 @@ export class SecurityController {
           for (const recommendation of outcome.recommendations ?? []) if (!view.records.some(record => record.kind === 'finding' &&
             record.value.id === recommendation.findingId && record.value.engagementId === project.id && record.value.status !== 'refuted')) throw new Error('Recommendation cites a foreign finding')
           const findings = view.records.filter(record => record.kind === 'finding' && record.value.engagementId === project.id)
-          if (local && !this.options.localChecklist?.(sessionId))
-            throw new HarnessError('Advisor policy changed during validation. Submit under the current policy.', 'COMPLETION_REVIEW_STALE')
+          if (action.kind === 'complete-task' && method !== this.options.reviewMethod?.(sessionId))
+            throw new HarnessError('Review method changed during validation. Submit under the current method.', 'COMPLETION_REVIEW_STALE')
           const advisory = action.kind === 'complete-task' && !findings.length && !outcome.noFindingReason && vulnerabilityObjective.test(current.objective)
             ? 'Vulnerability-oriented task completed without a recorded finding or a noFindingReason coverage statement; record established weaknesses with security_command (finding), or submit noFindingReason describing what was examined.'
             : ''

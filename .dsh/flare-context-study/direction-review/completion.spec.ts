@@ -56,6 +56,18 @@ describe('completion scope evidence', () => {
       ...second.snapshotEvents().map(event => ({ ...event, seq: event.seq + 2 }))] }
   }
 
+  it('checks single-objective sources locally without building a reviewer packet or accepting unbound evidence IDs', () => {
+    const session = fixture('A=9 B=12'.repeat(2000))
+    const submit = (ids = { toolCallIds: ['verify'], evidenceIds: [] as string[] }) =>
+      completionPacket({ ...manifest, results: [{ ...manifest.results[0], ...ids }] }, session, {},
+        { ...config, completionMaxRequestBytes: 2000 }, view, true)
+    expect(submit().status).toBe('local')
+    expect(submit({ toolCallIds: [], evidenceIds: [] })).toMatchObject({ issue: 'uncited-result' })
+    expect(submit({ toolCallIds: [], evidenceIds: ['verify'] })).toMatchObject({
+      status: 'unreviewed', referenceIssues: [{ inputRef: 'verify', issue: 'no-workbench-binding' }],
+    })
+  })
+
   it('leaves artifact verification to the local transaction only after checking the requested items', () => {
     const session = { id: 'session', snapshotEvents() { throw new Error('Local acceptance needs no Advisor packet') } }
     const submit = (scope: object) => completionPacket({ ...manifest, results: [keyed] }, session, {}, config, scope, true)

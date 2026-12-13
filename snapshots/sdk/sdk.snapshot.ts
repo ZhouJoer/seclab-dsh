@@ -29,6 +29,7 @@ import {
   normalizedSystemPrompts,
   normalizedToolSchemas,
   parseSnapshotManifest,
+  parseSystemPromptSnapshot,
   parseToolSchemasSnapshot,
   redactSessionSnapshotIds,
   refreshFixtureReplacements,
@@ -768,6 +769,7 @@ function collectCommandNotifications(
 const legacySdkCompositions = new Set([
   'default',
   'dynamic-tool-updates',
+  'helper',
   'image',
   'ptc',
   'sdk-account-provider-signout',
@@ -908,7 +910,21 @@ async function runScenario(scenario: CorpusScenario): Promise<{
   const jev = scenario.name === 'advisor-jev' ? await startJevFixture() : undefined
   if (jev) env.DSH_JEV_FIXTURE_URL = jev.url
 
-  const createHarness = (): DeepSeekHarness => new DeepSeekHarness({
+  const planReviews = assertions.planReviews === undefined ? undefined : [...assertions.planReviews]
+  const onUserQuestion = planReviews === undefined ? undefined
+    : async (request: SdkUserQuestionRequest): Promise<SdkUserQuestionResult> => {
+      expect(request.questions).toHaveLength(1)
+      const question = request.questions[0]
+      if (question === undefined) throw new Error('plan review has no question')
+      expect(question.intent?.kind).toBe('plan-review')
+      expect(question.detail).toMatch(/^# /u)
+      const choice = planReviews.shift()
+      if (choice === undefined) throw new Error('unexpected extra plan review')
+      if (choice === 'dismiss') return { cancelled: true }
+      return { answers: [{ id: question.id, selected: [choice === 'approve' ? 'Approve' : 'Keep planning'],
+        ...choice === 'keep' ? { custom: 'Add rollback.' } : {} }] }
+    }
+  const createHarness = (model = route.model): DeepSeekHarness => new DeepSeekHarness({
     profile: scenario.manifest.profile,
     ...(assertions.approvalOutcomes === undefined ? {} : { approvalRequests: true }),
     patches,
@@ -1216,8 +1232,10 @@ async function verifyHeaders(
     const prompts = normalizedSystemPrompts(log.content, ctx)
     if (headers.length > 0) {
       expect(systemPromptPrecedesRequests(log.content), `${scenario.name}: session ${logIndex} has a system/message before its first request/header`).toBe(true)
+      const child = childPrompts.get(logIndex)
+      const changes = child === undefined ? 0 : parseSystemPromptSnapshot(child).changes.length
       expect(prompts.length, `${scenario.name}: session ${logIndex} system/message count`)
-        .toBe(1 + (logIndex === 0 ? pin.manifest.header.promptChanges ?? 0 : 0))
+        .toBe(1 + (logIndex === 0 ? pin.manifest.header.promptChanges ?? 0 : changes))
     }
     for (const [index, header] of headers.entries()) {
       const selectedSchemas = childSchemas.get(logIndex)?.[index]
@@ -1290,6 +1308,9 @@ describe('TypeScript SDK snapshots over the jsonrpc runtime', () => {
       const actualContext = contextOf(ordered, cwd)
       if (scenario.name === 'helper') {
         const parent = parseSessionLog(ordered[0]!.content)
+        expect(parent.filter(event => event.type === 'helper/policy')).toMatchObject([
+          { data: { reviewMethod: 'local' } }, { data: { reviewMethod: 'combined' } },
+        ])
         expect(parent.filter(event => event.type === 'user/message' && event.data.source.kind === 'helper-checkpoint')).toHaveLength(0)
         const settled = parent.filter(event => event.type === 'helper/auto-end')
         expect(settled).toMatchObject([{ data: { status: 'completed', answer: 'AUTO_CHECKED',
@@ -1300,7 +1321,7 @@ describe('TypeScript SDK snapshots over the jsonrpc runtime', () => {
         expect(headers.map(header => [header.config.maxTokens, header.tools])).toEqual([[64, undefined], [128, undefined]])
         expect(automatic.filter(event => event.type === 'user/message' && event.data.source.kind === 'helper-output-recovery')).toHaveLength(1)
         expect(automatic.filter(event => event.type === 'tool/result')).toMatchObject([{ data: { message: {
-          isError: true, content: [{ type: 'text', text: 'Error: The advisor has no tool access' }],
+          isError: true, content: [{ type: 'text', text: 'Error: unknown tool "read"' }],
         } } }])
       }
       if (scenario.name === 'minimal-image-compaction') {

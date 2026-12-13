@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { Menu, type MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PropsRuntime, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { HelperState, HelperMode } from '@deepseek-ai/dsh-helper/types'
+import type { HelperState, HelperMode, ReviewMethod } from '@deepseek-ai/dsh-helper/types'
 import type { HelperKey } from './locales.ts'
 import type { ToolCallPhaseProps } from '@deepseek-ai/dsh-client-ui-tool/client'
 import css from './Helper.module.css'
@@ -11,8 +11,40 @@ import css from './Helper.module.css'
 /** Actions scoped to the currently displayed session. */
 export interface UsageActions {
   toggle: (enabled: boolean, mode?: HelperMode) => Promise<void>
+  setReviewMethod: (method: ReviewMethod) => Promise<void>
   openChild: (id: SessionId) => void
   configure: () => void
+}
+
+const reviewOptions = {
+  local: { label: 'reviewLocal', hint: 'reviewLocalHint' },
+  model: { label: 'reviewModel', hint: 'reviewModelHint' },
+  combined: { label: 'reviewCombined', hint: 'reviewCombinedHint' },
+} as const satisfies Record<ReviewMethod, { label: HelperKey; hint: HelperKey }>
+
+function ReviewControl({ t, method, setReviewMethod }: PropsLocale<'helper'> & Pick<UsageActions, 'setReviewMethod'>
+  & { method: ReviewMethod }) {
+  const [open, setOpen] = useState(false)
+  const [status, setStatus] = useState<'idle' | 'saving' | 'failed'>('idle')
+  const items: MenuEntry[] = [
+    { type: 'label', id: 'evidence', text: t('reviewEvidence') },
+    ...Object.entries(reviewOptions).map(([id, option]) => ({ id, label: <>{t(option.label)}
+      <span className={css.reviewHint}>{t(option.hint)}</span></> })),
+  ]
+  return <>
+    <Menu open={open} onClose={() => { setOpen(false) }} portal side="top" dense items={items} selectedId={method}
+      anchor={<button type="button" className={css.trigger} aria-haspopup="menu" aria-expanded={open}
+        disabled={status === 'saving'} onClick={() => { setOpen(!open) }}>
+        {t('review')} · {t(reviewOptions[method].label)}
+      </button>}
+      onSelect={(id) => {
+        setOpen(false)
+        if (id === method || (id !== 'local' && id !== 'model' && id !== 'combined')) return
+        setStatus('saving')
+        void setReviewMethod(id).then(() => { setStatus('idle') }, () => { setStatus('failed') })
+      }} />
+    {status === 'failed' && <span className={css.error} role="alert">{t('reviewFailed')}</span>}
+  </>
 }
 
 const metrics = [['inputTokens', 'input'], ['outputTokens', 'output'], ['cacheReadTokens', 'cache'], ['cacheWriteTokens', 'cacheWrite'], ['reasoningTokens', 'reasoning']] as const
@@ -27,9 +59,10 @@ function metricRows(calls: Readonly<HelperState['calls']>, t: (key: HelperKey) =
 /**
  * Show the persisted session policy and consultation totals.
  * @param props Durable projection and session command.
- * @returns Composer switch and statistics menu.
+ * @returns Advisor menu and an independent review selector when the Session advertises one.
  */
-export function HelperControl(props: Pick<PropsRuntime<'conversation.input.left'>, 'useProjection'> & PropsLocale<'helper'> & Pick<UsageActions, 'toggle' | 'configure'>) {
+export function HelperControl(props: Pick<PropsRuntime<'conversation.input.left'>, 'useProjection'> & PropsLocale<'helper'>
+  & Pick<UsageActions, 'toggle' | 'configure' | 'setReviewMethod'>) {
   const state = props.useProjection('helper')
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -45,15 +78,21 @@ export function HelperControl(props: Pick<PropsRuntime<'conversation.input.left'
     { type: 'label', id: 'elapsed', text: `${t('elapsed')}: ${(state.calls.reduce((sum, call) => sum + (call.elapsedMs ?? 0), 0) / 1000).toFixed(1)} ${t('seconds')}` },
     ...metricRows(state.calls, t).map((text, index) => ({ type: 'label' as const, id: `metric-${index}`, text })),
   ]
-  return <span><Menu open={open} onClose={() =>{  setOpen(false) }} portal side="top" compact items={items}
-    anchor={<button className={css.trigger} type="button" aria-expanded={open} disabled={busy} onClick={() =>{  setOpen(!open) }}>{t('title')}: {t(selected)} · {state.calls.length}</button>}
-    onSelect={(id) => {
-      setOpen(false)
-      if (id === 'configure') { props.configure(); return }
-      if (id !== 'off' && id !== 'normal' && id !== 'proactive') return
-      setBusy(true); setError('')
-      void props.toggle(id !== 'off', id === 'proactive' ? 'proactive' : 'normal').catch((reason: unknown) =>{  setError(String(reason)) }).finally(() =>{  setBusy(false) })
-    }} />{error && <span role="alert">{error}</span>}</span>
+  return <span className={css.controls}>
+    <Menu open={open} onClose={() => { setOpen(false) }} portal side="top" compact items={items}
+      anchor={<button className={css.trigger} type="button" aria-haspopup="menu" aria-expanded={open} disabled={busy}
+        onClick={() => { setOpen(!open) }}>{t('title')}: {t(selected)} · {state.calls.length}</button>}
+      onSelect={(id) => {
+        setOpen(false)
+        if (id === 'configure') { props.configure(); return }
+        if (id !== 'off' && id !== 'normal' && id !== 'proactive') return
+        setBusy(true); setError('')
+        void props.toggle(id !== 'off', id === 'proactive' ? 'proactive' : 'normal').catch((reason: unknown) => { setError(String(reason)) })
+          .finally(() => { setBusy(false) })
+      }} />
+    {state.reviewMethod && <ReviewControl t={t} method={state.reviewMethod} setReviewMethod={props.setReviewMethod} />}
+    {error && <span role="alert">{error}</span>}
+  </span>
 }
 
 /**

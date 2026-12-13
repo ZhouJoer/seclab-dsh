@@ -128,14 +128,39 @@ it('rechecks artifacts and the active policy before saving local acceptance', as
   const result = action.results[0]!
   await send({ kind: 'progress', requirement: row.key, status: 'passed', summary: 'Count recorded.', evidenceIds: result.evidenceIds })
   const finish = { ...action, results: [{ ...result, requirement: row.key, evidenceIds: [] }] }
-  controller.options.localChecklist = vi.fn().mockReturnValueOnce(true).mockReturnValue(false)
-  await expect(send(finish)).rejects.toMatchObject({ code: 'COMPLETION_REVIEW_STALE' })
-  controller.options.localChecklist = () => true
+  for (const [before, after] of [['local', 'model'], ['model', 'combined'], ['combined', 'local'], [undefined, 'local'], ['local', undefined]]) {
+    controller.options.reviewMethod = vi.fn().mockReturnValueOnce(before).mockReturnValue(after)
+    await expect(send(finish)).rejects.toMatchObject({ code: 'COMPLETION_REVIEW_STALE' })
+  }
+  controller.options.reviewMethod = () => 'local'
   await expect(send({ ...finish, limitations: 'x'.repeat(3000) })).rejects.toMatchObject({ code: 'INVALID_REQUIREMENT_RESULT' })
   const evidence = controller.view('parent').records.find(record => record.kind === 'evidence')!
   await writeFile(join(root, 'artifacts', evidence.value.artifact.sha256), 'modified after acceptance')
   await expect(send(finish)).rejects.toThrow('Artifact identity mismatch')
   expect(controller.projects()[0]?.completion).toBeUndefined()
+})
+
+it.each(['local', 'combined'] as const)('checks a single outcome against its evidence under %s review', async (method) => {
+  const { controller, assetId, send, action } = await completionFixture()
+  controller.options.reviewMethod = () => method
+  const bytes = Buffer.from(JSON.stringify([
+    { type: 'tool/call', data: { name: 'read', callId: 'missing' } },
+    { type: 'tool/result', data: { message: { toolCallId: 'missing', isError: true } } },
+  ]))
+  const failed = await controller.captureAnalysis('parent', assetId, ['missing'], bytes, new AbortController().signal)
+  if (failed.kind !== 'evidence') throw new Error('Expected a recorded call')
+  const result = action.results[0]!
+  const finish = (evidenceIds: string[]) => send({ ...action, results: [{ ...result, evidenceIds }] })
+  await expect(finish([failed.value.id])).rejects.toMatchObject({ code: 'INSUFFICIENT_EVIDENCE' })
+  expect(controller.projects()[0]?.completion).toBeUndefined()
+  await finish(result.evidenceIds)
+  const saved = controller.projects()[0]!.completion!
+  expect(saved.limitations).toContain('已通过证据的本地校验，最终结果未自动复核。')
+  expect(saved.limitations.includes('关键前提')).toBe(method === 'combined')
+  expect(saved.limitations).toBe(saved.detail + '\n' + action.limitations)
+  controller.options.reviewMethod = () => 'model'
+  await send({ kind: 'report' })
+  expect(controller.projects()[0]?.completion?.limitations).toBe(saved.limitations)
 })
 
 it('keeps accepted evidence when a coordinator retries progress, reconciliation or check creation', async () => {

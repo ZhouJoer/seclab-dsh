@@ -15,7 +15,7 @@ const savedSchema = z.object({ status: z.literal('saved'), scientificallyVerifie
   checkpoint: z.object({ phase: z.string(), title: z.string(), summary: z.string(), reason: z.string(), next: z.string() }).passthrough(),
   bindings: z.array(z.object({ ref: z.string(), callId: z.string() }).passthrough()),
 }).passthrough()
-const assessmentSchema = z.object({ status: z.enum(['supported', 'contradicted', 'advice']),
+const assessmentSchema = z.object({ status: z.enum(['supported', 'contradicted', 'inconclusive', 'advice']),
   assessment: z.object({ claim: z.string(), pendingDecision: z.string().optional(), evidenceRefs: z.array(z.string()), checkRefs: z.array(z.string()) }).passthrough(),
 }).passthrough()
 const mentions = (value, key) => new RegExp('(^|[^A-Za-z0-9_-])' + key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '($|[^A-Za-z0-9_-])').test(value)

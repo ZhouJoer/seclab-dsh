@@ -62,11 +62,14 @@ def test_helper_consultation_snapshot(tmp_path: Path, automatic: bool) -> None:
             text = text.replace(f"'@deepseek-ai/dsh-{package}'", json.dumps((ROOT / relative / 'lib/index.js').as_uri()))
         text = text.replace("'../../../packages/experimental/advisor-jev/lib/index.js'",
                             json.dumps((ROOT / 'packages/experimental/advisor-jev/lib/index.js').as_uri()))
+        reviewer = 'packages/subagent/helper/tests/automatic-options-fixture.mjs'
+        text = text.replace(f"'../../../{reviewer}'", json.dumps((ROOT / reviewer).as_uri()))
         patch = tmp_path / f'patch-{index}.yml'
         patch.write_text(text, encoding='utf-8')
         patches.append(str(patch))
     fixtures = []
-    for name in ('session.v4.jsonl', 'session.1.v4.jsonl'):
+    children = ['session.1.v4.jsonl'] if automatic else ['session.1.v4.jsonl', 'session.2.v4.jsonl']
+    for name in ['session.v4.jsonl', *children]:
         target = tmp_path / name
         target.write_text((fixture / name).read_text(encoding='utf-8').replace('{{cwd}}', tmp_path.as_posix()), encoding='utf-8')
         fixtures.append(str(target))
@@ -90,5 +93,10 @@ def test_helper_consultation_snapshot(tmp_path: Path, automatic: bool) -> None:
         actual['decisions'] = [event['data']['answer']['choice'] for event in result.events
                                if event['type'] == 'advisor-jev/end' and event['data']['status'] == 'completed']
         actual['advice'] = [call['answer'] for call in ended]
+    else:
+        actual['review_methods'] = [event['data']['reviewMethod'] for event in result.events
+                                    if event['type'] == 'helper/policy' and 'reviewMethod' in event['data']]
+        actual['reviews'] = [{key: event['data'][key] for key in ('model', 'status', 'answer')}
+                             for event in result.events if event['type'] == 'helper/auto-end']
     expected = Path(__file__).with_name('expected') / ('advisor-jev.json' if automatic else 'helper.json')
     assert actual == json.loads(expected.read_text(encoding='utf-8'))

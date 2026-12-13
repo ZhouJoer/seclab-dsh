@@ -269,10 +269,7 @@ function historicalAnalysisSources(session, boundary, producer, options) {
 /** A script-only inference can be reviewed from the exact measured value it cites.
  * The citation locates the producer. It supplies no independent input or control.
  */
-function citedMeasurement(producer, explanation, operation, options) {
-  if (!['write', 'edit'].includes(operation.name)) return false
-  const path = operation.arguments?.file_path ?? operation.arguments?.path
-  if (typeof path !== 'string' || !options.scriptExtensions.includes(posix.extname(path).toLowerCase())) return false
+function citedMeasurement(producer, explanation) {
   const references = explanation.split(/[^A-Za-z0-9_-]+/)
   if (references.includes(producer.callId) || references.includes(`r${producer.resultSeq}`)) return true
   for (const match of explanation.matchAll(/(?:^|[^`])`([^`\r\n]+)`(?!`)/g)) {
@@ -284,6 +281,10 @@ function citedMeasurement(producer, explanation, operation, options) {
 
 function candidate(session, state, options, operation, ownershipOnly = false) {
   if (!options.consumptionTools.includes(operation.name)) return { status: 'no-candidate', reason: 'not-a-consumption-tool' }
+  const writing = ['write', 'edit'].includes(operation.name)
+  const path = operation.arguments?.file_path ?? operation.arguments?.path
+  if (writing && (typeof path !== 'string' || !options.scriptExtensions.includes(posix.extname(path).toLowerCase())))
+    return { status: 'no-candidate', reason: 'not-a-script' }
   const events = session.snapshotEvents(), boundary = boundaryOf(events, state)
   const pendingReviews = reviews(session, { userSeq: boundary.sinceSeq,
     toolFingerprint: commandFingerprint(operation.name, operation.arguments),
@@ -311,7 +312,7 @@ function candidate(session, state, options, operation, ownershipOnly = false) {
   }
   const historical = historicalAnalysisSources(session, boundary, producer, options)
   const eligible = [...historical.pairs, ...allPairs.filter(pair => pair.resultSeq < producer.callSeq && analysisObservation(pair, options))]
-  const measurementCited = citedMeasurement(producer, explanation, operation, options)
+  const measurementCited = writing && citedMeasurement(producer, explanation)
   if (!eligible.length && !(concern?.context.producer.callId === producer.callId || measurementCited))
     return { status: 'no-candidate', reason: 'no-prior-analysis-observation' }
   return { status: 'candidate', boundary, producer, interpretation, explanation, eligible, allPairs,

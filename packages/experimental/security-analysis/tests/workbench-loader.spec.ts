@@ -3991,9 +3991,19 @@ it('requires a scope decision before extending research and remembers the single
   expect(controller.view(agent.id).records.filter(row => row.kind === 'checkpoint').map(row => row.value.singleObjective)).toEqual([true])
 })
 
-it.each([false, true])('requires one item update before more collection and reuses native results for final acceptance (manual Advisor %s)', async (manual) => {
-  const { agent, controller, model } = await load(false, 0, { native: true, advisor: manual, analysisProgressCalls: 1 })
-  if (manual) agent.session.append('helper/policy', { enabled: true, mode: 'normal' })
+it.each([
+  { method: undefined, advisor: 'normal', local: false },
+  { method: 'local', advisor: 'off', local: true },
+  { method: 'combined', advisor: 'proactive', local: true },
+  { method: 'model', advisor: 'normal', local: false },
+])('requires one item update and reuses native results with review $method and Advisor $advisor', async ({ method, advisor, local }) => {
+  const { ctx, agent, controller, model } = await load(false, 0, { native: true, advisor: true, analysisProgressCalls: 1 })
+  if (method) {
+    ctx.effect(() => ctx.helper.registerReviewer(() => true))
+    if (method !== 'local') await ctx.commands.execute(agent, '/review-method ' + method, [], new AbortController().signal)
+  }
+  await ctx.commands.execute(agent, '/advisor ' + advisor, [], new AbortController().signal)
+  expect(ctx.helper.state(agent).reviewMethod).toBe(method)
   await controller.createWorkspaceTask(agent.id, 'progress-fixture', agent.session.header.cwd!,
     { title: 'Inventory', environmentIds: ['local'] }, async () => ({ maxAttempts: 1 }))
   const assetId = controller.view(agent.id).records.find(row => row.kind === 'asset')!.value.id
@@ -4020,8 +4030,9 @@ it.each([false, true])('requires one item update before more collection and reus
   expect(saved?.results.map(row => row.evidenceIds.length)).toEqual([1, 1])
   expect(JSON.stringify(model.requests[6]?.messages)).toContain('Submit security_complete once')
   expect(saved?.limitations).toContain('Fixture only.')
-  expect(saved?.limitations.includes('未自动复核')).toBe(manual)
-  expect(JSON.stringify(results[6]).includes('未自动复核')).toBe(manual)
+  expect(saved?.limitations.includes('最终结果未自动复核')).toBe(local)
+  expect(JSON.stringify(results[6]).includes('最终结果未自动复核')).toBe(local)
+  expect(saved?.limitations.includes('关键前提')).toBe(method === 'combined')
   const checks = view.records.filter(row => row.kind === 'check')
   expect(checks.every(row => row.value.status === 'completed' && !row.value.progress)).toBe(true)
   const directions = view.records.filter(row => row.kind === 'checkpoint')
@@ -5233,7 +5244,11 @@ it('starts adapter analysis from a restarted workspace after selecting automatic
   expect(controller.view(destination.id).records.some(item => item.kind === 'evidence' && item.value.provider === 'tool-adapter')).toBe(true)
 })
 
-it.each(['normal', 'proactive', 'off'] as const)('retains task settings and Advisor %s when restarting a round', async (mode) => {
+it.each([
+  { mode: 'normal', method: 'local' },
+  { mode: 'proactive', method: 'model' },
+  { mode: 'off', method: 'combined' },
+])('retains task settings, Advisor $mode and review $method when restarting a round', async ({ mode, method }) => {
   const installations = [{ id: 'radare2', command: process.execPath,
     prefixArgs: ['-e', 'console.log("fixture 1.0")', '--'], versionArgs: ['--version'], source: 'Fixture' }]
   const { ctx, agent, controller, model } = await load(false, 0, { advisor: true, adapters: true,
@@ -5251,7 +5266,17 @@ it.each(['normal', 'proactive', 'off'] as const)('retains task settings and Advi
     environmentIds: ['mining'], maxAttempts: 4, taskContext, moduleSelection, unsealed: true })
   const preferences = { toolIds: ['radare2'], tags: [], collectionIds: [] }
   await ctx.securityWorkbench.toolPreferences(agent, JSON.stringify(preferences))
+  ctx.effect(() => ctx.helper.registerReviewer(() => true))
   await ctx.commands.execute(agent, '/advisor ' + mode, [], new AbortController().signal)
+  await ctx.commands.execute(agent, '/review-method ' + method, [], new AbortController().signal)
+  if (mode === 'off') {
+    const execute = ctx.commands.execute.bind(ctx.commands)
+    const fail = vi.spyOn(ctx.commands, 'execute').mockImplementationOnce(execute).mockResolvedValueOnce(undefined)
+    await expect(ctx.securityWorkbench.restartTask(agent, '{}')).rejects.toThrow('Could not restore the task review method')
+    fail.mockRestore()
+    expect(controller.projects()[0]?.archived).not.toBe(true)
+    expect(controller.projects()[0]?.stopped).toBe(false)
+  }
   if (mode === 'normal') {
     const fail = vi.spyOn(ctx.commands, 'execute').mockResolvedValueOnce(undefined)
     await expect(ctx.securityWorkbench.restartTask(agent, '{}')).rejects.toThrow('Could not restore')
@@ -5269,7 +5294,7 @@ it.each(['normal', 'proactive', 'off'] as const)('retains task settings and Advi
   const restarted = await ctx.securityWorkbench.restartTask(agent, '{}')
   const destination = ctx.agents.get(restarted.sessionId)!
   expect(ctx.helper.state(destination)).toMatchObject({
-    enabled: mode !== 'off', mode: mode === 'proactive' ? 'proactive' : 'normal', calls: [],
+    enabled: mode !== 'off', mode: mode === 'proactive' ? 'proactive' : 'normal', reviewMethod: method, calls: [],
   })
   expect(ctx.tools.getAll(destination).some(tool => tool.name === 'advisor')).toBe(mode !== 'off')
   expect(destination.model.current()).toMatchObject({ model: 'selected', reasoningEffort: 'high' })
@@ -5282,20 +5307,26 @@ it.each(['normal', 'proactive', 'off'] as const)('retains task settings and Advi
 })
 
 
-it('saves verified native results without generating a report or requiring a checkpoint', async () => {
-  const { agent, controller, model } = await load(false, 0, {
+it.each([false, true])('saves verified native results without a report or checkpoint (reviewer active %s)', async (active) => {
+  const { ctx, agent, controller, model } = await load(false, 0, {
     native: true, advisor: true, analysisTurnTokens: 0, analysisProgressCalls: 1,
   })
+  const unregister = ctx.helper.registerReviewer(() => true)
+  onTestFinished(unregister)
+  expect(ctx.helper.state(agent).reviewMethod).toBe('local')
+  if (!active) unregister()
   await controller.createWorkspaceTask(agent.id, 'completion-fixture', agent.session.header.cwd!,
     { title: 'Native outcome', environmentIds: ['local'] }, async () => ({ maxAttempts: 1 }))
-  independentTool(agent.ctx, 'pwsh')
-  model.nativeCalls[0] = { name: 'pwsh', args: { command: 'Write-Output observation' } }
+  model.nativeCalls[0] = { name: process.platform === 'win32' ? 'pwsh' : 'bash',
+    args: { command: 'echo observation', description: 'Read fixture output' } }
   model.nativeCalls[1] = { name: 'security_complete', args: { summary: 'Observed fixture output', results: [
     { title: 'Output', result: 'Fixture observation', toolCallIds: [model.nativeCallId(1)], evidenceIds: [] },
   ], limitations: 'Fixture only.' } }
   agent.followup(webPrompt('Inspect the project.'))
   await agent.whenIdle()
   expect(controller.projects()[0]!.completion?.status, JSON.stringify(agent.session.snapshotEvents().filter(event => event.type === 'tool/result'))).toBe('saved')
+  expect(controller.projects()[0]?.completion?.limitations).toBe(active
+    ? '已通过证据的本地校验，最终结果未自动复核。\nFixture only.' : 'Fixture only.')
   expect(controller.view(agent.id).records.filter(record => record.kind === 'checkpoint')).toHaveLength(0)
   expect(controller.view(agent.id).records.filter(record => record.kind === 'report')).toHaveLength(0)
   expect(model.requests).toHaveLength(3)

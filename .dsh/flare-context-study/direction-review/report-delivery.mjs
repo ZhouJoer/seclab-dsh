@@ -90,7 +90,8 @@ export function installReportDelivery(ctx, canDeliver) {
   return (agent, signal) => {
     if (signal.aborted || !canDeliver(agent)) return false
     const state = reportAcceptance(agent.session)
-    if (!state || state.kind === 'accepted') return false
+    if (!state) return false
+    if (state.kind === 'accepted') return true
     const events = agent.session.snapshotEvents()
     const last = events.findLast(event => event.type === 'assistant/message' && event.seq > state.userSeq)
     if (!last || last.seq < state.resultSeq) return false

@@ -25,7 +25,7 @@ export { AdvisorOutputError, AutomaticConsultationFailure } from './failure.ts'
 export { installOutputRecovery } from './output-recovery.ts'
 export type { OutputRecoveryController, OutputRecoveryOptions, OutputRecoveryState, OutputRecoveryAttempt, DeliveryResponse } from './output-recovery.ts'
 import type { ApiConsultationOptions, ApiConsultationRecovery, AutomaticHelperCall, ConsultationId, ConsultationQuestion, HelperCall, HelperMode, HelperSettings, HelperState } from './types.ts'
-export type { ApiConsultationOptions, ApiConsultationRecovery, HelperSettings, HelperCall, HelperState, HelperMode } from './types.ts'
+export type { ApiConsultationOptions, ApiConsultationRecovery, HelperSettings, HelperCall, HelperState, HelperMode, ReviewMethod } from './types.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context { helper: Helper }
@@ -125,6 +125,7 @@ export class Helper extends TypertRemoteService {
     codexReasoningEffort: Schema.string().default('high').volatile(),
   })
   private readonly installations = new Set<Agent>()
+  private readonly reviewers = new Set<(agent: Agent) => boolean>()
   private readonly advisorTools: AdvisorToolRegistry
   private helperProjectionHandle!: ProjectionHandle<HelperState>
   private outputRecoveryProjectionHandle!: ProjectionHandle<OutputRecoveryState>
@@ -202,12 +203,29 @@ export class Helper extends TypertRemoteService {
       if (state.enabled === null) agent.session.append('helper/policy', {
         enabled: agent.session.firstLiveSeq === 0 && this.config.enabled.get(),
         mode: agent.session.firstLiveSeq === 0 ? this.config.mode.get() : 'normal',
+        ...this.reviewAvailable(agent) ? { reviewMethod: 'local' as const } : {},
       })
+      else this.initializeReview(agent)
       this.reconcile(agent)
     })
     ctx.on('agent/disposed', ({ agent }) =>{  this.remove(agent) })
     ctx.effect(() => () => { for (const agent of this.installations.keys()) this.remove(agent) }, 'helper tool lifetime')
     ctx.inject(['commands'], (commands) => {
+      commands.effect(() => commands.commands.register({
+        definitionId: brandString<CommandDefinitionId>('@deepseek-ai/dsh-helper:review-method'), name: 'review-method',
+        description: 'Choose how this task reviews critical premises and completion', input: { hint: 'local|model|combined' },
+        handler: ({ agent, rawInput }) => {
+          if (!this.reviewAvailable(agent)) return { kind: 'error', text: 'Task review is unavailable in this session.' }
+          const reviewMethod = rawInput.trim()
+          if (reviewMethod !== 'local' && reviewMethod !== 'model' && reviewMethod !== 'combined')
+            return { kind: 'error', text: 'Use /review-method local, /review-method model or /review-method combined.' }
+          const state = this.state(agent)
+          if (state.reviewMethod !== reviewMethod) agent.session.append('helper/policy', {
+            enabled: state.enabled === true, mode: state.mode, reviewMethod,
+          })
+          return { kind: 'success', text: `Task review set to ${reviewMethod}.` }
+        },
+      }))
       for (const name of ['advisor', 'helper']) commands.effect(() => commands.commands.register({
         definitionId: brandString<CommandDefinitionId>(name === 'helper' ? '@deepseek-ai/dsh-helper' : '@deepseek-ai/dsh-helper:advisor'), name,
         description: 'Choose normal, proactive or disabled expert consultations', input: { hint: 'on|off|normal|proactive' },
@@ -235,12 +253,43 @@ export class Helper extends TypertRemoteService {
   }
 
   /**
+   * Enable task review controls for matching top-level sessions. The owner cancels its reviews on disposal.
+   * @param eligible Test whether the reviewer handles the task in this session.
+   * @returns Disposer that revokes this registration.
+   */
+  registerReviewer(eligible: (agent: Agent) => boolean): () => void {
+    const reviewer = (agent: Agent) => eligible(agent)
+    this.reviewers.add(reviewer)
+    try {
+      for (const agent of this.ctx.agents.list()) this.initializeReview(agent)
+    } catch (error) {
+      this.reviewers.delete(reviewer)
+      throw error
+    }
+    return () => { this.reviewers.delete(reviewer) }
+  }
+
+  private reviewAvailable(agent: Agent): boolean {
+    return agent.session.header.origin !== 'subagent' && [...this.reviewers].some(eligible => eligible(agent))
+  }
+
+  private initializeReview(agent: Agent): void {
+    if (!this.reviewAvailable(agent)) return
+    const state = this.state(agent)
+    if (state.reviewMethod === undefined) agent.session.append('helper/policy', {
+      enabled: state.enabled === true, mode: state.mode, reviewMethod: 'local',
+    })
+  }
+
+  /**
    * Read the committed Advisor state for one live Agent.
    * @param agent Agent whose Session supplies the projection state.
    * @returns Committed Advisor state for the Agent.
    */
   state(agent: Agent): HelperState {
-    return this.helperProjectionHandle.stateOf(agent.session)
+    const state = this.helperProjectionHandle.stateOf(agent.session)
+    if (state.reviewMethod === undefined || this.reviewAvailable(agent)) return state
+    return { enabled: state.enabled, mode: state.mode, calls: state.calls }
   }
 
   /**
@@ -341,7 +390,7 @@ export class Helper extends TypertRemoteService {
   ): Promise<string> {
     const agent = exec.agent
     if (agent === undefined) throw new Error('Advisor requires a session')
-    return this.runConsultation(args, agent, exec.signal, { callId: exec.callId, rootCallId: exec.rootCallId })
+    return this.runConsultation('advisor', args, agent, exec.signal, { callId: exec.callId, rootCallId: exec.rootCallId })
   }
 
   /**
@@ -363,16 +412,33 @@ export class Helper extends TypertRemoteService {
   consultAutomatically(args: ConsultationQuestion, agent: Agent, signal: AbortSignal, consultationId: ConsultationId,
     apiOptions?: ApiConsultationOptions): Promise<string> {
     if (this.state(agent).mode !== 'proactive') throw new Error('Automatic Advisor requires proactive mode')
-    return this.runConsultation(args, agent, signal, { consultationId }, apiOptions)
+    return this.runConsultation('advisor', args, agent, signal, { consultationId }, apiOptions)
+  }
+
+  /**
+   * Review supplied evidence without tools under the task's independent review selection.
+   * @param args Question and cited evidence supplied by the reviewer.
+   * @param agent Top-level session with an active task reviewer.
+   * @param signal Reviewer cancellation, including selection changes and plugin disposal.
+   * @param consultationId Unique identity for usage accounting.
+   * @param apiOptions Explicit reviewer model and delivery limits.
+   * @returns Independent response after child cleanup and logging.
+   */
+  consultForReview(args: ConsultationQuestion, agent: Agent, signal: AbortSignal, consultationId: ConsultationId,
+    apiOptions: ApiConsultationOptions): Promise<string> {
+    const method = this.state(agent).reviewMethod
+    if (method !== 'model' && method !== 'combined')
+      throw new Error('Select model or combined review for this task before requesting a review')
+    return this.runConsultation('review', args, agent, signal, { consultationId }, { ...apiOptions, toolAccess: 'none' })
   }
 
   private async runConsultation(
-    args: ConsultationQuestion, agent: Agent, signal: AbortSignal,
+    purpose: 'advisor' | 'review', args: ConsultationQuestion, agent: Agent, signal: AbortSignal,
     identity: Pick<HelperCall, 'callId' | 'rootCallId'> | { consultationId: ConsultationId },
     apiOptions?: ApiConsultationOptions,
   ): Promise<string> {
     signal.throwIfAborted()
-    if (agent.session.header.origin === 'subagent' || !this.state(agent).enabled) {
+    if (agent.session.header.origin === 'subagent' || (purpose === 'advisor' && !this.state(agent).enabled)) {
       throw new Error('Advisor is disabled for this session')
     }
     const settings = this.settings()

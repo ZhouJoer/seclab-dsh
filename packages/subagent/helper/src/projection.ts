@@ -25,15 +25,19 @@ const automatic = z.object({ ...metrics,
     context: z.string().optional(), attempts: z.string().optional() }).strict(),
   answer: z.string().optional(),
 }).strict() as z.ZodType<AutomaticHelperCall>
-const stateSchema = z.object({ enabled: z.boolean().nullable(), mode: z.enum(['normal', 'proactive']), calls: z.array(z.union([call, automatic])) }).strict()
+const stateSchema = z.object({
+  enabled: z.boolean().nullable(), mode: z.enum(['normal', 'proactive']),
+  reviewMethod: z.enum(['local', 'model', 'combined']).optional(), calls: z.array(z.union([call, automatic])),
+}).strict()
 
 /** Helper selections and idempotent settlements; a closed parent turn ends orphaned runs. */
 export const helperProjection = {
-  key: 'helper', stateVersion: 3, stateSchema,
+  key: 'helper', stateVersion: 4, stateSchema,
   init: () => ({ enabled: null, mode: 'normal', calls: [] }),
   apply: (state, event) => {
-    if (event.type === 'session/end-seed' && event.data.inherited) return { ...state, calls: [] }
-    if (event.type === 'helper/policy') return { ...state, enabled: event.data.enabled, mode: event.data.mode ?? 'normal' }
+    if (event.type === 'session/end-seed' && event.data.inherited) return { enabled: state.enabled, mode: state.mode, calls: [] }
+    if (event.type === 'helper/policy') return { ...state, enabled: event.data.enabled, mode: event.data.mode ?? 'normal',
+      ...event.data.reviewMethod === undefined ? {} : { reviewMethod: event.data.reviewMethod } }
     if (event.type === 'helper/auto-start') {
       if (state.calls.some(item => 'consultationId' in item && item.consultationId === event.data.consultationId)) return state
       return { ...state, calls: [...state.calls, automatic.parse(event.data)] }

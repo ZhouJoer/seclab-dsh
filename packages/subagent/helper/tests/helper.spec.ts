@@ -34,6 +34,73 @@ async function setup(script: ConstructorParameters<typeof MockAdapter>[0], enabl
 }
 
 describe('Helper consultations', () => {
+  it('scopes task review to matching sessions and preserves the independent selection across Advisor changes', async () => {
+    const { ctx, parent, adapter } = await setup([], false)
+    const command = async (input: string) => (await ctx.commands.execute(parent, input, [], new AbortController().signal))?.result.kind
+    expect(await command('/review-method combined')).toBe('error')
+    expect(ctx.helper.state(parent).reviewMethod).toBeUndefined()
+    const remove = ctx.helper.registerReviewer(agent => agent === parent)
+    const second = await ctx.agentLoop.create(SessionId('other-task'), { provider: 'mock', model: 'flash' }, { cwd: process.cwd() })
+    expect(ctx.helper.state(second).reviewMethod).toBeUndefined()
+    expect(ctx.helper.state(parent)).toMatchObject({ enabled: false, reviewMethod: 'local' })
+    expect(await command('/review-method unknown')).toBe('error')
+    expect(await command('/advisor proactive')).toBe('success')
+    expect(ctx.helper.state(parent)).toMatchObject({ mode: 'proactive', reviewMethod: 'local' })
+    expect(await command('/review-method combined')).toBe('success')
+    expect(ctx.helper.state(parent)).toMatchObject({ mode: 'proactive', reviewMethod: 'combined' })
+    expect(await command('/advisor normal')).toBe('success')
+    const previous = ctx.helper.state(parent)
+    expect(previous).toMatchObject({ enabled: true, mode: 'normal', reviewMethod: 'combined' })
+    await command('/review-method combined')
+    expect(ctx.helper.state(parent)).toBe(previous)
+    remove()
+    expect(ctx.helper.state(parent).reviewMethod).toBeUndefined()
+    expect(await command('/review-method local')).toBe('error')
+    ctx.effect(() => ctx.helper.registerReviewer(() => true))
+    expect(ctx.helper.state(parent).reviewMethod).toBe('combined')
+    expect(ctx.helper.state(second).reviewMethod).toBe('local')
+    expect(adapter.requests).toHaveLength(0)
+  })
+
+  it.each(['model', 'combined'])('allows only tool-free %s reviews independently of the Advisor tool', async (method) => {
+    const { ctx, adapter, parent } = await setup([textResponse('Checked')], false)
+    const remove = ctx.helper.registerReviewer(() => true)
+    const signal = new AbortController().signal
+    const question = { reason: 'Inspect a dependency', question: 'Is it supported?' }
+    const options: ApiConsultationOptions = { provider: 'mock', model: 'review', reasoningEffort: '', maxTokens: 128, toolAccess: 'read-only' }
+    const id = brandString<ConsultationId>('task-review')
+    const review = () => ctx.helper.consultForReview(question, parent, signal, id, options)
+    expect(review).toThrow('Select model or combined')
+    await ctx.commands.execute(parent, '/review-method ' + method, [], signal)
+    expect(parent.ctx.tools.get('advisor', parent)).toBeUndefined()
+    expect(() => ctx.helper.consultAutomatically(question, parent, signal, id, options)).toThrow('requires proactive mode')
+    parent.ctx.tools.register(defineContentToolFixture({ name: 'read', description: 'Read a file', parameters: {},
+      execute: async () => [{ type: 'text', text: 'Unexpected read' }] }))
+    expect(await review()).toBe('Checked')
+    expect(adapter.requests[0]?.tools ?? []).toEqual([])
+    expect(ctx.helper.state(parent)).toMatchObject({ enabled: false, reviewMethod: method, calls: [
+      { status: 'completed', model: 'review', answer: 'Checked' },
+    ] })
+    remove()
+    expect(review).toThrow('Select model or combined')
+    expect(adapter.requests).toHaveLength(1)
+    expect(ctx.agents.list()).toEqual([parent])
+  })
+
+  it('restores review choices across policy events and resets paid review on an inherited seed', () => {
+    const session = Session.create(SessionId('review-choice'))
+    session.append('helper/policy', { enabled: true, mode: 'normal', reviewMethod: 'model' })
+    const selected = session.snapshotEvents().reduce<HelperState>(helperProjection.apply, helperProjection.init())
+    const checkpoint = helperProjection.stateSchema.parse(JSON.parse(JSON.stringify(selected)))
+    session.append('helper/policy', { enabled: false })
+    const events = session.snapshotEvents()
+    const resumed = events.slice(1).reduce<HelperState>(helperProjection.apply, checkpoint)
+    expect(resumed).toEqual(events.reduce<HelperState>(helperProjection.apply, helperProjection.init()))
+    expect(resumed).toMatchObject({ enabled: false, mode: 'normal', reviewMethod: 'model' })
+    session.append('session/end-seed', { inherited: true })
+    expect(session.snapshotEvents().reduce<HelperState>(helperProjection.apply, helperProjection.init()).reviewMethod).toBeUndefined()
+  })
+
   it('preserves manual concurrency while refusing an overlapping automatic consultation', async () => {
     const { ctx, parent, invoke } = await setup(['hang', textResponse('second advice')])
     await ctx.commands.execute(parent, '/advisor proactive', [], new AbortController().signal)

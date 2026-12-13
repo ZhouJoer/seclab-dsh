@@ -85,6 +85,12 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
         if (!session) throw new Error(t('sessionMissing'))
         await unwrap(session.command(`/advisor ${enabled ? mode : 'off'}`))
       },
+      setReviewMethod: async (method) => {
+        const session = scoped.sessions.binding(id)?.session
+        if (!session) throw new Error(t('sessionMissing'))
+        const result = await unwrap(session.command(`/review-method ${method}`))
+        if (!result.matched) throw new Error(t('reviewFailed'))
+      },
       openChild: (child) =>{  scoped.uiWorkspace.openSession(child) },
     })
     scoped.slots.inject('conversation.input.left', () => scoped.slots.register({ name: 'conversation.input.left', id: 'helper', locale: 'helper', inject: actions }, HelperControl))

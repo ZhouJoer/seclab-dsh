@@ -29,7 +29,7 @@
       name: '@deepseek-ai/dsh-helper'
       config:
         enabled: true
-        mode: proactive
+        mode: normal
         backend: api
         provider: deepseek-official
         model: deepseek-v4-flash

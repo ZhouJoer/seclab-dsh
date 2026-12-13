@@ -48,9 +48,10 @@ function registeredDecisions(session, state) {
     if (call.name === 'premise_check' && call.args.action === 'save' && value.status === 'saved') {
       claim = call.args.interpretation; pendingDecision = call.args.pendingDecision
       dependentOperation = call.args.dependentOperation; source = 'saved-interpretation'
+      outcome = value.assessmentOutcome
       refs = (call.args.observations ?? []).map(item => item.ref)
     } else if (call.name === 'premise_check' && call.args.action === 'submit'
-      && ['supported', 'contradicted', 'advice'].includes(value.status)) {
+      && ['supported', 'contradicted', 'inconclusive', 'advice'].includes(value.status)) {
       const assessment = object(value.assessment) ? value.assessment : call.args
       claim = assessment.claim; pendingDecision = assessment.pendingDecision; scope = assessment.scope
       dependentOperation = assessment.dependentOperation
@@ -99,12 +100,19 @@ function selectedDecision(session, state, config, view, operation) {
 }
 
 /** Build a complete packet for the operation being executed; unavailable and oversized evidence is explicit. */
-export function adoptionPacket(exec, session, state, config, checkToolSchemas = [], view) {
+export function adoptionPacket(exec, session, state, config, checkToolSchemas = [], view, local = false) {
   const candidate = decisionCandidate(session, state, exec)
   if (!candidate || commandFingerprint(candidate.dependentOperation.name, candidate.dependentOperation.arguments)
     !== commandFingerprint(exec.name, exec.arguments)) return { status: 'no-decision' }
   const selected = selectedDecision(session, state, config, view, exec)
   if (selected.status !== 'selected') return selected
+  if (local) {
+    if (selected.unbound || !selected.pairs.length || selected.pairs.some(pair => unavailable(pair, config))
+      || ['contradicted', 'inconclusive'].includes(candidate.outcome))
+      return { status: 'unreviewed', issue: 'unsupported-premise',
+        message: '依赖操作需要绑定完整原始依据。被反驳或仍未决的前提不能直接采用，先做区分性检查。' }
+    return { status: 'local' }
+  }
   const { observations: all, basisKey } = selected
   const latestCheck = all.filter(pair => pair.resultSeq > candidate.decisionSeq && config.checkTools.includes(pair.name)).at(-1)
   const latestObservation = all.filter(pair => pair.resultSeq > candidate.decisionSeq).at(-1)
@@ -170,7 +178,7 @@ export function parseAdoptionReview(answer, packet, config) {
   if (unavailableCheckTool && verdict.decision === 'observe' && verdict.nextCheck.trim() && !references.referenceIssues.length)
     return { status: 'unreviewed', scientificallyVerified: false, ...references,
       observation: { rationale: verdict.rationale, evidenceRefs: references.evidenceRefs, omittedCheckReason: 'tool-not-allowed' },
-      message: '保留顾问对所引证据的意见。建议的检查工具不在允许列表内，本次操作仍未获复核许可。' }
+      message: '保留复核模型对所引证据的意见。建议的检查工具不在允许列表内，本次操作仍未获复核许可。' }
   if (unavailableCheckTool
     || verdict.check && !verdict.nextCheck.trim()
     || verdict.decision === 'check-required' && (!verdict.check || !verdict.nextCheck.trim())

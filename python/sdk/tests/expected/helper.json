@@ -13,5 +13,13 @@
         "reasoningTokens": 17
       }
     }
+  ],
+  "review_methods": ["combined"],
+  "reviews": [
+    {
+      "model": "deepseek-v4-flash",
+      "status": "completed",
+      "answer": "AUTO_CHECKED"
+    }
   ]
 }

@@ -41,7 +41,7 @@ function results(session, sinceSeq) {
 
 /** Expose completed assessment references for later checkpoint preparation. */
 export function assessmentReferences(session, sinceSeq) {
-  return results(session, sinceSeq).filter(item => ['supported', 'contradicted', 'advice'].includes(item.value.status))
+  return results(session, sinceSeq).filter(item => ['supported', 'contradicted', 'inconclusive', 'advice'].includes(item.value.status))
     .map(item => ({ ref: item.ref, callId: item.callId, assessment: item.value.assessment }))
 }
 
@@ -86,7 +86,7 @@ export function prepareCheckpoint(args, session, state, config, assessSubmission
   let assessment
   if (input.assessmentRef) {
     const record = results(session, state.sinceSeq).find(item => item.ref === input.assessmentRef || item.callId === input.assessmentRef)
-    if (!record || !['supported', 'contradicted', 'advice'].includes(record.value.status)) return failure('assessmentRef 必须引用本轮已完成的 submit 结果；未执行检查或咨询失败不算完成。')
+    if (!record || !['supported', 'contradicted', 'inconclusive', 'advice'].includes(record.value.status)) return failure('assessmentRef 必须引用本轮已完成的 submit 结果；未执行检查或咨询失败不算完成。')
     const checked = assessSubmission(record.value.assessment, state, config, session, view)
     if (checked.status !== 'ready') return failure('检查引用已失效或不完整，请重新检查；也可省略 assessmentRef 保存明确未验证的交接。')
     assessment = checked.submission
@@ -121,7 +121,7 @@ export function prepareCheckpoint(args, session, state, config, assessSubmission
   return { status: 'prepared', scientificallyVerified: false, checkpoint, bindings, shortenedFields,
     adoption: input.dependentOperation ? { status: 'prepared', pendingDecision: input.pendingDecision,
       dependentOperation: input.dependentOperation } : { status: 'handoff-only' },
-    userSeq: state.sinceSeq, evidenceEpoch: epoch(state), ...input.assessmentRef ? { assessmentRef: input.assessmentRef } : {},
+    userSeq: state.sinceSeq, evidenceEpoch: epoch(state), ...assessment ? { assessmentRef: input.assessmentRef, assessmentOutcome: assessment.outcome } : {},
     message: 'prepare 仅预览检查点及采用绑定；只有 action: save 成功保存才正式登记 dependentOperation，交给旧 checkpoint 入口不会激活绑定。完整描述保留在本次工具调用参数；摘要省略不扩大检查范围。保存不表示科学结论成立；检查反驳时撤回依赖它的排除。' }
 }
 

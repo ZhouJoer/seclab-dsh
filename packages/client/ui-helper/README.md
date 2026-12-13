@@ -30,7 +30,11 @@ Open the composer Advisor menu → Configure advanced model / Codex, or Plugins 
 
 The ChatGPT controls show public account details, open the official login link, cancel a pending login, and refresh account/model metadata. Authentication remains owned by Codex. Select a workspace before creating a test chat; it enables Advisor only in that fresh chat and keeps the main model unchanged.
 
-The composer menu selects Off, Normal or Proactive for the current session and shows persisted counts, statuses, elapsed time and token totals. Normal uses the standard tool instructions; Proactive adds progress reminders and consumes additional input tokens. The selected mode survives reconnects and session restoration. Expand a Advisor tool call to inspect submitted materials, advice and reported model details. API calls offer the complete child log. Missing token fields display “Not reported”; history paging and reconnects do not recalculate counts from visible cards.
+The composer menu selects Off, Normal or Proactive for the current session and shows persisted counts, statuses, elapsed time and token totals. Normal uses the standard tool instructions. Proactive adds progress reminders and consumes additional input tokens. The selected mode survives reconnects and session restoration. Expand an Advisor tool call to inspect submitted materials, advice and reported model details. API calls offer the complete child log. Missing token fields display “Not reported”. Paging and reconnects do not recalculate counts from visible cards.
+
+When the session supplies `reviewMethod`, choose Review beside Advisor before sending the first message. The selection changes only the current session’s review method and works with Advisor off. The button shows the saved method. If the command fails, an alert lets you retry.
+
+All methods require evidence. Local checks validate submissions without a review model. Independent model uses a separate model for key assumptions and the final submission. Combined uses the independent model for key assumptions and validates the final submission locally to save a model call.
 
 -----
 

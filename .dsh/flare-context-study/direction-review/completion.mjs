@@ -112,7 +112,7 @@ export function completionPacket(args, session, state, config, view, local = fal
   const all = durableEvidence(session, { ...state, sinceSeq: -1 }, config, undefined, view)
   const resolutions = [...callIds, ...evidenceIds].map((ref, index) => {
     const source = resolveEvidenceReference(all, ref)
-    if (checklist && index >= callIds.length && source.status === 'resolved' && source.binding.evidenceId !== ref)
+    if ((local || checklist) && index >= callIds.length && source.status === 'resolved' && source.binding.evidenceId !== ref)
       return { status: 'unresolved', inputRef: ref, issue: 'no-workbench-binding' }
     return source
   })
@@ -128,6 +128,7 @@ export function completionPacket(args, session, state, config, view, local = fal
     || config.checkTools.includes(pair.name) && pair.execution?.status !== 'completed')
   if (unavailable.length) return { status: 'unreviewed', message: '引用包含失败、未完整记录或未确认执行的结果，不能将其作为完成验证。读取已有完整结果或执行窄范围验证。',
     unavailable: unavailable.map(pair => evidenceBinding(session, pair, config)) }
+  if (local) return { status: 'local', revision: view.revision }
   const attachments = pairs.filter(pair => pair.nonTextBlocks)
   const readable = pairs.filter(pair => !pair.nonTextBlocks)
   const aliases = referenceAliases(readable)

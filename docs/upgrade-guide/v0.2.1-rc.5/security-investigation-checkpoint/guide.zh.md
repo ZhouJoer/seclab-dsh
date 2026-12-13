@@ -15,6 +15,8 @@ Host 可以读取旧检查点。可选的 `observations` 保存工具结果引�
 
 登记清单时会检查当前项目及 Session 的项目选择是否有变化。其他项目可独立推进。`check` 会拒绝复制已登记的分项。多项共用证据时，调用保留首次明确关联的分项，只计一次。
 
+复核插件改用[独立的任务设置](../../../persistence-changes/2026-12-13-task-review-method.zh.md)。升级后，积极顾问模式不再自动开启任务复核。请同时更新复核插件和宿主。
+
 ## 迁移
 
 1. 停止 Host，备份整个 `$DSH_HOME/security` 目录及 SQLite 日志文件。如果 `security_workbench` 使用单独的存储，也要一并备份。
@@ -22,5 +24,5 @@ Host 可以读取旧检查点。可选的 `observations` 保存工具结果引�
 3. 交接时用 `security_scope` 查看待满足的验收条件，核对上次摘要后的调用。引文记录观察，验收需要相应证据。继续工作时遵守现有权限及预算。
 4. 多项任务尚无清单时，通过 `security_command` 的 `requirements` 动作一次登记，保留原文编号键。用 `security_progress` 更新分项。没有新证据仍继续同一项时，填写 `reassessment` 并更新 `next`。单目标任务无需登记清单。单目标长任务在检查点中声明一次 `singleObjective` 为真，不能借此跳过编号分项。
 5. 提交失败后，沿用原 `requirement` 键修正结果。`evidenceIds` 和 `toolCallIds` 都传空数组，即可复用已验收的证据。仅在需要改变验收结论时使用 `reopen`，它也会重置下游检查。
-6. Advisor 已启用且为 `normal` 模式时，确认全部必答项及对应证据通过本地校验。核对已保存的 `limitations` 是否保留原有限制说明，并注明未自动复核。使用本地复核插件时，`proactive` 模式仍需自动复核。将 Advisor 设为 `off` 不会启用本地验收。
+6. 已启用复核插件的任务可在输入框旁选择复核方式。新任务和未选过方式的会话默认使用本地校验（`/review-method local`）。如需独立模型检查关键前提和最终结论，选择 `/review-method model`。如需模型检查关键前提、本地验收最终结果，选择 `/review-method combined`。切换顾问模式不会改变复核方式。采用本地验收时，检查 `limitations` 是否保留原有限制说明并注明最终结果未经模型复核。
 7. 回退时停止 Host，另存新版存储，恢复升级前的备份。启动旧版 Host，核对备份日期时的任务和检查点。

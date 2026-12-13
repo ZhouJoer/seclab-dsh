@@ -286,9 +286,11 @@ describe('producer versions and interpretation evidence', () => {
     expect(packet(missing).status).toBe('no-candidate')
   })
 
-  it('requires adjacent public interpretation and ignores ordinary reads', () => {
+  it('requires adjacent public interpretation and skips ordinary reads and notes even with a prior observation', () => {
     const f = ready()
     expect(packet(f, { name: 'read', arguments: { path: 'data' }, callId: 'read' }).status).toBe('no-candidate')
+    for (const name of ['write', 'edit'])
+      expect(packet(f, { name, arguments: { file_path: 'notes.md' }, callId: name }).status).toBe('no-candidate')
     f.call('read', 'read', { path: 'other' }); f.result('read', 'another observation'); f.explain()
     expect(packet(f).reason).toBe('interpretation-follows-another-observation')
     const hidden = ready(); hidden.rows.at(-1)!.data.message.content = [{ type: 'reasoning', text: 'private' }]
@@ -373,7 +375,7 @@ describe('asset-bound analysis across user requests', () => {
 
   it('does not use the next operation or its explanation to claim the producer read an asset', () => {
     const f = previous('print(1)'); f.execute(); f.explain('D:/analysis/input.bin proves the next step.')
-    expect(packet(f, { ...operation, arguments: { file_path: 'D:/analysis/input.bin', content: asset.id } }, config).reason)
+    expect(packet(f, { ...operation, arguments: { file_path: 'next.py', content: "print('D:/analysis/input.bin', 'asset-original')" } }, config).reason)
       .toBe('no-prior-analysis-observation')
   })
 

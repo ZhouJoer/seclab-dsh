@@ -54,14 +54,17 @@ const recorded = z.array(z.object({ type: z.string(), data: z.object({
 
 /** Verify the source and declared scope of the evidence used for acceptance.
  * @param view - committed records after scope checks.
- * @param action - proposed acceptance.
+ * @param action - evidence and coverage for a result. A checklist item also requires settled assignments.
  * @param artifacts - digest-verifying storage.
  * @param activity - trusted execution status for recorded shell calls.
  */
-export async function validateSupport(view: WorkbenchView, action: Action<'finish'>, artifacts: ArtifactStore,
-  activity?: SecurityActivityStore): Promise<void> {
+export async function validateSupport(view: WorkbenchView, action: {
+  checkId: string | undefined
+  evidenceIds: readonly string[]
+  coverage: string | undefined
+}, artifacts: ArtifactStore, activity?: SecurityActivityStore): Promise<void> {
   for (const row of view.records) {
-    if (row.kind === 'delegation' && row.value.checkId === action.checkId &&
+    if (action.checkId && row.kind === 'delegation' && row.value.checkId === action.checkId &&
       (!row.value.disposition || row.value.status === 'pending' || row.value.status === 'running'))
       throw new HarnessError('Settle and review linked assignments before acceptance', 'CHECK_BUSY')
     if (row.kind !== 'evidence' || !action.evidenceIds.includes(row.value.id)) continue
