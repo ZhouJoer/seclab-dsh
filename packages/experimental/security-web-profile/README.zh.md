@@ -30,6 +30,8 @@ kind: "package-bundle"
 
 分析以所选工作区为源码目标。此 profile 禁用 Harness 开发上下文，不会把当前安装的实现仓库和 GUI URL 作为调查目标提供给代理。本地源码调查直接使用原生文件工具，无需另一个 checkout，也无需先选择专业模块。
 
+在聊天输入区的 Advisor 旁选择**复核**，首条消息发送前即可设置。默认的**本地校验**检查来源和完成证据，不调用复核模型。**独立模型**复核关键前提和最终提交或未完成的研究交接。**两者结合**用模型复核关键前提，在本地验收最终结果。选择按任务保存，独立于 Advisor。对应命令为 `/review-method local`、`/review-method model` 和 `/review-method combined`。详见[复核模型配置](../security-profile/README.zh.md#understand-the-implementation)。
+
 此组合包含可选的 [Advisor 控件](../../client/ui-helper/README.zh.md)。Advisor 初始关闭；在“插件 → Advisor”选择 API 专家或 ChatGPT Codex，并按会话启用。启用后协调者可以求助。源码启动器将这些组合层放在用户设置之下，保存的模型选择在重启后仍保留。
 
 -----

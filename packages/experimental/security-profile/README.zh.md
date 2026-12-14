@@ -40,6 +40,8 @@ Bundle 在 profile、home 和显式 CLI 补丁之前提供工作台默认值。�
 <details>
 <summary>实现细节</summary>
 
+[安全 Web profile](../security-web-profile/README.zh.md) 以 `security-review` 为 ID 加载 `./review` 插件。它为任意工作区使用安全预设的顶层会话注册 `premise_check` 和任务复核。模型复核使用当前任务的服务商和模型，在独立的无工具会话中运行。如需指定其他路由，在 profile 补丁中同时设置 `security-review.config.provider` 和 `security-review.config.model`。未指定推理档位时使用服务商的默认值。复核输出恢复需要显式启用 `recoveryEnabled` 并设置受支持的 `recoveryReasoningEffort`。
+
 Host patch 挂载领域服务和专用 provider。bundle 向 `agent-preset-registry` 注册声明式安全 preset，Web patch 将其设为默认值。安全 preset 包含原生文件读取、写入、编辑和搜索，Windows 上的 PowerShell 或 POSIX 上的 Bash，以及 jobs、goal、todo、安全方法、网页检索和 compaction。协调者与采集角色可在继承的 DSH 权限下运行工作区脚本；研究和复核角色保持仅访问证据的权限。委派先组合父级 preset，再应用子角色过滤。默认 profile 和 agent-loop 保持不变。不发布 invariant companion，因为此包拥有可撤销的组合注册，业务状态由领域服务持有。
 
 </details>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { completionArguments, completionPacket, parseCompletionReview } from './completion.mjs'
+import { completionArguments, completionPacket, parseCompletionReview } from '../../../packages/experimental/security-profile/src/review/completion.mjs'
 
 const config = { excludedTools: [], checkTools: ['pwsh'], completionMaxRequestBytes: 64000 }
 const manifest = { summary: 'Recovered report', limitations: 'Live changes are outside the static backup objective.',

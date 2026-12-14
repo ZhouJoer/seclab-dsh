@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { parseReviewEnvelope } from './review-envelope.mjs'
-import { commandFingerprint, parseAdoptionReview } from './adoption.mjs'
-import { parseCompletionReview } from './completion.mjs'
-import { parseHandoffReview } from './handoff.mjs'
+import { parseReviewEnvelope } from '../../../packages/experimental/security-profile/src/review/review-envelope.mjs'
+import { commandFingerprint, parseAdoptionReview } from '../../../packages/experimental/security-profile/src/review/adoption.mjs'
+import { parseCompletionReview } from '../../../packages/experimental/security-profile/src/review/completion.mjs'
+import { parseHandoffReview } from '../../../packages/experimental/security-profile/src/review/handoff.mjs'
 
 const fence = (value: object, suffix = '') => '```json\n' + JSON.stringify(value, null, 2) + '\n```' + (suffix ? '\n' + suffix : '')
 const minimal = { decision: 'observe', rationale: 'Read the original field before interpreting the aggregate.', evidenceRefs: ['source'] }

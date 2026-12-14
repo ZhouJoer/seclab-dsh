@@ -13983,9 +13983,18 @@ importers:
       '@deepseek-ai/dsh-experimental-security-analysis':
         specifier: workspace:*
         version: link:../security-analysis
+      '@deepseek-ai/dsh-helper':
+        specifier: workspace:*
+        version: link:../../subagent/helper
+      '@deepseek-ai/dsh-llm':
+        specifier: workspace:*
+        version: link:../../llm/llm
       '@deepseek-ai/dsh-persona':
         specifier: workspace:*
         version: link:../../preset/persona
+      '@deepseek-ai/dsh-spill-policy':
+        specifier: workspace:*
+        version: link:../../spill/spill-policy
       '@deepseek-ai/dsh-storage-sqlite':
         specifier: workspace:*
         version: link:../../storage/storage-sqlite
@@ -14016,6 +14025,15 @@ importers:
       '@deepseek-ai/dsh-tool-web':
         specifier: workspace:*
         version: link:../../web/tool-web
+      '@deepseek-ai/dsh-tools':
+        specifier: workspace:*
+        version: link:../../core/tools
+      '@deepseek-ai/schemastery':
+        specifier: link:../../../vendor/schemastery
+        version: link:../../../vendor/schemastery
+      zod:
+        specifier: ^4.4.3
+        version: 4.6.6
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~

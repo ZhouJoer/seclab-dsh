@@ -19,7 +19,7 @@ import Llm, { createUserMessage, HarnessError, ReasoningEffortId } from '@deepse
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import Tools from '@deepseek-ai/dsh-tools'
 import { MockAdapter, textResponse, maxTokensResponse } from '../../../packages/core/agent-loop/tests/mock-adapter.ts'
-import { HANDOFF_CORRECTION_SUMMARY, installHandoffDelivery } from './handoff-runtime.mjs'
+import { HANDOFF_CORRECTION_SUMMARY, installHandoffDelivery } from '../../../packages/experimental/security-profile/src/review/handoff-runtime.mjs'
 
 const cleanup: Array<() => Promise<void>> = []
 afterEach(async () => { vi.restoreAllMocks(); for (const dispose of cleanup.splice(0).reverse()) await dispose() })

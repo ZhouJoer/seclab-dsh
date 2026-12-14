@@ -236,8 +236,8 @@ const packageFileExtras: Readonly<Record<string, readonly string[]>> = {
   '@deepseek-ai/dsh-ptc-runtime-node': ['lib/configuration.js', 'lib/process.js', 'lib/persistent-process.js'],
   // The Inspector owns a Worker and a mirrored frontend outside package export paths.
   '@deepseek-ai/dsh-experimental-inspector': ['lib/client.*.js', 'lib/worker.js', 'lib/devtools/**'],
-  // The shipped preset compositions travel inside the roster package.
-  '@deepseek-ai/dsh-experimental-security-profile': ['presets'],
+  // The security roster ships its presets and the independently loaded review plugin.
+  '@deepseek-ai/dsh-experimental-security-profile': ['presets', 'lib/review.js'],
   // Creator's composition guidance travels with the declaration package.
   '@deepseek-ai/dsh-agent-preset': ['skills'],
   // Personalized pages ship the location guidance used by their Creator.

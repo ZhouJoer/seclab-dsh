@@ -121,6 +121,9 @@ it('keeps task intake and operator tools in the launched profile and resolves it
     const presetProvider = entries.find(entry => entry.id === 'security-presets')
     expect(presetProvider).toMatchObject({ name: '@deepseek-ai/dsh-experimental-security-profile' })
     expect(presetProvider?.disabled).not.toBe(true)
+    const reviewer = entries.find(entry => entry.id === 'security-review')
+    expect(reviewer).toMatchObject({ name: '@deepseek-ai/dsh-experimental-security-profile/review' })
+    expect(reviewer?.disabled).not.toBe(true)
     expect(entries.find(entry => entry.id === 'agent-preset-registry')?.config).toEqual({ default: 'security' })
     // This fixture mounts the declaration registry; Host services remain absent.
     ctx.baseUrl = new URL('../apps/cli/src/', import.meta.url).href

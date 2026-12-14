@@ -22,7 +22,7 @@ import Subagents from '@deepseek-ai/dsh-subagent'
 import Helper from '@deepseek-ai/dsh-helper'
 import { MockAdapter, textResponse, toolCallResponse } from '../../../packages/core/agent-loop/tests/mock-adapter.ts'
 import * as Review from './index.mjs'
-import { checkpointAdmission, legacyCheckpoint } from './checkpoint.mjs'
+import { checkpointAdmission, legacyCheckpoint } from '../../../packages/experimental/security-profile/src/review/checkpoint.mjs'
 
 const cleanup: Array<() => Promise<void>> = []
 afterEach(async () => { for (const dispose of cleanup.splice(0).reverse()) await dispose() })

@@ -1,7 +1,7 @@
 /** Durable evidence selection and bounded metadata pages use synthetic, non-task data. */
 import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { durableEvidence, evidenceBinding, inspectEvidence } from './evidence.mjs'
+import { durableEvidence, evidenceBinding, inspectEvidence } from '../../../packages/experimental/security-profile/src/review/evidence.mjs'
 
 const config = { excludedTools: [], checkTools: ['execute'], maxEvidencePairs: 16, maxRequestBytes: 24000 }
 const state = { sinceSeq: 1 }

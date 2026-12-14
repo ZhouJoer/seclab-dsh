@@ -1,8 +1,8 @@
 /** Evidence selection and source-linked corrections for public research handoffs. */
 import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { handoffPacket, parseHandoffReview } from './handoff.mjs'
-import { answerLiterals } from './handoff-selection.mjs'
+import { handoffPacket, parseHandoffReview } from '../../../packages/experimental/security-profile/src/review/handoff.mjs'
+import { answerLiterals } from '../../../packages/experimental/security-profile/src/review/handoff-selection.mjs'
 
 type Event = { seq: number; time: number; type: string; data: Record<string, unknown> }
 const config = { excludedTools: [], checkTools: ['pwsh'], maxEvidencePairs: 16, handoffMaxRecentEvidencePairs: 2,

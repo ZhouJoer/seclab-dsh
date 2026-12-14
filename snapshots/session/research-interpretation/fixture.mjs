@@ -24,11 +24,17 @@ export function apply(ctx) {
   Date.now = () => 1800000000000
   ctx.effect(() => () => { Date.now = now })
   ctx.plugin(FixtureWorkbench)
+  let selected = false
   ctx.on('agent/pre-step', async ({ agent, signal }, next) => {
-    if (agent.session.header.origin !== 'subagent' && ctx.helper.state(agent).reviewMethod === 'local') {
+    const method = ctx.helper.state(agent).reviewMethod
+    if (agent.session.header.origin === 'subagent') {
+      assert.equal(method, undefined)
+    } else if (!selected) {
+      assert.equal(method, 'local')
       const choice = await ctx.commands.execute(agent, '/review-method combined', [], signal)
       assert.equal(choice?.result.kind, 'success')
-    }
+      selected = true
+    } else assert.equal(method, 'combined')
     return next()
   })
   ctx.tools.register(defineTool({ name: 'native_observe', description: 'Read the complete synthetic integer dataset.',

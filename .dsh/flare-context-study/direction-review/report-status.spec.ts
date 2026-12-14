@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { reportAcceptance } from './report-status.mjs'
-import { reportNeedsCorrection } from './report-delivery.mjs'
+import { reportAcceptance } from '../../../packages/experimental/security-profile/src/review/report-status.mjs'
+import { reportNeedsCorrection } from '../../../packages/experimental/security-profile/src/review/report-delivery.mjs'
 
 const user = (seq: number, kind = 'user') => ({ seq, type: 'user/message', data: { source: { kind } } })
 const call = (seq: number, callId: string, name: string, args: object = {}) =>

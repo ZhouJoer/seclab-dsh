@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { ADOPTION_REASON, acceptedDecisionFromSession, adoptionPacket, commandFingerprint, completedDecisionReviewFromSession, decisionCandidate, parseAdoptionReview } from './adoption.mjs'
+import { ADOPTION_REASON, acceptedDecisionFromSession, adoptionPacket, commandFingerprint, completedDecisionReviewFromSession, decisionCandidate, parseAdoptionReview } from '../../../packages/experimental/security-profile/src/review/adoption.mjs'
 
 const config = { excludedTools: ['install'], checkTools: ['evaluate'], adoptionTools: ['evaluate'], maxEvidencePairs: 16, maxRequestBytes: 24000 }
 const state = { sinceSeq: 0 }

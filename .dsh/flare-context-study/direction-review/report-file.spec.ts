@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { reportFileConflict } from './report-file.mjs'
+import { reportFileConflict } from '../../../packages/experimental/security-profile/src/review/report-file.mjs'
 
 const checkpoint = { kind: 'checkpoint', userSeq: 2, resultSeq: 8, gap: 'Whole-inventory coverage remains open.' }
 const unaccepted = { ...checkpoint, kind: 'unaccepted' }

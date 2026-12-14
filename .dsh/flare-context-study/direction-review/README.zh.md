@@ -10,7 +10,7 @@ kind: "package-reference"
 
 在用关键研究前提排除候选或扩大搜索之前，先对照原始观察核对前提。分别记录观察与解释，并在进展交接中保留不确定性。可选的独立复核可以提出实验建议。科学结论仍需直接证据支持。
 
-这个私有文件插件可选启用，默认关闭，不属于发布的工作区包或内置 profile。目录保留本地研究布局；版本化文件仅包含通用机制和合成测试，不含任务记录或部署设置。
+[安全 Web profile](../../../packages/experimental/security-web-profile/README.zh.md) 已内置复核，默认使用本地校验。此目录保留按单个工作区启用的可选文件入口，以及共用实现的合成测试。每个 profile 只加载一个复核入口。若要在安全 profile 中保留工作区入口，请在该 profile 的覆盖配置中禁用 `security-review` 条目。
 
 ## 目录
 
@@ -90,7 +90,7 @@ pnpm run test:local-direction-review
 
 专用配置解析工作区源码导入，使用模型与执行器夹具运行真实 Cordis Loader、AgentLoop 和 Helper 组合。阻断式 CI coverage 和普通 unit 聚合均包含此命令；运行它不会联系模型服务商，也不会在用户 profile 中启用插件。测试工件继续被忽略。
 
-`.mjs` 实现及这些单独配置的测试不在仓库 TypeScript 构建或包源码覆盖率阈值内。构建通过不代表本插件已经类型检查。部署还须核验已构建依赖解析和所选 profile；服务商实际效果需要另行授权的真实模型评估。
+安全 profile 构建[带类型的复核入口](../../../packages/experimental/security-profile/src/review.ts)，并打包共用的 JavaScript 模块。编译器输出这些模块时不检查其内部类型。请单独运行合成测试，并通过所选 profile 验证已安装的插件。评估模型质量需要另行授权的真实模型运行。
 
 <a id="known-limitations"></a>
 ## 已知限制

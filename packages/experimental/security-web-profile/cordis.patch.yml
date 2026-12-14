@@ -25,6 +25,8 @@
       name: '@deepseek-ai/dsh-helper'
       config:
         enabled: false
+    - id: security-review
+      name: '@deepseek-ai/dsh-experimental-security-profile/review'
     - id: helper-codex
       name: '@deepseek-ai/dsh-subagent-codex'
       config:

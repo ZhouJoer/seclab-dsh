@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { INTERPRETATION_REASON, identifyInterpretationProducer, interpretationCheckFromSession,
   interpretationConcernFromSession, interpretationOwnership, interpretationPacket,
-  interpretationReviewFromSession, loggedExperimentProducers, loggedProducerForCall } from './experiment-interpretation.mjs'
+  interpretationReviewFromSession, loggedExperimentProducers, loggedProducerForCall } from '../../../packages/experimental/security-profile/src/review/experiment-interpretation.mjs'
 
 const options = { cwd: 'D:/analysis', scriptExtensions: ['.py', '.js', '.ps1', '.sh'],
   executionTools: ['pwsh', 'bash'], consumptionTools: ['write', 'edit', 'pwsh', 'bash', 'native'], interpretationSignals: [],

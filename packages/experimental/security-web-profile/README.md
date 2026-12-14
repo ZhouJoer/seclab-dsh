@@ -30,6 +30,8 @@ The security Web profile listens on `127.0.0.1:3081` by default; the ordinary We
 
 Analysis uses the selected workspace as its source target. This profile disables the harness development context, so the running installation's implementation checkout and GUI URL are not advertised as investigation targets. Local source review starts with native file tools and does not require a second checkout or specialist module selection.
 
+Choose **Review** beside Advisor in the chat composer, even before the first message. **Local checks** is the default and checks sources and completion evidence without calling a review model. **Independent model** reviews key premises and the final submission or partial handoff. **Combined** uses model review for premises and local checks for completion. The selection persists per task independently of Advisor. The equivalent commands are `/review-method local`, `/review-method model` and `/review-method combined`. See [review model configuration](../security-profile/README.md#understand-the-implementation).
+
 This composition includes the optional [Advisor controls](../../client/ui-helper/README.md). Advisor starts disabled; choose an API expert or ChatGPT Codex in Plugins → Advisor and enable it per session. The coordinator can consult it when enabled. The source launcher keeps these bundle layers below user settings, so saved model choices survive restart.
 
 -----

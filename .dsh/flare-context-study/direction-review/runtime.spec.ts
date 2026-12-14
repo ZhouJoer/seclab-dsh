@@ -11,6 +11,7 @@ import Loader from '@deepseek-ai/cordis-plugin-loader'
 import Include from '@deepseek-ai/cordis-plugin-include'
 import Agents, { type Agent } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
+import AgentPresets from '@deepseek-ai/dsh-agent-preset-registry'
 import Sessions, { SessionId } from '@deepseek-ai/dsh-session'
 import Projections from '@deepseek-ai/dsh-session-projection'
 import Llm, { createUserMessage, ReasoningEffortId, ToolCallId, type StreamChunk, type UserMessage } from '@deepseek-ai/dsh-llm'
@@ -25,6 +26,7 @@ import Subagents from '@deepseek-ai/dsh-subagent'
 import Helper from '@deepseek-ai/dsh-helper'
 import { MockAdapter, textResponse, toolCallResponse, maxTokensResponse } from '../../../packages/core/agent-loop/tests/mock-adapter.ts'
 import * as Review from './index.mjs'
+import * as ProfileReview from '../../../packages/experimental/security-profile/src/review.ts'
 
 const cleanup: Array<() => Promise<void>> = []
 afterEach(async () => { for (const dispose of cleanup.splice(0).reverse()) await dispose() })
@@ -75,7 +77,7 @@ class ShellFixture extends ShellExecutor {
   }
 }
 async function setup(script: ConstructorParameters<typeof MockAdapter>[0], overrides: Record<string, unknown> = {},
-  reviewMethod: 'local' | 'model' | 'combined' = 'model') {
+  reviewMethod: 'local' | 'model' | 'combined' = 'model', preset?: 'security' | 'standard') {
   await mkdir(artifacts, { recursive: true })
   const root = await mkdtemp(join(artifacts, 'premise-'))
   const ctx = new Context()
@@ -85,10 +87,10 @@ async function setup(script: ConstructorParameters<typeof MockAdapter>[0], overr
   ctx.loader.builtins.include = Include
   const modules = { llm: Llm, sessions: Sessions, projections: Projections, 'system-prompt': SystemPrompt,
     tools: Tools, native: NativeRegistry, agents: Agents, fs: Fs, 'working-directory': WorkingDirectory, subagents: Subagents,
-    helper: Helper, 'agent-loop': AgentLoop, direction: Review, 'analysis-phase': AnalysisPhaseFixture,
+    helper: Helper, 'agent-loop': AgentLoop, presets: AgentPresets, direction: preset ? ProfileReview : Review, 'analysis-phase': AnalysisPhaseFixture,
     shell: ShellFixture, 'shell-env': ShellEnv, pwsh: ToolPwsh }
   for (const [key, module] of Object.entries(modules)) ctx.loader.builtins[key] = module
-  const config = { enabled: true, workspace: root, provider: 'mock', model: 'flash-review',
+  const config = { ...preset ? {} : { enabled: true, workspace: root, provider: 'mock', model: 'flash-review' },
     checkTools: ['evaluate'], adoptionTools: ['evaluate', 'pwsh'], minConsultationIntervalMs: 0, recoveryEnabled: false,
     adoptionReviewEnabled: false, handoffReviewEnabled: false, ...overrides }
   const plain = ['llm', 'sessions', 'projections', 'system-prompt', 'tools', 'native', 'agents', 'fs', 'working-directory', 'subagents', 'shell', 'shell-env', 'pwsh']
@@ -96,14 +98,21 @@ async function setup(script: ConstructorParameters<typeof MockAdapter>[0], overr
     + '- name: cordis:helper\n  config: {enabled: true, mode: proactive, backend: api, provider: mock, model: manual-large, reasoningEffort: max}\n'
     + '- name: cordis:agent-loop\n  config: {agents: []}\n'
     + '- name: cordis:analysis-phase\n'
+    + (preset ? `- name: cordis:presets\n  config: {default: ${preset}}\n` : '')
     + '- name: cordis:direction\n  config: ' + JSON.stringify(config) + '\n'
   const file = join(root, 'cordis.yml')
   await writeFile(file, yaml)
   await ctx.loader.create({ name: 'cordis:include', config: { path: pathToFileURL(file).href } })
   await ctx.loader.await()
+  if (preset) await ctx.agentPresets.register({ id: preset, plugins: [] })
   const adapter = new MockAdapter(script, { efforts: ['low', 'high', 'max'].map(id => ({ id: ReasoningEffortId(id), name: id })) })
   ctx.llm.registerAdapter(['mock'], adapter)
-  const agent = await ctx.agentLoop.create(SessionId('review-parent'), { provider: 'mock', model: 'main' }, { cwd: root })
+  const agentOptions = { provider: 'mock', model: 'main' }
+  const sessionId = SessionId('review-parent')
+  const agent = preset ? (await ctx.agents.create({
+    sessionId, agentOptions, meta: { cwd: root, agentPreset: preset },
+    setup: async owner => { await ctx.agentPresets.mount(owner, preset) },
+  })).agent : await ctx.agentLoop.create(sessionId, agentOptions, { cwd: root })
   if (ctx.helper.state(agent).reviewMethod !== undefined && reviewMethod !== 'local')
     agent.session.append('helper/policy', { enabled: true, mode: 'proactive', reviewMethod })
   const hooks = { evaluation: 'EXECUTED_CHECK: all three sampled rows pass; population coverage unknown', fail: false,
@@ -1182,6 +1191,30 @@ describe('task review independently of Advisor', () => {
   const manifest = { summary: 'Measured the three sample rows.', limitations: 'Sample only.',
     results: [{ title: 'Sample', result: 'All three are even.', toolCallIds: ['check'], evidenceIds: [] }] }
   const allowed = JSON.stringify({ decision: 'allow', rationale: 'All sampled rows checked.', evidenceRefs: ['check'], nextCheck: '' })
+
+  it('leaves ordinary presets without a review tool or a review selection', async () => {
+    const f = await setup([], {}, 'local', 'standard')
+    expect(f.ctx.helper.state(f.agent).reviewMethod).toBeUndefined()
+    expect(f.agent.ctx.tools.get('premise_check', f.agent)).toBeUndefined()
+  })
+
+  it('rejects a partial profile model override at load', async () => {
+    await expect(ProfileReview.apply(new Context(), ProfileReview.Config({ provider: 'mock' })))
+      .rejects.toThrow('both provider and model')
+  })
+
+  it.each([undefined, 'independent'])('uses the active task route unless review specifies %s', async model => {
+    let f: Fixture
+    f = await setup([...baseSteps(), () => toolCallResponse('submit', 'premise_check', submission(f)),
+      textResponse('Sample only.'), textResponse('Run a bounded independent scan.')],
+    model ? { provider: 'mock', model } : {}, 'combined', 'security')
+    f.agent.model.select({ provider: 'mock', model: 'selected' })
+    f.start(); await f.agent.whenIdle()
+    expect(calls(f)).toMatchObject([{ status: 'completed', model: model ?? 'selected' }])
+    const reviewer = f.adapter.requests.find(request => !request.tools?.length)
+    expect(reviewer?.model).toBe(model ?? 'selected')
+    expect(JSON.stringify(reviewer?.messages)).not.toContain('USER_TASK_CANARY')
+  })
 
   it.each(['local', 'combined', 'model'] as const)('runs only the selected %s checks through final delivery', async method => {
     const script: ConstructorParameters<typeof MockAdapter>[0] = [...baseSteps(),

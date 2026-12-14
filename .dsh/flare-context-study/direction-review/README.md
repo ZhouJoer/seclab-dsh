@@ -10,7 +10,7 @@ English | [中文](README.zh.md)
 
 Check consequential research premises against original observations before excluding candidates or expanding a search. Record observations separately from interpretations and preserve uncertainty in progress handoffs. Optional independent review can suggest experiments. Scientific conclusions still require direct evidence.
 
-This private file plugin is optional, disabled by default, and outside the published workspace packages and shipped profiles. Its directory retains the local study layout; the versioned files contain general mechanisms and synthetic tests, not task records or deployment settings.
+The [security Web profile](../../../packages/experimental/security-web-profile/README.md) includes review with local checks by default. This directory retains an optional file entry for deployments that select one workspace and the synthetic tests for the shared implementation. Use only one review entry per profile. To keep the workspace entry in a security profile, disable the `security-review` row in that profile's overlay.
 
 ## Table of Contents
 
@@ -90,7 +90,7 @@ pnpm run test:local-direction-review
 
 The dedicated configuration resolves workspace source imports and runs real Cordis Loader, AgentLoop and Helper compositions with model and execution fixtures. The blocking CI coverage and plain-unit aggregates include this command; running it does not contact a model provider or activate the plugin in a user profile. Test artifacts stay ignored.
 
-The `.mjs` implementation and these separately configured tests are not included in the repository’s TypeScript build or package-source coverage thresholds. A passing build is not type-check evidence for this plugin. Deployment must additionally verify built dependency resolution and the selected profile; provider efficacy requires a separately authorized real-model evaluation.
+The security profile builds the [typed review entry](../../../packages/experimental/security-profile/src/review.ts) and bundles the shared JavaScript modules. The compiler emits those modules without checking their internals. Run the synthetic tests separately and verify the installed plugin through the selected profile. Evaluating model quality requires a separately authorized real-model run.
 
 <a id="known-limitations"></a>
 ## Known limitations

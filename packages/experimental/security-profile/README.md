@@ -40,6 +40,8 @@ The existing Playwright MCP provider is available through disabled `security-bro
 <details>
 <summary>Implementation details</summary>
 
+The [security Web profile](../security-web-profile/README.md) loads the `./review` plugin as `security-review`. It registers `premise_check` and task review for top-level sessions using the security preset in any workspace. Model review runs a separate session without tools using the current task provider and model. To use another route, set both `security-review.config.provider` and `security-review.config.model` in a profile patch. The provider chooses its default reasoning effort unless configured. Review output recovery is opt-in through `recoveryEnabled` and requires a supported `recoveryReasoningEffort`.
+
 The Host patch mounts domain services and dedicated providers. The bundle registers the declarative security preset with `agent-preset-registry`; the Web patch selects it as the default. The security preset includes native file reading, writing, editing and search, PowerShell on Windows or Bash on POSIX, jobs, goal, todo, security methods, web lookup and compaction. The coordinator and collecting roles can run workspace scripts under inherited DSH permissions; research and reviewer roles retain evidence-only access. Delegation composes the parent's preset before applying the child's role filter. Default profiles and agent-loop are unchanged. No invariant companion is published because this package owns disposable composition registrations; the domain owns business state.
 
 </details>

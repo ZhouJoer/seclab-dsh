@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { AUTOMATIC_EXPERIMENT_REASON, automaticExperimentCheckFromSession, automaticExperimentConcernFromSession, automaticExperimentOwnership, automaticExperimentPacket, automaticExperimentReviewFromSession, identifyScriptExecution } from './automatic-experiment.mjs'
+import { AUTOMATIC_EXPERIMENT_REASON, automaticExperimentCheckFromSession, automaticExperimentConcernFromSession, automaticExperimentOwnership, automaticExperimentPacket, automaticExperimentReviewFromSession, identifyScriptExecution } from '../../../packages/experimental/security-profile/src/review/automatic-experiment.mjs'
 
 const options = { cwd: 'D:/analysis', scriptExtensions: ['.py', '.js', '.ps1', '.sh'],
   executionTools: ['pwsh', 'bash'], sourceTools: ['security_native'], sourceOperations: ['native.disassemble'], maxSourcePairs: 2,
