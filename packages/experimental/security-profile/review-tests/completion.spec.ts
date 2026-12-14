@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { completionArguments, completionPacket, parseCompletionReview } from '../../../packages/experimental/security-profile/src/review/completion.mjs'
+import { completionArguments, completionPacket, parseCompletionReview } from '../src/review/completion.mjs'
 
 const config = { excludedTools: [], checkTools: ['pwsh'], completionMaxRequestBytes: 64000 }
 const manifest = { summary: 'Recovered report', limitations: 'Live changes are outside the static backup objective.',
@@ -137,7 +137,8 @@ describe('completion scope evidence', () => {
     expect(packet.status).toBe('ready')
     expect(parseCompletionReview(JSON.stringify({ ...review, resultSupport: [sample, { ...sample, basis: 'Includes the depot.' }] }), packet))
       .toMatchObject({ status: 'reviewed', evidenceRefs: ['verify'] })
-    expect(completionPacket({ ...input, results: [input.results[0], { ...input.results[1], toolCallIds: [] }] }, fixture(), {}, config, selected))
+    expect(completionPacket({ ...input, results: [input.results[0], { ...input.results[1], toolCallIds: [] }] },
+      fixture(), {}, config, selected))
       .toMatchObject({ status: 'unreviewed', issue: 'uncited-result', resultIndex: 1 })
   })
 

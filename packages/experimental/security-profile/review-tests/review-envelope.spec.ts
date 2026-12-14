@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { parseReviewEnvelope } from '../../../packages/experimental/security-profile/src/review/review-envelope.mjs'
-import { commandFingerprint, parseAdoptionReview } from '../../../packages/experimental/security-profile/src/review/adoption.mjs'
-import { parseCompletionReview } from '../../../packages/experimental/security-profile/src/review/completion.mjs'
-import { parseHandoffReview } from '../../../packages/experimental/security-profile/src/review/handoff.mjs'
+import { parseReviewEnvelope } from '../src/review/review-envelope.mjs'
+import { commandFingerprint, parseAdoptionReview } from '../src/review/adoption.mjs'
+import { parseCompletionReview } from '../src/review/completion.mjs'
+import { parseHandoffReview } from '../src/review/handoff.mjs'
 
 const fence = (value: object, suffix = '') => '```json\n' + JSON.stringify(value, null, 2) + '\n```' + (suffix ? '\n' + suffix : '')
 const minimal = { decision: 'observe', rationale: 'Read the original field before interpreting the aggregate.', evidenceRefs: ['source'] }
@@ -60,11 +60,11 @@ describe('review envelopes retain domain validation', () => {
     { name: 'completion', value: completion, parse: (answer: string) => parseCompletionReview(answer, packet) },
     { name: 'handoff', value: handoff, parse: (answer: string) => parseHandoffReview(answer, packet) },
   ]
-  it.each(readers)('retains a complete $name decision followed by explanation', reader => {
+  it.each(readers)('retains a complete $name decision followed by explanation', (reader) => {
     expect(reader.parse(fence(reader.value, explanation))).toMatchObject({ status: 'reviewed', scientificallyVerified: false,
       decision: reader.value.decision, evidenceRefs: ['source'] })
   })
-  it.each(readers)('keeps missing fields, unexpected fields and multiple $name candidates unreviewed', reader => {
+  it.each(readers)('keeps missing fields, unexpected fields and multiple $name candidates unreviewed', (reader) => {
     for (const answer of [fence({}, explanation), fence({ ...reader.value, extraDecision: 'allow' }, explanation),
       fence(reader.value) + '\n' + fence(reader.value), fence({ ...reader.value, evidenceRefs: [] }, explanation)]) {
       expect(reader.parse(answer).status).toBe('unreviewed')

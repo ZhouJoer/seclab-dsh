@@ -37,9 +37,8 @@
     - id: research-interpretation-fixture
       name: './fixture.mjs'
     - id: research-interpretation-review
-      name: '../../../.dsh/flare-context-study/direction-review/index.mjs'
+      name: '../../../packages/experimental/security-profile/review-tests/review.mjs'
       config:
-        enabled: true
         workspace: !!js process.cwd()
         provider: deepseek-official
         model: deepseek-v4-flash

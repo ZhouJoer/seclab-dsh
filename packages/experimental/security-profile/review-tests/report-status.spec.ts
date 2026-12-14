@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { reportAcceptance } from '../../../packages/experimental/security-profile/src/review/report-status.mjs'
-import { reportNeedsCorrection } from '../../../packages/experimental/security-profile/src/review/report-delivery.mjs'
+import { reportAcceptance } from '../src/review/report-status.mjs'
+import { reportNeedsCorrection } from '../src/review/report-delivery.mjs'
 
 const user = (seq: number, kind = 'user') => ({ seq, type: 'user/message', data: { source: { kind } } })
 const call = (seq: number, callId: string, name: string, args: object = {}) =>
@@ -9,7 +9,7 @@ const result = (seq: number, callId: string, value: object | string, callSeq: nu
   seq, sourceEventSeqs: [callSeq], type: 'tool/result',
   data: { message: { toolCallId: callId, isError: code !== undefined,
     content: [{ type: 'text', text: typeof value === 'string' ? value : (code ? 'Error: ' : '') + JSON.stringify(value) }] },
-    ...code ? { error: { name: 'HarnessError', code } } : {} },
+  ...code ? { error: { name: 'HarnessError', code } } : {} },
 })
 const status = (...events: object[]) => reportAcceptance({ snapshotEvents: () => events })
 const committed = { committed: true, revision: 54, changed: [], totalChanged: 0, hasMore: false }
@@ -29,7 +29,7 @@ describe('qualification of unaccepted reports', () => {
     '**结果已取得，验收未确认** —— 等待正式回执。\r\n## 已有观察：\r\n### 数据\r\n#### 首批\r\n三行均通过。\r\n' + gap,
     '部分完成——已核对首批。\n已有观察——三行均通过。\n剩余缺口—其余两批尚未核对。',
     'Partial completion–one batch checked.\n## Observations\n### First batch\nThree rows passed.\n## Remaining gap\nTwo batches remain.',
-  ])('accepts a scoped draft and revision with concrete details', text => {
+  ])('accepts a scoped draft and revision with concrete details', (text) => {
     expect(reportNeedsCorrection(pending, text)).toBe(false)
     expect(reportNeedsCorrection(pending, text, true)).toBe(false)
   })
@@ -45,7 +45,7 @@ describe('qualification of unaccepted reports', () => {
     observations + '\n## 剩余缺口\n### 验收\n---\n## 其他说明\n三行通过。',
     observations + '\n## 剩余缺口\n# 附件\n只有第一批。',
     observations + '\n' + gap + '\n结论——任务已完成。',
-  ])('rejects empty or conflicting sections without borrowing adjacent text', text => {
+  ])('rejects empty or conflicting sections without borrowing adjacent text', (text) => {
     expect(reportNeedsCorrection(pending, '部分完成——核对首批。\n' + text, true)).toBe(true)
   })
 })
@@ -66,7 +66,7 @@ describe('report acceptance for the current user request', () => {
     expect(receipt).toEqual({ kind: 'unaccepted', userSeq: 12, resultSeq: 510, gap: expect.stringContaining('策略未启用') })
   })
 
-  it.each(['security_complete', 'security_command'])('accepts a committed %s outcome after rejection', name => {
+  it.each(['security_complete', 'security_command'])('accepts a committed %s outcome after rejection', (name) => {
     expect(status(user(10), call(11, 'first', 'security_complete'), result(12, 'first', policy, 11, required),
       call(13, 'retry', name, name === 'security_command' ? command('complete-task') : {}), result(14, 'retry', committed, 13),
       call(15, 'notes', 'premise_check', { action: 'save' }), result(16, 'notes', saved, 15)))

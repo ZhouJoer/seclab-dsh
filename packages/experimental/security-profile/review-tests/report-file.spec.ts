@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { reportFileConflict } from '../../../packages/experimental/security-profile/src/review/report-file.mjs'
+import { reportFileConflict } from '../src/review/report-file.mjs'
 
 const checkpoint = { kind: 'checkpoint', userSeq: 2, resultSeq: 8, gap: 'Whole-inventory coverage remains open.' }
 const unaccepted = { ...checkpoint, kind: 'unaccepted' }
@@ -17,7 +17,7 @@ describe('acceptance status in report file operations', () => {
     write('delivery/inventory.MARKDOWN', '# Reconciliation report\n\nThe objective has been completed.'),
     write(named, '# Report\n\n' + qualified + '\n\n**最终数据**：11'),
     write(named, '# 任务已完成\n\n' + qualified),
-  ])('rejects explicit endpoint claims in either language under a checkpoint', input => {
+  ])('rejects explicit endpoint claims in either language under a checkpoint', (input) => {
     expect(reportFileConflict(input, checkpoint)).toContain('r8')
   })
 
@@ -52,7 +52,7 @@ describe('acceptance status in report file operations', () => {
     write('报告模板.md', '# 模板\n\n最终数据：X'),
     write('report.js', '# Report\n\nFinal result: 11'),
     { name: 'pwsh', arguments: { file_path: named, content: 'Final result: 11' } },
-  ])('leaves ordinary files, reference templates and other tools alone', input => {
+  ])('leaves ordinary files, reference templates and other tools alone', (input) => {
     expect(reportFileConflict(input, unaccepted)).toBeUndefined()
   })
 

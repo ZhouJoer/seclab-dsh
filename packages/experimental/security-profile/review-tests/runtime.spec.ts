@@ -2,7 +2,7 @@ import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as NativeRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { defineContentToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { readFileSync } from 'node:fs'
-import { mkdtemp, mkdir, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { resolve, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -24,13 +24,13 @@ import Fs from '@deepseek-ai/dsh-fs-local'
 import WorkingDirectory from '@deepseek-ai/dsh-working-directory'
 import Subagents from '@deepseek-ai/dsh-subagent'
 import Helper from '@deepseek-ai/dsh-helper'
-import { MockAdapter, textResponse, toolCallResponse, maxTokensResponse } from '../../../packages/core/agent-loop/tests/mock-adapter.ts'
-import * as Review from './index.mjs'
-import * as ProfileReview from '../../../packages/experimental/security-profile/src/review.ts'
+import { MockAdapter, textResponse, toolCallResponse, maxTokensResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
+import * as Review from './review.mjs'
+import * as ProfileReview from '../src/review.ts'
 
 const cleanup: Array<() => Promise<void>> = []
 afterEach(async () => { for (const dispose of cleanup.splice(0).reverse()) await dispose() })
-const artifacts = resolve('.dsh/flare-context-study/direction-review/artifacts')
+const artifacts = resolve('.artifacts/security-review')
 const raw = 'ORIGINAL_DATA: sample=(2,4,6), excludedRows=unknown'
 class AnalysisPhaseFixture extends Service {
   phase: 'exploring' | 'closing' | 'finalizing' = 'exploring'
@@ -80,6 +80,7 @@ async function setup(script: ConstructorParameters<typeof MockAdapter>[0], overr
   reviewMethod: 'local' | 'model' | 'combined' = 'model', preset?: 'security' | 'standard') {
   await mkdir(artifacts, { recursive: true })
   const root = await mkdtemp(join(artifacts, 'premise-'))
+  cleanup.push(() => rm(root, { recursive: true, force: true }))
   const ctx = new Context()
   cleanup.push(() => ctx.fiber.dispose())
   ctx.baseUrl = pathToFileURL(root).href + '/'
@@ -90,7 +91,7 @@ async function setup(script: ConstructorParameters<typeof MockAdapter>[0], overr
     helper: Helper, 'agent-loop': AgentLoop, presets: AgentPresets, direction: preset ? ProfileReview : Review, 'analysis-phase': AnalysisPhaseFixture,
     shell: ShellFixture, 'shell-env': ShellEnv, pwsh: ToolPwsh }
   for (const [key, module] of Object.entries(modules)) ctx.loader.builtins[key] = module
-  const config = { ...preset ? {} : { enabled: true, workspace: root, provider: 'mock', model: 'flash-review' },
+  const config = { ...preset ? {} : { workspace: root, provider: 'mock', model: 'flash-review' },
     checkTools: ['evaluate'], adoptionTools: ['evaluate', 'pwsh'], minConsultationIntervalMs: 0, recoveryEnabled: false,
     adoptionReviewEnabled: false, handoffReviewEnabled: false, ...overrides }
   const plain = ['llm', 'sessions', 'projections', 'system-prompt', 'tools', 'native', 'agents', 'fs', 'working-directory', 'subagents', 'shell', 'shell-env', 'pwsh']
@@ -111,7 +112,7 @@ async function setup(script: ConstructorParameters<typeof MockAdapter>[0], overr
   const sessionId = SessionId('review-parent')
   const agent = preset ? (await ctx.agents.create({
     sessionId, agentOptions, meta: { cwd: root, agentPreset: preset },
-    setup: async owner => { await ctx.agentPresets.mount(owner, preset) },
+    setup: async (owner) => { await ctx.agentPresets.mount(owner, preset) },
   })).agent : await ctx.agentLoop.create(sessionId, agentOptions, { cwd: root })
   if (ctx.helper.state(agent).reviewMethod !== undefined && reviewMethod !== 'local')
     agent.session.append('helper/policy', { enabled: true, mode: 'proactive', reviewMethod })
@@ -124,7 +125,7 @@ async function setup(script: ConstructorParameters<typeof MockAdapter>[0], overr
     }, additionalProperties: false } } }, execute: async () => [{ type: 'text', text: JSON.stringify({ committed: true, revision: ++hooks.completions }) }] }))
   ctx.tools.register(defineTool({ name: 'evaluate', description: 'Execute a controlled measurement',
     parameters: { attempt: { type: 'number' } }, output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
-    execute: async args => {
+    execute: async (args) => {
       await hooks.onCheck(args.attempt); if (hooks.fail) throw new Error('measurement process failed')
       return hooks.withMetadata ? { kind: 'foreground', ...shellResult({ stdout: { text: hooks.evaluation, truncated: false }, ...hooks.execution }) }
         : { output: hooks.evaluation }
@@ -136,7 +137,7 @@ async function setup(script: ConstructorParameters<typeof MockAdapter>[0], overr
     execute: async () => ({ setupOnly: true }) }))
   ctx.tools.register(defineContentToolFixture({ name: 'write', description: 'Write a complete local analysis script.',
     parameters: { file_path: { type: 'string' }, content: { type: 'string' }, attempt: { type: 'number' } },
-    execute: async args => {
+    execute: async (args) => {
       if (args.file_path !== undefined && args.content !== undefined) await writeFile(args.file_path, args.content)
       return [{ type: 'text', text: 'WRITE_COMPLETED' }]
     } }))
@@ -151,11 +152,6 @@ async function setup(script: ConstructorParameters<typeof MockAdapter>[0], overr
       } }))
   }
   const start = () => agent.followup(createUserMessage({ content: [{ type: 'text', text: 'USER_TASK_CANARY. Assess the supplied dataset.' }], source: { kind: 'user' } }))
-  cleanup.push(async () => {
-    await writeFile(join(root, 'requests.json'), JSON.stringify(adapter.requests.map(r => ({ model: r.model, reasoningEffort: r.reasoningEffort,
-      maxTokens: r.maxTokens, tools: r.tools, messages: r.messages })), null, 2))
-    await writeFile(join(root, 'events.json'), JSON.stringify(agent.session.snapshotEvents(), null, 2))
-  })
   const analysisPhase = ctx.get('securityWorkbench')
   if (!(analysisPhase instanceof AnalysisPhaseFixture)) throw new Error('Missing phase fixture')
   const shell = ctx.get('shell')
@@ -184,7 +180,7 @@ function responses(f: Fixture) {
   const events = f.agent.session.snapshotEvents()
   const ids = new Set(events.flatMap(e => e.type === 'tool/call' && e.data.name === 'premise_check' ? [e.data.callId] : []))
   return events.filter(e => e.type === 'tool/result' && ids.has(e.data.message.toolCallId) && !e.data.message.isError)
-    .map(e => {
+    .map((e) => {
       if (e.type !== 'tool/result') throw new Error('Unexpected event')
       return JSON.parse(e.data.message.content.filter(c => c.type === 'text').map(c => c.text).join('\n'))
     })
@@ -238,7 +234,7 @@ const experimentVerdict = (decision: 'check-required' | 'observe' | 'supported',
   evidenceRefs, ...decision === 'check-required' ? { nextCheck: 'Measure one original entry before interpreting the full scan.', check } : {} })
 const experimentNotices = (f: Fixture) => f.agent.session.snapshotEvents().filter(event => event.type === 'user/message'
   && event.data.source.kind === 'helper-checkpoint' && event.data.source.summary === 'Generated experiment review')
-const experimentNoticeValues = (f: Fixture) => experimentNotices(f).map(event => {
+const experimentNoticeValues = (f: Fixture) => experimentNotices(f).map((event) => {
   if (event.type !== 'user/message') throw new Error('Missing experiment notice')
   return JSON.parse(event.data.content.filter(block => block.type === 'text').map(block => block.text).join('\n'))
 })
@@ -249,7 +245,7 @@ describe('experiment interpretation through the real loop', () => {
   const decision = (f: Fixture, id: string, explanation = 'Every decoded row has a zero field, so discard this candidate format.') =>
     toolCallResponse(id, 'write', { file_path: join(f.root, 'next.py'), content: 'discard_candidate = True\n' }, explanation)
 
-  it.each([0, 1])('bounds optional combined reviews at %i and ignores an unrelated observation', async limit => {
+  it.each([0, 1])('bounds optional combined reviews at %i and ignores an unrelated observation', async (limit) => {
     let f: Fixture
     const steps: ConstructorParameters<typeof MockAdapter>[0] = [toolCallResponse('source-id', 'native_observe', {}),
       () => writeScript(f, 'first-code', 22),
@@ -270,7 +266,7 @@ describe('experiment interpretation through the real loop', () => {
     expect(stopReasons(f)).toEqual(['completed'])
   })
 
-  it.each(['说明这个方向有问题，换一个候选布局。', 'The zero fields point towards a different record layout.'])('reviews an adjacent interpretation without requiring fixed words: %s', async explanation => {
+  it.each(['说明这个方向有问题，换一个候选布局。', 'The zero fields point towards a different record layout.'])('reviews an adjacent interpretation without requiring fixed words: %s', async (explanation) => {
     let f: Fixture
     f = await setup([toolCallResponse('native', 'native_observe', {}), () => writeScript(f, 'produce-code', 20),
       () => toolCallResponse('produce', 'pwsh', scriptOperation(f)), () => decision(f, 'dependent', explanation),
@@ -281,7 +277,7 @@ describe('experiment interpretation through the real loop', () => {
     expect(executedResult(f, 'dependent').data.message.isError).toBe(true)
   })
 
-  it.each([true, false])('uses earlier native observations only for the file mapped to the current measurement (same asset: %s)', async sameAsset => {
+  it.each([true, false])('uses earlier native observations only for the file mapped to the current measurement (same asset: %s)', async (sameAsset) => {
     let f: Fixture
     const steps: ConstructorParameters<typeof MockAdapter>[0] = [toolCallResponse('earlier-native', 'native_observe', { assetId: 'asset-original' }),
       textResponse('Original fields recorded; the measurement is still pending.'),
@@ -379,7 +375,7 @@ describe('experiment interpretation through the real loop', () => {
     expect(events.filter(event => event.type === 'helper/auto-end')).toHaveLength(1)
   })
 
-  it.each(['no-explanation', 'ordinary-read'] as const)('does not turn %s into a paid adoption decision', async mode => {
+  it.each(['no-explanation', 'ordinary-read'] as const)('does not turn %s into a paid adoption decision', async (mode) => {
     let f: Fixture
     f = await setup([toolCallResponse('native', 'native_observe', {}), () => writeScript(f, 'produce-code', 20),
       () => toolCallResponse('produce', 'pwsh', scriptOperation(f)), () => mode === 'ordinary-read'
@@ -448,7 +444,7 @@ describe('experiment interpretation through the real loop', () => {
     for (const index of [0, 1, 2]) expect(executedResult(f, 'write-' + index).data.message.isError).toBe(false)
   })
 
-  it.each(['steer', 'cancel'] as const)('does not execute a proposed adoption after %s during interpretation review', async mode => {
+  it.each(['steer', 'cancel'] as const)('does not execute a proposed adoption after %s during interpretation review', async (mode) => {
     let f: Fixture
     f = await setup([toolCallResponse('native', 'native_observe', {}), () => writeScript(f, 'produce-code', 20),
       () => toolCallResponse('produce', 'pwsh', scriptOperation(f)), () => decision(f, 'never-written'), 'hang-slow',
@@ -480,7 +476,9 @@ describe('automatic generated-script review through the real loop', () => {
     expect(executedResult(f, 'small-check').data.message.isError).toBe(false)
     expect(executedResult(f, 'allowed').data.message.isError).toBe(false)
     expect(executedResult(f, 'executed-version-again').data.message.isError).toBe(false)
-    expect(f.shell.requests.map(request => request.command)).toEqual([smallFieldCheck.command, scriptOperation(f).command, scriptOperation(f).command])
+    expect(f.shell.requests.map(request => request.command)).toEqual([
+      smallFieldCheck.command, scriptOperation(f).command, scriptOperation(f).command,
+    ])
     expect(calls(f)).toHaveLength(2)
     const reviews = f.adapter.requests.filter(request => request.model === 'flash-review')
     expect(reviews).toHaveLength(2)
@@ -509,7 +507,7 @@ describe('automatic generated-script review through the real loop', () => {
     expect(f.analysisPhase.saves).toBe(0)
   })
 
-  it.each(['observe', 'supported'] as const)('admits an independent %s result and does not re-review an executed version', async decision => {
+  it.each(['observe', 'supported'] as const)('admits an independent %s result and does not re-review an executed version', async (decision) => {
     let f: Fixture
     f = await setup([toolCallResponse('native', 'native_observe', {}), () => writeScript(f, 'script-write', 24),
       () => toolCallResponse('first', 'pwsh', scriptOperation(f)), textResponse(JSON.stringify(experimentVerdict(decision))),
@@ -521,7 +519,7 @@ describe('automatic generated-script review through the real loop', () => {
     expect(calls(f)).toHaveLength(1)
   })
 
-  it.each(['no-adapter', 'echo', 'directory'] as const)('does not review %s work as a generated experiment', async mode => {
+  it.each(['no-adapter', 'echo', 'directory'] as const)('does not review %s work as a generated experiment', async (mode) => {
     let f: Fixture
     f = await setup([...mode === 'no-adapter' ? [] : [toolCallResponse('native', 'native_observe', {})],
       () => writeScript(f, 'script-write', 20), () => toolCallResponse('ordinary', 'pwsh', mode === 'no-adapter' ? scriptOperation(f)
@@ -537,8 +535,8 @@ describe('automatic generated-script review through the real loop', () => {
     let f: Fixture
     f = await setup([toolCallResponse('native', 'native_observe', {}), () => toolCallResponse('script-write', 'write', {
       file_path: join(f.root, 'analyze.py'), content: analysisCode(20) + '# synthetic source context\n'.repeat(200) }),
-      () => toolCallResponse('oversized', 'pwsh', scriptOperation(f)), toolCallResponse('read-after-budget', 'read_data', {}),
-      toolCallResponse('small-check', 'pwsh', smallFieldCheck), textResponse('The large script remains unreviewed; the small observation completed.')],
+    () => toolCallResponse('oversized', 'pwsh', scriptOperation(f)), toolCallResponse('read-after-budget', 'read_data', {}),
+    toolCallResponse('small-check', 'pwsh', smallFieldCheck), textResponse('The large script remains unreviewed; the small observation completed.')],
     { ...automaticExperimentConfig, automaticExperimentMaxRequestBytes: 2000 })
     f.start(); await f.agent.whenIdle()
     expect(executedResult(f, 'oversized').data.message.isError).toBe(false)
@@ -551,7 +549,7 @@ describe('automatic generated-script review through the real loop', () => {
     expect(f.shell.requests.map(request => request.command)).toEqual([scriptOperation(f).command, smallFieldCheck.command])
   })
 
-  it.each([2, 3])('keeps independent measurements running past the %i premise review allowance', async limit => {
+  it.each([2, 3])('keeps independent measurements running past the %i premise review allowance', async (limit) => {
     let f: Fixture
     const script: ConstructorParameters<typeof MockAdapter>[0] = [toolCallResponse('native', 'native_observe', {})]
     for (let version = 1; version <= 5; version++) {
@@ -575,7 +573,7 @@ describe('automatic generated-script review through the real loop', () => {
   })
 
   it.each(['token-budget', 'invalid-json', 'truncated'] as const)(
-    'records %s as missing automatic coverage rather than denying an unregistered experiment', async mode => {
+    'records %s as missing automatic coverage rather than denying an unregistered experiment', async (mode) => {
       let f: Fixture
       const paid = mode === 'invalid-json' || mode === 'truncated'
       f = await setup([toolCallResponse('native', 'native_observe', {}), () => writeScript(f, 'script-write', 24),
@@ -610,7 +608,7 @@ describe('automatic generated-script review through the real loop', () => {
   })
 
   it.each(['check-required', 'insufficient-evidence', 'proposal-only'] as const)(
-    'retains an existing %s concern after a new local check exhausts the consultation budget', async decision => {
+    'retains an existing %s concern after a new local check exhausts the consultation budget', async (decision) => {
       let f: Fixture
       const verdict = decision === 'insufficient-evidence'
         ? { decision, rationale: 'The selected original rows do not establish the width for this input.', evidenceRefs: ['native'],
@@ -635,7 +633,7 @@ describe('automatic generated-script review through the real loop', () => {
       expect(experimentNotices(f)).toEqual([])
     })
 
-  it.each(['budget', 'failed-review'] as const)('keeps explicit dependent adoption blocked by %s', async mode => {
+  it.each(['budget', 'failed-review'] as const)('keeps explicit dependent adoption blocked by %s', async (mode) => {
     let f: Fixture
     f = await setup([toolCallResponse('native', 'native_observe', {}), () => writeScript(f, 'write-dependent', 24),
       () => toolCallResponse('register', 'premise_check', { action: 'save', phase: 'assessment', title: 'Dependent population exclusion',
@@ -657,7 +655,7 @@ describe('automatic generated-script review through the real loop', () => {
     expect(experimentNotices(f)).toEqual([])
   })
 
-  it.each(['steer', 'cancel'] as const)('does not run the proposed script after %s during review', async mode => {
+  it.each(['steer', 'cancel'] as const)('does not run the proposed script after %s during review', async (mode) => {
     let f: Fixture
     f = await setup([toolCallResponse('native', 'native_observe', {}), () => writeScript(f, 'script-write', 20),
       () => toolCallResponse('never-executed', 'pwsh', scriptOperation(f)), 'hang-slow', textResponse('The new user request takes priority.')], automaticExperimentConfig)
@@ -673,7 +671,7 @@ describe('automatic generated-script review through the real loop', () => {
     if (mode === 'steer') expect(JSON.stringify(f.adapter.requests.at(-1)?.messages)).toContain('Use a different input.')
   })
 
-  it.each([true, false])('keeps execution ownership when human steering arrives before the tool hook (owned script: %s)', async owned => {
+  it.each([true, false])('keeps execution ownership when human steering arrives before the tool hook (owned script: %s)', async (owned) => {
     let f: Fixture
     f = await setup([toolCallResponse('native', 'native_observe', {}), () => writeScript(f, 'script-write', 20), () => {
       f.agent.steer(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Stop using this input; inspect the new dataset.' }] }))
@@ -714,7 +712,7 @@ describe('automatic generated-script review through the real loop', () => {
 
 describe('automatic adoption and partial handoff through the real loop', () => {
   it('shows check-first guidance, negative-result adoption, and action-specific fields in the actual model request', async () => {
-    const f = await setup([options => {
+    const f = await setup([(options) => {
       const text = options.messages.flatMap(message => message.content).filter(block => block.type === 'text').map(block => block.text).join('\n')
       expect(text).toContain('Run the smallest discriminating check directly')
       expect(text).toContain('these small checks need no premise_check registration or Advisor')
@@ -750,14 +748,14 @@ describe('automatic adoption and partial handoff through the real loop', () => {
     let f: Fixture
     f = await setup([toolCallResponse('source-sample', 'read_data', { path: 'synthetic-data.bin' }),
       toolCallResponse('find-source', 'premise_check', { action: 'inspect' }), () => {
-      const payload = executedResult(f, 'find-source').data.message.content
-      const metadata = payload.filter(block => block.type === 'text').map(block => block.text).join('\n')
-      const { evidence: [source] } = JSON.parse(metadata)
-      expect(source).toMatchObject({ callId: 'source-sample', locator: { path: 'synthetic-data.bin' } })
-      expect(metadata).not.toContain(raw)
-      return toolCallResponse('save-source', 'premise_check', { action: 'save', phase: 'surface', title: 'Partial source observation',
-        observations: [{ ref: source.callId }], interpretation: 'Sample coverage remains incomplete.', nextCheck: 'Read the remaining source rows.' })
-    }, textResponse('Saved the original source and its limited coverage.')], adoptionConfig)
+        const payload = executedResult(f, 'find-source').data.message.content
+        const metadata = payload.filter(block => block.type === 'text').map(block => block.text).join('\n')
+        const { evidence: [source] } = JSON.parse(metadata)
+        expect(source).toMatchObject({ callId: 'source-sample', locator: { path: 'synthetic-data.bin' } })
+        expect(metadata).not.toContain(raw)
+        return toolCallResponse('save-source', 'premise_check', { action: 'save', phase: 'surface', title: 'Partial source observation',
+          observations: [{ ref: source.callId }], interpretation: 'Sample coverage remains incomplete.', nextCheck: 'Read the remaining source rows.' })
+      }, textResponse('Saved the original source and its limited coverage.')], adoptionConfig)
     f.start(); await f.agent.whenIdle()
     expect(executedResult(f, 'source-sample').data.message.content).toEqual([{ type: 'text', text: raw }])
     expect(executedResult(f, 'source-sample').data.message.isError).toBe(false)
@@ -779,7 +777,7 @@ describe('automatic adoption and partial handoff through the real loop', () => {
         observations: [{ ref: 'narrow-read' }], interpretation: 'All four rows might be even.',
         nextCheck: 'Read all four values.', pendingDecision: 'Exclude odd values from the transformation.',
         dependentOperation: { name: 'pwsh', arguments: dependent } }),
-      toolCallResponse('batch', 'pwsh', dependent), options => {
+      toolCallResponse('batch', 'pwsh', dependent), (options) => {
         expect(options.model).toBe('flash-review')
         expect(JSON.stringify(options.messages)).toContain('HEADER: count=4')
         expect(JSON.stringify(options.messages)).not.toContain('ARCHIVE_ERROR_CANARY')
@@ -823,7 +821,7 @@ describe('automatic adoption and partial handoff through the real loop', () => {
     expect(calls(f)).toHaveLength(0)
   })
 
-  it.each(['save', 'submit'] as const)('rejects an invalid %s registration precisely while a plain progress record remains available', async action => {
+  it.each(['save', 'submit'] as const)('rejects an invalid %s registration precisely while a plain progress record remains available', async (action) => {
     let f: Fixture
     f = await setup([...baseSteps(), () => toolCallResponse('missing-operation', 'premise_check', {
       ...(action === 'save' ? savedDecision() : submission(f, 'supported')), dependentOperation: undefined,
@@ -848,11 +846,11 @@ describe('automatic adoption and partial handoff through the real loop', () => {
     expect(calls(f)).toHaveLength(0)
   })
 
-  it.each(['text', 'matching-check-object'] as const)('checks a confidently saved premise before batch execution and admits the exact proposed measurement (nextCheck: %s)', async nextCheckFormat => {
+  it.each(['text', 'matching-check-object'] as const)('checks a confidently saved premise before batch execution and admits the exact proposed measurement (nextCheck: %s)', async (nextCheckFormat) => {
     const order: string[] = []
     let f: Fixture
     f = await setup([...baseSteps(), toolCallResponse('save', 'premise_check', savedDecision()),
-      toolCallResponse('batch-blocked', 'evaluate', { attempt: 2 }), options => {
+      toolCallResponse('batch-blocked', 'evaluate', { attempt: 2 }), (options) => {
         const started = f.agent.session.snapshotEvents().findLast(event => event.type === 'helper/auto-start')
         if (started?.type !== 'helper/auto-start' || !started.data.question?.context) throw new Error('Missing adoption review context')
         const context = JSON.parse(started.data.question.context)
@@ -865,13 +863,13 @@ describe('automatic adoption and partial handoff through the real loop', () => {
         const verdict = adoptionVerdict('check-required')
         return textResponse(JSON.stringify({ ...verdict, ...nextCheckFormat === 'matching-check-object' ? { nextCheck: verdict.check } : {} }))
       }, toolCallResponse('minimal-check', 'evaluate', { attempt: 1 }),
-      toolCallResponse('batch-allowed', 'evaluate', { attempt: 2 }), options => {
+      toolCallResponse('batch-allowed', 'evaluate', { attempt: 2 }), (options) => {
         order.push('review-supported')
         expect(options.model).toBe('flash-review')
         expect(JSON.stringify(options.messages)).toContain('FULL_SCAN: 4 rows, all even')
         return textResponse(JSON.stringify(adoptionVerdict('supported', ['raw', 'minimal-check'])))
       }, textResponse('The full scan supports this bounded batch.')], adoptionConfig)
-    f.hooks.onCheck = attempt => {
+    f.hooks.onCheck = (attempt) => {
       order.push('execute-' + String(attempt ?? 'sample'))
       if (attempt === 1) f.hooks.evaluation = 'FULL_SCAN: 4 rows, all even'
     }
@@ -894,7 +892,7 @@ describe('automatic adoption and partial handoff through the real loop', () => {
       toolCallResponse('sample-batch', 'evaluate', { attempt: 2 }), textResponse(JSON.stringify(adoptionVerdict('supported'))),
       textResponse('Only the observed sample is covered.')], adoptionConfig)
     const executed: Array<number | undefined> = []
-    f.hooks.onCheck = attempt => { executed.push(attempt) }
+    f.hooks.onCheck = (attempt) => { executed.push(attempt) }
     f.start(); await f.agent.whenIdle()
     expect(executed).toEqual([undefined, 2])
     expect(executedResult(f, 'sample-batch').data.message.isError).toBe(false)
@@ -908,7 +906,7 @@ describe('automatic adoption and partial handoff through the real loop', () => {
       ...later.map(item => toolCallResponse(item.id, 'evaluate', { attempt: item.attempt })),
       textResponse('The recorded sample scope is unchanged; the population remains unverified.')], adoptionConfig)
     const executed: Array<number | undefined> = []
-    f.hooks.onCheck = attempt => { executed.push(attempt) }
+    f.hooks.onCheck = (attempt) => { executed.push(attempt) }
     f.start(); await f.agent.whenIdle()
     expect(executed).toEqual([undefined, 2, ...later.map(item => item.attempt)])
     expect(['first-batch', ...later.map(item => item.id)].map(id => executedResult(f, id).data.message.isError)).toEqual(Array(21).fill(false))
@@ -925,7 +923,7 @@ describe('automatic adoption and partial handoff through the real loop', () => {
       textResponse('The recorded decision is unchanged; the additional output remains available in the tool record.')],
     { ...adoptionConfig, maxRequestBytes })
     const executed: Array<number | undefined> = []
-    f.hooks.onCheck = attempt => {
+    f.hooks.onCheck = (attempt) => {
       executed.push(attempt)
       if (attempt === 3) f.hooks.evaluation = 'ADDITIONAL_OUTPUT: ' + 'x'.repeat(maxRequestBytes + 1)
       if (attempt === 4) f.hooks.evaluation = 'LATER_SCRIPT_COMPLETED'
@@ -947,7 +945,7 @@ describe('automatic adoption and partial handoff through the real loop', () => {
     { ...adoptionConfig, maxRequestBytes })
     f.hooks.evaluation = 'UNREVIEWED_OUTPUT: ' + 'x'.repeat(maxRequestBytes + 1)
     const executed: Array<number | undefined> = []
-    f.hooks.onCheck = attempt => { executed.push(attempt) }
+    f.hooks.onCheck = (attempt) => { executed.push(attempt) }
     f.start(); await f.agent.whenIdle()
     expect(responses(f)).toMatchObject([{ status: 'saved', scientificallyVerified: false }])
     expect(executed).toEqual([undefined])
@@ -964,13 +962,13 @@ describe('automatic adoption and partial handoff through the real loop', () => {
         return textResponse(JSON.stringify({ ...adoptionVerdict('observe'),
           rationale: 'Collecting another sample does not depend on the population parity claim.' }))
       }, toolCallResponse('save-batch', 'premise_check', { ...savedDecision(), observations: [{ ref: 'raw' }, { ref: 'collect-check' }] }),
-      toolCallResponse('dependent-batch', 'evaluate', { attempt: 2 }), options => {
+      toolCallResponse('dependent-batch', 'evaluate', { attempt: 2 }), (options) => {
         order.push('review-check-required')
         expect(options.model).toBe('flash-review')
         expect(JSON.stringify(options.messages)).toContain('ANOTHER_SAMPLE: one even row; full population coverage remains unknown')
         return textResponse(JSON.stringify(adoptionVerdict('check-required', ['raw', 'collect-check'])))
       }, textResponse('The collection succeeded, but excluding odd population rows is still unsupported.')], adoptionConfig)
-    f.hooks.onCheck = attempt => {
+    f.hooks.onCheck = (attempt) => {
       order.push('execute-' + String(attempt ?? 'sample'))
       if (attempt === 1) f.hooks.evaluation = 'ANOTHER_SAMPLE: one even row; full population coverage remains unknown'
     }
@@ -996,7 +994,7 @@ describe('automatic adoption and partial handoff through the real loop', () => {
       toolCallResponse('dependent-batch', 'evaluate', { attempt: 2 }),
       textResponse('The original interpretation remains unverified.')],
     { ...adoptionConfig, minConsultationIntervalMs: 3600000 })
-    f.hooks.onCheck = attempt => { order.push(attempt) }
+    f.hooks.onCheck = (attempt) => { order.push(attempt) }
     f.start(); await f.agent.whenIdle()
     expect(order).toEqual([undefined, 1, 3])
     expect(executedResult(f, 'header-check').data.message.isError).toBe(false)
@@ -1013,7 +1011,7 @@ describe('automatic adoption and partial handoff through the real loop', () => {
       toolCallResponse('changed-batch', 'evaluate', { attempt: 3 }), textResponse(JSON.stringify(adoptionVerdict('check-required'))),
       textResponse('Only the first registered operation completed.')], adoptionConfig)
     const executed: Array<number | undefined> = []
-    f.hooks.onCheck = attempt => { executed.push(attempt) }
+    f.hooks.onCheck = (attempt) => { executed.push(attempt) }
     f.start(); await f.agent.whenIdle()
     expect(executedResult(f, 'first-batch').data.message.isError).toBe(false)
     expect(executedResult(f, 'changed-batch').data.message.isError).toBe(true)
@@ -1028,7 +1026,7 @@ describe('automatic adoption and partial handoff through the real loop', () => {
       toolCallResponse('population-batch', 'evaluate', { attempt: 2 }), textResponse(JSON.stringify(adoptionVerdict('check-required'))),
       textResponse('The broader population claim still requires a distinguishing measurement.')], adoptionConfig)
     const executed: Array<number | undefined> = []
-    f.hooks.onCheck = attempt => { executed.push(attempt) }
+    f.hooks.onCheck = (attempt) => { executed.push(attempt) }
     f.start(); await f.agent.whenIdle()
     expect(executed).toEqual([undefined, 2])
     expect(executedResult(f, 'sample-batch').data.message.isError).toBe(false)
@@ -1046,7 +1044,7 @@ describe('automatic adoption and partial handoff through the real loop', () => {
       toolCallResponse('execute-b', 'evaluate', { attempt: 3 }), textResponse(JSON.stringify(adoptionVerdict('check-required'))),
       textResponse('Both registered operations remain unexecuted pending checks.')], adoptionConfig)
     const executed: Array<number | undefined> = []
-    f.hooks.onCheck = attempt => { executed.push(attempt) }
+    f.hooks.onCheck = (attempt) => { executed.push(attempt) }
     f.start(); await f.agent.whenIdle()
     expect(executed).toEqual([undefined])
     expect(executedResult(f, 'execute-a').data.message.isError).toBe(true)
@@ -1075,7 +1073,7 @@ describe('automatic adoption and partial handoff through the real loop', () => {
       { id: 'parallel-batch', name: 'evaluate', arguments: { attempt: 2 } },
     ]), textResponse('Save and await the review before batch work.')], adoptionConfig)
     const executed: Array<number | undefined> = []
-    f.hooks.onCheck = attempt => { executed.push(attempt) }
+    f.hooks.onCheck = (attempt) => { executed.push(attempt) }
     f.start(); await f.agent.whenIdle()
     expect(executed).toEqual([undefined])
     expect(JSON.stringify(executedResult(f, 'parallel-batch'))).toContain('先单独保存')
@@ -1119,7 +1117,7 @@ describe('automatic adoption and partial handoff through the real loop', () => {
       return toolCallResponse('superseded-operation', 'evaluate', { attempt })
     }, textResponse('The new instruction takes precedence; no dependent operation was executed.')], adoptionConfig)
     const executed: Array<number | undefined> = []
-    f.hooks.onCheck = attempt => { executed.push(attempt) }
+    f.hooks.onCheck = (attempt) => { executed.push(attempt) }
     f.start(); await f.agent.whenIdle()
     expect(executed).toEqual(registered ? [undefined] : [undefined, attempt])
     expect(executedResult(f, 'superseded-operation').data.message.isError).toBe(registered)
@@ -1127,7 +1125,7 @@ describe('automatic adoption and partial handoff through the real loop', () => {
     expect(calls(f)).toHaveLength(0)
   })
 
-  it.each(['invalid-json', 'empty'])('does not execute a dependent operation after an %s review', async mode => {
+  it.each(['invalid-json', 'empty'])('does not execute a dependent operation after an %s review', async (mode) => {
     const f = await setup([...baseSteps(), toolCallResponse('save', 'premise_check', savedDecision()),
       toolCallResponse('batch-blocked', 'evaluate', { attempt: 2 }), textResponse(mode === 'empty' ? '' : '{"decision":"supported"'),
       textResponse('Keep the premise unverified.')], adoptionConfig)
@@ -1140,7 +1138,7 @@ describe('automatic adoption and partial handoff through the real loop', () => {
     expect(calls(f)).toHaveLength(1)
   })
 
-  it.each(['exploring', 'finalizing'] as const)('appends source-linked advice without another model delivery during %s', async phase => {
+  it.each(['exploring', 'finalizing'] as const)('appends source-linked advice without another model delivery during %s', async (phase) => {
     const original = 'Verified: every row in the population is even. The task remains incomplete.'
     const replacement = 'Observed: the three sampled rows are even; population coverage is unverified.'
     let f: Fixture
@@ -1180,7 +1178,7 @@ describe('automatic adoption and partial handoff through the real loop', () => {
       && event.data.source.kind === 'helper-checkpoint' && event.data.source.summary === 'Research handoff correction')).toBe(false)
   })
 
-  it.each(['invalid-json', 'empty'])('retains unreviewed status after an %s handoff review', async mode => {
+  it.each(['invalid-json', 'empty'])('retains unreviewed status after an %s handoff review', async (mode) => {
     const f = await setup([...baseSteps(), toolCallResponse('save', 'premise_check', savedDecision()),
       textResponse('Verified: every population row is even.'), textResponse(mode === 'empty' ? '' : 'Not a structured review.')],
     { ...adoptionConfig, adoptionReviewEnabled: false, handoffReviewEnabled: true })
@@ -1216,7 +1214,7 @@ describe('task review independently of Advisor', () => {
       .rejects.toThrow('both provider and model')
   })
 
-  it.each([undefined, 'independent'])('uses the active task route unless review specifies %s', async model => {
+  it.each([undefined, 'independent'])('uses the active task route unless review specifies %s', async (model) => {
     let f: Fixture
     f = await setup([...baseSteps(), () => toolCallResponse('submit', 'premise_check', submission(f)),
       textResponse('Sample only.'), textResponse('Run a bounded independent scan.')],
@@ -1229,7 +1227,7 @@ describe('task review independently of Advisor', () => {
     expect(JSON.stringify(reviewer?.messages)).not.toContain('USER_TASK_CANARY')
   })
 
-  it.each(['local', 'combined', 'model'] as const)('runs only the selected %s checks through final delivery', async method => {
+  it.each(['local', 'combined', 'model'] as const)('runs only the selected %s checks through final delivery', async (method) => {
     const script: ConstructorParameters<typeof MockAdapter>[0] = [...baseSteps(),
       toolCallResponse('save', 'premise_check', savedDecision('The three sampled rows are even.')),
       toolCallResponse('batch', 'evaluate', { attempt: 2 })]
@@ -1251,7 +1249,7 @@ describe('task review independently of Advisor', () => {
     expect(stopReasons(f)).toEqual(['completed'])
   })
 
-  it.each(['local', 'combined'] as const)('requires a complete original execution for single-objective %s acceptance', async method => {
+  it.each(['local', 'combined'] as const)('requires a complete original execution for single-objective %s acceptance', async (method) => {
     const f = await setup([...baseSteps(), toolCallResponse('complete', 'security_complete', manifest),
       textResponse(partialSampleReport)], {}, method)
     f.hooks.withMetadata = false
@@ -1262,7 +1260,7 @@ describe('task review independently of Advisor', () => {
     expect(f.hooks.completions).toBe(0)
   })
 
-  it.each(['inconclusive', 'contradicted', 'unbound'])('leaves a registered %s premise unusable locally', async outcome => {
+  it.each(['inconclusive', 'contradicted', 'unbound'])('leaves a registered %s premise unusable locally', async (outcome) => {
     let f: Fixture
     f = await setup([...baseSteps(), () => toolCallResponse('register', 'premise_check', outcome === 'unbound'
       ? { ...savedDecision(), observations: [] } : submission(f, outcome)),
@@ -1342,7 +1340,7 @@ describe('final report after completion assessment through the real loop', () =>
     expect(stopReasons(f)).toEqual(['completed'])
   })
 
-  it.each(['exploring', 'finalizing'] as const)('delivers a partial assistant report after two unsuccessful submissions during %s', async phase => {
+  it.each(['exploring', 'finalizing'] as const)('delivers a partial assistant report after two unsuccessful submissions during %s', async (phase) => {
     const badRef = { ...manifest, results: [{ ...manifest.results[0]!, toolCallIds: ['absent'] }] }
     let f: Fixture
     f = await setup([...baseSteps(), toolCallResponse('save', 'premise_check', checkpoint),
@@ -1364,7 +1362,8 @@ describe('final report after completion assessment through the real loop', () =>
     if (notice?.type !== 'user/message') throw new Error('Missing report correction notice')
     const instruction = notice.data.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
     expect(instruction).toMatch(/回复.*报告全文/)
-    expect(instruction).not.toMatch(/requested (?:report )?file|reconcile any earlier draft before delivering its link|(?:请|先)(?:将.{0,10})?(?:写入|保存|更新).{0,10}文件/i)
+    expect(instruction).not.toMatch(/requested (?:report )?file|reconcile any earlier draft before delivering its link/i)
+    expect(instruction).not.toMatch(/(?:请|先)(?:将.{0,10})?(?:写入|保存|更新).{0,10}文件/i)
     expect(answer(f)).toEqual([{ type: 'text', text: partialSampleReport }])
     expect(f.analysisPhase.deliveryGrants).toHaveLength(phase === 'finalizing' ? 1 : 0)
     expect(stopReasons(f)).toEqual(phase === 'finalizing' ? ['completed', 'completed'] : ['completed'])
@@ -1417,7 +1416,7 @@ describe('final report after completion assessment through the real loop', () =>
     expect(stopReasons(f)).toEqual(['completed'])
   })
 
-  it.each([true, false])('preserves a checkpoint with an explicit whole-task claim present=%s', async claimsCompletion => {
+  it.each([true, false])('preserves a checkpoint with an explicit whole-task claim present=%s', async (claimsCompletion) => {
     const scoped = '本批抽样的三行均为偶数。其他批次的覆盖率仍然未知。'
     const script = [...baseSteps(), toolCallResponse('save', 'premise_check', checkpoint),
       textResponse(claimsCompletion ? overclaim : scoped)]
@@ -1433,7 +1432,7 @@ describe('final report after completion assessment through the real loop', () =>
     expect(stopReasons(f)).toEqual(['completed'])
   })
 
-  it.each([false, true])('delivers a scoped checkpoint with alternative headings when a completion assertion is present=%s', async claimsCompletion => {
+  it.each([false, true])('delivers a scoped checkpoint with alternative headings when a completion assertion is present=%s', async (claimsCompletion) => {
     const scoped = '**部分完成**。\n**已验证观察**：首批抽样的三行均为偶数。\n**未验证假设**：其余批次是否也全为偶数尚未核实。'
     const draft = claimsCompletion ? scoped + '\n全部要求均已完成。' : scoped
     const script = [...baseSteps(), toolCallResponse('save', 'premise_check', checkpoint), textResponse(draft)]
@@ -1477,11 +1476,11 @@ describe('final report after completion assessment through the real loop', () =>
       .toMatchObject({ error: { message: expect.stringContaining('验收未确认') } })
   })
 
-  it.each(['overclaim', 'tool'] as const)('ends an unsuccessful %s correction without another attempt or tool side effects', async response => {
+  it.each(['overclaim', 'tool'] as const)('ends an unsuccessful %s correction without another attempt or tool side effects', async (response) => {
     const attempted = response === 'tool' ? toolCallResponse('forbidden-measure', 'evaluate', { attempt: 9 }) : textResponse(overclaim)
     const f = await setup([...baseSteps(), rejected(), textResponse(overclaim), attempted])
     const measurements: Array<number | undefined> = []
-    f.hooks.onCheck = attempt => { measurements.push(attempt) }
+    f.hooks.onCheck = (attempt) => { measurements.push(attempt) }
     useLocal(f)
     f.start(); await f.agent.whenIdle()
     expect(f.adapter.requests).toHaveLength(5)
@@ -1539,7 +1538,7 @@ describe('explicit premise review through the real Cordis Loader', () => {
     expect(responses(f)[0]).toMatchObject({ assessments: [], assessmentsPartial: false })
   })
 
-  it.each([3000, 24000])('bounds inspect assessments to %i bytes without displacing the evidence page or repeating long submissions', async maxRequestBytes => {
+  it.each([3000, 24000])('bounds inspect assessments to %i bytes without displacing the evidence page or repeating long submissions', async (maxRequestBytes) => {
     const body = 'ASSESSMENT_BODY_CANARY: ' + '已测量样本但未覆盖全部数据。'.repeat(220)
     const ids = Array.from({ length: 6 }, (_, i) => 'assessment-' + i + '-' + 'a'.repeat(240))
     let f: Fixture
@@ -1565,7 +1564,7 @@ describe('explicit premise review through the real Cordis Loader', () => {
     expect(calls(f)).toEqual([])
   })
 
-  it.each(['supported', 'contradicted'])('records %s without asking a model to overturn it', async outcome => {
+  it.each(['supported', 'contradicted'])('records %s without asking a model to overturn it', async (outcome) => {
     let f: Fixture
     f = await setup([...baseSteps(), () => toolCallResponse('submit', 'premise_check', submission(f, outcome)), textResponse('Follow checked evidence.')])
     f.start(); await f.agent.whenIdle()
@@ -1604,7 +1603,7 @@ describe('explicit premise review through the real Cordis Loader', () => {
     expect(f.adapter.requests.filter(request => request.model === 'flash-review')).toHaveLength(1)
   })
 
-  it.each(['local', 'combined', 'pending'] as const)('checks required items with Advisor off for %s', async mode => {
+  it.each(['local', 'combined', 'pending'] as const)('checks required items with Advisor off for %s', async (mode) => {
     const manifest = { summary: 'Rows counted.', limitations: 'Sample only.',
       results: [{ requirement: 'count', title: 'Count', result: 'Three rows.', toolCallIds: [], evidenceIds: [] }] }
     const f = await setup([...baseSteps(), toolCallResponse('complete', 'security_complete', manifest),
@@ -1663,7 +1662,7 @@ describe('explicit premise review through the real Cordis Loader', () => {
     expect(f.hooks.completions).toBe(2)
   })
 
-  it.each(['allow', 'missing-required-check'] as const)('reuses a complete %s scope review without a second model call', async decision => {
+  it.each(['allow', 'missing-required-check'] as const)('reuses a complete %s scope review without a second model call', async (decision) => {
     const manifest = { summary: 'Dataset counted.', limitations: 'Static supplied dataset only.',
       results: [{ title: 'Counts', result: 'Three sampled values are even.', toolCallIds: ['raw', 'check'], evidenceIds: [] }] }
     const verdict = { decision, rationale: decision === 'allow' ? 'All required counts are cited.' : 'The remaining source records have not been counted.',
@@ -1756,7 +1755,7 @@ describe('explicit premise review through the real Cordis Loader', () => {
     expect(JSON.stringify(result)).toContain('预留不足')
   })
 
-  it.each(['policy', 'steering', 'cancel', 'dispose'])('cancels completion review on %s without declaring completion', async mode => {
+  it.each(['policy', 'steering', 'cancel', 'dispose'])('cancels completion review on %s without declaring completion', async (mode) => {
     const manifest = { summary: 'Dataset counted.', limitations: 'Unknown remaining source.',
       results: [{ title: 'Sample', result: 'Three even rows.', toolCallIds: ['check'], evidenceIds: [] }] }
     const f = await setup([...baseSteps(), toolCallResponse('complete', 'security_complete', manifest), 'hang-slow',
@@ -1773,15 +1772,15 @@ describe('explicit premise review through the real Cordis Loader', () => {
     expect(f.ctx.agents.list()).toHaveLength(1)
   })
 
-  it.each(['missing', 'forged', 'overlap', 'not-executable', 'same-prediction', 'no-question'])('rejects %s check submissions before a paid call', async mode => {
+  it.each(['missing', 'forged', 'overlap', 'not-executable', 'same-prediction', 'no-question'])('rejects %s check submissions before a paid call', async (mode) => {
     let f: Fixture
     f = await setup([...baseSteps(), () => {
       const overrides: Record<string, unknown> = mode === 'missing' ? { checkRefs: [] }
         : mode === 'forged' ? { checkRefs: ['r999999'] }
-        : mode === 'overlap' ? { checkRefs: [resultRef(f, 'raw')] }
-        : mode === 'not-executable' ? { evidenceRefs: [resultRef(f, 'check')], checkRefs: [resultRef(f, 'raw')] }
-        : mode === 'same-prediction' ? { expectedB: 'A full scan finds zero odd values.' }
-        : { question: '' }
+          : mode === 'overlap' ? { checkRefs: [resultRef(f, 'raw')] }
+            : mode === 'not-executable' ? { evidenceRefs: [resultRef(f, 'check')], checkRefs: [resultRef(f, 'raw')] }
+              : mode === 'same-prediction' ? { expectedB: 'A full scan finds zero odd values.' }
+                : { question: '' }
       return toolCallResponse('bad', 'premise_check', submission(f, 'inconclusive', overrides))
     }, textResponse('Repair evidence first.')])
     f.start(); await f.agent.whenIdle()
@@ -1870,7 +1869,7 @@ describe('explicit premise review through the real Cordis Loader', () => {
     expect(replay.evidence.find((pair: { callId: string }) => pair.callId === 'check').execution).toMatchObject({ status: 'completed', exitCode: 0, timedOut: false })
   })
 
-  it.each(['unknown', 'background', 'aborted'])('refuses a %s canonical execution receipt', async mode => {
+  it.each(['unknown', 'background', 'aborted'])('refuses a %s canonical execution receipt', async (mode) => {
     let f: Fixture
     f = await setup([...baseSteps(), () => toolCallResponse('submit', 'premise_check', submission(f)), textResponse('Obtain a confirmed foreground result.')])
     if (mode === 'unknown') f.hooks.withMetadata = false
@@ -2022,7 +2021,7 @@ describe('explicit premise review through the real Cordis Loader', () => {
     expect(f.adapter.requests.filter(request => request.model === 'manual-large')).toHaveLength(1)
   })
 
-  it.each(['closing', 'finalizing'] as const)('refuses consultation in the %s phase', async phase => {
+  it.each(['closing', 'finalizing'] as const)('refuses consultation in the %s phase', async (phase) => {
     let f: Fixture
     f = await setup([...baseSteps(), () => { f.analysisPhase.phase = phase; return toolCallResponse('submit', 'premise_check', submission(f)) }, textResponse('Finish.')])
     f.start(); await f.agent.whenIdle()
@@ -2031,13 +2030,13 @@ describe('explicit premise review through the real Cordis Loader', () => {
   })
 
   it('keeps other workspaces and children free of the checkpoint and its policy', async () => {
-    const f = await setup([textResponse('Unrelated task.')], { workspace: resolve('.dsh/unrelated-workspace') })
+    const f = await setup([textResponse('Unrelated task.')], { workspace: resolve('.artifacts/unrelated-workspace') })
     f.start(); await f.agent.whenIdle()
     expect(f.agent.ctx.tools.get('premise_check', f.agent)).toBeUndefined()
     expect(JSON.stringify(f.adapter.requests[0]!.messages)).not.toContain('Before adopting a new premise')
   })
 
-  it.each(['policy', 'steering', 'cancel', 'dispose'])('cancels and joins a pending consultation on %s without delivering stale advice', async mode => {
+  it.each(['policy', 'steering', 'cancel', 'dispose'])('cancels and joins a pending consultation on %s without delivering stale advice', async (mode) => {
     let f: Fixture
     f = await setup([...baseSteps(), () => toolCallResponse('submit', 'premise_check', submission(f)), 'hang-slow', textResponse('Continue after cancellation.'), textResponse('New task.')])
     const started = reviewStarted(f)

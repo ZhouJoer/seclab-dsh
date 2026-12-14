@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { INTERPRETATION_REASON, identifyInterpretationProducer, interpretationCheckFromSession,
   interpretationConcernFromSession, interpretationOwnership, interpretationPacket,
-  interpretationReviewFromSession, loggedExperimentProducers, loggedProducerForCall } from '../../../packages/experimental/security-profile/src/review/experiment-interpretation.mjs'
+  interpretationReviewFromSession, loggedExperimentProducers, loggedProducerForCall } from '../src/review/experiment-interpretation.mjs'
 
 const options = { cwd: 'D:/analysis', scriptExtensions: ['.py', '.js', '.ps1', '.sh'],
   executionTools: ['pwsh', 'bash'], consumptionTools: ['write', 'edit', 'pwsh', 'bash', 'native'], interpretationSignals: [],
@@ -14,7 +14,8 @@ const scan = { name: 'pwsh', arguments: { command: 'python "D:/analysis/scan.py"
 const smallCheck = { name: 'pwsh', arguments: { command: 'python -c "print(1)"' } }
 
 function fixture() {
-  const rows: Array<{ seq: number; time: number; type: string; data: any }> = [] // Durable model/tool JSON is validated by the module under test.
+  // Durable model/tool JSON is validated by the module under test.
+  const rows: Array<{ seq: number; time: number; type: string; data: any }> = []
   const event = (type: string, data: object) => {
     const value = { seq: rows.length + 1, time: rows.length + 1, type, data }
     rows.push(value)
@@ -82,7 +83,7 @@ describe('bounded experiment producer recognition', () => {
     expect(identifyInterpretationProducer(op, options.cwd, 'proposed-check').status).toBe('uncovered')
   })
 
-  it.each(['-X', '-X other', '-X $mode', '-X utf8 -m other', '-X utf8; echo done'])('rejects unsupported Python options: %s', prefix => {
+  it.each(['-X', '-X other', '-X $mode', '-X utf8 -m other', '-X utf8; echo done'])('rejects unsupported Python options: %s', (prefix) => {
     expect(identifyInterpretationProducer({ name: 'pwsh', arguments: { command: 'python ' + prefix + ' scan.py' } }, options.cwd).status)
       .toBe('uncovered')
   })
@@ -95,11 +96,11 @@ describe('bounded experiment producer recognition', () => {
   it.each(['echo ok; python scan.py', 'python scan.py | tee output', 'python -c "print($unknown)"',
     '$ad=Get-Location; python "$ad/scan.py"', 'python -c "print($(Get-Location))"',
     'python scan.py && echo ok', 'python -c "print(1)" arg', 'python scan.py | Select-Object -Last 20',
-    'python scan.py | Select-Object -First 2; Remove-Item anything'])('reports unsupported shell syntax: %s', command => {
+    'python scan.py | Select-Object -First 2; Remove-Item anything'])('reports unsupported shell syntax: %s', (command) => {
     expect(identifyInterpretationProducer({ name: 'pwsh', arguments: { command } }, options.cwd).status).toBe('uncovered')
   })
 
-  it.each(['echo scan.py', 'Get-Content scan.py', 'tar -tf source.tar'])('does not mistake an observed path for execution: %s', command => {
+  it.each(['echo scan.py', 'Get-Content scan.py', 'tar -tf source.tar'])('does not mistake an observed path for execution: %s', (command) => {
     expect(identifyInterpretationProducer({ name: 'pwsh', arguments: { command } }, options.cwd).status).toBe('not-script')
   })
 
@@ -113,7 +114,7 @@ describe('bounded experiment producer recognition', () => {
     'python scan.py 2>&1 | Out-String -Width 200',
     'python -c "print(1)" | out-string -width 160',
     "$ad='D:/analysis'; python \"$ad/scan.py\" 2>&1 | Out-String -Width 220",
-  ])('associates a producer through explicit text formatting: %s', command => {
+  ])('associates a producer through explicit text formatting: %s', (command) => {
     const identified = identifyInterpretationProducer({ name: 'pwsh', arguments: { command } }, options.cwd)
     expect(identified.status).toBe('identified')
     expect(identified.formatting).toMatchObject({ kind: 'powershell-out-string', width: expect.any(Number),
@@ -123,7 +124,7 @@ describe('bounded experiment producer recognition', () => {
 
   it.each(['Out-String', 'Out-String -Width 0', 'Out-String -Width -1', 'Out-String -Width 1.5',
     'Out-String -Width 9007199254740992', 'Out-String -Width $width', 'Out-String -Width 80 -Stream',
-    'Out-String -Width 80 | Select-Object -First 1', 'Format-Table -Width 80'])('keeps unsupported formatting outside coverage: %s', suffix => {
+    'Out-String -Width 80 | Select-Object -First 1', 'Format-Table -Width 80'])('keeps unsupported formatting outside coverage: %s', (suffix) => {
     expect(identifyInterpretationProducer({ name: 'pwsh', arguments: {
       command: 'python scan.py 2>&1 | ' + suffix,
     } }, options.cwd)).toMatchObject({ status: 'uncovered', reason: 'unsupported-output-pipeline' })
@@ -357,7 +358,7 @@ describe('asset-bound analysis across user requests', () => {
   it.each([
     "print('asset-original')",
     "print(r'd:\\ANALYSIS\\input.bin')",
-  ])('accepts a direct ID or normalized absolute Windows path: %s', code => {
+  ])('accepts a direct ID or normalized absolute Windows path: %s', (code) => {
     const f = previous(code); f.execute(); f.explain()
     expect(packet(f, operation, config).status).toBe('ready')
   })
@@ -368,7 +369,7 @@ describe('asset-bound analysis across user requests', () => {
     "print('D:/analysis/other.bin')",
     "print('asset-original-extra')",
     "print('ASSET-ORIGINAL')",
-  ])('does not infer target identity from a relative, different or partial reference: %s', code => {
+  ])('does not infer target identity from a relative, different or partial reference: %s', (code) => {
     const f = previous(code); f.execute(); f.explain()
     expect(packet(f, operation, config).reason).toBe('no-prior-analysis-observation')
   })
@@ -425,7 +426,7 @@ describe('asset-bound analysis across user requests', () => {
     expect(packet(f, operation, { ...config, sourceOperations: ['native.other'] }).reason).toBe('no-prior-analysis-observation')
   })
 
-  it.each(['observe', 'check-required'])('does not carry a previous %s review or suggested check into the continuation', decision => {
+  it.each(['observe', 'check-required'])('does not carry a previous %s review or suggested check into the continuation', (decision) => {
     const f = fixture(); f.source('prior-source', { assetId: asset.id }); f.write(); f.execute(); f.explain()
     const prior = packet(f, operation, config); f.review(prior, { ...adverse, decision })
     f.event('user/message', { source: { kind: 'user' }, content: [] }); f.execute('current-run'); f.explain()
@@ -568,7 +569,7 @@ describe('interpretation review reuse and unresolved concerns', () => {
     expect(interpretationCheckFromSession(unknown.session, state, options, compound)).toBe(false)
   })
 
-  it.each(['file', 'inline'])('binds a suggested %s check to its effective working directory', kind => {
+  it.each(['file', 'inline'])('binds a suggested %s check to its effective working directory', (kind) => {
     const f = ready(); f.write('print(1)', 'check-a', 'D:/analysis/check.py'); f.write('print(1)', 'check-b', 'D:/other/check.py')
     const check = { name: 'pwsh', arguments: { command: kind === 'file' ? 'python check.py' : 'python -c "print(1)"' } }
     f.review(packet(f), { ...adverse, check })

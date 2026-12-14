@@ -4,7 +4,7 @@ import Helper from '@deepseek-ai/dsh-helper'
 import Subagents from '@deepseek-ai/dsh-subagent'
 import * as NativeRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { defineContentToolFixture } from '@deepseek-ai/dsh-tool-testkit'
-import { mkdtemp, mkdir, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -18,8 +18,8 @@ import Projections from '@deepseek-ai/dsh-session-projection'
 import Llm, { createUserMessage, HarnessError, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import Tools from '@deepseek-ai/dsh-tools'
-import { MockAdapter, textResponse, maxTokensResponse } from '../../../packages/core/agent-loop/tests/mock-adapter.ts'
-import { HANDOFF_CORRECTION_SUMMARY, installHandoffDelivery } from '../../../packages/experimental/security-profile/src/review/handoff-runtime.mjs'
+import { MockAdapter, textResponse, maxTokensResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
+import { HANDOFF_CORRECTION_SUMMARY, installHandoffDelivery } from '../src/review/handoff-runtime.mjs'
 
 const cleanup: Array<() => Promise<void>> = []
 afterEach(async () => { vi.restoreAllMocks(); for (const dispose of cleanup.splice(0).reverse()) await dispose() })
@@ -30,9 +30,10 @@ const verdict = { status: 'reviewed', decision: 'correct', rationale: 'The measu
   evidenceRefs: ['source-result'], corrections: [{ claim, replacement, evidenceRefs: ['source-result'] }] }
 
 async function setup(script: ConstructorParameters<typeof MockAdapter>[0], recovery = false) {
-  const artifacts = resolve('.dsh/flare-context-study/direction-review/artifacts')
+  const artifacts = resolve('.artifacts/security-review')
   await mkdir(artifacts, { recursive: true })
   const root = await mkdtemp(join(artifacts, 'handoff-runtime-'))
+  cleanup.push(() => rm(root, { recursive: true, force: true }))
   const ctx = new Context()
   cleanup.push(() => ctx.fiber.dispose())
   ctx.baseUrl = pathToFileURL(root).href + '/'
@@ -60,7 +61,8 @@ async function setup(script: ConstructorParameters<typeof MockAdapter>[0], recov
     scope.effect(() => () => controller?.dispose())
   } }
   const modules = { llm: Llm, sessions: Sessions, projections: Projections, prompt: SystemPrompt,
-    tools: Tools, native: NativeRegistry, agents: Agents, fs: Fs, workingDirectory: WorkingDirectory, subagents: Subagents, helper: Helper, loop: AgentLoop, correction: owner }
+    tools: Tools, native: NativeRegistry, agents: Agents, fs: Fs, workingDirectory: WorkingDirectory,
+    subagents: Subagents, helper: Helper, loop: AgentLoop, correction: owner }
   for (const [key, module] of Object.entries(modules)) ctx.loader.builtins[key] = module
   const config = Object.keys(modules).map(name => ({ id: name, name: 'cordis:' + name, config: name === 'loop' ? { agents: [] } : {} }))
   const file = join(root, 'cordis.yml')
@@ -131,7 +133,7 @@ describe('host research handoff appendix through Loader', () => {
     expect(ends(f)).toEqual(['completed'])
   })
 
-  it.each(['invalid-json', 'empty', 'truncated'] as const)('keeps an %s review explicitly unreviewed without generating a replacement answer', async mode => {
+  it.each(['invalid-json', 'empty', 'truncated'] as const)('keeps an %s review explicitly unreviewed without generating a replacement answer', async (mode) => {
     const f = await setup([textResponse(claim)])
     f.hooks.autoQueue = false
     f.start(); await f.agent.whenIdle()
@@ -202,7 +204,7 @@ describe('host research handoff appendix through Loader', () => {
     expect(JSON.stringify(f.adapter.requests[1]!.messages)).toContain('Retain this unrelated context.')
   })
 
-  it.each(['steer', 'cancel', 'unload'] as const)('does not publish stale advice after %s while review is pending', async action => {
+  it.each(['steer', 'cancel', 'unload'] as const)('does not publish stale advice after %s while review is pending', async (action) => {
     const f = await setup([textResponse(claim), textResponse('New task accepted.')])
     const entered = Promise.withResolvers<void>(), released = Promise.withResolvers<void>()
     f.hooks.beforeQueue = async () => { entered.resolve(); await released.promise }

@@ -857,7 +857,7 @@ function coverageGates(platform: NodeJS.Platform = process.platform): Gate[] {
     : partitionedCoverageGate(partitions)
   return [
     pnpmScript('native-system', 'build:native-system'),
-    localDirectionReviewGate(),
+    securityReviewGate(),
     ...electron,
     { ...instrumented, needs: ['native-system', ...electron.map(gate => gate.id)] },
     coverageExemptHeavyGate(workers.exempt),
@@ -921,13 +921,13 @@ function ciUnitGates(): Gate[] {
       needs: ['native-system'],
       streamOutput: true,
     }),
-    localDirectionReviewGate(),
+    securityReviewGate(),
   ]
 }
 
-/** Keep the opt-in file plugin's synthetic suites in CI without publishing or activating it. */
-function localDirectionReviewGate(): Gate {
-  return pnpmScript('local-direction-review', 'test:local-direction-review', {
+/** Run the security review fixtures with their dedicated Vitest configuration. */
+function securityReviewGate(): Gate {
+  return pnpmScript('security-review', 'test:security-review', {
     needs: ['native-system'],
     streamOutput: true,
   })

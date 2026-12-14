@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { AUTOMATIC_EXPERIMENT_REASON, automaticExperimentCheckFromSession, automaticExperimentConcernFromSession, automaticExperimentOwnership, automaticExperimentPacket, automaticExperimentReviewFromSession, identifyScriptExecution } from '../../../packages/experimental/security-profile/src/review/automatic-experiment.mjs'
+import { AUTOMATIC_EXPERIMENT_REASON, automaticExperimentCheckFromSession, automaticExperimentConcernFromSession, automaticExperimentOwnership, automaticExperimentPacket, automaticExperimentReviewFromSession, identifyScriptExecution } from '../src/review/automatic-experiment.mjs'
 
 const options = { cwd: 'D:/analysis', scriptExtensions: ['.py', '.js', '.ps1', '.sh'],
   executionTools: ['pwsh', 'bash'], sourceTools: ['security_native'], sourceOperations: ['native.disassemble'], maxSourcePairs: 2,
@@ -9,7 +9,8 @@ const operation = { name: 'pwsh', arguments: { command: 'python "D:/analysis/che
 const state = { sinceSeq: 0 }
 
 function fixture() {
-  const rows: Array<{ seq: number; time: number; type: string; data: any }> = [] // Synthetic durable JSON crosses the Session parser in this pure-module fixture.
+  // Synthetic durable JSON crosses the Session parser in this pure-module fixture.
+  const rows: Array<{ seq: number; time: number; type: string; data: any }> = []
   const event = (type: string, data: object) => {
     const row = { seq: rows.length + 1, time: rows.length + 1, type, data }
     rows.push(row)
@@ -47,7 +48,8 @@ function fixture() {
   return { rows, event, call, result, source, write, edit, review, execute, session }
 }
 const readyFixture = () => { const f = fixture(); f.source(); f.write(); return f }
-const packetOf = (f: ReturnType<typeof fixture>, op = operation, config = options) => automaticExperimentPacket(f.session, state, config, op)
+const packetOf = (f: ReturnType<typeof fixture>, op = operation, config = options) =>
+  automaticExperimentPacket(f.session, state, config, op)
 
 describe('direct generated-script invocation recognition', () => {
   it.each([
@@ -63,13 +65,13 @@ describe('direct generated-script invocation recognition', () => {
   })
 
   it.each(['echo "D:/analysis/check.py"', 'Get-Content "D:/analysis/check.py"', 'tar -tf archive.tar',
-    'Get-ChildItem D:/analysis', 'echo python check.py', 'printf check.py'])('ignores observation/setup command %s', command => {
+    'Get-ChildItem D:/analysis', 'echo python check.py', 'printf check.py'])('ignores observation/setup command %s', (command) => {
     expect(identifyScriptExecution({ name: 'pwsh', arguments: { command } }, options.cwd).status).toBe('not-script')
   })
 
   it.each(['python -c "print(1)"', 'node -e "1"', 'python $(get-file)', 'python check.py | tee output',
     'echo ok; python check.py', '$dir = Get-Location\npython "$dir/check.py"', 'python "$unknown/check.py"',
-    'python check.py\npython other.py', 'pwsh -Command "./check.ps1"'])('reports unsupported execution syntax %s', command => {
+    'python check.py\npython other.py', 'pwsh -Command "./check.ps1"'])('reports unsupported execution syntax %s', (command) => {
     expect(identifyScriptExecution({ name: 'pwsh', arguments: { command } }, options.cwd).status).toBe('uncovered')
   })
 
@@ -105,7 +107,7 @@ describe('automatic generated experiment packets', () => {
     ]) expect(automaticExperimentPacket(f.session, state, options, op).status).toBe('no-candidate')
   })
 
-  it.each([{ items: [] }, { incomplete: true }, { evidenceId: '' }, { operation: 'native.imports' }, { operation: 'disassemble' }])('requires a complete nonempty structured source of the configured operation: %j', source => {
+  it.each([{ items: [] }, { incomplete: true }, { evidenceId: '' }, { operation: 'native.imports' }, { operation: 'disassemble' }])('requires a complete nonempty structured source of the configured operation: %j', (source) => {
     const f = fixture(); f.source('source', source); f.write()
     expect(packetOf(f)).toMatchObject({ status: 'no-candidate', reason: 'no-prior-complete-adapter-observation' })
   })
@@ -339,7 +341,7 @@ describe('automatic generated experiment packets', () => {
     expect(automaticExperimentConcernFromSession(f.session, after, options)?.reviewSeq).toBe(originalReview.seq)
   })
 
-  it.each(['observe', 'supported'])('clears a concern only after a complete valid %s result', decision => {
+  it.each(['observe', 'supported'])('clears a concern only after a complete valid %s result', (decision) => {
     const f = readyFixture(), packet = packetOf(f)
     f.review(packet, { decision: 'insufficient-evidence', rationale: 'The range is not covered.', evidenceRefs: ['source'], nextCheck: 'Read the full range.' })
     expect(automaticExperimentConcernFromSession(f.session, packet, options)?.review.decision).toBe('insufficient-evidence')

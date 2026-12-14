@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { ADOPTION_REASON, acceptedDecisionFromSession, adoptionPacket, commandFingerprint, completedDecisionReviewFromSession, decisionCandidate, parseAdoptionReview } from '../../../packages/experimental/security-profile/src/review/adoption.mjs'
+import { ADOPTION_REASON, acceptedDecisionFromSession, adoptionPacket, commandFingerprint, completedDecisionReviewFromSession, decisionCandidate, parseAdoptionReview } from '../src/review/adoption.mjs'
 
 const config = { excludedTools: ['install'], checkTools: ['evaluate'], adoptionTools: ['evaluate'], maxEvidencePairs: 16, maxRequestBytes: 24000 }
 const state = { sinceSeq: 0 }
@@ -231,7 +231,7 @@ describe('research-operation adoption packets', () => {
 })
 
 describe('adoption review interpretation and proposed checks', () => {
-  it.each(['supported', 'observe'])('accepts complete %s delivery when there is no experiment and nextCheck is omitted', decision => {
+  it.each(['supported', 'observe'])('accepts complete %s delivery when there is no experiment and nextCheck is omitted', (decision) => {
     const packet = adoptionPacket(operation, withDecision().session, state, config)
     const answer = JSON.stringify({ decision, rationale: 'The recorded observation supports this bounded operation.', evidenceRefs: ['source'] })
     expect(parseAdoptionReview(answer, packet, config)).toMatchObject({ status: 'reviewed', decision, nextCheck: '',
@@ -245,7 +245,7 @@ describe('adoption review interpretation and proposed checks', () => {
     { decision: 'check-required', check: minimalCheck },
     { decision: 'insufficient-evidence' },
     { decision: 'observe', check: minimalCheck },
-  ])('rejects missing, empty or null experiment descriptions for $decision', extra => {
+  ])('rejects missing, empty or null experiment descriptions for $decision', (extra) => {
     const packet = adoptionPacket(operation, withDecision().session, state, config)
     for (const nextCheck of [undefined, '', '   ', null]) {
       const answer = JSON.stringify({ ...extra, rationale: 'The evidence leaves a concrete gap.', evidenceRefs: ['source'], nextCheck })
@@ -253,7 +253,7 @@ describe('adoption review interpretation and proposed checks', () => {
     }
   })
 
-  it.each(['check-required', 'observe'])('retains a %s check with explicit citation defects without accepting the original operation', decision => {
+  it.each(['check-required', 'observe'])('retains a %s check with explicit citation defects without accepting the original operation', (decision) => {
     const f = withDecision()
     const packet = adoptionPacket({ ...operation, callId: 'future-call' }, f.session, state, config)
     const answer = JSON.stringify(review({ decision, evidenceRefs: ['source', 'future-call', 'invented'] }))
@@ -350,7 +350,8 @@ describe('adoption review interpretation and proposed checks', () => {
     expect(acceptedDecisionFromSession(f.session, state, config, packet)).toMatchObject({ decision: 'supported' })
     expect(acceptedDecisionFromSession(f.session, state, config, other)).toBeUndefined()
     f.save({ ...decision, interpretation: 'Only half the rows are even.' })
-    expect(acceptedDecisionFromSession(f.session, state, config, adoptionPacket(operation, f.session, state, config))).toBeUndefined()
+    expect(acceptedDecisionFromSession(f.session, state, config,
+      adoptionPacket(operation, f.session, state, config))).toBeUndefined()
   })
 
   it('invalidates a prior support permission after a newer required check or failed review', () => {
@@ -401,7 +402,8 @@ describe('adoption review interpretation and proposed checks', () => {
     f.save({ ...decision, observations: [{ ref: 'r2' }] })
     expect(completedDecisionReviewFromSession(f.session, state, config, adoptionPacket(operation, f.session, state, config))).toMatchObject({ status: 'decision-reviewed' })
     f.save({ ...decision, interpretation: 'Every value in every file is even.' })
-    expect(completedDecisionReviewFromSession(f.session, state, config, adoptionPacket(operation, f.session, state, config))).toBeUndefined()
+    expect(completedDecisionReviewFromSession(f.session, state, config,
+      adoptionPacket(operation, f.session, state, config))).toBeUndefined()
   })
 
   it('does not turn a successfully executed observation into support for later dependent work', () => {

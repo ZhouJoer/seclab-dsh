@@ -1,7 +1,7 @@
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as NativeRegistry from '@deepseek-ai/dsh-tool-registry-native'
-/** Checkpoint adoption through the local plugin's real Loader and tool execution path. */
-import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises'
+/** Checkpoint adoption through the review fixture's real Loader and tool execution path. */
+import { mkdtemp, mkdir, rm, readFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -20,13 +20,13 @@ import Fs from '@deepseek-ai/dsh-fs-local'
 import WorkingDirectory from '@deepseek-ai/dsh-working-directory'
 import Subagents from '@deepseek-ai/dsh-subagent'
 import Helper from '@deepseek-ai/dsh-helper'
-import { MockAdapter, textResponse, toolCallResponse } from '../../../packages/core/agent-loop/tests/mock-adapter.ts'
-import * as Review from './index.mjs'
-import { checkpointAdmission, checkpointArguments, legacyCheckpoint } from '../../../packages/experimental/security-profile/src/review/checkpoint.mjs'
+import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
+import * as Review from './review.mjs'
+import { checkpointAdmission, checkpointArguments, legacyCheckpoint } from '../src/review/checkpoint.mjs'
 
 const cleanup: Array<() => Promise<void>> = []
 afterEach(async () => { for (const dispose of cleanup.splice(0).reverse()) await dispose() })
-const artifacts = resolve('.dsh/flare-context-study/direction-review/artifacts')
+const artifacts = resolve('.artifacts/security-review')
 const original = 'coverage=3/5; sampled rows=2,4,6; omitted rows=unknown'
 const checkpointSchema = z.object({ phase: z.string(), title: z.string(), summary: z.string(), reason: z.string(), next: z.string(),
   evidenceIds: z.array(z.string()), findingIds: z.array(z.string()) }).strict()
@@ -51,6 +51,7 @@ class AnalysisPhaseFixture extends Service {
 async function setup(script: ConstructorParameters<typeof MockAdapter>[0], overrides: Record<string, unknown> = {}) {
   await mkdir(artifacts, { recursive: true })
   const root = await mkdtemp(join(artifacts, 'checkpoint-'))
+  cleanup.push(() => rm(root, { recursive: true, force: true }))
   const ctx = new Context()
   cleanup.push(() => ctx.fiber.dispose())
   ctx.baseUrl = pathToFileURL(root).href + '/'
@@ -60,7 +61,7 @@ async function setup(script: ConstructorParameters<typeof MockAdapter>[0], overr
     tools: Tools, native: NativeRegistry, agents: Agents, fs: Fs, 'working-directory': WorkingDirectory, subagents: Subagents,
     helper: Helper, 'agent-loop': AgentLoop, direction: Review, 'analysis-phase': AnalysisPhaseFixture }
   for (const [key, module] of Object.entries(modules)) ctx.loader.builtins[key] = module
-  const config = { enabled: true, workspace: root, provider: 'mock', model: 'flash-review', checkTools: ['evaluate'],
+  const config = { workspace: root, provider: 'mock', model: 'flash-review', checkTools: ['evaluate'],
     minConsultationIntervalMs: 0, recoveryEnabled: false, adoptionReviewEnabled: false, handoffReviewEnabled: false, ...overrides }
   const plain = ['llm', 'sessions', 'projections', 'system-prompt', 'tools', 'native', 'agents', 'fs', 'working-directory', 'subagents']
   const yaml = plain.map(key => '- name: cordis:' + key).join('\n') + '\n'
@@ -101,7 +102,7 @@ async function setup(script: ConstructorParameters<typeof MockAdapter>[0], overr
       parameters: { phase: string, title: string, summary: string, reason: string, next: string, evidenceIds: list, findingIds: list },
       output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] }, execute: async args => persist(args) }))
     owner.ctx.tools.register(defineTool({ name: 'security_command', description: 'Apply a research command.', parameters: { command: string },
-      output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] }, execute: async args => {
+      output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] }, execute: async (args) => {
         const command = z.object({ action: z.object({ kind: z.literal('checkpoint') }).passthrough() }).parse(JSON.parse(args.command))
         const { kind: _kind, ...checkpoint } = command.action
         return persist(checkpoint)
@@ -114,7 +115,6 @@ async function setup(script: ConstructorParameters<typeof MockAdapter>[0], overr
   const start = (prompt = 'Investigate the supplied dataset, then save concise progress and the next useful experiment.') => {
     agent.followup(createUserMessage({ content: [{ type: 'text', text: prompt }], source: { kind: 'user' } }))
   }
-  cleanup.push(async () => { await writeFile(join(root, 'events.json'), JSON.stringify(agent.session.snapshotEvents(), null, 2)) })
   return { ctx, agent, adapter, root, hooks, storage, phase, start, registerSaveTools }
 }
 type Fixture = Awaited<ReturnType<typeof setup>>
@@ -145,14 +145,14 @@ function submission(f: Fixture) {
 const helperCalls = (f: Fixture) => f.ctx.helper.state(f.agent).calls
 function contribution(f: Fixture) {
   const entry = [...f.ctx.loader.entries()].find(item => item.options.name === 'cordis:direction')
-  if (!entry?.fiber) throw new Error('Missing local direction-review contribution')
+  if (!entry?.fiber) throw new Error('Missing review fixture contribution')
   return { fiber: entry.fiber, definition: Review.projection(Review.Config(entry.fiber.config)) }
 }
 const saveCall = (id: string, tool: string, checkpoint: Checkpoint) => toolCallResponse(id, tool,
   tool === 'security_checkpoint' ? checkpoint : { command: JSON.stringify({ operationId: id, expectedRevision: 0, action: { kind: 'checkpoint', ...checkpoint } }) })
 
 describe('prepared research checkpoint adoption', () => {
-  it.each(['security_checkpoint', 'security_command'])('preserves owned original references through legacy %s saves', async tool => {
+  it.each(['security_checkpoint', 'security_command'])('preserves owned original references through legacy %s saves', async (tool) => {
     const f = await setup([toolCallResponse('raw', 'read_data', {}),
       saveCall('save', tool, { ...unreviewed(), evidenceIds: ['project-evidence'] }), textResponse('Saved, still unverified.')])
     f.phase.sourceRecords = [{ kind: 'evidence', value: { id: 'project-evidence',
@@ -238,7 +238,7 @@ describe('prepared research checkpoint adoption', () => {
     expect(checkpointArguments('security_command', args({ next: 'a'.repeat(301) }))).toBeUndefined()
   })
 
-  it.each(['security_checkpoint', 'security_command'])('saves unprepared %s notes as unverified without inventing source bindings', async tool => {
+  it.each(['security_checkpoint', 'security_command'])('saves unprepared %s notes as unverified without inventing source bindings', async (tool) => {
     const f = await setup([saveCall('save', tool, unreviewed()), textResponse('Keep the assertion provisional.')])
     f.start(); await f.agent.whenIdle()
     expect(result(f, 'save').data.message.isError).not.toBe(true)
@@ -248,7 +248,7 @@ describe('prepared research checkpoint adoption', () => {
     expect(helperCalls(f)).toEqual([])
   })
 
-  it.each(['security_checkpoint', 'security_command'])('persists only the generated unverified fields through %s', async tool => {
+  it.each(['security_checkpoint', 'security_command'])('persists only the generated unverified fields through %s', async (tool) => {
     let f: Fixture
     f = await setup([toolCallResponse('raw', 'read_data', {}), () => toolCallResponse('prepare', 'premise_check', prepare(f)),
       () => saveCall('save', tool, prepared(f)), textResponse('Observation saved; interpretation remains tentative.')])
@@ -263,7 +263,7 @@ describe('prepared research checkpoint adoption', () => {
     expect(helperCalls(f)).toEqual([])
   })
 
-  it.each(['summary', 'reason', 'next', 'title'])('saves an altered %s as new unverified notes rather than reusing prepared evidence', async field => {
+  it.each(['summary', 'reason', 'next', 'title'])('saves an altered %s as new unverified notes rather than reusing prepared evidence', async (field) => {
     let f: Fixture
     f = await setup([toolCallResponse('raw', 'read_data', {}), () => toolCallResponse('prepare', 'premise_check', prepare(f)),
       () => saveCall('save', 'security_checkpoint', { ...prepared(f), [field]: 'Every source row is verified even.' }), textResponse('The changed notes remain unverified.')])
@@ -275,7 +275,7 @@ describe('prepared research checkpoint adoption', () => {
     expect(f.hooks.saves[0]![field]).toContain('Every source row is verified even.')
   })
 
-  it.each(['invented-quote', 'missing-ref', 'same-prediction'])('rejects %s in a proposed checkpoint', async mode => {
+  it.each(['invented-quote', 'missing-ref', 'same-prediction'])('rejects %s in a proposed checkpoint', async (mode) => {
     let f: Fixture
     f = await setup([toolCallResponse('raw', 'read_data', {}), () => toolCallResponse('prepare', 'premise_check', prepare(f,
       mode === 'invented-quote' ? { observations: [{ ref: ref(f, 'raw'), quote: 'coverage=5/5; all rows even' }] }
@@ -306,7 +306,7 @@ describe('prepared research checkpoint adoption', () => {
     expect(helperCalls(f)).toEqual([])
   })
 
-  it.each(['exploring', 'closing'] as const)('saves source-bound progress directly in %s without copying fields or consulting', async phase => {
+  it.each(['exploring', 'closing'] as const)('saves source-bound progress directly in %s without copying fields or consulting', async (phase) => {
     let f: Fixture
     f = await setup([toolCallResponse('raw', 'read_data', {}), () => {
       f.phase.phase = phase
@@ -646,7 +646,7 @@ describe('prepared research checkpoint adoption', () => {
     expect(helperCalls(f)).toEqual([])
   })
 
-  it.each(['duplicate-check', 'overlapping-evidence'])('rejects %s when call ID and rN refer to the same result', async mode => {
+  it.each(['duplicate-check', 'overlapping-evidence'])('rejects %s when call ID and rN refer to the same result', async (mode) => {
     let f: Fixture
     f = await setup([toolCallResponse('raw', 'read_data', {}), toolCallResponse('check', 'evaluate', {}),
       () => toolCallResponse('assessment', 'premise_check', { ...submission(f),
@@ -659,7 +659,7 @@ describe('prepared research checkpoint adoption', () => {
     expect(helperCalls(f)).toEqual([])
   })
 
-  it.each(['verbatim', 'altered'])('handles a %s JSON string-leaf excerpt containing quotes and a newline', async mode => {
+  it.each(['verbatim', 'altered'])('handles a %s JSON string-leaf excerpt containing quotes and a newline', async (mode) => {
     const output = 'first="blue"\nsecond="green"'
     let f: Fixture
     f = await setup([toolCallResponse('check', 'evaluate', {}),

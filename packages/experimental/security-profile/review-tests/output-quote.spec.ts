@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { hasExactOutputQuote } from '../../../packages/experimental/security-profile/src/review/output-quote.mjs'
+import { hasExactOutputQuote } from '../src/review/output-quote.mjs'
 
 describe('literal output quotations', () => {
   it('accepts exact stdout text after the tool envelope is decoded', () => {

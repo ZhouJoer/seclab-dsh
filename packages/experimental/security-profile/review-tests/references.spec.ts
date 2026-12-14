@@ -1,8 +1,8 @@
 /** Synthetic citations exercise source identity without copying investigation records. */
 import { describe, expect, it } from 'vitest'
-import { durableEvidence, inspectEvidence, needsEvidenceView } from '../../../packages/experimental/security-profile/src/review/evidence.mjs'
-import { referenceAliases, resolveEvidenceReference, resolveReviewReferences } from '../../../packages/experimental/security-profile/src/review/references.mjs'
-import { prepareCheckpoint } from '../../../packages/experimental/security-profile/src/review/checkpoint.mjs'
+import { durableEvidence, inspectEvidence, needsEvidenceView } from '../src/review/evidence.mjs'
+import { referenceAliases, resolveEvidenceReference, resolveReviewReferences } from '../src/review/references.mjs'
+import { prepareCheckpoint } from '../src/review/checkpoint.mjs'
 
 const config = { excludedTools: [], checkTools: ['evaluate'], adoptionTools: ['evaluate'], maxEvidencePairs: 16, maxRequestBytes: 24000 }
 const state = { sinceSeq: 0, evidence: [] }

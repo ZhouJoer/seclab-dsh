@@ -1,7 +1,7 @@
 /** Source handles expose exact synthetic call identities without copying observations or scripts. */
 import { describe, expect, it } from 'vitest'
-import { SOURCE_REFERENCE_SUMMARY, hasSourceReference, sourceReference, withSourceLocator } from '../../../packages/experimental/security-profile/src/review/source-reference.mjs'
-import { receiptSchema } from '../../../packages/experimental/security-profile/src/review/evidence.mjs'
+import { SOURCE_REFERENCE_SUMMARY, hasSourceReference, sourceReference, withSourceLocator } from '../src/review/source-reference.mjs'
+import { receiptSchema } from '../src/review/evidence.mjs'
 
 const call = { callId: 'actual-call-17', name: 'read', arguments: { file_path: '/work/data/records.bin', offset: 16, length: 32 } }
 const notice = (text: string, summary = SOURCE_REFERENCE_SUMMARY) => ({ source: { kind: 'helper-checkpoint', summary },

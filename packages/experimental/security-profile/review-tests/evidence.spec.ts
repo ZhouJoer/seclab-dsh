@@ -1,7 +1,7 @@
 /** Durable evidence selection and bounded metadata pages use synthetic, non-task data. */
 import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { durableEvidence, evidenceBinding, inspectEvidence } from '../../../packages/experimental/security-profile/src/review/evidence.mjs'
+import { durableEvidence, evidenceBinding, inspectEvidence } from '../src/review/evidence.mjs'
 
 const config = { excludedTools: [], checkTools: ['execute'], maxEvidencePairs: 16, maxRequestBytes: 24000 }
 const state = { sinceSeq: 1 }
@@ -59,7 +59,7 @@ describe('durable evidence references', () => {
     })
   })
 
-  it.each(['completed', 'unavailable'] as const)('restores a hash-bound %s execution receipt after cache eviction', status => {
+  it.each(['completed', 'unavailable'] as const)('restores a hash-bound %s execution receipt after cache eviction', (status) => {
     const source = fixture()
     const events = [...source.snapshotEvents(), { type: 'user/message', seq: 51, time: 260, data: {
       source: { kind: 'helper-checkpoint', summary: 'Premise execution receipt' },

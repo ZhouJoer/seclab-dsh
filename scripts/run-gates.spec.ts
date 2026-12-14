@@ -620,7 +620,7 @@ describe('gate graph validation', () => {
 
     expect(scripts['check:ci:windows-observational-ready']).toBe('tsx scripts/run-gates.ts ci-windows-observational-ready')
     expect(scripts).not.toHaveProperty('check:ci:windows-observational')
-    const completeOnly = new Set(['build', 'windows-site', 'native-system', 'coverage', 'coverage-exempt-heavy', 'local-direction-review'])
+    const completeOnly = new Set(['build', 'windows-site', 'native-system', 'coverage', 'coverage-exempt-heavy', 'security-review'])
     const shared = complete.filter(gate => !completeOnly.has(gate.id))
     expect(ready.map(gate => gate.id).sort()).toEqual([...shared.map(gate => gate.id), 'docs-site-build'].sort())
     expect(ready.some(gate => gate.id === 'build')).toBe(false)
@@ -738,7 +738,7 @@ describe('gate graph validation', () => {
     for (const budget of ['15000', undefined]) {
       const gates = withEnv('DSH_COVERAGE_TEST_TIMEOUT_MS', budget, () =>
         withPnpmEntrypoint(() => gatesForMode('ci-windows-complete')))
-      for (const id of ['coverage', 'coverage-exempt-heavy', 'local-direction-review']) {
+      for (const id of ['coverage', 'coverage-exempt-heavy', 'security-review']) {
         const gate = gates.find(subject => subject.id === id)
         if (gate === undefined) throw new Error(`ci-windows-complete must define the ${id} gate`)
         expect(gate.args).not.toEqual(expect.arrayContaining([
@@ -756,13 +756,13 @@ describe('gate graph validation', () => {
     expect(scripts['check:ci:unit']).toBe('tsx scripts/run-gates.ts ci-unit')
 
     // The ordinary inventory retains the `test` script's two segments. The
-    // optional file plugin has a separate config and inherits the same lane budget.
+    // security review suite has a separate config and inherits the same lane budget.
     const [nativeBuild, unitRun, ...rest] = (scripts.test ?? '').split(' && ')
     expect(rest).toEqual([])
     for (const budget of ['15000', undefined]) {
       const gates = withEnv('DSH_COVERAGE_TEST_TIMEOUT_MS', budget, () =>
         withPnpmEntrypoint(() => gatesForMode('ci-unit')))
-      expect(gates.map(gate => gate.id)).toEqual(['native-system', 'unit', 'local-direction-review'])
+      expect(gates.map(gate => gate.id)).toEqual(['native-system', 'unit', 'security-review'])
       expect(gates[0]).toMatchObject({ displayCommand: nativeBuild })
       expect(gates[1]?.displayCommand).toBe(`pnpm exec ${unitRun}`)
       expect(gates[1]).toMatchObject({
@@ -776,17 +776,17 @@ describe('gate graph validation', () => {
   })
 
   it.each(['ci-coverage', 'ci-unit', 'ci-primary', 'ci-linux-primary', 'ci-windows-complete'] as const)(
-    'runs the opt-in local review suites as a blocking gate in %s', (mode) => {
+    'runs the security review suites as a blocking gate in %s', (mode) => {
       const { scripts } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
         scripts: Record<string, string>
       }
-      expect(scripts['test:local-direction-review'])
-        .toBe('vitest run --config .dsh/flare-context-study/direction-review/vitest.config.mjs')
+      expect(scripts['test:security-review'])
+        .toBe('vitest run --config packages/experimental/security-profile/review-tests/vitest.config.mjs')
       const gates = withPnpmEntrypoint(() => gatesForMode(mode))
-      const selected = gates.filter(gate => gate.id === 'local-direction-review')
+      const selected = gates.filter(gate => gate.id === 'security-review')
       expect(selected).toHaveLength(1)
       expect(selected[0]).toMatchObject({
-        args: ['/private/pnpm.cjs', 'run', 'test:local-direction-review'],
+        args: ['/private/pnpm.cjs', 'run', 'test:security-review'],
         streamOutput: true,
       })
       expect(selected[0]?.needs).toContain('native-system')

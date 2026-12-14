@@ -1,8 +1,8 @@
 /** Evidence selection and source-linked corrections for public research handoffs. */
 import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { handoffPacket, parseHandoffReview } from '../../../packages/experimental/security-profile/src/review/handoff.mjs'
-import { answerLiterals } from '../../../packages/experimental/security-profile/src/review/handoff-selection.mjs'
+import { handoffPacket, parseHandoffReview } from '../src/review/handoff.mjs'
+import { answerLiterals } from '../src/review/handoff-selection.mjs'
 
 type Event = { seq: number; time: number; type: string; data: Record<string, unknown> }
 const config = { excludedTools: [], checkTools: ['pwsh'], maxEvidencePairs: 16, handoffMaxRecentEvidencePairs: 2,
@@ -164,7 +164,7 @@ describe('research handoff evidence', () => {
 
   const digest = 'a1b2c3d4'.repeat(4)
   it.each([digest.toUpperCase(), 'a1b2c3d4…', '`a1b2c3d4...`'])(
-    'retrieves both complete digest records under a bounded extra-source quota for %s', spelling => {
+    'retrieves both complete digest records under a bounded extra-source quota for %s', (spelling) => {
       const source = session([user(1), ...tool(2, 'call_manifest', 'archive index: ' + digest),
         ...tool(4, 'call_observed', 'measured bytes: ' + digest, 'pwsh'),
         ...tool(6, 'call_partial', 'a1b2c3d4xyz-tool ' + digest + 'zz'),
@@ -343,7 +343,7 @@ describe('research handoff evidence', () => {
     expect(JSON.parse(citedOnly.context).observations.map((item: { callId: string }) => item.callId)).toEqual(['call_raw'])
   })
 
-  it.each(['max-tokens', 'error', 'aborted'])('leaves a %s final answer unreviewed', finish => {
+  it.each(['max-tokens', 'error', 'aborted'])('leaves a %s final answer unreviewed', (finish) => {
     const events = fixture().snapshotEvents()
     events[events.length - 1] = final(6, 'Verified: all rows', finish)
     expect(handoffPacket(session(events), state, config).status).toBe('unreviewed')
