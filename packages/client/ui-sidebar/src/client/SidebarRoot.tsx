@@ -351,32 +351,30 @@ export function SidebarRoot({
       {/* The label fades before the hover/focus shortcut, including on translucent backgrounds. */}
       {canStartSession && (
         <div className={css.newSessionRow}>
-          <div className={css.newSessionGroup}>
-            {renderSlot('sidebar.session.action', { wide }, {
-              children: (
-                <Tooltip label={t('session.new.label')} shortcutKeys={newShortcut?.keys} delayMs={500} side={captionTooltipSide} disabled={wide}>
-                  <button
-                    type="button"
-                    className={css.newSession}
-                    aria-label={t('session.new.label')}
-                    aria-keyshortcuts={newShortcut?.aria}
-                    onClick={openNewSession}
-                  >
-                    <span className={css.newSessionLabelMask}><span className={css.newSessionContent}>
-                      {wide
-                        ? <IconNewChatOutlineMedium size={14} />
-                        : <IconNewChatOutlineRegular size={windowsTitlebar ? 16 : 18} />}
-                      {wide && <span className={clsx(css.newSessionLabel, css.wide)}>{t('session.new')}</span>}
-                    </span></span>
-                    {wide && newShortcut !== undefined && newShortcut.keys.length > 0 && <span className={css.newSessionShortcut} aria-hidden="true">
-                      <ShortcutKeys keys={newShortcut.keys} />
-                    </span>}
-                  </button>
-                </Tooltip>
-              ),
-            })}
-            {renderFactorySlot('sidebar.new.options', { startSession, className: css.newSessionOptions })}
-          </div>
+          {renderSlot('sidebar.session.action', { wide }, {
+            children: (
+              <Tooltip label={t('session.new.label')} shortcutKeys={newShortcut?.keys} delayMs={500} side={captionTooltipSide} disabled={wide}>
+                <button
+                  type="button"
+                  className={css.newSession}
+                  aria-label={t('session.new.label')}
+                  aria-keyshortcuts={newShortcut?.aria}
+                  onClick={openNewSession}
+                >
+                  <span className={css.newSessionLabelMask}><span className={css.newSessionContent}>
+                    {wide
+                      ? <IconNewChatOutlineMedium size={14} />
+                      : <IconNewChatOutlineRegular size={windowsTitlebar ? 16 : 18} />}
+                    {wide && <span className={clsx(css.newSessionLabel, css.wide)}>{t('session.new')}</span>}
+                  </span></span>
+                  {wide && newShortcut !== undefined && newShortcut.keys.length > 0 && <span className={css.newSessionShortcut} aria-hidden="true">
+                    <ShortcutKeys keys={newShortcut.keys} />
+                  </span>}
+                </button>
+              </Tooltip>
+            ),
+          })}
+          {renderFactorySlot('sidebar.new.options', { startSession, className: css.iconButton })}
         </div>
       )}
 

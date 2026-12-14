@@ -27,7 +27,7 @@ The dsh web client sidebar lets users recognize the active build, start a new se
 <a id="use-this-package"></a>
 ## Use this package
 
-The arrow beside New Session opens a creation menu. Plugins contribute entries through `sidebar.new.item`; its `close` callback dismisses the menu before navigation. The ordinary New Session action remains available directly.
+The arrow beside New Session opens a creation menu. It shares the row with the primary button and sits below it when the sidebar collapses. Plugins contribute entries through `sidebar.new.item` and call `close` before navigation. New Session still starts a conversation in one click.
 
 The sidebar is the navigation shell: users see the brand, start new sessions, collapse the rail, and reach Settings. Feature plugins fill its seats — ui-workspace fills `sidebar.workspaces`, ui-settings registers the trigger row and settings panel at `sidebar.settings`.
 

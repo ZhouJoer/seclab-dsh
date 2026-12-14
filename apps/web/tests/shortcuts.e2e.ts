@@ -361,6 +361,8 @@ describe('web e2e: shortcut reference', () => {
           expect(await hintStyle()).toEqual({ opacity: '0', mask: 'none' })
           await newSession.hover()
           expect(await centerOffset()).toBeLessThan(1)
+          const label = newSession.getByText('New Session', { exact: true })
+          expect(await label.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
           const mask = await newSession.locator('[class*="newSessionLabelMask"]').boundingBox()
           const hint = await newSession.locator('[class*="newSessionShortcut"]').boundingBox()
           expect(mask!.x + mask!.width).toBeLessThanOrEqual(hint!.x + 1)

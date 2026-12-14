@@ -143,12 +143,37 @@ describe('web e2e: sidebar search alignment and row action targets', () => {
     try { await browser?.close() } finally { await scaffold?.close() }
   })
 
-  it('aligns the 32px expanded search with both edges of New session', async () => {
+  it('keeps the New session icon and label inside the primary button beside the creation menu', async () => {
+    const row = page.locator('[class*="newSessionRow"]')
+    const primary = row.getByRole('button', { name: 'New session', exact: true })
+    const menu = row.getByRole('button', { name: 'Choose conversation type', exact: true })
+    const label = primary.getByText('New Session', { exact: true })
+    const [bounds, button, icon, text, arrow] = await Promise.all(
+      [row, primary, primary.locator('svg').first(), label, menu].map(control => control.boundingBox()),
+    )
+    if (!bounds || !button || !icon || !text || !arrow) throw new Error('New session controls must have layout boxes')
+    expect(button.x).toBe(bounds.x)
+    expect(icon.x).toBeGreaterThanOrEqual(button.x)
+    expect(text.x).toBeGreaterThanOrEqual(icon.x + icon.width)
+    expect(text.width).toBeGreaterThan(0)
+    expect(text.x + text.width).toBeLessThanOrEqual(button.x + button.width)
+    expect(button.x + button.width).toBeLessThanOrEqual(arrow.x)
+    expect(arrow.x + arrow.width).toBe(bounds.x + bounds.width)
+
+    await primary.hover()
+    const hovered = await label.boundingBox()
+    const shortcut = await primary.locator('kbd').first().boundingBox()
+    if (!hovered || !shortcut) throw new Error('New session label and shortcut must be visible together')
+    expect(hovered.width).toBe(text.width)
+    expect(hovered.x + hovered.width).toBeLessThan(shortcut.x)
+  })
+
+  it('aligns the 32px expanded search with both edges of the New session row', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-sidebar-search-alignment'))
     const searchButton = page.getByRole('button', { name: 'Search sessions', exact: true })
     const input = page.getByPlaceholder('Search session names', { exact: true })
     const search = input.locator('..')
-    const newSession = page.locator('button[class*="newSession"]')
+    const newSession = page.locator('[class*="newSessionRow"]')
     const measure = async () => {
       const searchBox = await search.boundingBox()
       const newSessionBox = await newSession.boundingBox()
@@ -533,7 +558,9 @@ describe('web e2e: sidebar search alignment and row action targets', () => {
       const measure = () => accountButton.evaluate((element) => {
         const button = element.getBoundingClientRect()
         const style = getComputedStyle(element)
-        const newSession = document.querySelector('button[class*="newSession"]')
+        const newSession = document.querySelector(element.getAttribute('data-collapsed') === 'true'
+          ? '[data-slot="sidebar.session.action"] button'
+          : '[class*="newSessionRow"]')
         if (newSession === null) throw new Error('New session reference is missing')
         const reference = newSession.getBoundingClientRect()
         const footer = element.closest('[class*="footArea"]')?.getBoundingClientRect()

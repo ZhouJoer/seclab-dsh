@@ -439,7 +439,7 @@
   white-space: nowrap;
 }
 
-/* New session fills the row; the session-action HOC layer renders it, then the occupant's controls. */
+/* The main action takes the space left by contributed controls and the creation menu. */
 .newSessionRow {
   flex: none;
   display: flex;
@@ -450,10 +450,6 @@
 
 /* New Session: 38px bar, 12px radius (figma 133:7634 geometry, squared-off
    corners); collapsed it renders as the rail's plain icon control. */
-.collapsed .newSessionGroup { flex-direction: column; gap: 4px; }
-.newSessionGroup { display: flex; align-items: center; }
-.newSessionGroup > :first-child { flex: 1; min-width: 0; }
-.newSessionOptions { display: inline-flex; padding: 6px; border: 0; background: transparent; color: inherit; border-radius: var(--dsw-radius-sm); cursor: pointer; }
 .newSession {
   container-type: inline-size;
   position: relative;
@@ -538,6 +534,7 @@
 }
 
 .newSessionLabel {
+  margin-inline-start: var(--dsh-sidebar-label-gap);
   max-width: 200px;
   overflow: hidden;
   white-space: nowrap;
@@ -547,20 +544,43 @@
   max-width: 0;
 }
 
-.newSessionLabelMask { flex: 1; min-width: 0; }
+.newSessionLabelMask {
+  flex: 1;
+  min-width: 0;
+  --shortcut-space: calc(100cqw - 100% + var(--dsh-sidebar-label-gap));
+  --shortcut-fade: linear-gradient(to right, black calc(100% - var(--dsh-sidebar-label-gap)), transparent);
+}
 
 .newSession:focus-visible .newSessionLabelMask:has(+ .newSessionShortcut) {
+  --shortcut-clearance: var(--shortcut-space);
   overflow: hidden;
-  mask-image: linear-gradient(to right, black calc(100% - 16px), transparent);
+  mask-image: var(--shortcut-fade);
 }
 
 @media (hover: hover) {
   .newSession:hover .newSessionLabelMask:has(+ .newSessionShortcut) {
+    --shortcut-clearance: var(--shortcut-space);
     overflow: hidden;
-    mask-image: linear-gradient(to right, black calc(100% - 16px), transparent);
+    mask-image: var(--shortcut-fade);
   }
 }
-.newSessionContent { display: flex; width: 100cqw; align-items: center; justify-content: center; gap: 6px; }
+
+.newSessionContent {
+  display: flex;
+  box-sizing: border-box;
+  width: 100cqw;
+  padding-inline-end: var(--shortcut-clearance, 0);
+  align-items: center;
+  justify-content: center;
+}
+
+/* Mirror the shortcut padding while the label fits, then give that space back to the label. */
+.newSessionContent::before {
+  content: '';
+  flex: 1;
+  max-width: calc(100cqw - 100%);
+}
+
 .newSessionContent > svg { flex: none; }
 
 .newSessionShortcut {
