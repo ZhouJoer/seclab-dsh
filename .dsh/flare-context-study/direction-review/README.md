@@ -58,7 +58,7 @@ A committed completion receipt skips further handoff review for the same request
 
 Every method requires all mandatory items to pass. Each result must cite its own accepted evidence. A single objective can proceed without a checklist when each result cites a complete original observation. The host checks stored artifacts and cited calls during the commit. With local acceptance it records that the final result received no model review. A text reviewer sees attachment metadata and needs readable evidence supporting the same result.
 
-Help, scope and progress calls produce no original-source notice. For tasks with a checklist, each result must name a unique accepted `requirement`. Include all required items. Set both `evidenceIds` and `toolCallIds` to `[]` to reuse that item's accepted evidence. The reviewer receives a partial tool log only when the same item records its coverage and the original calls can be verified from complete, successful results in the current session.
+Look up source references with `premise_check inspect`. Successful checks record execution facts in the Session without adding another message to the model. For tasks with a checklist, each result must name a unique accepted `requirement`. Include all required items. Set both `evidenceIds` and `toolCallIds` to `[]` to reuse that item's accepted evidence. The reviewer receives a partial tool log only when the same item records its coverage and the original calls can be verified from complete, successful results in the current session.
 
 Model review of completion uses the original objective, selected source excerpts, prior work notices and the submitted results. For a checklist it includes each accepted item's title, criterion, coverage and evidence IDs. Missing required items and uncited results stop submission before a consultation. One review covers all results. Approval of several results requires a reason and a matching source for each, in order. A shared observation can support several results. A substitute experiment leaves an explicitly requested check outstanding. Reports distinguish independent discovery from reproduction using earlier work.
 
@@ -74,6 +74,8 @@ For a requested Markdown file, `write` checks the report body when the filename 
 ## Limits and lifecycle
 
 Advisor calls and independent reviews share a per-request count, token budget and minimum interval. `maxPremiseReviewsPerTurn` defaults to two, shared across inconclusive submissions, registered operations and experiment reviews. `model` reserves capacity for final review when handoff review is enabled. Internal recovery and steering preserve spending. A new human request in a new turn resets the allowance. Unknown usage counts against the reservation.
+
+In `combined` mode, `combinedAutomaticReviews` defaults to one optional automatic review per user request. Set it to zero to skip optional reviews. Interpretation requires a linked source or cited measurement. Registered decisions and outstanding concerns still use the shared budget.
 
 With at least two exploration slots, `reserveInterpretationCall` (default `true`) prevents an automatic interpretation without a measurement citation from using the last slot. The notice identifies the unreviewed operation and the experiment it drew on by their call IDs. A script decision citing its measurement, an explicit registration or a completion check can still use that slot, subject to the shared token budget and interval.
 

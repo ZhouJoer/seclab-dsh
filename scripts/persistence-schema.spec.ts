@@ -56,6 +56,17 @@ function event(inventory: PersistenceSchemaInventory, name = 'test/record'): str
 }
 
 describe('persistent source type extraction', () => {
+  it('checks JavaScript roots admitted by a referenced Host project', () => {
+    const root = fixture('export interface Payload { text: string }')
+    const config = readFileSync(join(root, 'tsconfig.host.json'), 'utf8')
+    put(root, 'tsconfig.host.json', JSON.stringify({ ...JSON.parse(config), references: [{ path: './packages/domain/payload' }] }))
+    put(root, 'packages/domain/payload/tsconfig.json', JSON.stringify({ compilerOptions: { allowJs: true }, include: ['src'] }))
+    put(root, 'packages/domain/payload/src/runtime.mjs', 'export const label = "valid"')
+    expect(event(extractPersistenceSchema(root))).toBeTruthy()
+    put(root, 'packages/domain/payload/src/runtime.mjs', 'export const label =')
+    expect(() => extractPersistenceSchema(root)).toThrow(/TS1109/)
+  })
+
   it('keeps authored names and anonymous declaration locations without synthesized traversal names', () => {
     const root = fixture('interface Section { text: string }\nexport interface Payload { inserted: { source: { kind: "hooks-codex"; sections: Section[] } }[] }')
     const inventory = extractPersistenceSchema(root)

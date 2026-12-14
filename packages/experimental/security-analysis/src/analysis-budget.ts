@@ -227,10 +227,6 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig, roleOf
     return config.analysisTurnTokens > 0 && roleOf(agent.id) !== undefined && state !== undefined
       && (state.closing || state.used >= config.analysisTurnTokens) ? state : undefined
   }
-  const syncFinalTools = (agent: Agent, state: TurnBudget | undefined): void => {
-    if (state?.finalizing && !state.cleanupAdvanced) hideTools(agent)
-    else showTools(agent)
-  }
   const pendingJobs = (agent: Agent, state: TurnBudget) => ctx.jobs.list(agent.id)
     .filter(job => job.owner === agent.id && (job.status === 'running' || job.status === 'stopping' || !state.collectedJobs.has(job.id)))
   function allowsCleanup(agent: Agent, state: TurnBudget, name: string, args: unknown): boolean {
@@ -354,9 +350,12 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig, roleOf
     }
     if (state?.closing && exec.name === 'premise_check' && !result.isError
       && closingPremise.safeParse(exec.arguments).data?.action === 'save' && savedPremise.safeParse(result.value).success) state.saved = true
-    if (exec.agent && exec.toolStep) syncFinalTools(exec.agent, state)
   })
-  ctx.on('agent/turn-stopping', ({ agent }) => { syncFinalTools(agent, closingState(agent)) })
+  // Keep one declaration set inside the turn. Separate recovery deliveries still start without tools.
+  ctx.on('agent/turn-stopping', ({ agent }) => {
+    const state = closingState(agent)
+    if (state?.finalizing && !state.cleanupAdvanced) hideTools(agent)
+  })
   ctx.on('agent/pre-step', async ({ agent, signal, turn, step }, next) => {
     const decision = await next()
     if (decision.kind === 'reject' || signal.aborted) return decision
@@ -437,10 +436,9 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig, roleOf
           if (step === 1) return { ...decision, messages: [] }
           if (state.deliveryOnly) return { kind: 'reject' }
           state.deliveryOnly = true
-          hideTools(agent)
           return { ...decision, messages: [...decision.messages.filter(message => message.source.kind !== 'user'),
             createUserMessage({ source: { kind: 'plugin:security-analysis-budget' }, content: [{ type: 'text',
-              text: 'No permitted cleanup advanced. Deliver the final response now from existing observations in Simplified Chinese: current conclusion, limitations, and the next action. No tools are available for this final delivery. Do not retry the denied action, begin new analysis, or claim unverified completion. State whether the earlier save succeeded and retain any pending job IDs or cleanup failure.' }] })] }
+              text: 'No permitted cleanup advanced. Deliver the final response now from existing observations in Simplified Chinese: current conclusion, limitations, and the next action. Return text only. All tool calls are blocked, including cleanup. State whether the earlier save succeeded and retain any pending job IDs or cleanup failure.' }] })] }
         }
         state.cleanupAdvanced = false
         return { ...decision, messages: decision.messages.filter(message => message.source.kind !== 'user') }
@@ -450,7 +448,10 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig, roleOf
         state.cleanupAdvanced = false
         return { ...decision, messages: [...decision.messages.filter(message => message.source.kind !== 'user'),
           createUserMessage({ source: { kind: 'plugin:security-analysis-budget' }, content: [{ type: 'text',
-            text: 'The analysis wrap-up save and evidence-read allowance has ended. Collect relevant existing jobs or cancel obsolete ones, then give the final response in Simplified Chinese: current conclusion, limitation, and next action. '
+            text: 'The analysis wrap-up save and evidence-read allowance has ended. '
+              + (pendingJobs(agent, state).length ? 'Collect relevant existing jobs or cancel obsolete ones. '
+                : 'There are no remaining jobs to collect. Skip job tools. ')
+              + 'Give the final response in Simplified Chinese: current conclusion, limitation, and next action. '
               + (state.saved || state.progressSaved ? 'A permitted save action succeeded; describe only what its receipt confirms. '
                 : 'No successful checkpoint or report save was observed during wrap-up. State that progress was not saved by those actions and include the last error or remaining blocker. ')
               + 'Only existing-job cleanup calls are permitted. Tool definitions remain visible, but execution restrictions still apply. Do not retry denied tools or print tool-call markup such as DSML. Do not claim the investigation is complete unless the objective was already verified.'

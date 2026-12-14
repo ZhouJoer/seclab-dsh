@@ -209,6 +209,7 @@ export function checkDeclaredPluginRecordWrites(
     const consumers = new Set(admitted.map(file => file.split('/').slice(0, 3).join('/')))
     const program = ts.createProgram([...roots], {
       ...configs.root.options,
+      allowJs: true,
       noEmit: true,
       composite: false,
       incremental: false,

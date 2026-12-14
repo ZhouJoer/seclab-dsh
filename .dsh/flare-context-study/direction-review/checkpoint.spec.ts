@@ -22,7 +22,7 @@ import Subagents from '@deepseek-ai/dsh-subagent'
 import Helper from '@deepseek-ai/dsh-helper'
 import { MockAdapter, textResponse, toolCallResponse } from '../../../packages/core/agent-loop/tests/mock-adapter.ts'
 import * as Review from './index.mjs'
-import { checkpointAdmission, legacyCheckpoint } from '../../../packages/experimental/security-profile/src/review/checkpoint.mjs'
+import { checkpointAdmission, checkpointArguments, legacyCheckpoint } from '../../../packages/experimental/security-profile/src/review/checkpoint.mjs'
 
 const cleanup: Array<() => Promise<void>> = []
 afterEach(async () => { for (const dispose of cleanup.splice(0).reverse()) await dispose() })
@@ -161,7 +161,25 @@ describe('prepared research checkpoint adoption', () => {
     expect(resultText(f, 'save')).not.toMatch(/^Error:/)
     expect(response(f, 'save')).toMatchObject({ status: 'saved', scientificallyVerified: false,
       unavailableSourceRefs: [], bindings: [{ callId: 'raw', inputRef: 'project-evidence', currentRequest: true }] })
-    expect(f.hooks.saves[0]?.evidenceIds).toEqual(['project-evidence'])
+    expect(f.hooks.saves[0]).toMatchObject({ summary: '待验证 · ' + unreviewed().summary,
+      reason: unreviewed().reason, next: unreviewed().next, evidenceIds: ['project-evidence'] })
+    expect(resultText(f, 'save')).not.toContain('引用已绑定')
+    expect(resultText(f, 'save')).not.toContain('contentSha256')
+    expect(helperCalls(f)).toEqual([])
+  })
+
+  it('keeps long notes in the original call and shortens only the display fields', async () => {
+    const long = 'Detailed observation 🧪'.repeat(40)
+    const f = await setup([saveCall('save', 'security_checkpoint', { ...unreviewed(), summary: long, next: long }),
+      textResponse('The summary remains provisional.')])
+    f.start(); await f.agent.whenIdle()
+    expect(response(f, 'save')).toMatchObject({ status: 'saved', shortenedFields: ['summary', 'next'], scientificallyVerified: false })
+    expect(f.hooks.saves).toHaveLength(1)
+    for (const field of ['summary', 'next'] as const) {
+      expect(f.hooks.saves[0]![field].length).toBeLessThanOrEqual(300)
+      expect(f.hooks.saves[0]![field].isWellFormed()).toBe(true)
+    }
+    expect(f.agent.session.snapshotEvents().some(e => e.type === 'tool/call' && e.data.arguments.includes(long))).toBe(true)
     expect(helperCalls(f)).toEqual([])
   })
 
@@ -201,10 +219,8 @@ describe('prepared research checkpoint adoption', () => {
     const f = await setup([toolCallResponse('save', 'premise_check', input), textResponse('Legacy analyst notes are saved without certifying them.')])
     f.start(); await f.agent.whenIdle()
     expect(response(f, 'save')).toMatchObject({ status: 'saved', scientificallyVerified: false, bindings: [] })
-    expect(f.hooks.saves[0]!.summary).toContain('未引用完整原始观察')
-    expect(f.hooks.saves[0]!.reason).toContain('UNVERIFIED')
-    expect(f.hooks.saves[0]!.reason).toContain(legacy.summary)
-    expect(f.hooks.saves[0]!.reason).toContain(legacy.reason)
+    expect(f.hooks.saves[0]!.summary).toBe('待验证 · ' + legacy.summary)
+    expect(f.hooks.saves[0]!.reason).toBe('')
     expect(helperCalls(f)).toEqual([])
   })
 
@@ -213,14 +229,22 @@ describe('prepared research checkpoint adoption', () => {
     expect(legacyCheckpoint({ ...unreviewed(), injectedField: 'not part of checkpoint fields' })).toBeUndefined()
   })
 
+  it('leaves explicit updates and oversized raw commands to workbench validation', () => {
+    const checkpoint = unreviewed()
+    const args = (fields: object) => ({ command: JSON.stringify({ operationId: 'save', expectedRevision: 2,
+      action: { kind: 'checkpoint', ...checkpoint, ...fields } }) })
+    expect(checkpointArguments('security_command', args({}))).toEqual({ candidate: checkpoint })
+    expect(checkpointArguments('security_command', args({ id: 'existing' }))).toBeUndefined()
+    expect(checkpointArguments('security_command', args({ next: 'a'.repeat(301) }))).toBeUndefined()
+  })
+
   it.each(['security_checkpoint', 'security_command'])('saves unprepared %s notes as unverified without inventing source bindings', async tool => {
     const f = await setup([saveCall('save', tool, unreviewed()), textResponse('Keep the assertion provisional.')])
     f.start(); await f.agent.whenIdle()
     expect(result(f, 'save').data.message.isError).not.toBe(true)
     expect(response(f, 'save')).toMatchObject({ status: 'saved', scientificallyVerified: false, bindings: [] })
     expect(f.hooks.saves).toHaveLength(1)
-    expect(f.hooks.saves[0]!.reason).toContain('UNVERIFIED')
-    expect(f.hooks.saves[0]!.summary).toContain('未引用完整原始观察')
+    expect(f.hooks.saves[0]).toMatchObject({ ...unreviewed(), summary: '待验证 · ' + unreviewed().summary })
     expect(helperCalls(f)).toEqual([])
   })
 
@@ -232,7 +256,7 @@ describe('prepared research checkpoint adoption', () => {
     const saved = checkpointSchema.parse(JSON.parse(await readFile(f.storage, 'utf8')))
     expect(result(f, 'save').data.message.isError).not.toBe(true)
     expect(saved).toEqual(prepared(f))
-    expect(saved.reason).toContain('UNVERIFIED')
+    expect(saved.summary).toContain('待验证')
     expect(saved.summary).toContain(original)
     expect(saved.next).toContain('odd row')
     expect(f.hooks.saves).toHaveLength(1)
@@ -247,8 +271,8 @@ describe('prepared research checkpoint adoption', () => {
     expect(result(f, 'save').data.message.isError).not.toBe(true)
     expect(response(f, 'save')).toMatchObject({ status: 'saved', scientificallyVerified: false, bindings: [] })
     expect(f.hooks.saves).toHaveLength(1)
-    expect(f.hooks.saves[0]!.reason).toContain('UNVERIFIED')
-    expect(f.hooks.saves[0]!.summary).toContain('未引用完整原始观察')
+    expect(f.hooks.saves[0]!.summary).toContain('待验证')
+    expect(f.hooks.saves[0]![field]).toContain('Every source row is verified even.')
   })
 
   it.each(['invented-quote', 'missing-ref', 'same-prediction'])('rejects %s in a proposed checkpoint', async mode => {
@@ -277,7 +301,7 @@ describe('prepared research checkpoint adoption', () => {
     expect(response(f, 'prepare')).toMatchObject({ status: 'prepared', scientificallyVerified: false,
       bindings: [{ callId: 'raw', ref: ref(f, 'raw'), resultChars: 6083, recordedPartial: false, observationKind: 'analyst-description' }] })
     expect(prepared(f).summary).toContain('分析者描述')
-    expect(prepared(f).reason).toContain('UNVERIFIED')
+    expect(prepared(f).summary).toContain('待验证')
     expect(f.hooks.saves).toHaveLength(1)
     expect(helperCalls(f)).toEqual([])
   })
@@ -310,8 +334,8 @@ describe('prepared research checkpoint adoption', () => {
     expect(response(f, 'save')).toMatchObject({ status: 'saved', scientificallyVerified: false,
       bindings: sources.map(callId => ({ callId, observationKind: 'analyst-description' })) })
     expect(f.hooks.saves).toHaveLength(1)
-    expect(f.hooks.saves[0]!.summary).toContain('来源绑定（非结论）')
-    expect(f.hooks.saves[0]!.reason).toContain('UNVERIFIED')
+    expect(f.hooks.saves[0]!.summary).toContain('Observed part')
+    expect(f.hooks.saves[0]!.summary).toContain('待验证')
     expect(helperCalls(f)).toEqual([])
   })
 
@@ -371,8 +395,8 @@ describe('prepared research checkpoint adoption', () => {
     expect(response(f, 'save')).toMatchObject({ status: 'saved', scientificallyVerified: false,
       bindings: [{ callId: 'raw' }, { callId: 'check', execution: { status: 'unavailable', exitCode: 1 } }] })
     expect(f.hooks.saves).toHaveLength(1)
-    expect(f.hooks.saves[0]!.summary).toContain('执行不可用；分析者描述')
-    expect(f.hooks.saves[0]!.reason).toContain('UNVERIFIED')
+    expect(f.hooks.saves[0]!.summary).toContain('执行不可用')
+    expect(f.hooks.saves[0]!.summary).toContain('待验证')
     expect(helperCalls(f)).toEqual([])
   })
 
@@ -410,7 +434,7 @@ describe('prepared research checkpoint adoption', () => {
     f.start(); await f.agent.whenIdle()
     expect(response(f, 'prepare')).toMatchObject({ status: 'prepared', bindings: [{ isError: true }] })
     expect(prepared(f).summary).toContain('工具失败')
-    expect(prepared(f).reason).toContain('UNVERIFIED')
+    expect(prepared(f).summary).toContain('待验证')
     expect(helperCalls(f)).toEqual([])
   })
 
@@ -430,7 +454,7 @@ describe('prepared research checkpoint adoption', () => {
     const call = f.agent.session.snapshotEvents().find(row => row.type === 'tool/call' && row.data.callId === 'prepare')
     if (call?.type !== 'tool/call') throw new Error('Missing preparation input')
     expect(JSON.parse(call.data.arguments).interpretation).toBe(detail)
-    expect(prepared(f).reason).toContain('UNVERIFIED')
+    expect(prepared(f).summary).toContain('待验证')
     expect(f.hooks.saves).toHaveLength(1)
   })
 
@@ -445,7 +469,7 @@ describe('prepared research checkpoint adoption', () => {
     expect(response(f, 'stale-save')).toMatchObject({ status: 'saved', scientificallyVerified: false, bindings: [] })
     expect(result(f, 'fresh-save').data.message.isError).not.toBe(true)
     expect(f.hooks.saves).toHaveLength(2)
-    expect(f.hooks.saves[0]!.reason).toContain('UNVERIFIED')
+    expect(f.hooks.saves[0]!.summary).toContain('待验证')
     expect(f.hooks.saves[1]).toEqual(prepared(f, 'fresh-prepare'))
   })
 
@@ -458,7 +482,7 @@ describe('prepared research checkpoint adoption', () => {
     expect(result(f, 'stale-save').data.message.isError).not.toBe(true)
     expect(response(f, 'stale-save')).toMatchObject({ status: 'saved', scientificallyVerified: false, bindings: [] })
     expect(f.hooks.saves).toHaveLength(1)
-    expect(f.hooks.saves[0]!.reason).toContain('UNVERIFIED')
+    expect(f.hooks.saves[0]!.summary).toContain('待验证')
   })
 
   it('retries a failed save without falsely committing or consuming its preparation', async () => {
@@ -486,7 +510,7 @@ describe('prepared research checkpoint adoption', () => {
     expect(response(f, 'inspect').status).toBe('evidence')
     expect(result(f, 'save').data.message.isError).not.toBe(true)
     expect(f.hooks.saves).toHaveLength(1)
-    expect(f.hooks.saves[0]!.reason).toContain('UNVERIFIED')
+    expect(f.hooks.saves[0]!.summary).toContain('待验证')
     expect(f.hooks.evaluations).toBe(0)
     expect(helperCalls(f)).toEqual([])
   })
@@ -501,8 +525,8 @@ describe('prepared research checkpoint adoption', () => {
     expect(response(f, 'assessment')).toMatchObject({ status: 'contradicted', scientificallyVerified: false })
     expect(result(f, 'save').data.message.isError).not.toBe(true)
     expect(f.hooks.saves).toHaveLength(1)
-    expect(f.hooks.saves[0]!.reason).not.toContain('UNVERIFIED')
-    expect(f.hooks.saves[0]!.reason.toLowerCase()).toContain('contradicted')
+    expect(f.hooks.saves[0]!.summary).not.toContain('待验证')
+    expect(f.hooks.saves[0]!.reason).toContain('已发现反证')
     expect(helperCalls(f)).toEqual([])
   })
 
@@ -524,7 +548,7 @@ describe('prepared research checkpoint adoption', () => {
     if (outcome.isError) throw new Error('Expected an adapted direct save: ' + JSON.stringify(outcome))
     expect(outcome.value).toMatchObject({ status: 'saved', scientificallyVerified: false, bindings: [] })
     expect(f.hooks.saves).toHaveLength(1)
-    expect(f.hooks.saves[0]!.reason).toContain('UNVERIFIED')
+    expect(f.hooks.saves[0]!.summary).toContain('待验证')
   })
 
   it('identifies an exact prepared checkpoint after durable replay only within its original user request', async () => {
@@ -541,7 +565,7 @@ describe('prepared research checkpoint adoption', () => {
     const { definition } = contribution(f)
     const fold = () => restored.snapshotEvents().reduce((state, event) => definition.apply(state, event), definition.init())
     expect(checkpointAdmission(checkpoint, restored, fold())).toBeUndefined()
-    expect(checkpoint.reason).toContain('UNVERIFIED')
+    expect(checkpoint.summary).toContain('待验证')
     restored.append('user/message', createUserMessage({ content: [{ type: 'text', text: 'Investigate a new population.' }], source: { kind: 'user' } }), { surfaceOp: 'append' })
     expect(checkpointAdmission(checkpoint, restored, fold())).toContain('Use premise_check save')
     expect(f.hooks.saves).toEqual([])
@@ -558,7 +582,7 @@ describe('prepared research checkpoint adoption', () => {
     expect(adapted.isError).not.toBe(true)
     if (adapted.isError) throw new Error('Expected an adapted save before unload: ' + JSON.stringify(adapted))
     expect(adapted.value).toMatchObject({ status: 'saved', scientificallyVerified: false, bindings: [] })
-    expect(f.hooks.saves[0]!.reason).toContain('UNVERIFIED')
+    expect(f.hooks.saves[0]!.summary).toContain('待验证')
     await contribution(f).fiber.dispose()
     const after = await f.ctx.systemPrompt.assemble(assembleContextFor(f.agent))
     expect(after.sections.find(section => section.name === 'local:premise-check')?.retire).toBe(true)
@@ -585,7 +609,7 @@ describe('prepared research checkpoint adoption', () => {
     if (saved.isError) throw new Error('Expected unbound notes from another session: ' + JSON.stringify(saved))
     expect(saved.value).toMatchObject({ status: 'saved', scientificallyVerified: false, bindings: [] })
     expect(f.hooks.saves).toHaveLength(1)
-    expect(f.hooks.saves[0]!.reason).toContain('UNVERIFIED')
+    expect(f.hooks.saves[0]!.summary).toContain('待验证')
     expect(helperCalls(f)).toEqual([])
   })
 
@@ -602,7 +626,7 @@ describe('prepared research checkpoint adoption', () => {
     expect(result(f, 'save').data.message.isError).not.toBe(true)
     expect(f.hooks.saves).toHaveLength(1)
     expect(f.hooks.saves[0]!.summary).toContain(ref(f, 'raw') + ' ' + original)
-    expect(f.hooks.saves[0]!.reason.toLowerCase()).toContain('contradicted')
+    expect(f.hooks.saves[0]!.reason).toContain('已发现反证')
     expect(f.agent.session.snapshotEvents().filter(event => event.type === 'tool/call'
       && event.data.name === 'premise_check' && JSON.parse(event.data.arguments).action === 'inspect')).toEqual([])
     expect(helperCalls(f)).toEqual([])
@@ -665,9 +689,9 @@ describe('prepared research checkpoint adoption', () => {
     expect(response(f, 'prepare')).toMatchObject({ status: 'prepared', scientificallyVerified: false })
     expect(result(f, 'save').data.message.isError).not.toBe(true)
     expect(f.hooks.saves).toHaveLength(1)
-    expect(f.hooks.saves[0]!.next).toContain('非区分性实验')
+    expect(f.hooks.saves[0]!.next).not.toContain('非区分性实验')
     expect(f.hooks.saves[0]!.next).not.toContain('A→')
-    expect(f.hooks.saves[0]!.reason).toContain('UNVERIFIED')
+    expect(f.hooks.saves[0]!.summary).toContain('待验证')
     expect(helperCalls(f)).toEqual([])
   })
 

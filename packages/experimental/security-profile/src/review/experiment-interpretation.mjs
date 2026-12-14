@@ -391,7 +391,8 @@ export function interpretationPacket(session, state, options, operation, checkTo
       workingDirectory: operationCwdKey, ...operation.callId ? { callId: operation.callId } : {} },
     allowedCheckTools: options.checkTools, allowedCheckToolSchemas: checkToolSchemas,
     refs, rawUsableRefs, referenceAliases: aliases, plannedRefs })
-  const packet = { basisKey, reason, measurementCited: input.measurementCited, userSeq: boundary.sinceSeq, decisionSeq: interpretation.seq, toolFingerprint,
+  const packet = { basisKey, reason, measurementCited: input.measurementCited, linkedSource: related.length > 0,
+    userSeq: boundary.sinceSeq, decisionSeq: interpretation.seq, toolFingerprint,
     checkToolSchemaKey, operationCwdKey, producerCallId: producer.callId, resultSeq: producer.resultSeq,
     scriptPath: producer.script.path, scriptCodeSha256: producer.script.codeSha256,
     refs, rawUsableRefs, referenceAliases: aliases, plannedRefs, requestBytes: Buffer.byteLength(context) }

@@ -75,7 +75,9 @@ Method summaries, loaded bodies, domain tool schemas and retrieved evidence cons
 
 #### KV Cache effect
 
-Tool definitions and workflow guidance remain stable. Project state enters context through logged tool results.
+Tool definitions and workflow guidance remain stable. The security profile sets `spill-policy.maxInlineTokens` to 6144. When a large result spills to disk, use the path in the retained preview to read the relevant passage before relying on it.
+
+Completed checks leave a Session record bound to the call and the result digest. They add no separate message to the model. Use `premise_check inspect` to look up a missing reference. Incomplete executions display a warning when the tool has not already reported an error. A checkpoint keeps the analysis, its verification status and the next action separate. Shortened notes retain the original text in the tool call.
 
 ## Known Limitations and Deferred Work
 

@@ -38,13 +38,14 @@ const EXPERIMENTAL = 'packages/experimental/bridge/src/index.ts'
 const RELEASE = 'packages/core/agent/src/index.ts'
 
 /** A source-only compiler fixture whose production map declares one bridge record. */
-function declaredRepository(source: string, extra: Record<string, string> = {}): string {
+function declaredRepository(source: string, extra: Record<string, string> = {}, references: { path: string }[] = []): string {
   return repository({
     'tsconfig.host.json': JSON.stringify({
       compilerOptions: { module: 'NodeNext', moduleResolution: 'NodeNext', strict: true, noEmit: true,
         paths: { '@deepseek-ai/dsh-session': ['./packages/core/session/src/index.ts'],
           '@deepseek-ai/dsh-session/types': ['./packages/core/session/src/types.ts'] } },
       include: ['packages/**/*.ts'],
+      references,
     }),
     'packages/core/session/package.json': JSON.stringify({ name: '@deepseek-ai/dsh-session' }),
     'packages/experimental/bridge/package.json': JSON.stringify({ name: '@deepseek-ai/dsh-experimental-bridge' }),
@@ -207,6 +208,21 @@ describe('verify-plugin-record-callers', () => {
       "session.appendPluginRecord({}, 'plugin:bridge/state', { value: 3 })",
     ].join('\n'))
     expect(checkDeclaredPluginRecordWrites(root, readRepositorySources(root))).toEqual([])
+  })
+
+  it('checks names used by a mixed-source experimental package', () => {
+    const root = declaredRepository("import './caller.mjs'", {
+      'packages/experimental/bridge/src/caller.mjs': [
+        '// @ts-check',
+        "import { appendPluginRecord } from '@deepseek-ai/dsh-session'",
+        "appendPluginRecord({}, 'plugin:bridge/state', { value: 1 })",
+        "appendPluginRecord({}, 'plugin:bridge/missing', { value: 2 })",
+      ].join('\n'),
+      'packages/experimental/bridge/tsconfig.json': JSON.stringify({ compilerOptions: { allowJs: true }, include: ['src'] }),
+    }, [{ path: './packages/experimental/bridge' }])
+    const failures = checkDeclaredPluginRecordWrites(root, readRepositorySources(root))
+    expect(failures).toMatchObject([{ file: 'packages/experimental/bridge/src/caller.mjs', line: 4 }])
+    expect(failures[0]?.reason).toContain('not assignable')
   })
 
   it('rejects undeclared literal names, partially declared unions, and dynamic strings', () => {

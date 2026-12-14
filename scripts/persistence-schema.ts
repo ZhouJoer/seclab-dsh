@@ -63,6 +63,8 @@ export function extractPersistenceSchema(root: string): PersistenceSchemaInvento
   if (configErrors.length > 0) throw new PersistenceSchemaError(configErrors.map(diagnosticText).join('\n'))
   const options: ts.CompilerOptions = {
     ...parsed.options,
+    // Referenced Host projects may contribute JavaScript roots to this read-only program.
+    allowJs: true,
     composite: false,
     incremental: false,
     noEmit: true,

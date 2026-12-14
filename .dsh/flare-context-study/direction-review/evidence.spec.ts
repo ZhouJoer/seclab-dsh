@@ -17,6 +17,22 @@ function fixture(count = 24, raw = 'x'.repeat(6083)) {
 }
 
 describe('durable evidence references', () => {
+  it('keeps the original reference and execution status after a display-only prune', () => {
+    const [call, result] = fixture(1, 'original').snapshotEvents()
+    const receipt = { type: 'plugin:security-profile/execution', ignorable: true, seq: 3,
+      data: { kind: 'premise-execution', version: 1, callId: 'call-0', toolName: 'execute', callSeq: 2,
+        contentSha256: hash(JSON.stringify([{ type: 'text', text: 'original' }])), execution: { status: 'completed', issues: [] } } }
+    const events = [call, receipt, { ...result, seq: 4 }, { type: 'compaction/prune', seq: 5, data: { shadowedSeqs: [4] } },
+      { type: 'tool/result', surfaceOp: { op: 'replace', startSeq: 4, endSeq: 4 }, sourceEventSeqs: [4], seq: 6,
+        data: { message: { toolCallId: 'call-0', content: [{ type: 'text', text: 'preview' }] } } }]
+    const session = { id: 'example', snapshotEvents: () => events }
+    expect(durableEvidence(session, state, config, ['r4'])).toMatchObject([{ resultSeq: 4, result: { text: 'original' },
+      execution: { status: 'completed' } }])
+    expect(inspectEvidence(session, state, config, { action: 'inspect' })).toMatchObject({ total: 1, evidence: [{ ref: 'r4' }] })
+    receipt.data.callSeq = 1
+    expect(durableEvidence(session, state, config)[0]).not.toHaveProperty('execution')
+  })
+
   it('resolves an old explicit call ID and exact result reference without the cache or its text limit', () => {
     const session = fixture()
     const evidence = durableEvidence(session, state, config, ['call-0', 'r49'])

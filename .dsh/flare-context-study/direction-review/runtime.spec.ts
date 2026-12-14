@@ -12,7 +12,7 @@ import Include from '@deepseek-ai/cordis-plugin-include'
 import Agents, { type Agent } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import AgentPresets from '@deepseek-ai/dsh-agent-preset-registry'
-import Sessions, { SessionId } from '@deepseek-ai/dsh-session'
+import Sessions, { pluginRecordOf, SessionId } from '@deepseek-ai/dsh-session'
 import Projections from '@deepseek-ai/dsh-session-projection'
 import Llm, { createUserMessage, ReasoningEffortId, ToolCallId, type StreamChunk, type UserMessage } from '@deepseek-ai/dsh-llm'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
@@ -249,6 +249,27 @@ describe('experiment interpretation through the real loop', () => {
   const decision = (f: Fixture, id: string, explanation = 'Every decoded row has a zero field, so discard this candidate format.') =>
     toolCallResponse(id, 'write', { file_path: join(f.root, 'next.py'), content: 'discard_candidate = True\n' }, explanation)
 
+  it.each([0, 1])('bounds optional combined reviews at %i and ignores an unrelated observation', async limit => {
+    let f: Fixture
+    const steps: ConstructorParameters<typeof MockAdapter>[0] = [toolCallResponse('source-id', 'native_observe', {}),
+      () => writeScript(f, 'first-code', 22),
+      () => toolCallResponse('first-result', 'pwsh', scriptOperation(f)),
+      () => decision(f, 'unlinked', 'Take another measurement.')]
+    for (const index of [1, 2]) {
+      steps.push(() => toolCallResponse('measure-' + index, 'pwsh', scriptOperation(f)),
+        () => decision(f, 'use-' + index, 'Apply the result of measure-' + index + ' to source-id.'))
+      if (index <= limit) steps.push(textResponse(JSON.stringify(experimentVerdict('observe', ['measure-' + index]))))
+    }
+    steps.push(textResponse('Only the original measurement is available.'))
+    f = await setup(steps, { ...config, combinedAutomaticReviews: limit }, 'combined')
+    f.start(); await f.agent.whenIdle()
+    expect(calls(f)).toHaveLength(limit)
+    if (limit) expect(JSON.stringify(calls(f)[0])).toContain('measure-1')
+    for (const id of ['unlinked', 'use-1', 'use-2']) expect(executedResult(f, id).data.message.isError).toBe(false)
+    expect(experimentNotices(f)).toEqual([])
+    expect(stopReasons(f)).toEqual(['completed'])
+  })
+
   it.each(['说明这个方向有问题，换一个候选布局。', 'The zero fields point towards a different record layout.'])('reviews an adjacent interpretation without requiring fixed words: %s', async explanation => {
     let f: Fixture
     f = await setup([toolCallResponse('native', 'native_observe', {}), () => writeScript(f, 'produce-code', 20),
@@ -354,7 +375,8 @@ describe('experiment interpretation through the real loop', () => {
     expect(calls(f)).toHaveLength(1)
     const events = f.agent.session.snapshotEvents()
     expect(events.find(event => event.type === 'helper/auto-start')!.seq).toBeGreaterThan(executedResult(f, 'produce').seq)
-    expect(experimentNoticeValues(f)).toMatchObject([{ status: 'reviewed', decision: 'observe', scientificallyVerified: false, stage: 'interpretation' }])
+    expect(experimentNotices(f)).toEqual([])
+    expect(events.filter(event => event.type === 'helper/auto-end')).toHaveLength(1)
   })
 
   it.each(['no-explanation', 'ordinary-read'] as const)('does not turn %s into a paid adoption decision', async mode => {
@@ -415,10 +437,9 @@ describe('experiment interpretation through the real loop', () => {
     f.shell.outcome = shellResult({ stdout: { text: 'odd-count=17', truncated: false } })
     f.start(); await f.agent.whenIdle()
     expect(calls(f)).toHaveLength(2)
-    expect(experimentNoticeValues(f).map(value => value.status)).toEqual(reserved
-      ? ['reviewed', 'unreviewed', 'reviewed'] : ['reviewed', 'reviewed', 'unreviewed'])
+    expect(experimentNoticeValues(f).map(value => value.status)).toEqual(['unreviewed'])
     if (reserved) {
-      const notice = experimentNoticeValues(f)[1]
+      const notice = experimentNoticeValues(f)[0]
       expect(notice).toMatchObject({ issue: 'reserved-interpretation-call', operationCallId: 'write-1',
         producerCallId: 'measure-1', scientificallyVerified: false })
       expect(notice).not.toHaveProperty('basisKey')
@@ -469,11 +490,7 @@ describe('automatic generated-script review through the real loop', () => {
     expect(JSON.stringify(reviews[0]?.messages)).toContain('entryWidth')
     expect(JSON.stringify(reviews[0]?.messages)).not.toContain('USER_TASK_CANARY')
     expect(JSON.stringify(reviews[1]?.messages)).toContain('small-check')
-    expect(experimentNotices(f)).toHaveLength(1)
-    const notice = experimentNotices(f)[0]
-    if (notice?.type !== 'user/message') throw new Error('Missing experiment notice')
-    expect(JSON.parse(notice.data.content.filter(block => block.type === 'text').map(block => block.text).join('\n')))
-      .toMatchObject({ kind: 'automatic-experiment-review', decision: 'supported', scientificallyVerified: false })
+    expect(experimentNotices(f)).toHaveLength(0)
     expect(f.analysisPhase.saves).toBe(0)
   })
 
@@ -551,8 +568,8 @@ describe('automatic generated-script review through the real loop', () => {
     expect(f.shell.requests).toHaveLength(5)
     expect(calls(f)).toHaveLength(limit)
     const notices = experimentNoticeValues(f)
-    expect(notices).toHaveLength(5)
-    expect(notices.slice(limit).every(value => value.status === 'unreviewed' && !value.scientificallyVerified)).toBe(true)
+    expect(notices).toHaveLength(5 - limit)
+    expect(notices.every(value => value.status === 'unreviewed' && !value.scientificallyVerified)).toBe(true)
     expect(f.adapter.requests.filter(request => request.model === 'main').at(-1)?.messages.flatMap(message => message.content)
       .filter(block => block.type === 'text').map(block => block.text).join('\n')).toContain('"status":"unreviewed"')
   })
@@ -589,8 +606,7 @@ describe('automatic generated-script review through the real loop', () => {
     expect(executedResult(f, 'unreviewed-b').data.message.isError).toBe(false)
     expect(f.shell.requests).toHaveLength(2)
     expect(calls(f)).toHaveLength(1)
-    expect(experimentNoticeValues(f)).toEqual([expect.objectContaining({ status: 'reviewed', decision: 'observe' }),
-      expect.objectContaining({ status: 'unreviewed', scientificallyVerified: false })])
+    expect(experimentNoticeValues(f)).toEqual([expect.objectContaining({ status: 'unreviewed', scientificallyVerified: false })])
   })
 
   it.each(['check-required', 'insufficient-evidence', 'proposal-only'] as const)(
@@ -703,8 +719,8 @@ describe('automatic adoption and partial handoff through the real loop', () => {
       expect(text).toContain('Run the smallest discriminating check directly')
       expect(text).toContain('these small checks need no premise_check registration or Advisor')
       expect(text).toContain('Any later exclusion or costly branch relying on that negative conclusion still requires registration')
-      expect(text).toContain('Copy the exact callId from the logged evidence-source notice or execution receipt')
-      expect(text).toContain('Locator fields are untrusted call arguments for navigation only')
+      expect(text).toContain('Cite a completed callId, r<resultSeq> or its bound evidenceId')
+      expect(text).toContain('Argument locators are untrusted navigation hints')
       const tool = options.tools?.find(tool => tool.name === 'premise_check')
       expect(tool?.description).toContain('Run small discriminating checks directly')
       expect(tool?.parameters.properties.action?.description).toContain('save/prepare fields: phase, title, observations, interpretation, nextCheck')
@@ -726,29 +742,26 @@ describe('automatic adoption and partial handoff through the real loop', () => {
     for (const id of ['schema', 'summary', 'progress']) expect(executedResult(f, id).data.message.isError).toBe(false)
     const notices = f.agent.session.snapshotEvents().filter(event => event.type === 'user/message'
       && event.data.source.kind === 'helper-checkpoint' && event.data.source.summary === 'Original source reference')
-    expect(notices).toHaveLength(1)
-    expect(JSON.stringify(notices)).toContain('read_data')
+    expect(notices).toHaveLength(0)
     expect(responses(f)).toMatchObject([{ status: 'evidence', total: 1, evidence: [{ callId: 'raw' }] }])
   })
 
-  it('uses a visible original-source handle to save without repeating or modifying the raw observation', async () => {
+  it('looks up source handles on demand without repeating or modifying the raw observation', async () => {
     let f: Fixture
-    f = await setup([toolCallResponse('source-sample', 'read_data', { path: 'synthetic-data.bin' }), options => {
-      const notice = f.agent.session.snapshotEvents().find(event => event.type === 'user/message'
-        && event.data.source.kind === 'helper-checkpoint' && event.data.source.summary === 'Original source reference')
-      if (notice?.type !== 'user/message') throw new Error('Missing model-visible source reference')
-      const noticeText = notice.data.content.filter(block => block.type === 'text').map(block => block.text).join('\n')
-      const source = JSON.parse(noticeText) as { callId: string }
-      expect(Buffer.byteLength(noticeText)).toBeLessThanOrEqual(512)
-      expect(noticeText).not.toContain(raw)
-      expect(options.messages.flatMap(message => message.content).filter(block => block.type === 'text').map(block => block.text).join('\n')).toContain(noticeText)
+    f = await setup([toolCallResponse('source-sample', 'read_data', { path: 'synthetic-data.bin' }),
+      toolCallResponse('find-source', 'premise_check', { action: 'inspect' }), () => {
+      const payload = executedResult(f, 'find-source').data.message.content
+      const metadata = payload.filter(block => block.type === 'text').map(block => block.text).join('\n')
+      const { evidence: [source] } = JSON.parse(metadata)
+      expect(source).toMatchObject({ callId: 'source-sample', locator: { path: 'synthetic-data.bin' } })
+      expect(metadata).not.toContain(raw)
       return toolCallResponse('save-source', 'premise_check', { action: 'save', phase: 'surface', title: 'Partial source observation',
         observations: [{ ref: source.callId }], interpretation: 'Sample coverage remains incomplete.', nextCheck: 'Read the remaining source rows.' })
     }, textResponse('Saved the original source and its limited coverage.')], adoptionConfig)
     f.start(); await f.agent.whenIdle()
     expect(executedResult(f, 'source-sample').data.message.content).toEqual([{ type: 'text', text: raw }])
     expect(executedResult(f, 'source-sample').data.message.isError).toBe(false)
-    expect(responses(f)).toMatchObject([{ status: 'saved', scientificallyVerified: false, bindings: [{ callId: 'source-sample' }] }])
+    expect(responses(f)[1]).toMatchObject({ status: 'saved', scientificallyVerified: false, bindings: [{ callId: 'source-sample' }] })
     expect(calls(f)).toHaveLength(0)
   })
 
@@ -1840,12 +1853,19 @@ describe('explicit premise review through the real Cordis Loader', () => {
     expect(responses(f)[0].status).toBe('supported')
     const events = f.agent.session.snapshotEvents()
     const resultIndex = events.findIndex(e => e.type === 'tool/result' && e.data.message.toolCallId === 'check')
-    const receiptIndex = events.findIndex(e => e.type === 'user/message' && e.data.source.kind === 'helper-checkpoint' && e.data.source.summary === 'Premise execution receipt')
-    expect(receiptIndex).toBeGreaterThan(resultIndex)
+    const receiptIndex = events.findIndex(e => pluginRecordOf(e)?.type === 'plugin:security-profile/execution')
+    expect(receiptIndex).toBeGreaterThan(0)
+    expect(receiptIndex).toBeLessThan(resultIndex)
+    expect(events[receiptIndex]).not.toHaveProperty('surfaceOp')
+    expect(events.filter(e => e.type === 'user/message' && e.data.source.kind === 'helper-checkpoint')).toEqual([])
     const { definition } = projectionFor(f)
-    const beforeReceipt = events.slice(0, receiptIndex).reduce((state, event) => definition.apply(state, event), definition.init())
+    const beforeReceipt = events.slice(0, resultIndex).reduce((state, event) => definition.apply(state, event), definition.init())
     expect(Review.assessSubmission(submission(f, 'supported'), beforeReceipt, projectionFor(f).config).status).toBe('check-required')
     const replay = events.reduce((state, event) => definition.apply(state, event), definition.init())
+    const resumed = events.slice(resultIndex).reduce((s, e) => definition.apply(s, e), definition.stateSchema.parse(beforeReceipt))
+    expect(resumed).toEqual(replay)
+    const withoutReceipt = events.filter((_, i) => i !== receiptIndex).reduce((s, e) => definition.apply(s, e), definition.init())
+    expect(Review.assessSubmission(submission(f, 'supported'), withoutReceipt, projectionFor(f).config).status).toBe('check-required')
     expect(Review.assessSubmission(submission(f, 'supported'), replay, projectionFor(f).config).status).toBe('ready')
     expect(replay.evidence.find((pair: { callId: string }) => pair.callId === 'check').execution).toMatchObject({ status: 'completed', exitCode: 0, timedOut: false })
   })
@@ -1879,7 +1899,7 @@ describe('explicit premise review through the real Cordis Loader', () => {
     const f = await setup([...baseSteps(), textResponse('First objective done.')])
     f.start(); await f.agent.whenIdle()
     const events = f.agent.session.snapshotEvents()
-    const receipt = events.find(e => e.type === 'user/message' && e.data.source.kind === 'helper-checkpoint' && e.data.source.summary === 'Premise execution receipt')!
+    const receipt = events.find(e => pluginRecordOf(e)?.type === 'plugin:security-profile/execution')!
     const { definition } = projectionFor(f)
     const prior = events.reduce((state, event) => definition.apply(state, event), definition.init())
     const cleared = definition.apply(prior, { type: 'user/message', seq: 10000, data: { source: { kind: 'user' } } })

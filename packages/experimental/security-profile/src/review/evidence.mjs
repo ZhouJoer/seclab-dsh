@@ -1,23 +1,30 @@
 /** Resolve recorded evidence independently of the bounded projection cache. */
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
+import { readReceipt } from './execution-record.ts'
 import { hasSpillNotice } from '@deepseek-ai/dsh-spill-policy/notice'
+import { sourceReference } from './source-reference.mjs'
 import { bindWorkbenchReferences, pairReferences, resolveEvidenceReference } from './references.mjs'
 export { pairReferences, resolveEvidenceReference } from './references.mjs'
+export { receiptSchema, executionSchema } from './execution-record.ts'
 
 export const defaultExcluded = ['write', 'edit', 'apply_patch', 'remember', 'advisor', 'premise_check',
   'security_checkpoint', 'security_command', 'security_scope', 'security_complete', 'security_progress', 'security_help']
-export const RECEIPT_SUMMARY = 'Premise execution receipt'
-export const executionSchema = z.object({ status: z.enum(['completed', 'unavailable']), issues: z.array(z.string()),
-  exitCode: z.number().int().nullable().optional(), signal: z.string().nullable().optional(),
-  timedOut: z.boolean().optional(), aborted: z.boolean().optional(), stdoutTruncated: z.boolean().optional(),
-  stderrTruncated: z.boolean().optional() })
-export const receiptSchema = z.object({ kind: z.literal('premise-execution'), version: z.literal(1),
-  callId: z.string(), toolName: z.string(), contentSha256: z.string(), execution: executionSchema,
-  locator: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(), locatorTruncated: z.boolean().optional() }).strict()
 const text = content => content.filter(block => block.type === 'text').map(block => block.text).join('\n')
 const hash = value => createHash('sha256').update(value).digest('hex')
 const field = value => ({ chars: value.length, sha256: hash(value), truncated: false, text: value })
+
+/** Match the recorded call, then verify the actual content after all result policies. */
+export function matchesCall(pair, receipt) {
+  return receipt !== undefined && receipt.toolName === pair.name && receipt.callId === pair.callId
+    && (receipt.callSeq === undefined || receipt.callSeq === pair.callSeq)
+}
+
+/** A replacement by another output policy invalidates the executor's original attestation. */
+export function checkedExecution(contentSha256, receipt) {
+  return receipt.contentSha256 === contentSha256 ? receipt.execution
+    : { status: 'unavailable', issues: ['result-changed-after-receipt'] }
+}
 
 /** Read current-request calls and results; explicit references survive cache eviction and display cropping. */
 export function durableEvidence(session, state, config, refs, view) {
@@ -35,7 +42,7 @@ export function durableEvidence(session, state, config, refs, view) {
       callId: event.data.callId, callSeq: event.seq, callTime: event.time, name: event.data.name,
       rawArguments: event.data.arguments,
     })
-    if (event.type === 'tool/result') {
+    if (event.type === 'tool/result' && event.surfaceOp?.op !== 'replace') {
       const pair = calls.get(event.data.message.toolCallId)
       if (!pair || requestedCalls && !requestedCalls.has(pair.callId) && !wanted.has('r' + event.seq)) continue
       const content = event.data.message.content
@@ -48,20 +55,14 @@ export function durableEvidence(session, state, config, refs, view) {
       pair.isError = event.data.message.isError === true
       pair.recordedPartial = hasSpillNotice(pair.result.text)
     }
-    if (event.type !== 'user/message' || event.data.source.kind !== 'helper-checkpoint'
-      || event.data.source.summary !== RECEIPT_SUMMARY) continue
-    let payload
-    try { payload = JSON.parse(text(event.data.content)) }
-    catch (_error) { continue /* Ordinary helper notices do not establish execution facts. */ }
-    const receipt = receiptSchema.safeParse(payload)
-    if (receipt.success) receipts.set(receipt.data.callId, receipt.data)
+    const receipt = readReceipt(event)
+    if (receipt) receipts.set(receipt.callId, receipt)
   }
   const pairs = []
   for (const pair of calls.values()) {
     if (pair.result === undefined) continue
     const receipt = receipts.get(pair.callId)
-    if (receipt && receipt.toolName === pair.name) pair.execution = receipt.contentSha256 === pair.contentSha256
-      ? receipt.execution : { status: 'unavailable', issues: ['result-changed-after-receipt'] }
+    if (matchesCall(pair, receipt)) pair.execution = checkedExecution(pair.contentSha256, receipt)
     delete pair.rawArguments
     pairs.push(pair)
   }
@@ -105,7 +106,7 @@ export function inspectEvidence(session, state, config, args, view) {
   for (const event of session.snapshotEvents()) {
     if (event.seq <= state.sinceSeq) continue
     if (event.type === 'tool/call' && !excluded.has(event.data.name)) calls.add(event.data.callId)
-    if (event.type === 'tool/result' && calls.has(event.data.message.toolCallId))
+    if (event.type === 'tool/result' && event.surfaceOp?.op !== 'replace' && calls.has(event.data.message.toolCallId))
       results.set(event.data.message.toolCallId, { callId: event.data.message.toolCallId, resultSeq: event.seq })
   }
   const all = bindWorkbenchReferences([...results.values()], session.id, view)
@@ -120,6 +121,12 @@ export function inspectEvidence(session, state, config, args, view) {
   for (const pair of pairs) {
     if (evidence.length >= config.maxEvidencePairs) break
     const binding = evidenceBinding(session, pair, config)
+    let args
+    try { args = JSON.parse(pair.arguments.text) }
+    catch (_error) { /* Invalid tool input has no reliable argument locator. */ }
+    const source = sourceReference({ name: pair.name, callId: pair.callId, arguments: args }, config.sourceReferenceMaxBytes)
+    if (source?.locator) binding.locator = source.locator
+    if (source?.locatorTruncated) binding.locatorTruncated = true
     const bytes = Buffer.byteLength(JSON.stringify(binding))
     if (consumed + bytes > config.maxRequestBytes / 2) break
     evidence.push(binding)

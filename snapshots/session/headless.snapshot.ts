@@ -9,7 +9,7 @@ import { basename, delimiter, dirname, isAbsolute, join, relative, sep } from 'n
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import ts from 'typescript'
-import { deriveEventMessage, foldSurface, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
+import { deriveEventMessage, foldSurface, pluginRecordOf, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
 import { releasedV0SessionFormatCodec } from '@deepseek-ai/dsh-session-format-v0-to-v1'
 import type { SessionFormatEvent, SessionFormatMigrationContext } from '@deepseek-ai/dsh-session-format'
 import { assertWorkspaceOutsideTemp, outsideTempWorkspaceParent } from '../../scripts/snapshot-workspace-parent.ts'
@@ -1675,17 +1675,14 @@ describe('headless recorded-session snapshots', () => {
               expect(JSON.stringify(results[2])).toContain('check-required')
               expect(JSON.stringify(results[2])).not.toContain('dependent exclusion must remain paused')
               const counted = events.findIndex(event => event.type === 'tool/result' && event.data.message.toolCallId === 'count-rows')
-              const notices = events.slice(counted + 1).filter(event => event.type === 'user/message'
-                && event.data.source.kind === 'helper-checkpoint' && event.data.source.summary === 'Generated experiment review')
-              expect(notices).toHaveLength(1)
-              const notice = notices[0]
-              if (notice?.type !== 'user/message' || notice.data.content[0]?.type !== 'text') throw new Error('Missing model-visible review notice')
-              const reservation = JSON.parse(notice.data.content[0].text)
-              expect(reservation).toMatchObject({ issue: 'reserved-interpretation-call', status: 'unreviewed',
-                operationCallId: 'count-rows', producerCallId: 'check-full', scientificallyVerified: false, stage: 'interpretation' })
-              expect(reservation).not.toHaveProperty('scriptPath')
-              expect(reservation).not.toHaveProperty('basisKey')
-              expect(events.slice(events.indexOf(notice) + 1).some(event => event.type === 'assistant/message')).toBe(true)
+              expect(events.filter(event => event.type === 'user/message' && event.data.source.kind === 'helper-checkpoint')).toEqual([])
+              const receipts = events.filter(event => pluginRecordOf(event)?.type === 'plugin:security-profile/execution')
+              expect(receipts.filter(event => event.surfaceOp !== undefined)).toEqual([])
+              expect(receipts.map(event => pluginRecordOf(event)?.data)).toEqual(expect.arrayContaining(
+                ['measure', 'check-full', 'count-rows'].map(callId => expect.objectContaining({
+                  callId, execution: expect.objectContaining({ status: 'completed' }),
+                }))))
+              expect(events.slice(counted + 1).some(event => event.type === 'assistant/message')).toBe(true)
               const review = events.filter(event => event.type === 'helper/auto-start')
               expect(review).toHaveLength(1)
               expect(JSON.stringify(review[0])).toContain('The sampled rows point towards retaining only even entries')

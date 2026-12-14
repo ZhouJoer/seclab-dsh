@@ -430,7 +430,7 @@ Skill summaries consume catalog context; entry method bodies add context once be
 
 #### KV Cache effect
 
-Tool definitions and workflow guidance remain stable except for the bounded text-only final-delivery fallback. Skill catalogs are logged context; loaded methods and project state enter through logged tool results.
+Ordinary wrap-up keeps the tool definitions stable. Execution checks allow only the remaining cleanup operations and block all calls during text-only delivery. A separate recovery turn can hide the tools. Skill catalogs are logged context. Loaded methods and project state enter through logged tool results.
 
 ## Known Limitations and Deferred Work
 

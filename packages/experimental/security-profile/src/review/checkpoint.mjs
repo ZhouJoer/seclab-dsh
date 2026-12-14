@@ -12,6 +12,7 @@ const fields = {
   evidenceIds: ids, findingIds: ids,
 }
 const checkpointSchema = z.object(fields).strict()
+const noteSchema = checkpointSchema.extend({ summary: z.string(), reason: z.string(), next: z.string(), singleObjective: z.boolean().optional() })
 const prepareSchema = z.object({ action: z.enum(['prepare', 'save']), phase: fields.phase, title: short,
   observations: z.array(z.object({ ref: short, description: short.optional(), quote: short.optional() }).strict()),
   interpretation: short, assessmentRef: short.optional(),
@@ -46,7 +47,7 @@ export function assessmentReferences(session, sinceSeq) {
 }
 
 /** Prepare bounded analyst notes with host-bound source references; saving remains the caller's operation. */
-export function prepareCheckpoint(args, session, state, config, assessSubmission, _issues, view) {
+export function prepareCheckpoint(args, session, state, config, assessSubmission, _issues, view, note) {
   const parsed = prepareSchema.safeParse(args)
   if (!parsed.success) {
     const input = args !== null && typeof args === 'object' && !Array.isArray(args) ? args : {}
@@ -68,7 +69,7 @@ export function prepareCheckpoint(args, session, state, config, assessSubmission
   const input = parsed.data
   if (input.dependentOperation && !config.adoptionTools?.includes(input.dependentOperation.name)) return failure('dependentOperation.name 必须是 adoptionTools 中受采用复核的执行工具。',
     { operationName: input.dependentOperation.name, allowedTools: config.adoptionTools ?? [] })
-  const requestBytes = Buffer.byteLength(JSON.stringify(input))
+  const requestBytes = Buffer.byteLength(JSON.stringify(input)) + (note ? Buffer.byteLength(note.reason) : 0)
   if (requestBytes > config.maxRequestBytes) return failure('保存请求超出字节预算；保留所有原始引用，缩短 description、interpretation 或 nextCheck。原始结果无需复制，quote 可省略。',
     { requestBytes, maxRequestBytes: config.maxRequestBytes })
   if ((input.ifA === undefined) !== (input.ifB === undefined) || input.ifA !== undefined && input.ifA === input.ifB)
@@ -91,30 +92,39 @@ export function prepareCheckpoint(args, session, state, config, assessSubmission
     if (checked.status !== 'ready') return failure('检查引用已失效或不完整，请重新检查；也可省略 assessmentRef 保存明确未验证的交接。')
     assessment = checked.submission
   }
-  const bindings = observationPairs.map((pair, i) => ({ ...evidenceBinding(session, pair, config),
-    inputRef: input.observations[i].ref,
-    currentRequest: pair.callSeq > state.sinceSeq,
-    observationKind: input.observations[i].quote === undefined ? 'analyst-description' : 'partial-quote' }))
-  const summary = input.observations.length
-    ? '来源绑定（非结论）：' + input.observations.map((item, i) => {
-      const pair = observationPairs[i]
-      const qualified = pair.isError ? '工具失败；' : pair.recordedPartial || pair.nonTextBlocks ? '记录不完整；'
-        : config.checkTools.includes(pair.name) && pair.execution?.status !== 'completed' ? '执行不可用；' : ''
-      return qualified + (item.quote === undefined ? '分析者描述 ' : '局部原文摘录 ') + 'r' + pair.resultSeq + ' '
-        + (item.quote ?? item.description ?? '引用已绑定，未提供解释') + (item.quote && item.description ? '；分析者描述：' + item.description : '')
-    }).join(' | ')
-    : '未引用完整原始观察；本记录仅为待验证交接。'
-  const reason = assessment
-    ? '模型检查判断（非独立认证）' + assessment.outcome + '：' + assessment.claim + '；范围：' + assessment.scope
-    : 'UNVERIFIED 待验证解释：' + input.interpretation
+  const bindings = observationPairs.map((pair, i) => {
+    const binding = evidenceBinding(session, pair, config)
+    const { ref, callId, toolName, isError, recordedPartial, nonTextBlocks, execution } = binding
+    const source = input.action === 'prepare' ? binding : { ref, callId, toolName, isError, recordedPartial,
+      nonTextBlocks, ...binding.evidenceIds ? { evidenceIds: binding.evidenceIds } : {}, ...execution ? { execution } : {} }
+    return { ...source, inputRef: input.observations[i].ref, currentRequest: pair.callSeq > state.sinceSeq,
+      observationKind: input.observations[i].quote === undefined ? 'analyst-description' : 'partial-quote' }
+  })
+  const details = []
+  const warnings = new Set()
+  for (const [i, item] of input.observations.entries()) {
+    const binding = bindings[i]
+    if (binding.isError) warnings.add('工具失败')
+    else if (binding.recordedPartial || binding.nonTextBlocks) warnings.add('记录不完整')
+    else if (binding.execution?.status === 'unavailable') warnings.add('执行不可用')
+    if (item.quote) details.push('局部原文摘录 ' + binding.ref + ' ' + item.quote)
+    if (item.description) details.push('分析者描述 ' + binding.ref + ' ' + item.description)
+  }
+  const observation = details.join('\n')
+  const warning = warnings.size ? '（' + [...warnings].join('、') + '）' : ''
+  const summary = assessment ? warning + (observation || input.interpretation)
+    : '待验证' + warning + ' · ' + (observation || input.interpretation)
+  const outcomes = { supported: '范围内支持', contradicted: '已发现反证', inconclusive: '尚无定论' }
+  const reason = assessment ? outcomes[assessment.outcome] + ' · ' + assessment.claim + '（' + assessment.scope + '）'
+    : note ? note.reason : observation ? input.interpretation : ''
   const draft = { phase: input.phase, title: input.title, summary, reason,
-    next: input.ifA === undefined ? '后续/阻碍（非区分性实验）：' + input.nextCheck
-      : input.nextCheck + '；A→' + input.ifA + '；B→' + input.ifB, evidenceIds: input.evidenceIds, findingIds: input.findingIds }
+    next: input.ifA === undefined ? input.nextCheck : [input.nextCheck, input.ifA, input.ifB].join('\n'),
+    evidenceIds: input.evidenceIds, findingIds: input.findingIds }
   const shortenedFields = []
   for (const [key, limit] of [['title', 100], ['summary', 300], ['reason', 300], ['next', 300]]) {
     if (draft[key].length <= limit) continue
-    const marker = '…（有省略；完整内容见本次工具调用）'
-    draft[key] = draft[key].slice(0, limit - marker.length) + marker
+    const marker = '…（有省略，详见工具调用）'
+    draft[key] = draft[key].slice(0, limit - marker.length).replace(/[\uD800-\uDBFF]$/, '') + marker
     shortenedFields.push(key)
   }
   const checkpoint = checkpointSchema.parse(draft)
@@ -133,18 +143,19 @@ export function checkpointArguments(name, args) {
   try { command = JSON.parse(args.command) }
   catch (_error) { return undefined /* The owning command parser reports malformed JSON. */ }
   if (command?.action?.kind !== 'checkpoint') return undefined
-  const { kind: _kind, id: _id, ...candidate } = command.action
-  return { candidate }
+  const { kind: _kind, ...candidate } = command.action
+  // Explicit record IDs and non-standard commands need the workbench's own revision and field checks.
+  return checkpointSchema.safeParse(candidate).success ? { candidate } : undefined
 }
 
 /** Adapt valid legacy notes without inventing original observations or verified claims. */
 export function legacyCheckpoint(candidate) {
-  const parsed = checkpointSchema.safeParse(candidate)
+  const parsed = noteSchema.safeParse(candidate)
   if (!parsed.success) return undefined
   const input = parsed.data
   return { action: 'save', phase: input.phase, title: input.title, observations: [],
-    interpretation: '分析者摘要：' + input.summary + '\n分析者解释：' + input.reason,
-    nextCheck: input.next || '未提供下一检查；继续采用这些解释前先核对原始证据。',
+    interpretation: input.summary.trim() || input.reason.trim() || '尚无分析摘要',
+    nextCheck: input.next.trim() || '尚未确定下一步',
     evidenceIds: input.evidenceIds, findingIds: input.findingIds }
 }
 
