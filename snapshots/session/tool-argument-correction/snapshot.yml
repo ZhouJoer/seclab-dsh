@@ -1,0 +1,9 @@
+version: 1
+scenario: tool-argument-correction
+profile: headless
+composition: retry
+recording: authored
+header:
+  class: retry
+replay:
+  override: true

@@ -239,7 +239,7 @@ export async function apply(ctx) {
         }
         return next()
       }
-      if (exec.name !== 'security_command' || JSON.parse(exec.arguments.command).action.kind !== 'report') return next()
+      if (exec.name !== 'security_command' || exec.arguments.action.kind !== 'report') return next()
       assert(exec.agent)
       clock = 1800000001000
       const before = await securityCtx.securityWorkbench.view(exec.agent)

@@ -14,7 +14,7 @@ const result = (seq: number, callId: string, value: object | string, callSeq: nu
 const status = (...events: object[]) => reportAcceptance({ snapshotEvents: () => events })
 const committed = { committed: true, revision: 54, changed: [], totalChanged: 0, hasMore: false }
 const saved = { status: 'saved', scientificallyVerified: false, receipt: committed }
-const command = (kind: string) => ({ command: JSON.stringify({ operationId: 'run', expectedRevision: 53, action: { kind } }) })
+const command = (kind: string) => ({ operationId: 'run', expectedRevision: 53, action: { kind } })
 const policy = { status: 'unreviewed', message: '当前用户策略未启用自动复核。完成声明未审核；可保存部分进展并交付已验证结果。', saved: false }
 const required = 'COMPLETION_REVIEW_REQUIRED'
 
@@ -103,6 +103,12 @@ describe('report acceptance for the current user request', () => {
     expect(reportNeedsCorrection(receipt, '已核对前 3 行，其余行待验证。')).toBe(false)
     expect(status(...records, call(4, 'submit', 'security_complete'), result(5, 'submit', committed, 4)))
       .toMatchObject({ kind: 'accepted', resultSeq: 5 })
+  })
+
+  it('reads a checkpoint stored before the command arguments became structured', () => {
+    const args = { command: JSON.stringify(command('checkpoint')) }
+    expect(status(user(1), call(2, 'legacy', 'security_command', args), result(3, 'legacy', committed, 2)))
+      .toMatchObject({ kind: 'checkpoint', userSeq: 1, resultSeq: 3 })
   })
 
   it('ignores failed and uncommitted item updates', () => {

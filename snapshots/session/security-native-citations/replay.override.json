@@ -80,7 +80,7 @@
           "type": "tool-call",
           "id": "compare-native-result",
           "name": "security_command",
-          "arguments": "{\"command\":\"{\\\"operationId\\\":\\\"compare-return\\\",\\\"expectedRevision\\\":2,\\\"action\\\":{\\\"kind\\\":\\\"judge\\\",\\\"title\\\":\\\"The function returns the query field.\\\",\\\"checkpointId\\\":\\\"00000000-0000-4000-9000-000000000101\\\",\\\"comparison\\\":{\\\"criterion\\\":\\\"Read the return expression.\\\",\\\"result\\\":\\\"It returns request.query directly.\\\",\\\"outcome\\\":\\\"supports\\\"}}}\"}"
+          "arguments": "{\"operationId\":\"compare-return\",\"expectedRevision\":2,\"action\":{\"kind\":\"judge\",\"title\":\"The function returns the query field.\",\"checkpointId\":\"00000000-0000-4000-9000-000000000101\",\"comparison\":{\"criterion\":\"Read the return expression.\",\"result\":\"It returns request.query directly.\",\"outcome\":\"supports\"}}}"
         }
       },
       {

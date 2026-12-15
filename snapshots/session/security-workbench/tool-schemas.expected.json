@@ -500,17 +500,36 @@
     },
     {
       "name": "security_command",
-      "description": "Submit a JSON security command with operationId, expectedRevision and action. Use the latest returned revision from security_static, security_command or security_scope; concurrent changes can still require a fresh revision. Request security_help with the needed action for its exact fields. Use judge to record an interpretation, its sources, dependencies and optional test comparison independently of a checkpoint. Correct it with replaces or use withdraw-judgment. Both mark dependent judgments stale. Read kind judgment with security_scope. Reserve check and finish for planned criteria. Actions: requirements, progress, delegation-disposition, modules, import, import-source, import-member, checkpoint, judge, withdraw-judgment, template, check, finish, reopen, reconcile, finding, revise-finding, finding-http-reference, conclude, plan, stop, revoke, remember, complete-task, report. Use complete-task only when the requested objective is achieved: submit verdict (plain-sentence answer to the objective), results with title, exact result and evidenceIds, limitations describing the validation actually performed, and noFindingReason when a vulnerability-oriented task records no finding. It saves outcomes only. Report generation is a separate user-triggered action. Use report to generate or retry the same official report when asked; do not use write for a report unless the user explicitly requests an additional file. Use conclude with reviewId to apply a persisted independent review to its finding. Use reconcile only for interrupted checks. Use import-source for an absolute source file or directory; import only the selection authorized by the user. For a member already captured in a source asset, use import-member with source assetId, exact relative path and label. This reuses the immutable snapshot without Host import permissions. Returns committed revision and changed record IDs; read full records with security_scope. Use remember for concise structured retrospectives or reusable experience without reasoning traces or evidence. Plans require checkId, operation, hypothesis, expectedObservation, impact, cleanup and durationMs. Operator approval is separate.",
+      "description": "Submit one project update. Pass the object described by security_help directly. Use judge to record an interpretation, its sources, dependencies and optional test comparison independently of a checkpoint. Correct it with replaces or use withdraw-judgment. Both mark dependent judgments stale. Read kind judgment with security_scope. Reserve check and finish for planned criteria. Actions: requirements, progress, delegation-disposition, modules, import, import-source, import-member, checkpoint, judge, withdraw-judgment, template, check, finish, reopen, reconcile, finding, revise-finding, finding-http-reference, conclude, plan, stop, revoke, remember, complete-task, report. Use complete-task only when the requested objective is achieved: submit verdict (plain-sentence answer to the objective), results with title, exact result and evidenceIds, limitations describing the validation actually performed, and noFindingReason when a vulnerability-oriented task records no finding. It saves outcomes only. Report generation is a separate user-triggered action. Use report to generate or retry the same official report when asked; do not use write for a report unless the user explicitly requests an additional file. Use conclude with reviewId to apply a persisted independent review to its finding. Use reconcile only for interrupted checks. Use import-source for an absolute source file or directory; import only the selection authorized by the user. For a member already captured in a source asset, use import-member with source assetId, exact relative path and label. This reuses the immutable snapshot without Host import permissions. Returns committed revision and changed record IDs; read full records with security_scope. Use remember for concise structured retrospectives or reusable experience without reasoning traces or evidence. Plans require checkId, operation, hypothesis, expectedObservation, impact, cleanup and durationMs. Operator approval is separate.",
       "parameters": {
         "type": "object",
         "properties": {
-          "command": {
+          "operationId": {
             "type": "string",
-            "description": "Complete JSON command; use the latest returned revision as expectedRevision. Refresh security_scope after a revision conflict."
+            "description": "Unique ID for this update. Reuse only for an identical retry."
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "description": "Latest project revision. Refresh security_scope after a conflict."
+          },
+          "action": {
+            "type": "object",
+            "additionalProperties": true,
+            "properties": {
+              "kind": {
+                "type": "string",
+                "description": "Action name. Read security_help for the other fields of this object."
+              }
+            },
+            "required": [
+              "kind"
+            ]
           }
         },
         "required": [
-          "command"
+          "operationId",
+          "expectedRevision",
+          "action"
         ]
       }
     },
@@ -805,7 +824,7 @@
     },
     {
       "name": "security_help",
-      "description": "Read the exact JSON command envelope used by security_command. Set action to the needed command kind, such as import-source, check or finding, to receive only its fields. For complete-task and finding, evidenceIds reference saved security observations; citations can reference an existing native call with {kind:\"tool\",callId} or source lines with {kind:\"source\",path,startLine,endLine}. Add sessionId only for an accessible different session. Read the action schema before submitting; paths and call IDs are not evidenceIds. Omit action only when the full command catalog is needed.",
+      "description": "Read the exact input schema of security_command. Set action to the needed command kind, such as import-source, check or finding, to receive only its fields. For complete-task and finding, evidenceIds reference saved security observations; citations can reference an existing native call with {kind:\"tool\",callId} or source lines with {kind:\"source\",path,startLine,endLine}. Add sessionId only for an accessible different session. Read the action schema before submitting; paths and call IDs are not evidenceIds. Omit action only when the full command catalog is needed.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -1202,7 +1221,5 @@
       }
     }
   ],
-  "changes": [
-    []
-  ]
+  "changes": []
 }

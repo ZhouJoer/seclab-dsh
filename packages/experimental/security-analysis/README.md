@@ -40,6 +40,8 @@ Archiving a primary conversation reversibly deletes its security task; deleting 
 <a id="use-this-package"></a>
 ## Use this package
 
+Pass the object from `security_help` directly to `security_command`. Each update has its own `operationId`, the latest `expectedRevision` and one `action` object. Reuse an operation ID only for an identical retry. After a revision conflict, read `security_scope` and decide whether an update is still needed. A checkpoint submitted this way keeps its supplied ID and revision through review.
+
 For multiple deliverables, read the original request and materials, then register one checklist with the `requirements` action of `security_command`. Each item has a stable `key`, title, asset, phase, criterion, `required` flag and prerequisite keys in `dependsOn`. For deliverables numbered in the request or a selected section of a named file, preserve the original text and keys from the recorded request or read. Register all identified mandatory items before collecting more data. The coordinator resolves ambiguity. Review uses the original instructions, each criterion and its evidence. A single objective can submit results directly without a checklist.
 
 Use `security_scope` to check prerequisites. Independent items may proceed in parallel. A `check` with the same asset, title, criterion and prerequisite set as a registered item is rejected. Bind delegations to checks. Before retrying, record a disposition and reason, then provide new evidence, revise the question, criterion or finding, or change the worker role or task.

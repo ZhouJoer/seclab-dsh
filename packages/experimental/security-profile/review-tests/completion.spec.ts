@@ -264,7 +264,7 @@ describe('completion scope evidence', () => {
   it('uses the same manifest for both completion entry paths', () => {
     const command = { ...manifest, results: [{ ...manifest.results[0], toolCallIds: undefined, citations: [{ kind: 'tool', callId: 'verify' }] }] }
     expect(completionArguments('security_complete', manifest)).toEqual(manifest)
-    expect(completionArguments('security_command', { command: JSON.stringify({ action: { kind: 'complete-task', ...command } }) })).toEqual(command)
+    expect(completionArguments('security_command', { action: { kind: 'complete-task', ...command } })).toEqual(command)
     expect(completionArguments('security_command', { command: '{' })).toBeUndefined()
     expect(completionArguments('security_checkpoint', {})).toBeUndefined()
   })

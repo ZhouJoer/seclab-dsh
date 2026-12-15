@@ -142,7 +142,7 @@
         "block": {
           "type": "tool-call",
           "id": "reject-model-approval",
-          "arguments": "{\"command\": \"{\\\"operationId\\\": \\\"attempt-approval\\\", \\\"expectedRevision\\\": 0, \\\"action\\\": {\\\"kind\\\": \\\"approve\\\", \\\"planId\\\": \\\"unapproved\\\"}}\"}",
+          "arguments": "{\"operationId\": \"attempt-approval\", \"expectedRevision\": 0, \"action\": {\"kind\": \"approve\", \"planId\": \"unapproved\"}}",
           "name": "security_command"
         }
       },
@@ -209,7 +209,7 @@
           "type": "tool-call",
           "id": "generate-security-report",
           "name": "security_command",
-          "arguments": "{\"command\":\"{\\\"operationId\\\":\\\"fixture-report\\\",\\\"expectedRevision\\\":1,\\\"action\\\":{\\\"kind\\\":\\\"report\\\"}}\"}"
+          "arguments": "{\"operationId\":\"fixture-report\",\"expectedRevision\":1,\"action\":{\"kind\":\"report\"}}"
         }
       },
       {
@@ -242,7 +242,7 @@
           "type": "tool-call",
           "id": "select-native-method",
           "name": "security_command",
-          "arguments": "{\"command\":\"{\\\"operationId\\\":\\\"fixture-native-method\\\",\\\"expectedRevision\\\":14,\\\"action\\\":{\\\"kind\\\":\\\"modules\\\",\\\"selection\\\":{\\\"mode\\\":\\\"auto\\\",\\\"modules\\\":[\\\"reverse.native\\\"],\\\"reason\\\":\\\"Inspect imported native binary and PE helper guidance\\\"}}}\"}"
+          "arguments": "{\"operationId\":\"fixture-native-method\",\"expectedRevision\":14,\"action\":{\"kind\":\"modules\",\"selection\":{\"mode\":\"auto\",\"modules\":[\"reverse.native\"],\"reason\":\"Inspect imported native binary and PE helper guidance\"}}}"
         }
       },
       {

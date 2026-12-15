@@ -367,7 +367,7 @@ export async function installReview(ctx, input, matches) {
     if (prepared.status !== 'prepared') throw new HarnessError(JSON.stringify(prepared), 'PREMISE_CHECK_REQUIRED')
     const { singleObjective } = checkpoint.candidate
     const receipt = await ctx.securityWorkbench.saveAnalysisCheckpoint(exec.agent,
-      singleObjective === undefined ? prepared.checkpoint : { ...prepared.checkpoint, singleObjective }, exec.callId,
+      singleObjective === undefined ? prepared.checkpoint : { ...prepared.checkpoint, singleObjective }, checkpoint.identity ?? exec.callId,
       AbortSignal.any([exec.signal, lifetime.signal]))
     const saved = { ...prepared, status: 'saved', receipt, unavailableSourceRefs: references.unavailableSourceRefs,
       message: '已保存进度，引用仅用于追溯，判断仍待验证。' }

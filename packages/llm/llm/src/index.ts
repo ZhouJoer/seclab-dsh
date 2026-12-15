@@ -36,6 +36,7 @@ import type { ConfigureCall, LlmCallConfig, LlmCallConfigAdapterDefaults } from 
 import { HarnessError } from './error.ts'
 import type { BuiltinLlmFailureCode } from './error.ts'
 import { normalizeLlmFailure } from './adapter-failure.ts'
+import { hasDuplicateToolArgument, ToolArgumentKeys } from './tool-argument-keys.ts'
 import {
   contentHasFile, contentHasImage, fileHandleText, projectFilesToText, projectImagesForTextModel, projectToolUpdates,
 } from './content.ts'
@@ -145,6 +146,19 @@ export class LlmError extends HarnessError {
     // The constructor validates the code at runtime; the built-in type constrains only codes raised here.
     return new LlmError(failure.message, failure.code as BuiltinLlmFailureCode, { ...failure, ...options })
   }
+}
+
+function duplicateToolArgumentError(): LlmError {
+  return new LlmError('A tool call repeated a JSON field in the same object. No tools from this response ran.', 'DUPLICATE_TOOL_ARGUMENT')
+}
+
+/**
+ * Check raw provider arguments that an SDK will expose only as a parsed object.
+ * @param raw Complete argument JSON before the SDK merges duplicate fields.
+ * @returns A protocol error if the object has ambiguous fields.
+ */
+export function toolArgumentKeyError(raw: string): LlmError | undefined {
+  return hasDuplicateToolArgument(raw) ? duplicateToolArgumentError() : undefined
 }
 
 /** One model call whose config and adapter registration were resolved together. */
@@ -1121,6 +1135,7 @@ export class LlmRuntime extends TypertRemoteService {
       return
     }
 
+    const argumentKeys = new ToolArgumentKeys()
     let completed = false
     try {
       while (true) {
@@ -1137,6 +1152,10 @@ export class LlmRuntime extends TypertRemoteService {
         }
         if (item.done) {
           completed = true
+          return
+        }
+        if (argumentKeys.duplicate(item.value)) {
+          yield adapterFailureChunk(duplicateToolArgumentError(), options.signal)
           return
         }
         // End the adapter-owned try before yielding: consumer/middleware

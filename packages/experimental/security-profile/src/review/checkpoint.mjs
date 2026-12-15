@@ -12,6 +12,10 @@ const fields = {
   evidenceIds: ids, findingIds: ids,
 }
 const checkpointSchema = z.object(fields).strict()
+const checkpointCommand = z.object({
+  operationId: short, expectedRevision: z.number().int().nonnegative(),
+  action: checkpointSchema.extend({ kind: z.literal('checkpoint') }),
+}).strict()
 const noteSchema = checkpointSchema.extend({ summary: z.string(), reason: z.string(), next: z.string(), singleObjective: z.boolean().optional() })
 const prepareSchema = z.object({ action: z.enum(['prepare', 'save']), phase: fields.phase, title: short,
   observations: z.array(z.object({ ref: short, description: short.optional(), quote: short.optional() }).strict()),
@@ -138,14 +142,11 @@ export function prepareCheckpoint(args, session, state, config, assessSubmission
 /** Identify both model-facing checkpoint entry paths without rewriting frozen tool arguments. */
 export function checkpointArguments(name, args) {
   if (name === 'security_checkpoint') return { candidate: args }
-  if (name !== 'security_command' || typeof args?.command !== 'string') return undefined
-  let command
-  try { command = JSON.parse(args.command) }
-  catch (_error) { return undefined /* The owning command parser reports malformed JSON. */ }
-  if (command?.action?.kind !== 'checkpoint') return undefined
-  const { kind: _kind, ...candidate } = command.action
-  // Explicit record IDs and non-standard commands need the workbench's own revision and field checks.
-  return checkpointSchema.safeParse(candidate).success ? { candidate } : undefined
+  if (name !== 'security_command' || args?.action?.kind !== 'checkpoint') return undefined
+  const command = checkpointCommand.safeParse(args)
+  if (!command.success) return undefined
+  const { operationId, expectedRevision, action: { kind: _kind, ...candidate } } = command.data
+  return { candidate, identity: { operationId, expectedRevision } }
 }
 
 /** Adapt valid legacy notes without inventing original observations or verified claims. */

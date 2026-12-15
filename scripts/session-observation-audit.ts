@@ -42,7 +42,7 @@ function checkpointArgs(call: Record<string, unknown>): Record<string, unknown> 
   const input = jsonObject(call.arguments)
   if (call.name === 'security_checkpoint') return input
   if (call.name !== 'security_command') return undefined
-  const action = jsonObject(input?.command)?.action
+  const action = (typeof input?.command === 'string' ? jsonObject(input.command) : input)?.action
   return isRecord(action) && action.kind === 'checkpoint' ? action : undefined
 }
 

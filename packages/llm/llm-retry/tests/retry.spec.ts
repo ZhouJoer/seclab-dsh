@@ -194,7 +194,7 @@ describe('retry projection', () => {
     const definition = definitions.find(spec => spec.key === 'llmRetry')!
     const event: SessionEvent = {
       type: 'llm/retry',
-      data: { provider: 'mock', policyKey: 'policy', retry: 1, retryId: 'retry-1' },
+      data: { provider: 'mock', policyKey: 'policy', retry: 1, retryId: 'retry-1', failure: { code: 'SERVER' } },
     } as never
     const state = definition.apply({}, event)
 
@@ -252,6 +252,58 @@ describe('provider-routed retry policy', () => {
       content: [{ type: 'text', text: 'done' }],
       source: { kind: 'model', provider: 'mock', model: 'mock' },
     })
+  })
+
+  it('closes an ambiguous stream, discards sibling calls and logs a single correction before retry', async () => {
+    const id = brandString<ToolCallId>('discard')
+    let disposed = false
+    let overread = false
+    async function* duplicate(): AsyncGenerator<StreamChunk> {
+      try {
+        yield { type: 'block-end', index: 0, block: { type: 'tool-call', id, name: 'first', arguments: '{}' } }
+        yield { type: 'tool-call-delta', id: brandString<ToolCallId>('second'), index: 1, name: 'second', argumentsDelta: '{"key":"private-value","ke' }
+        yield { type: 'tool-call-delta', id: brandString<ToolCallId>('second'), index: 1, argumentsDelta: 'y":' }
+        overread = true
+      } finally {
+        disposed = true
+      }
+    }
+    const adapter = new ScriptedAdapter([duplicate(), textResponse('done')])
+    ;({ ctx: context } = await harness(adapter, { mock: normalConfig({ backoff: { initialDelayMs: 1 } }) }))
+    const agent = await context.agentLoop.create(brandString<SessionId>('ambiguous-tool'), { provider: 'mock', model: 'mock' })
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
+    await agent.whenIdle()
+    expect(disposed).toBe(true)
+    expect(overread).toBe(false)
+    expect(adapter.requests).toHaveLength(2)
+    const messages = adapter.requests[1]!.messages
+    expect(JSON.stringify(messages)).not.toContain('private-value')
+    const correction = messages.at(-1)
+    expect(correction).toMatchObject({ role: 'user', source: { kind: 'tool-argument-correction' } })
+    const events = agent.session.snapshotEvents()
+    expect(events.some(e => e.type === 'tool/call')).toBe(false)
+    expect(events.filter(e => e.type === 'assistant/attempt')).toHaveLength(1)
+    expect(events.filter(e => e.type === 'llm/retry')).toMatchObject([{ data: { failure: { code: 'DUPLICATE_TOOL_ARGUMENT' } } }])
+    expect(events.filter(e => e.type === 'user/message' && e.data.source.kind === 'tool-argument-correction')).toMatchObject([{ data: correction }])
+    expect(events.at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
+  })
+
+  it.each([
+    [normalConfig({ backoff: { initialDelayMs: 1 } }), 2],
+    [alwaysConfig({ initialDelayMs: 1 }), 2],
+    [normalConfig({ retryableCodes: ['SERVER'] }), 1],
+    [normalConfig({ maxRetries: 0 }), 1],
+  ] as const)('bounds a repeated ambiguous attempt under %j', async (policy, count) => {
+    const dup: StreamChunk[] = [{ type: 'block-end', index: 0, block: {
+      type: 'tool-call', id: brandString<ToolCallId>('call'), name: 'sample', arguments: '{"x":1,"x":2}' } }]
+    const adapter = new ScriptedAdapter([dup, dup, textResponse('unexpected retry')])
+    ;({ ctx: context } = await harness(adapter, { mock: policy }))
+    const agent = await context.agentLoop.create(brandString<SessionId>('duplicate-stop'), { provider: 'mock', model: 'mock' })
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
+    await agent.whenIdle()
+    expect(adapter.requests).toHaveLength(count)
+    expect(agent.session.snapshotEvents().at(-1)).toMatchObject({ type: 'turn/end',
+      data: { reason: { kind: 'error', error: { code: 'DUPLICATE_TOOL_ARGUMENT' } } } })
   })
 
   it('retries an EMPTY_RESPONSE error finish under the default retryable codes', async () => {

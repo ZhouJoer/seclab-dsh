@@ -10,11 +10,18 @@ import type { Context, Events } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { z as zod } from 'zod'
 import type { Agent, RequestErrorAction } from '@deepseek-ai/dsh-agent'
-import type { LlmFailure, ResolvedRetryPolicy } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, type ContextFormed, type LlmFailure, type ResolvedRetryPolicy } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-session-projection'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { RetryId } from './brand.ts'
 import type { LlmRetryEventData } from './types.ts'
+
+declare module '@deepseek-ai/dsh-llm' {
+  interface MessageSourceMap {
+    /** One correction for a discarded response with ambiguous tool parameters. */
+    'tool-argument-correction': { kind: 'tool-argument-correction' } & ContextFormed
+  }
+}
 
 export type { LlmRetryEventData, LlmRetryStartedEventData } from './types.ts'
 export { RetryId } from './brand.ts'
@@ -99,6 +106,7 @@ function cancellableDelay(delayMs: number, signal: AbortSignal): Promise<boolean
 interface RetryStateEntry {
   retry: number
   retryId: RetryId
+  corrected: boolean
 }
 
 type LlmRetryState = Record<string, RetryStateEntry>
@@ -107,6 +115,7 @@ type LlmRetryState = Record<string, RetryStateEntry>
 const llmRetryStateSchema: zod.ZodType<LlmRetryState> = zod.record(zod.string(), zod.object({
   retry: zod.number().int().nonnegative(),
   retryId: zod.string(),
+  corrected: zod.boolean(),
 })) as unknown as zod.ZodType<LlmRetryState>
 
 /**
@@ -122,7 +131,7 @@ export async function apply(ctx: Context, config: Config = {}, internals: RetryI
   validateConfig(config)
   const projectionReady = ctx.sessionProjections.register({
     key: 'llmRetry',
-    stateVersion: 1,
+    stateVersion: 2,
     stateSchema: llmRetryStateSchema,
     init: () => ({}),
     apply: (state, event) => {
@@ -131,7 +140,8 @@ export async function apply(ctx: Context, config: Config = {}, internals: RetryI
       const key = retryStateKey(event.data.provider, event.data.policyKey)
       const entry = state[key]
       if (entry?.retry === event.data.retry && entry.retryId === event.data.retryId) return state
-      return { ...state, [key]: { retry: event.data.retry, retryId: event.data.retryId } }
+      const corrected = entry?.corrected === true || event.data.failure.code === 'DUPLICATE_TOOL_ARGUMENT'
+      return { ...state, [key]: { retry: event.data.retry, retryId: event.data.retryId, corrected } }
     },
   })
   const random = internals.random ?? Math.random
@@ -185,6 +195,12 @@ export async function apply(ctx: Context, config: Config = {}, internals: RetryI
     agent.session.append('llm/retry', eventData)
     if (!await cancellableDelay(delayMs, fusedSignal)) return
     agent.session.append('llm/retry-started', { retryId, turn, step, retry })
+    if (failure.code === 'DUPLICATE_TOOL_ARGUMENT') {
+      agent.session.append('user/message', createUserMessage({
+        source: { kind: 'tool-argument-correction', form: 'notice', summary: 'Repeated tool parameter. Retrying once.' },
+        content: [{ type: 'text', text: 'The previous response repeated a JSON field. No calls from it ran. Generate one complete tool call with each field once per object. Follow the tool schema and use separate calls for separate operations.' }],
+      }), { surfaceOp: 'append' })
+    }
     return { kind: 'retry' }
   }
 
@@ -195,6 +211,10 @@ export async function apply(ctx: Context, config: Config = {}, internals: RetryI
     if (policy === undefined) return next()
     const llmRetryProjectionHandle = await projectionReady
     if (signal.aborted || ctx.fiber.uid === null || lifetime.signal.aborted) return
+    const retryState = llmRetryProjectionHandle.stateOf(agent.session)
+    const duplicate = failure.code === 'DUPLICATE_TOOL_ARGUMENT'
+    // A protocol correction changes the request once. Repeating it cannot add information.
+    if (duplicate && Object.values(retryState).some(entry => entry.corrected)) return
     if (policy.mode === 'always') {
       const fusedSignal = AbortSignal.any([signal, lifetime.signal])
       // The loop and plugin lifetime stay open until delegated recovery settles.
@@ -210,12 +230,12 @@ export async function apply(ctx: Context, config: Config = {}, internals: RetryI
       if (downstream.type === 'decision' && downstream.decision?.kind === 'retry') {
         return downstream.decision
       }
-    } else if (!policy.retryableCodes.includes(failure.code)) {
+    } else if (!policy.retryableCodes.includes(failure.code)
+      && !(duplicate && policy.retryableCodes.includes('INVALID_TOOL_ARGUMENTS'))) {
       return next()
     }
 
     const policyKey = retryPolicyKey(policy)
-    const retryState = llmRetryProjectionHandle.stateOf(agent.session)
     const previous = retryState[retryStateKey(provider, policyKey)]
     const previousRetry = previous?.retry ?? 0
     if (policy.mode === 'normal' && previousRetry >= policy.maxRetries) return next()

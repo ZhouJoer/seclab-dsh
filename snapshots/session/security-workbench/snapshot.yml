@@ -8,7 +8,7 @@ sessionFormat:
   coverage: [retired-tools]
 header:
   class: security-workbench
-  promptChanges: 1
+  promptChanges: 0
 replay:
   override: true
 environment:

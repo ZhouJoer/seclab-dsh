@@ -498,9 +498,9 @@ it('stops repeated invalid checklists and accepts corrected dependencies in the 
   await send({ kind: 'import', path, label: 'table' })
   const asset = controller.view(agent.id).records.find(item => item.kind === 'asset')!
   const row = { key: 'count', assetId: asset.value.id, title: 'Count', phase: 'assessment', criterion: 'Count all rows' }
-  const register = (key: string, callId: string) => execute(ctx, agent, 'security_command', { command: JSON.stringify({
+  const register = (key: string, callId: string) => execute(ctx, agent, 'security_command', {
     operationId: key, expectedRevision: controller.view(agent.id).revision, action: { kind: 'requirements', items: [row, { ...row, key }] },
-  }) }, callId)
+  }, callId)
   for (const id of ['first', 'second']) expect(await register('count', id))
     .toMatchObject({ isError: true, error: { info: { code: 'INVALID_REQUIREMENTS' } } })
   expect(await register('count', 'third')).toMatchObject({ isError: true, error: { info: { code: 'REPEATED_INVALID_INPUT' } } })
@@ -1074,8 +1074,8 @@ else throw new Error('Unexpected Docker operation: ' + op)
     if (asset?.kind !== 'asset') throw new Error('Missing APK')
     model.scopeCalls = 0
     model.nativeCalls = [
-      { name: 'security_command', args: () => ({ command: JSON.stringify({ operationId: 'route-apk', expectedRevision: controller.view(agent.id).revision,
-        action: { kind: 'modules', selection: { mode: 'auto', modules: ['reverse.android'], reason: 'APK package inventory' } } }) }) },
+      { name: 'security_command', args: () => ({ operationId: 'route-apk', expectedRevision: controller.view(agent.id).revision,
+        action: { kind: 'modules', selection: { mode: 'auto', modules: ['reverse.android'], reason: 'APK package inventory' } } }) },
       { name: 'skill', args: { name: 'security-android' } },
       { name: 'security_apk', args: { assetId: asset.value.id, operation: 'inventory' } },
       { name: 'security_analysis', args: () => ({ assetId: asset.value.id, operation: 'android-fingerprint',
@@ -1135,9 +1135,9 @@ else throw new Error('Unexpected Docker operation: ' + op)
     model.scopeCalls = 0
     model.nativeCalls = [
       { name: 'security_scope', args: {} },
-      { name: 'security_command', args: () => ({ command: JSON.stringify({ operationId: 'native-method',
+      { name: 'security_command', args: () => ({ operationId: 'native-method',
         expectedRevision: controller.view(agent.id).revision,
-        action: { kind: 'modules', selection: { mode: 'auto', modules: ['reverse.native'], reason: 'Native structure' } } }) }) },
+        action: { kind: 'modules', selection: { mode: 'auto', modules: ['reverse.native'], reason: 'Native structure' } } }) },
       { name: 'security_scope', args: {} },
     ]
     agent.followup(webPrompt('Inspect the relevant material.'))
@@ -2452,6 +2452,15 @@ else if (args.includes('--output')) {
 
   it('returns one requested command envelope while preserving full help and rejecting unknown actions', async () => {
     const { ctx, agent } = await load()
+    const command = ctx.tools.get('security_command', agent)
+    expect(command?.parameters).toMatchObject({
+      type: 'object', required: ['operationId', 'expectedRevision', 'action'],
+      properties: { operationId: { type: 'string' }, expectedRevision: { type: 'integer' },
+        action: { type: 'object', required: ['kind'], additionalProperties: true } },
+    })
+    expect(command?.parameters).not.toHaveProperty('properties.command')
+    const encoded = { command: JSON.stringify({ operationId: 'old', expectedRevision: 0, action: { kind: 'report' } }) }
+    expect((await execute(ctx, agent, 'security_command', encoded)).isError).toBe(true)
     const selected = await execute(ctx, agent, 'security_help', { action: 'check' })
     expect(selected.isError, JSON.stringify(selected)).toBe(false)
     const schema: unknown = JSON.parse(selected.content.filter(block => block.type === 'text').map(block => block.text).join(''))
@@ -2731,10 +2740,8 @@ else if (args.includes('--output')) {
       { kind: 'create', title: 'Model project', objective: 'Widen scope', environmentIds: ['local'], maxAttempts: 3 },
       { kind: 'approve', planId: 'model-plan' },
     ]) {
-      const denied = await execute(ctx, agent, 'security_command', {
-        command: JSON.stringify({ operationId: 'model-' + action.kind,
-          expectedRevision: controller.view(agent.id).revision, action }),
-      })
+      const denied = await execute(ctx, agent, 'security_command', { operationId: 'model-' + action.kind,
+        expectedRevision: controller.view(agent.id).revision, action })
       expect(denied.isError).toBe(true)
       expect(JSON.stringify(denied)).toContain('operator')
     }
@@ -2839,10 +2846,10 @@ else if (args.includes('--output')) {
     expect(controller.view(agent.id).records.filter(record => record.kind === 'asset')).toEqual([])
     const capabilities = await execute(ctx, agent, 'security_capabilities')
     expect(JSON.stringify(capabilities)).toContain('local')
-    const denied = await execute(ctx, agent, 'security_command', { command: JSON.stringify({
+    const denied = await execute(ctx, agent, 'security_command', {
       operationId: 'model-create', expectedRevision: controller.view(agent.id).revision,
       action: { kind: 'create', title: 'Unapproved', objective: 'Unapproved', environmentIds: ['local'], maxAttempts: 3 },
-    }) })
+    })
     expect(denied.isError).toBe(true)
     expect(controller.projects()).toHaveLength(1)
   })
@@ -2878,10 +2885,8 @@ else if (args.includes('--output')) {
     const names = model.requests[0]!.tools!.map(tool => tool.name)
     expect(names).not.toContain('configureWorkspace')
     expect(names).not.toContain('security_configure_workspace')
-    const denied = await execute(ctx, agent, 'security_command', {
-      command: JSON.stringify({ operationId: 'model-configure', expectedRevision: controller.view(agent.id).revision,
-        action: { kind: 'configureWorkspace', environmentIds: ['local'], maxAttempts: 3 } }),
-    })
+    const denied = await execute(ctx, agent, 'security_command', { operationId: 'model-configure', expectedRevision: controller.view(agent.id).revision,
+      action: { kind: 'configureWorkspace', environmentIds: ['local'], maxAttempts: 3 } })
     expect(denied.isError).toBe(true)
     expect(await ctx.securityWorkbench.configuration(agent)).toEqual(configuration)
     expect(controller.projects()).toEqual([])
@@ -3062,11 +3067,9 @@ else if (args.includes('--output')) {
     expect(bypass).not.toHaveBeenCalled()
 
     const denied = await execute(ctx, agent, 'security_command', {
-      command: JSON.stringify({
-        operationId: 'approve',
-        expectedRevision: 0,
-        action: { kind: 'approve', planId: 'plan' },
-      }),
+      operationId: 'approve',
+      expectedRevision: 0,
+      action: { kind: 'approve', planId: 'plan' },
     })
     expect(denied.isError).toBe(true)
     expect(JSON.stringify(denied)).toContain('operator')
@@ -3374,9 +3377,9 @@ it('keeps discovery and experiments available while scheduled reviews report mis
   const search = independentTool(agent.ctx, 'web_search')
   model.nativeCalls = [...Array.from({ length: 4 }, () => ({ name: 'security_scope', args: {} })),
     { name: 'security_capabilities', args: { query: 'pefile' } },
-    { name: 'security_command', args: () => ({ command: JSON.stringify({ operationId: 'select-native',
+    { name: 'security_command', args: () => ({ operationId: 'select-native',
       expectedRevision: controller.view(agent.id).revision,
-      action: { kind: 'modules', selection: { mode: 'auto', modules: ['reverse.native'], reason: 'Inspect native format' } } }) }) },
+      action: { kind: 'modules', selection: { mode: 'auto', modules: ['reverse.native'], reason: 'Inspect native format' } } }) },
     { name: 'skill', args: { name: 'security-native' } },
     { name: 'security_environment', args: { environmentId: 'local', toolId: 'pefile', cached: true } },
     { name: 'web_search', args: {} },
@@ -3420,9 +3423,9 @@ it('keeps experiments available and does not treat changed checkpoint text as a 
   const experiment = { name: 'web_search', args: {} }
   const checkpoint = { kind: 'checkpoint', phase: 'recon', title: 'Observed values', reason: 'Shared state predicts equal outputs.',
     summary: 'The two observations differ.', next: 'Compare outputs after resetting the input.', evidenceIds: [], findingIds: [] }
-  const save = (operationId: string, revision: number, reason = checkpoint.reason) => ({ name: 'security_command', args: { command: JSON.stringify({
+  const save = (operationId: string, revision: number, reason = checkpoint.reason) => ({ name: 'security_command', args: {
     action: { ...checkpoint, reason }, expectedRevision: revision, operationId,
-  }) } })
+  } })
   const revision = controller.view(agent.id).revision
   model.nativeCalls = [...Array.from({ length: 4 }, () => inspect), experiment, save('stale', revision - 1),
     experiment, save('empty-review', revision, ''), experiment, save('save-review', revision + 1), experiment]
@@ -3480,10 +3483,8 @@ it('recognizes complete evidence linked to a finished check without requiring a 
   if (partial.kind !== 'evidence' || !partial.value.incomplete) throw new Error('Expected an incomplete configuration read')
   const search = independentTool(agent.ctx, 'web_search')
   const experiment = { name: 'web_search', args: {} }
-  const command = (operationId: string, action: Record<string, unknown>) => ({ name: 'security_command', args: () => ({
-    command: JSON.stringify({ operationId, expectedRevision: controller.view(agent.id).revision,
-      action: { ...action, checkId: check.value.id } }),
-  }) })
+  const command = (operationId: string, action: Record<string, unknown>) => ({ name: 'security_command', args: () => ({ operationId, expectedRevision: controller.view(agent.id).revision,
+    action: { ...action, checkId: check.value.id } }) })
   model.nativeCalls = [...Array.from({ length: 4 }, () => ({ name: 'security_scope', args: {} })), experiment,
     command('finish-partial', { kind: 'finish', evidenceIds: [partial.value.id], rationale: 'Only the header was read.' }), experiment,
     command('reopen-listen', { kind: 'reopen', rationale: 'The setting was outside the selected range.' }),
@@ -3511,11 +3512,11 @@ it('blocks repeated wrap-up exploration and preserves new user steering for the 
   model.beforeResponse = (request) => {
     if (request === 2) agent.steer(webPrompt('Continue with the saved results.'))
   }
-  model.nativeCalls[1] = { name: 'security_command', args: { command: JSON.stringify({
+  model.nativeCalls[1] = { name: 'security_command', args: {
     operationId: 'ignored-checkpoint', expectedRevision: controller.view(agent.id).revision,
     action: { kind: 'remember', entry: { category: 'experience', title: 'Unwanted write', summary: 'No evidence',
       conditions: 'None', actions: [], pitfalls: [], tags: [] } },
-  }) } }
+  } }
   agent.followup(webPrompt('Inspect the project.'))
   await agent.whenIdle()
   expect(model.requests).toHaveLength(4)
@@ -3911,11 +3912,11 @@ it('reads the current revision and retries a failed wrap-up save before finalizi
   model.usageTokens = 1200
   const action = { kind: 'checkpoint', phase: 'assessment', title: 'Observed input', reason: 'Record verified progress',
     summary: 'Input inspected; behavior unverified.', next: 'Compare the original behavior.', evidenceIds: [], findingIds: [] }
-  model.nativeCalls[1] = { name: 'security_command', args: { command: JSON.stringify({ operationId: 'stale-save', expectedRevision: 0, action }) } }
+  model.nativeCalls[1] = { name: 'security_command', args: { operationId: 'stale-save', expectedRevision: 0, action } }
   model.nativeCalls[2] = { name: 'security_scope', args: {} }
-  model.nativeCalls[3] = { name: 'security_command', args: () => ({ command: JSON.stringify({
+  model.nativeCalls[3] = { name: 'security_command', args: () => ({
     operationId: 'fresh-save', expectedRevision: controller.view(agent.id).revision, action,
-  }) }) }
+  }) }
   agent.followup(webPrompt('Inspect the project.'))
   await agent.whenIdle()
   expect(model.requests).toHaveLength(5)
@@ -3931,9 +3932,9 @@ it('ends unsuccessful wrap-up retries with an explicit unsaved-progress summary'
   const { agent, controller, model, shell } = await load(false, 0, { analysisTurnTokens: 1000, analysisWrapUpSteps: 2 })
   await operator(controller, agent)({ kind: 'create', title: 'Bound retries', objective: 'Inspect source', environmentIds: ['local'], maxAttempts: 1 })
   model.usageTokens = 1200
-  const failed = { name: 'security_command', args: { command: JSON.stringify({ operationId: 'stale', expectedRevision: 0,
+  const failed = { name: 'security_command', args: { operationId: 'stale', expectedRevision: 0,
     action: { kind: 'checkpoint', phase: 'assessment', title: 'Unsaved', reason: 'Summarize', summary: 'Unverified.', next: 'Inspect.', evidenceIds: [], findingIds: [] },
-  }) } }
+  } }
   model.nativeCalls[1] = failed
   model.nativeCalls[2] = failed
   agent.followup(webPrompt('Inspect the project.'))
@@ -4184,7 +4185,7 @@ it('retires a checkpoint interpretation and its dependent at wrap-up without com
   const view = () => controller.view(agent.id)
   const original = () => view().records.find(item => item.kind === 'judgment')!.value.id
   const command = (operationId: string, action: () => Record<string, unknown>) => ({
-    name: 'security_command', args: () => ({ command: JSON.stringify({ operationId, expectedRevision: view().revision, action: action() }) }),
+    name: 'security_command', args: () => ({ operationId, expectedRevision: view().revision, action: action() }),
   })
   const comparison = { criterion: 'Read the date label', result: 'Only printing is dated', outcome: 'supports' }
   model.nativeCalls = [
@@ -4367,9 +4368,9 @@ it('reserves worker capacity before asynchronous admission and replays one logge
     agent.followup(webPrompt('Inspect settled work before continuing.'))
     await agent.whenIdle()
     expect(JSON.stringify(agent.session.snapshotEvents())).toContain('awaitingDisposition')
-    await execute(ctx, agent, 'security_command', { command: JSON.stringify({ operationId: 'accept-report',
+    await execute(ctx, agent, 'security_command', { operationId: 'accept-report',
       expectedRevision: controller.view(agent.id).revision,
-      action: { kind: 'delegation-disposition', delegationId: receipt.delegationId, decision: 'accepted', reason: 'Use these observations to plan the next question' } }) })
+      action: { kind: 'delegation-disposition', delegationId: receipt.delegationId, decision: 'accepted', reason: 'Use these observations to plan the next question' } })
     const scope = scopeOf(agent.ctx)
     if (!scope) throw new Error('Expected agent scope')
     expect((await ctx.systemPrompt.assemble({ agent, scope })).contexts.find(item => item.name === 'security:delegations')?.text).toContain('"awaitingDisposition":0')
@@ -4590,9 +4591,9 @@ it('recovers binary identity from a directory asset by importing one file withou
   expect(JSON.stringify(childResult)).toContain('Delegated analysts must ask the coordinator')
   const command = { operationId: 'import-single-binary', expectedRevision: controller.view(agent.id).revision,
     action: { kind: 'import-member', assetId: source.value.id, path: 'sample.dll', label: 'sample.dll' } }
-  expect((await execute(ctx, child, 'security_command', { command: JSON.stringify(command) })).isError).toBe(true)
+  expect((await execute(ctx, child, 'security_command', command)).isError).toBe(true)
   expect((await execute(ctx, agent, 'security_help', { action: 'import-member' })).isError).toBe(false)
-  expect((await execute(ctx, agent, 'security_command', { command: JSON.stringify(command) })).isError).toBe(false)
+  expect((await execute(ctx, agent, 'security_command', command)).isError).toBe(false)
   const imported = controller.view(agent.id).records.find(item => item.kind === 'asset' && !('kind' in item.value))
   if (imported?.kind !== 'asset') throw new Error('Missing imported file')
   const wrong = await execute(ctx, agent, 'security_static', { ...identity, assetId: imported.value.id, parameters: '{"path":"sample.dll"}' })
@@ -4634,16 +4635,16 @@ it.each(['directory', 'file'] as const)('imports and reads a source %s through t
   const receipt = JSON.parse(result.content.filter(block => block.type === 'text').map(block => block.text).join('')) as { evidenceId: string; detail: string; revision: number }
   expect(receipt.detail).toContain('security_evidence')
   expect(receipt.revision).toBeGreaterThan(beforeObservation)
-  const next = await execute(ctx, agent, 'security_command', { command: JSON.stringify({
+  const next = await execute(ctx, agent, 'security_command', {
     operationId: 'check-from-observation', expectedRevision: receipt.revision,
     action: { kind: 'check', check: { assetId: asset.value.id, title: 'Inspect source observation', phase: 'assessment',
       criterion: 'Explain the observed source line', dependencies: [], evidenceIds: [receipt.evidenceId] } },
-  }) })
+  })
   expect(next.isError, JSON.stringify(next)).toBe(false)
   expect(controller.view(agent.id).records.filter(item => item.kind === 'check')).toHaveLength(1)
-  const stale = await execute(ctx, agent, 'security_command', { command: JSON.stringify({
+  const stale = await execute(ctx, agent, 'security_command', {
     operationId: 'stale-observation-revision', expectedRevision: receipt.revision, action: { kind: 'template', assetId: asset.value.id },
-  }) })
+  })
   expect(stale.isError).toBe(true)
   expect(JSON.stringify(stale)).toContain('Security state changed; reload before retrying')
   const evidence = controller.view(agent.id).records.find(item => item.kind === 'evidence')
@@ -5108,11 +5109,11 @@ it.each(['security_command', 'security_complete'])('delivers coordinator outcome
   const receipt = await execute(ctx, agent, tool, tool === 'security_complete' ? { summary: 'Recovered inputs verified offline', results: [
     { title: 'Inputs', result: 'first / second / third / fourth', evidenceIds: [evidence.value.id], toolCallIds: [] },
     { title: 'Flag', result: 'owned-fixture@example.test', evidenceIds: [evidence.value.id], toolCallIds: [] },
-  ], limitations: '仅离线验证，未运行原始应用。' } : { command: JSON.stringify({ operationId: 'completion',
+  ], limitations: '仅离线验证，未运行原始应用。' } : { operationId: 'completion',
     expectedRevision: controller.view(agent.id).revision, action: { kind: 'complete-task', results: [
       { title: 'Inputs', result: 'first / second / third / fourth', evidenceIds: [evidence.value.id] },
       { title: 'Flag', result: 'owned-fixture@example.test', evidenceIds: [evidence.value.id] },
-    ], limitations: '仅离线验证，未运行原始应用。' } }) })
+    ], limitations: '仅离线验证，未运行原始应用。' } })
   expect(receipt.isError).toBe(false)
   expect(controller.projects()[0]?.completion?.status).toBe('saved')
   expect(controller.view(agent.id).records.some(record => record.kind === 'report')).toBe(false)
@@ -5139,10 +5140,10 @@ it('imports a selected workspace file through the model tool and observes its im
   await writeFile(path, sample)
   await controller.createWorkspaceTask(agent.id, 'selected-workspace', workspace, { title: 'Workspace binary' },
     async () => ({ environmentIds: ['local'], maxAttempts: 3 }))
-  const imported = await execute(ctx, agent, 'security_command', { command: JSON.stringify({
+  const imported = await execute(ctx, agent, 'security_command', {
     operationId: 'workspace-import', expectedRevision: controller.view(agent.id).revision,
     action: { kind: 'import', path, label: 'sample.exe' },
-  }) })
+  })
   expect(imported.isError).toBe(false)
   const file = controller.view(agent.id).records.find(item => item.kind === 'asset' && !('kind' in item.value))
   if (file?.kind !== 'asset') throw new Error('Missing adapter input')
@@ -5215,9 +5216,9 @@ it('starts adapter analysis from a restarted workspace after selecting automatic
       expect(controller.projects().find(project => project.id === restarted.projectId)?.objective).toBe(objective)
     })
   }
-  const command = (action: Record<string, unknown>) => ({ command: JSON.stringify({
+  const command = (action: Record<string, unknown>) => ({
     operationId: randomUUID(), expectedRevision: controller.view(destination.id).revision, action,
-  }) })
+  })
   model.nativeCalls = [
     { name: 'security_command', args: () => command({ kind: 'modules', selection: {
       mode: 'auto', modules: ['reverse.native'], reason: 'Inspect the selected binary',

@@ -11,7 +11,9 @@ function callKind(call) {
   if (call.name !== 'security_command' && call.name !== 'premise_check') return undefined
   const args = typeof call.arguments === 'string' ? parseJson(call.arguments) : call.arguments
   if (call.name === 'premise_check') return args?.action === 'save' ? 'checkpoint' : undefined
-  const kind = typeof args?.command === 'string' && parseJson(args.command)?.action?.kind
+  // Older sessions logged the command as an encoded string.
+  const command = typeof args?.command === 'string' ? parseJson(args.command) : args
+  const kind = command?.action?.kind
   if (kind === 'complete-task') return 'completion'
   if (kind === 'checkpoint' || kind === 'progress' || kind === 'finish') return 'checkpoint'
   return undefined

@@ -11,7 +11,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 import { defineContentToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { resolveProfiles } from '../src/config.ts'
 import { memoryAuth } from './auth-double.ts'
-import { anthropicFrame, anthropicMessageStart, closeMockServers, mockServer } from './mock-server.ts'
+import { anthropicFrame, anthropicMessageStart, closeMockServers, mockServer, textEvents } from './mock-server.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 
 afterEach(closeMockServers)
@@ -19,10 +19,10 @@ afterEach(closeMockServers)
 type Api = 'anthropic-messages' | 'openai-completions' | 'openai-responses'
 type WireEvent = string | { event: string; data: string }
 
-function completionsEvents(raw: string, stop: 'tool_calls' | 'length' = 'tool_calls'): WireEvent[] {
+function completionsEvents(raw: string, stop: 'tool_calls' | 'length' = 'tool_calls', content = 'before tool'): WireEvent[] {
   return [
     JSON.stringify({ choices: [{ index: 0, delta: {
-      role: 'assistant', content: 'before tool',
+      role: 'assistant', content,
       tool_calls: [{ index: 0, id: 'call_invalid', type: 'function', function: { name: 'count', arguments: raw } }],
     }, finish_reason: null }] }),
     JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: stop }], usage: { prompt_tokens: 3, completion_tokens: 2 } }),
@@ -91,6 +91,19 @@ async function collect(api: Api, events: WireEvent[]) {
 }
 
 describe('completed tool-call arguments through the public runtime', () => {
+  it.each([
+    ['anthropic-messages', anthropicEvents],
+    ['openai-completions', completionsEvents],
+    ['openai-responses', responsesEvents],
+  ] as const)('%s rejects repeated fields before the SDK can select the last value', async (api, events) => {
+    const { chunks, assembler, server } = await collect(api, events('{"value":1,"value":2}'))
+    expect(assembler.finish).toMatchObject({ kind: 'error', failure: { code: 'DUPLICATE_TOOL_ARGUMENT' } })
+    expect(assembler.replayState).toBeUndefined()
+    expect(chunks.filter(chunk => chunk.type === 'finish')).toHaveLength(1)
+    expect(chunks.some(chunk => chunk.type === 'block-end' && chunk.block.type === 'tool-call')).toBe(false)
+    expect(server.requests).toHaveLength(1)
+  })
+
   it.each([
     ['anthropic-messages', anthropicEvents],
     ['openai-completions', completionsEvents],
@@ -202,9 +215,44 @@ describe('completed tool-call arguments through the public runtime', () => {
     expect(server.requests).toHaveLength(1)
   })
 
-  it('retries malformed completed arguments under the default retry codes and completes the turn', async () => {
+  it('continues in the same session after a tool-only response ran out of tokens', async () => {
     const server = await mockServer([
-      { events: completionsEvents('{"tasks": [{"id": "probe"') },
+      { events: completionsEvents('{"path":"unfinished', 'length', '') },
+      { events: textEvents },
+    ])
+    const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
+    await mountAgentLoopTestDependencies(ctx)
+    await ctx.plugin(Retry)
+    registerAdapter(ctx, 'openai-completions', server.url)
+    const loop = await mountAgentLoopTestHarness(ctx)
+    const agent = await loop.create(brandString<SessionId>('truncated-call'), { provider: 'fixture', model: 'm' })
+    const send = (text: string) => {
+      agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+    }
+    send('original task')
+    await agent.whenIdle()
+    expect(server.requests).toHaveLength(1)
+    expect(agent.session.snapshotEvents().at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'max-tokens' } } })
+    send('continue from saved progress')
+    await agent.whenIdle()
+    expect(server.requests).toHaveLength(2)
+    const resumed = JSON.stringify(server.requests[1])
+    expect(resumed).toContain('original task')
+    expect(resumed).toContain('continue from saved progress')
+    expect(resumed).not.toContain('unfinished')
+    expect(resumed).not.toContain('call_invalid')
+    const events = agent.session.snapshotEvents()
+    expect(events.some(event => event.type === 'tool/call' || event.type === 'llm/retry')).toBe(false)
+    expect(events.at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
+  })
+
+  it.each([
+    ['INVALID_TOOL_ARGUMENTS', '{"tasks": [{"id": "probe"'],
+    ['DUPLICATE_TOOL_ARGUMENT', '{"value":"probe","value":1}'],
+  ])('retries %s once before dispatching only the corrected call', async (code, raw) => {
+    const server = await mockServer([
+      { events: completionsEvents(raw) },
       { events: completionsEvents('{}') },
       { events: [
         JSON.stringify({ choices: [{ index: 0, delta: { role: 'assistant', content: 'counted once' }, finish_reason: null }] }),
@@ -231,8 +279,9 @@ describe('completed tool-call arguments through the public runtime', () => {
     expect(server.requests).toHaveLength(3)
     const attempts = events.filter(event => event.type === 'assistant/attempt')
     expect(attempts).toHaveLength(1)
-    expect(JSON.stringify(attempts)).toContain('INVALID_TOOL_ARGUMENTS')
-    expect(events.find(event => event.type === 'llm/retry')).toMatchObject({ data: { failure: { code: 'INVALID_TOOL_ARGUMENTS' } } })
+    expect(JSON.stringify(attempts)).toContain(code)
+    expect(JSON.stringify(server.requests[1])).not.toContain('probe')
+    expect(events.find(event => event.type === 'llm/retry')).toMatchObject({ data: { failure: { code } } })
     expect(events.filter(event => event.type === 'tool/result')).toHaveLength(1)
     expect(events.find(event => event.type === 'turn/end')).toMatchObject({ data: { reason: { kind: 'completed' } } })
   })

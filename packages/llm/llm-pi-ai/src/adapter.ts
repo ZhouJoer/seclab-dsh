@@ -42,6 +42,7 @@ import {
   contentHasImage,
   LlmAdapter,
   LlmError,
+  toolArgumentKeyError,
 } from '@deepseek-ai/dsh-llm'
 import type {
   GenerateOptions,
@@ -66,6 +67,19 @@ import { toStreamChunks } from './stream.ts'
 import { bindThinkingToPrefix } from './prefix-binding.ts'
 import type { PrefixDigests } from './prefix-binding.ts'
 import type { PiAiRequestHeaderContext } from './types.ts'
+
+// Responses may supply the entire argument string only at completion. pi-ai
+// parses that string before publishing toolcall_end, losing duplicate keys.
+function responseArgumentError(event: unknown): LlmError | undefined {
+  if (!event || typeof event !== 'object' || !('type' in event)) return
+  if (event.type === 'response.function_call_arguments.done') {
+    return 'arguments' in event && typeof event.arguments === 'string' ? toolArgumentKeyError(event.arguments) : undefined
+  }
+  if ((event.type !== 'response.output_item.done' && event.type !== 'response.output_item.added') || !('item' in event)) return
+  const { item } = event
+  if (item && typeof item === 'object' && 'type' in item && item.type === 'function_call'
+    && 'arguments' in item && typeof item.arguments === 'string') return toolArgumentKeyError(item.arguments)
+}
 
 /**
  * Initially active declaration added to an Anthropic request whose projected
@@ -470,8 +484,12 @@ export class PiAiAdapter extends LlmAdapter {
       const { context, digest } = bindThinkingToPrefix(converted, model.api, prefixDigests, manualThinking, (count) => {
         this.config.onThinkingOmitted?.({ provider: options.provider, model: options.model, count })
       })
+      let argumentError: LlmError | undefined
       const events = snapshot.models.streamSimple(model, context, {
         ...profileOptions(profile, reasoning, apiKey),
+        ...model.api.endsWith('-responses') && {
+          onProviderStreamEvent: (event: unknown) => { argumentError ??= responseArgumentError(event) },
+        },
         ...options.temperature === undefined ? {} : { temperature: options.temperature },
         ...options.maxTokens === undefined ? {} : { maxTokens: options.maxTokens },
         ...options.sessionId === undefined ? {} : { sessionId: String(options.sessionId) },
@@ -483,6 +501,7 @@ export class PiAiAdapter extends LlmAdapter {
       try {
         while (true) {
           const result = await watchdog.next(iterator)
+          if (argumentError) throw argumentError
           if (result.done) {
             exhausted = true
             return

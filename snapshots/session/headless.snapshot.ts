@@ -1103,10 +1103,7 @@ async function verifyHeaders(
     for (const [index, header] of headers.entries()) {
       const selectedSchemas = childSchemas.get(logIndex)?.[index]
       const base = childHeaders.get(logIndex)?.[index] ?? reconstructed[index] ?? reconstructed[0]
-      // This retained replay owns a text-only delivery header; the shared pin owns ordinary wrap-up tools.
-      const deliveryOnly = scenario.name === 'security-workbench' && logIndex === 0 && index === 1
-      const expected = deliveryOnly ? Object.fromEntries(Object.entries(base as JsonObject).filter(([key]) => key !== 'tools'))
-        : selectedSchemas === undefined ? base : { ...base as JsonObject, tools: selectedSchemas }
+      const expected = selectedSchemas === undefined ? base : { ...base as JsonObject, tools: selectedSchemas }
       expect(headerForChildSchemaComparison(header, selectedSchemas), `${scenario.name}: request header ${index + 1}`).toEqual(expected)
     }
     if (prompts.length > 0) {
@@ -1701,7 +1698,7 @@ describe('headless recorded-session snapshots', () => {
             }
             if (scenario.name === 'security-workbench') {
               const events = parseSessionLog(actualLogs[0]!.content)
-              expect(events.filter(event => event.type === 'request/header')).toHaveLength(2)
+              expect(events.filter(event => event.type === 'request/header')).toHaveLength(1)
               const closing = events.findIndex(event => event.type === 'user/message'
                 && event.data.source.kind === 'plugin:security-analysis-budget'
                 && JSON.stringify(event.data.content).includes('Analysis exploration is ending'))
@@ -1714,11 +1711,9 @@ describe('headless recorded-session snapshots', () => {
               if (preceding?.type !== 'request/header') throw new Error('Missing pre-wrap-up request header')
               const denied = events.findIndex(event => event.type === 'tool/result' && event.data.message.toolCallId === 'denied-empty-job-list')
               expect(denied).toBeGreaterThan(closing)
-              for (const event of events.slice(closing, denied)) {
-                if (event.type === 'request/header') expect(event.data.header.tools).toEqual(preceding.data.header.tools)
-              }
+              expect(preceding.data.header.tools?.length).toBeGreaterThan(0)
               expect(events[denied]).toMatchObject({ data: { message: { isError: true } } })
-              expect(events.slice(denied).filter(event => event.type === 'request/header').map(event => event.data.header.tools)).toEqual([undefined])
+              expect(events.slice(denied).filter(event => event.type === 'tool/result')).toHaveLength(1)
               expect(events.slice(denied).filter(event => event.type === 'assistant/message')).toHaveLength(1)
               expect(events.at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
               expect(actualLogs[0]!.content).toContain('Deliver the final response now from existing observations')

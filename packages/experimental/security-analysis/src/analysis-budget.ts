@@ -165,12 +165,7 @@ const foregroundShell = z.object({ kind: z.literal('foreground'), exitCode: z.nu
   signal: z.string().nullable(), timedOut: z.boolean(), aborted: z.boolean() })
 
 function closingAction(args: unknown) {
-  const envelope = z.object({ command: z.string() }).safeParse(args)
-  if (!envelope.success) return undefined
-  let command: unknown
-  try { command = JSON.parse(envelope.data.command) }
-  catch (_error) { return undefined /* Malformed commands cannot authorize a closing action. */ }
-  return closingCommand.safeParse(command).data?.action.kind
+  return closingCommand.safeParse(args).data?.action.kind
 }
 
 function allowsClosingCall(name: string, args: unknown): boolean {

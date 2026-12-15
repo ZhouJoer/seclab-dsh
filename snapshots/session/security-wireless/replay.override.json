@@ -14,7 +14,7 @@
           "type": "tool-call",
           "id": "route-wireless",
           "name": "security_command",
-          "arguments": "{\"command\":\"{\\\"operationId\\\":\\\"select-iot\\\",\\\"expectedRevision\\\":1,\\\"action\\\":{\\\"kind\\\":\\\"modules\\\",\\\"selection\\\":{\\\"mode\\\":\\\"auto\\\",\\\"modules\\\":[\\\"iot\\\"],\\\"reason\\\":\\\"Offline capture capability question\\\"}}}\"}"
+          "arguments": "{\"operationId\":\"select-iot\",\"expectedRevision\":1,\"action\":{\"kind\":\"modules\",\"selection\":{\"mode\":\"auto\",\"modules\":[\"iot\"],\"reason\":\"Offline capture capability question\"}}}"
         }
       },
       {

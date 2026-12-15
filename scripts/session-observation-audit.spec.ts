@@ -55,10 +55,10 @@ describe('session observation audit', () => {
     ])
   })
 
-  it('reads a checkpoint saved through the command envelope', () => {
+  it.each([true, false])('reads a checkpoint from a command with legacy encoding %s', (legacy) => {
     const action = { kind: 'checkpoint', phase: 'recon', title: 'Archive', summary: 'Preface present' }
     const entries = [...start, event(3, 'tool/call', { callId: 'note', name: 'security_command',
-      arguments: JSON.stringify({ command: JSON.stringify({ action }) }) }), result(4, 'note', receipt)]
+      arguments: JSON.stringify(legacy ? { command: JSON.stringify({ action }) } : { action }) }), result(4, 'note', receipt)]
     expect(auditSessionObservations(entries, ['Preface'])[0]?.checkpoints)
       .toEqual([{ callSeq: 3, resultSeq: 4, matchedLiterals: ['Preface'] }])
   })

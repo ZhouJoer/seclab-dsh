@@ -17,12 +17,8 @@ export const COMPLETION_QUESTION = [
 /** Extract the completion manifest from either model-facing entry point. */
 export function completionArguments(name, args) {
   if (name === 'security_complete') return args
-  if (name !== 'security_command' || typeof args?.command !== 'string') return undefined
-  let command
-  try { command = JSON.parse(args.command) }
-  catch (_error) { return undefined /* The command owner reports invalid JSON. */ }
-  if (command?.action?.kind !== 'complete-task') return undefined
-  const { kind: _kind, ...manifest } = command.action
+  if (name !== 'security_command' || args?.action?.kind !== 'complete-task') return undefined
+  const { kind: _kind, ...manifest } = args.action
   return manifest
 }
 

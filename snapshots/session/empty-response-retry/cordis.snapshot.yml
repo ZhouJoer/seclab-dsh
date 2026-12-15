@@ -2,6 +2,20 @@
 # adapter, insert `llm-replay`, and give its provider the same deterministic
 # 1 ms zero-jitter retry policy as the live sibling. The app patch still
 # restates its whole config for raw JSONL persistence and the recorded model.
+- id: tool-bash
+  disabled: false
+
+- id: tool-pwsh
+  disabled: true
+
+# Retry fixtures have no shell actions. Keep the skill catalog independent
+# of the host's sandbox provider and fail any unexpected command.
+- id: sandbox
+  name: '@deepseek-ai/dsh-sandbox-local'
+  config:
+    runnerCommand: [node, -e, "throw new Error('unexpected retry fixture command')", --]
+    runnerFailureSignatures: ['unexpected retry fixture command']
+
 - id: llm-deepseek
   name: '@deepseek-ai/dsh-llm-deepseek-api-key'
   disabled: true

@@ -802,12 +802,13 @@ export default class SecurityWorkbench extends TypertRemoteService {
       defineTool({
         name: 'security_command',
         description:
-          'Submit a JSON security command with operationId, expectedRevision and action. Use the latest returned revision from security_static, security_command or security_scope; concurrent changes can still require a fresh revision. Request security_help with the needed action for its exact fields. Use judge to record an interpretation, its sources, dependencies and optional test comparison independently of a checkpoint. Correct it with replaces or use withdraw-judgment. Both mark dependent judgments stale. Read kind judgment with security_scope. Reserve check and finish for planned criteria. Actions: requirements, progress, delegation-disposition, modules, import, import-source, import-member, checkpoint, judge, withdraw-judgment, template, check, finish, reopen, reconcile, finding, revise-finding, finding-http-reference, conclude, plan, stop, revoke, remember, complete-task, report. Use complete-task only when the requested objective is achieved: submit verdict (plain-sentence answer to the objective), results with title, exact result and evidenceIds, limitations describing the validation actually performed, and noFindingReason when a vulnerability-oriented task records no finding. It saves outcomes only. Report generation is a separate user-triggered action. Use report to generate or retry the same official report when asked; do not use write for a report unless the user explicitly requests an additional file. Use conclude with reviewId to apply a persisted independent review to its finding. Use reconcile only for interrupted checks. Use import-source for an absolute source file or directory; import only the selection authorized by the user. For a member already captured in a source asset, use import-member with source assetId, exact relative path and label. This reuses the immutable snapshot without Host import permissions. Returns committed revision and changed record IDs; read full records with security_scope. Use remember for concise structured retrospectives or reusable experience without reasoning traces or evidence. Plans require checkId, operation, hypothesis, expectedObservation, impact, cleanup and durationMs. Operator approval is separate.',
+          'Submit one project update. Pass the object described by security_help directly. Use judge to record an interpretation, its sources, dependencies and optional test comparison independently of a checkpoint. Correct it with replaces or use withdraw-judgment. Both mark dependent judgments stale. Read kind judgment with security_scope. Reserve check and finish for planned criteria. Actions: requirements, progress, delegation-disposition, modules, import, import-source, import-member, checkpoint, judge, withdraw-judgment, template, check, finish, reopen, reconcile, finding, revise-finding, finding-http-reference, conclude, plan, stop, revoke, remember, complete-task, report. Use complete-task only when the requested objective is achieved: submit verdict (plain-sentence answer to the objective), results with title, exact result and evidenceIds, limitations describing the validation actually performed, and noFindingReason when a vulnerability-oriented task records no finding. It saves outcomes only. Report generation is a separate user-triggered action. Use report to generate or retry the same official report when asked; do not use write for a report unless the user explicitly requests an additional file. Use conclude with reviewId to apply a persisted independent review to its finding. Use reconcile only for interrupted checks. Use import-source for an absolute source file or directory; import only the selection authorized by the user. For a member already captured in a source asset, use import-member with source assetId, exact relative path and label. This reuses the immutable snapshot without Host import permissions. Returns committed revision and changed record IDs; read full records with security_scope. Use remember for concise structured retrospectives or reusable experience without reasoning traces or evidence. Plans require checkId, operation, hypothesis, expectedObservation, impact, cleanup and durationMs. Operator approval is separate.',
         parameters: {
-          command: {
-            type: 'string',
-            required: true,
-            description: 'Complete JSON command; use the latest returned revision as expectedRevision. Refresh security_scope after a revision conflict.',
+          operationId: { type: 'string', required: true, description: 'Unique ID for this update. Reuse only for an identical retry.' },
+          expectedRevision: { type: 'integer', required: true, description: 'Latest project revision. Refresh security_scope after a conflict.' },
+          action: {
+            type: 'object', required: true, additionalProperties: true,
+            properties: { kind: { type: 'string', required: true, description: 'Action name. Read security_help for the other fields of this object.' } },
           },
         },
         output,
@@ -815,7 +816,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
           if (!exec.agent) throw new Error('Security tools require a session')
           const controller = await this.ready
           const before = controller.view(exec.agent.id)
-          const after = await controller.command(exec.agent.id, JSON.parse(args.command), false,
+          const after = await controller.command(exec.agent.id, args, false,
             AbortSignal.any([exec.signal, this.shutdown.signal])).catch((error: unknown) => { throw analysisFailure(error) })
           return json(commandReceipt(before, after, Math.floor(config.modelResultBytes / 2)))
         },
@@ -1126,7 +1127,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
     ctx.tools.register(
       defineTool({
         name: 'security_help',
-        description: 'Read the exact JSON command envelope used by security_command. Set action to the needed command kind, such as import-source, check or finding, to receive only its fields. For complete-task and finding, evidenceIds reference saved security observations; citations can reference an existing native call with {kind:"tool",callId} or source lines with {kind:"source",path,startLine,endLine}. Add sessionId only for an accessible different session. Read the action schema before submitting; paths and call IDs are not evidenceIds. Omit action only when the full command catalog is needed.',
+        description: 'Read the exact input schema of security_command. Set action to the needed command kind, such as import-source, check or finding, to receive only its fields. For complete-task and finding, evidenceIds reference saved security observations; citations can reference an existing native call with {kind:"tool",callId} or source lines with {kind:"source",path,startLine,endLine}. Add sessionId only for an accessible different session. Read the action schema before submitting; paths and call IDs are not evidenceIds. Omit action only when the full command catalog is needed.',
         parameters: {
           action: { type: 'string', description: 'Command action kind to inspect; omission returns the full command schema.' },
         },
@@ -1439,9 +1440,9 @@ export default class SecurityWorkbench extends TypertRemoteService {
           const command = { operationId: 'requirements-' + project.id, expectedRevision: view.revision,
             action: { kind: 'requirements', items: [{ key: items[0]?.key, title: '<short title>', assetId: assets[0],
               phase: 'assessment', criterion: '<acceptance criterion>', dependsOn: [] }] } }
-          return history + 'Register these required keys in one security_command. Encode command as JSON text following this example. '
+          return history + 'Register these required keys in one security_command using the example arguments. '
             + 'Fill in every item. Choose recon, surface, assessment or validation. dependsOn holds prerequisite keys only. '
-            + JSON.stringify({ command, assets, requestedItems: items })
+            + JSON.stringify({ example: command, assets, requestedItems: items })
         }
         if (project.completion) return history + 'The outcome is saved. Use the committed receipt for delivery.'
         if (rows.every(row => !row.required || row.state === 'passed'))
@@ -1503,18 +1504,20 @@ export default class SecurityWorkbench extends TypertRemoteService {
   /** Save model-authored progress with coordinator permissions and a committed receipt.
    * @param agent - Session owner on whose behalf the checkpoint is saved.
    * @param checkpoint - Validated progress fields; this never declares task completion.
-   * @param callId - Logged tool call owning the save operation.
+   * @param operation - Logged call ID for a shortcut or the explicit command identity and revision.
    * @param signal - Caller cancellation, combined with service shutdown.
    * @returns Committed revision and changed record identities; rejected commands save nothing.
    */
   async saveAnalysisCheckpoint(agent: Agent,
     checkpoint: Omit<Extract<SecurityCommand['action'], { kind: 'checkpoint' }>, 'kind' | 'id'>,
-    callId: ToolCallId, signal: AbortSignal): Promise<CommandReceipt> {
+    operation: ToolCallId | Pick<SecurityCommand, 'operationId' | 'expectedRevision'>, signal: AbortSignal): Promise<CommandReceipt> {
     const controller = await this.ready
     const before = controller.view(agent.id)
+    const identity = typeof operation === 'string'
+      ? { operationId: JSON.stringify(['checkpoint', agent.id, operation]), expectedRevision: before.revision }
+      : operation
     const after = await controller.command(agent.id, {
-      operationId: JSON.stringify(['checkpoint', agent.id, callId]),
-      expectedRevision: before.revision, action: { kind: 'checkpoint', ...checkpoint },
+      ...identity, action: { kind: 'checkpoint', ...checkpoint },
     }, false, AbortSignal.any([signal, this.shutdown.signal]))
       .catch((error: unknown) => { throw analysisFailure(error) })
     return commandReceipt(before, after, Math.floor(this.config.modelResultBytes / 2))

@@ -101,12 +101,14 @@ async function setup(script: ConstructorParameters<typeof MockAdapter>[0], overr
     owner.ctx.tools.register(defineTool({ name: 'security_checkpoint', description: 'Save research progress.',
       parameters: { phase: string, title: string, summary: string, reason: string, next: string, evidenceIds: list, findingIds: list },
       output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] }, execute: async args => persist(args) }))
-    owner.ctx.tools.register(defineTool({ name: 'security_command', description: 'Apply a research command.', parameters: { command: string },
-      output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] }, execute: async (args) => {
-        const command = z.object({ action: z.object({ kind: z.literal('checkpoint') }).passthrough() }).parse(JSON.parse(args.command))
-        const { kind: _kind, ...checkpoint } = command.action
-        return persist(checkpoint)
-      } }))
+    owner.ctx.tools.register(defineTool({ name: 'security_command', description: 'Apply a research command.', parameters: {
+      operationId: string, expectedRevision: { type: 'integer', required: true },
+      action: { type: 'object', required: true, additionalProperties: true, properties: { kind: string } },
+    },
+    output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] }, execute: async (args) => {
+      const { kind: _kind, ...checkpoint } = args.action
+      return persist(checkpoint)
+    } }))
   }
   registerSaveTools(agent)
   const phase = ctx.get('securityWorkbench')
@@ -149,7 +151,7 @@ function contribution(f: Fixture) {
   return { fiber: entry.fiber, definition: Review.projection(Review.Config(entry.fiber.config)) }
 }
 const saveCall = (id: string, tool: string, checkpoint: Checkpoint) => toolCallResponse(id, tool,
-  tool === 'security_checkpoint' ? checkpoint : { command: JSON.stringify({ operationId: id, expectedRevision: 0, action: { kind: 'checkpoint', ...checkpoint } }) })
+  tool === 'security_checkpoint' ? checkpoint : { operationId: id, expectedRevision: 0, action: { kind: 'checkpoint', ...checkpoint } })
 
 describe('prepared research checkpoint adoption', () => {
   it.each(['security_checkpoint', 'security_command'])('preserves owned original references through legacy %s saves', async (tool) => {
@@ -231,9 +233,11 @@ describe('prepared research checkpoint adoption', () => {
 
   it('leaves explicit updates and oversized raw commands to workbench validation', () => {
     const checkpoint = unreviewed()
-    const args = (fields: object) => ({ command: JSON.stringify({ operationId: 'save', expectedRevision: 2,
-      action: { kind: 'checkpoint', ...checkpoint, ...fields } }) })
-    expect(checkpointArguments('security_command', args({}))).toEqual({ candidate: checkpoint })
+    const args = (fields: object) => ({ operationId: 'save', expectedRevision: 2,
+      action: { kind: 'checkpoint', ...checkpoint, ...fields } })
+    expect(checkpointArguments('security_command', args({}))).toEqual({
+      candidate: checkpoint, identity: { operationId: 'save', expectedRevision: 2 },
+    })
     expect(checkpointArguments('security_command', args({ id: 'existing' }))).toBeUndefined()
     expect(checkpointArguments('security_command', args({ next: 'a'.repeat(301) }))).toBeUndefined()
   })
