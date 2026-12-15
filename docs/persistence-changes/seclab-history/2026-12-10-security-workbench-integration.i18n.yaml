@@ -1,13 +1,13 @@
 # Bilingual-pair consistency record for 2026-12-10-security-workbench-integration.md (docs/i18n/README.md): per heading
 # section, a hash of its English and Chinese blocks outside code blocks and generated regions.
 # After editing either side, bring the other along and re-record with:
-#   pnpm run verify-translation-pairing --write docs/persistence-changes/2026-12-10-security-workbench-integration.md
+#   pnpm run verify-translation-pairing --write docs/persistence-changes/seclab-history/2026-12-10-security-workbench-integration.md
 /:
   en: 3d5a424ae7d7e46b
   zh: c22a8e4a62d8cc1a
 /2026-12-10-security-workbench-integration:
-  en: 2c4d373bb3cde4d4
-  zh: 2075109eb5a0ff8d
+  en: bac6773ad04bdc4a
+  zh: 472e562af60d8647
 /2026-12-10-security-workbench-integration/summary:
   en: 787d897c16dafc9d
   zh: b4b4718133d66611

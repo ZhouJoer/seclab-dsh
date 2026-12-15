@@ -92,6 +92,10 @@ kind: "package-group"
 | [`inspector`](inspector/README.zh.md) | 用于 Host 调试、Client Runtime 检查、网络采集与 Cordis 树的跨 realm CDP hub | `ctx.inspector` |
 | [`security-analysis`](security-analysis/README.zh.md) | 逆向检查、证据、计划授权及 provider 接口 | `ctx.securityWorkbench` |
 | [`security-profile`](security-profile/README.zh.md) | 包含安全工具执行约束的可选 Host 组合 | — |
+| [`research-runtime`](research-runtime/README.zh.md) | 在底部面板显示子代理、工具统计和终端 | — |
+| [`research-security`](research-security/README.zh.md) | 在研究面板中打开只读材料和证据 | — |
+| [`research-workbench`](research-workbench/README.zh.md) | 在研究面板中查看、比较并编辑工作区文件 | — |
+| [`research-workbench-bundle`](research-workbench-bundle/README.zh.md) | 组合文件研究面板和运行时工具面板 | — |
 | [`security-web-profile`](security-web-profile/README.zh.md) | 可选的 Web 工作台组合 | — |
 | [`client-ui-security-analysis`](client-ui-security-analysis/README.zh.md) | 项目、证据、环境及验证交互 | — |
 | [`session-inspector`](session-inspector/README.zh.md) | 展示原始 Session 日志与 Chat 节点的 Sidebar 表格 | — |

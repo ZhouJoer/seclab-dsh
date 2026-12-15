@@ -1,13 +1,13 @@
 # Bilingual-pair consistency record for 2026-12-14-tool-argument-correction.md (docs/i18n/README.md): per heading
 # section, a hash of its English and Chinese blocks outside code blocks and generated regions.
 # After editing either side, bring the other along and re-record with:
-#   pnpm run verify-translation-pairing --write docs/persistence-changes/2026-12-14-tool-argument-correction.md
+#   pnpm run verify-translation-pairing --write docs/persistence-changes/seclab-history/2026-12-14-tool-argument-correction.md
 /:
   en: 3d5a424ae7d7e46b
   zh: c22a8e4a62d8cc1a
 /2026-12-14-tool-argument-correction:
-  en: 2c278724e0919555
-  zh: 9a2a03f9d3748ca6
+  en: 6cf41b699253cc16
+  zh: af1233b60d234a9b
 /2026-12-14-tool-argument-correction/summary:
   en: 3b1128ea4952bbb7
   zh: 73002069f7fbaae1

@@ -1,5 +1,5 @@
 /** Session-scoped Helper switch and durable consultation cards. */
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import { Menu, type MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PropsRuntime, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -17,32 +17,34 @@ export interface UsageActions {
 }
 
 const reviewOptions = {
-  local: { label: 'reviewLocal', hint: 'reviewLocalHint' },
-  model: { label: 'reviewModel', hint: 'reviewModelHint' },
-  combined: { label: 'reviewCombined', hint: 'reviewCombinedHint' },
-} as const satisfies Record<ReviewMethod, { label: HelperKey; hint: HelperKey }>
+  local: { labelKey: 'reviewLocal', hintKey: 'reviewLocalHint' },
+  model: { labelKey: 'reviewModel', hintKey: 'reviewModelHint' },
+  combined: { labelKey: 'reviewCombined', hintKey: 'reviewCombinedHint' },
+} as const satisfies Record<ReviewMethod, { labelKey: HelperKey; hintKey: HelperKey }>
 
 function ReviewControl({ t, method, setReviewMethod }: PropsLocale<'helper'> & Pick<UsageActions, 'setReviewMethod'>
   & { method: ReviewMethod }) {
   const [open, setOpen] = useState(false)
   const [status, setStatus] = useState<'idle' | 'saving' | 'failed'>('idle')
+  const close = useCallback(() => { setOpen(false) }, [])
+  const select = useCallback((id: string) => {
+    close()
+    if (id === method || (id !== 'local' && id !== 'model' && id !== 'combined')) return
+    setStatus('saving')
+    void setReviewMethod(id).then(() => { setStatus('idle') }, () => { setStatus('failed') })
+  }, [close, method, setReviewMethod])
   const items: MenuEntry[] = [
     { type: 'label', id: 'evidence', text: t('reviewEvidence') },
-    ...Object.entries(reviewOptions).map(([id, option]) => ({ id, label: <>{t(option.label)}
-      <span className={css.reviewHint}>{t(option.hint)}</span></> })),
+    ...Object.entries(reviewOptions).map(([id, option]) => ({ id, label: <>{t(option.labelKey)}
+      <span className={css.reviewHint}>{t(option.hintKey)}</span></> })),
   ]
   return <>
-    <Menu open={open} onClose={() => { setOpen(false) }} portal side="top" dense items={items} selectedId={method}
+    <Menu open={open} onClose={close} portal side="top" dense items={items} selectedId={method}
       anchor={<button type="button" className={css.trigger} aria-haspopup="menu" aria-expanded={open}
         disabled={status === 'saving'} onClick={() => { setOpen(!open) }}>
-        {t('review')} · {t(reviewOptions[method].label)}
+        {t('review')} · {t(reviewOptions[method].labelKey)}
       </button>}
-      onSelect={(id) => {
-        setOpen(false)
-        if (id === method || (id !== 'local' && id !== 'model' && id !== 'combined')) return
-        setStatus('saving')
-        void setReviewMethod(id).then(() => { setStatus('idle') }, () => { setStatus('failed') })
-      }} />
+      onSelect={select} />
     {status === 'failed' && <span className={css.error} role="alert">{t('reviewFailed')}</span>}
   </>
 }
@@ -67,8 +69,18 @@ export function HelperControl(props: Pick<PropsRuntime<'conversation.input.left'
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const { t, configure, toggle } = props
+  const close = useCallback(() => { setOpen(false) }, [])
+  const select = useCallback((id: string) => {
+    close()
+    if (id === 'configure') { configure(); return }
+    if (id !== 'off' && id !== 'normal' && id !== 'proactive') return
+    setBusy(true)
+    setError('')
+    void toggle(id !== 'off', id === 'proactive' ? 'proactive' : 'normal').catch((reason: unknown) => { setError(String(reason)) })
+      .finally(() => { setBusy(false) })
+  }, [close, configure, toggle])
   if (!state) return null
-  const { t } = props
   const selected = state.enabled ? state.mode : 'off'
   const items: MenuEntry[] = [
     ...(['off', 'normal', 'proactive'] as const).map(mode => ({ id: mode, label: t(mode), disabled: busy || selected === mode })),
@@ -79,17 +91,10 @@ export function HelperControl(props: Pick<PropsRuntime<'conversation.input.left'
     ...metricRows(state.calls, t).map((text, index) => ({ type: 'label' as const, id: `metric-${index}`, text })),
   ]
   return <span className={css.controls}>
-    <Menu open={open} onClose={() => { setOpen(false) }} portal side="top" compact items={items}
+    <Menu open={open} onClose={close} portal side="top" compact items={items}
       anchor={<button className={css.trigger} type="button" aria-haspopup="menu" aria-expanded={open} disabled={busy}
         onClick={() => { setOpen(!open) }}>{t('title')}: {t(selected)} · {state.calls.length}</button>}
-      onSelect={(id) => {
-        setOpen(false)
-        if (id === 'configure') { props.configure(); return }
-        if (id !== 'off' && id !== 'normal' && id !== 'proactive') return
-        setBusy(true); setError('')
-        void props.toggle(id !== 'off', id === 'proactive' ? 'proactive' : 'normal').catch((reason: unknown) => { setError(String(reason)) })
-          .finally(() => { setBusy(false) })
-      }} />
+      onSelect={select} />
     {state.reviewMethod && <ReviewControl t={t} method={state.reviewMethod} setReviewMethod={props.setReviewMethod} />}
     {error && <span role="alert">{error}</span>}
   </span>

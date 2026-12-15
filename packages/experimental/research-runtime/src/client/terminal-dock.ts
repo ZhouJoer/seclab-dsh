@@ -1,6 +1,6 @@
 /** Project the native roster into the research panel. Only layout keys live in browser storage. */
 import type { Context } from '@deepseek-ai/cordis'
-import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
+import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { WebTerminalInfo } from '@deepseek-ai/dsh-api-terminal-controller/types'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-terminal/client'
 import type {} from '@deepseek-ai/dsh-experimental-research-workbench/client'
@@ -11,7 +11,18 @@ const storageKey = 'dsh.research.terminal-layout.v1'
 interface Tab { sessionId: SessionId; tabId: string; contentId: string }
 interface Layout { tabs: Tab[]; active: Map<SessionId, string> }
 interface Item { key: string; info?: WebTerminalInfo; sidebar: boolean }
+/** Terminals in the selected conversation and the active bottom tab, if any. */
 export interface DockState { sessionId?: SessionId; items: Item[]; active?: string }
+
+interface TerminalDock {
+  state: SnapshotStore<DockState>
+  follow(id: SessionId | undefined): void
+  select(key: string): void
+  move(key: string, floating: boolean): void
+  create(): void
+  close(key: string): void
+  rename(key: string, title: string): void
+}
 
 function restore(ctx: Context): Layout {
   const tabs: Tab[] = []
@@ -34,7 +45,7 @@ function restore(ctx: Context): Layout {
 /** Register the optional Agent destination and follow the active conversation.
  * @param ctx - research runtime lifetime.
  * @returns Observable layout and user commands. */
-export function createTerminalDock(ctx: Context) {
+export function createTerminalDock(ctx: Context): TerminalDock {
   const service = ctx.webTerminals
   const sidebar = ctx.sidebarRight
   const owner = {}

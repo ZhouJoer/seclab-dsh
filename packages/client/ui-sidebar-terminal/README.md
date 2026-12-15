@@ -57,6 +57,8 @@ Other session surfaces can render the `terminal.viewport` Factory with a stable 
 
 </details>
 
+The client event `terminal/open-agent` lets a layout plugin place a newly opened Agent terminal in its own panel. The sidebar handles terminals that no plugin claims.
+
 <a id="further-exploration"></a>
 ## Further Exploration
 
@@ -83,8 +85,6 @@ None; terminal output travels only between the browser and Host.
 - A failed terminal chunk load requires a page reload because React caches a rejected lazy import for the page lifetime.
 
 <a id="dev-note"></a>
-The client event `terminal/open-agent` lets a layout plugin place a newly opened Agent terminal in its own panel. The sidebar handles terminals that no plugin claims.
-
 ### Dev Note
 
 <details>

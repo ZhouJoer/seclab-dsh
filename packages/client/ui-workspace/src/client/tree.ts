@@ -252,7 +252,7 @@ function sessionVisible(
   archived: ReadonlySet<SessionId>,
   archivedFilter: ArchivedFilter,
 ): boolean {
-  if (session.origin === 'subagent') return false
+  if (session.origin === 'subagent' || session.origin === 'side') return false
   if (session.blank && !session.reserved && session.id !== current) return false
   switch (archivedFilter) {
     case 'default':

@@ -120,7 +120,7 @@ const key = (kind: string, id: string) => `${kind}:${id}`
  * @param focus - card selected as the root.
  * @returns upstream and downstream cards and only the links traversed in those directions.
  */
-export function investigationBranch(edges: readonly InvestigationEdge[], focus: string) {
+export function investigationBranch(edges: readonly InvestigationEdge[], focus: string): { cards: Set<string>; edges: Set<string> } {
   const cards = new Set([focus])
   const traversed = new Set<string>()
   for (const direction of ['source', 'target'] as const) {

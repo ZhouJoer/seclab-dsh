@@ -57,6 +57,8 @@ Agent 打开的终端会自动出现。Session 的标题栏显示期间，provid
 
 </details>
 
+客户端事件 `terminal/open-agent` 允许布局插件把新开的 Agent 终端放到自己的面板。没有插件接管时，终端仍由侧栏展示。
+
 <a id="further-exploration"></a>
 ## 延伸阅读
 
@@ -83,8 +85,6 @@ Agent 打开的终端会自动出现。Session 的标题栏显示期间，provid
 - Terminal chunk 加载失败后需要刷新页面，因为 React 会在页面生命周期内缓存被拒绝的 lazy import。
 
 <a id="dev-note"></a>
-客户端事件 `terminal/open-agent` 允许布局插件把新开的 Agent 终端放到自己的面板。没有插件接管时，终端仍由侧栏展示。
-
 ### 开发备注
 
 <details>

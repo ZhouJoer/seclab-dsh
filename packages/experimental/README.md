@@ -92,6 +92,10 @@ Promotion requires a named product role, documented public behavior and limitati
 | [`inspector`](inspector/README.md) | Cross-realm CDP hub for Host debugging, Client Runtime inspection, network capture, and Cordis trees | `ctx.inspector` |
 | [`security-analysis`](security-analysis/README.md) | Reverse checks, evidence, plan approval and provider interfaces | `ctx.securityWorkbench` |
 | [`security-profile`](security-profile/README.md) | Optional Host composition with guarded security tools | — |
+| [`research-runtime`](research-runtime/README.md) | Shows child agents, tool statistics and terminals in the bottom panel | — |
+| [`research-security`](research-security/README.md) | Opens read-only materials and evidence in the research panel | — |
+| [`research-workbench`](research-workbench/README.md) | Reads, compares and edits workspace files in the research panel | — |
+| [`research-workbench-bundle`](research-workbench-bundle/README.md) | Combines the file and runtime research panels | — |
 | [`security-web-profile`](security-web-profile/README.md) | Optional Web workbench composition | — |
 | [`client-ui-security-analysis`](client-ui-security-analysis/README.md) | Project, evidence, environment and validation controls | — |
 | [`session-inspector`](session-inspector/README.md) | Sidebar tables for raw Session logs and Chat nodes | — |

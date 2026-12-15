@@ -1,6 +1,6 @@
 /** Bottom tool pages follow the application's active locale. @module */
 export const en = {
-  agents: 'Subagents', tools: 'Tool statistics', terminal: 'Terminal',
+  agent: 'Agent', agents: 'Subagents', tools: 'Tool statistics', terminal: 'Terminal',
   noSession: 'Select a conversation to inspect its tools', empty: 'No records in this conversation',
   toolsHelp: 'Loaded conversation records, including nested calls. In progress includes argument preparation; average duration uses finished calls with a recorded start time.',
   tool: 'Tool', calls: 'Calls', completed: 'Completed', failed: 'Failed', active: 'In progress', averageDuration: 'Average duration',
@@ -15,7 +15,7 @@ export const en = {
 } as const
 /** Simplified Chinese runtime page labels. */
 export const zh: Record<keyof typeof en, string> = {
-  agents: '子代理', tools: '工具统计', terminal: '终端',
+  agent: '代理', agents: '子代理', tools: '工具统计', terminal: '终端',
   noSession: '选择对话后查看工具记录', empty: '当前对话暂无记录',
   toolsHelp: '当前已加载的对话记录，包含嵌套调用。进行中包含参数准备；平均耗时仅计算有起始时间的已结束调用',
   tool: '工具', calls: '调用', completed: '完成', failed: '失败', active: '进行中', averageDuration: '平均耗时',

@@ -1,13 +1,13 @@
 # Bilingual-pair consistency record for 2026-12-13-task-review-method.md (docs/i18n/README.md): per heading
 # section, a hash of its English and Chinese blocks outside code blocks and generated regions.
 # After editing either side, bring the other along and re-record with:
-#   pnpm run verify-translation-pairing --write docs/persistence-changes/2026-12-13-task-review-method.md
+#   pnpm run verify-translation-pairing --write docs/persistence-changes/seclab-history/2026-12-13-task-review-method.md
 /:
   en: 3d5a424ae7d7e46b
   zh: c22a8e4a62d8cc1a
 /2026-12-13-task-review-method:
-  en: 9f8defb8d6705c65
-  zh: 7625240a7efc2948
+  en: a938b333fe8026e0
+  zh: 4906309f74a5f497
 /2026-12-13-task-review-method/summary:
   en: 72341e6ef2038a52
   zh: 00e28c710ca4b34a

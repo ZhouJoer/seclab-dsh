@@ -12,6 +12,12 @@ const query = z.object({
 const externalKinds = ['function', 'table', 'memory', 'global', 'tag']
 const calls = new Set(['call', 'call_indirect', 'call_ref', 'return_call', 'return_call_indirect', 'return_call_ref'])
 
+interface WasmPage {
+  entries: JsonValue[]
+  incomplete: boolean
+  coverage: { importedFunctions: number; definedFunctions: number; offset: number; total: number }
+}
+
 function instruction(op: IOperatorInformation, operator: string, offset: number, size: number): JsonValue {
   const { funcIndex, localIndex, globalIndex, typeIndex, tableIndex, memoryAddress, brDepth, literal } = op
   return { offset, size, operator,
@@ -28,7 +34,7 @@ function instruction(op: IOperatorInformation, operator: string, offset: number,
  * @param request - Validated operation with resolved collection limits.
  * @returns Rows and coverage for the entire query, including rows beyond this page.
  */
-export function inspectWasm(bytes: Uint8Array, request: AnalysisOperation) {
+export function inspectWasm(bytes: Uint8Array, request: AnalysisOperation): WasmPage {
   const { offset, limit, functionIndex } = query.parse(request.parameters)
   const data = Uint8Array.from(bytes)
   if (!WebAssembly.validate(data)) throw new HarnessError('Expected a valid WebAssembly core module supported by this runtime.', 'INVALID_WASM')

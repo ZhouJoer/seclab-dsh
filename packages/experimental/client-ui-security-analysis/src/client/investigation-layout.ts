@@ -34,9 +34,9 @@ function ordered(ids: string[], edges: readonly InvestigationEdge[]) {
  * @param edges - visible directed references.
  * @returns positions on a common grid, leaving corridors between rows.
  */
-export function investigationPositions(cards: readonly InvestigationCard[], edges: readonly InvestigationEdge[]) {
+export function investigationPositions(cards: readonly InvestigationCard[], edges: readonly InvestigationEdge[]): Map<string, Point> {
   const lanes = ['asset', 'evidence', 'assessment', 'validation', 'finding', 'checkpoint', 'judgment', 'engagement']
-  const positions = new Map<string, { x: number; y: number }>()
+  const positions = new Map<string, Point>()
   let column = 0
   for (const lane of lanes) {
     const ids = cards.filter(card => (card.record.kind === 'check' ? card.stage : card.record.kind) === lane).map(card => card.id)
@@ -60,7 +60,7 @@ type Point = { x: number; y: number }
  * @param to - origin of the destination card.
  * @returns handle IDs and the edge renderer for React Flow.
  */
-export function connector(from: Point, to: Point) {
+export function connector(from: Point, to: Point): { sourceHandle: string; targetHandle: string; type: string } {
   const dx = to.x - from.x
   const dy = to.y - from.y
   if (!dx && Math.abs(dy) === rowStride) return dy > 0
@@ -76,7 +76,7 @@ export function connector(from: Point, to: Point) {
  * @param target - target side midpoint.
  * @returns SVG path in flow coordinates.
  */
-export function corridorPath(source: Point, target: Point) {
+export function corridorPath(source: Point, target: Point): string {
   const inset = Math.sign(target.x - source.x) * (columnStride - cardSize.width) / 3
   const offset = cardSize.height / 2 + (rowStride - cardSize.height) / 3
   const y = target.y + (source.y > target.y ? 1 : -1) * offset

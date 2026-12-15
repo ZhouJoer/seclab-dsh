@@ -15,7 +15,7 @@ After `analysisProgressCalls` unreported calls, further collection or delegation
 
 Checklist registration checks the selected project and Session selection for changes. Other projects can advance independently. A `check` that duplicates a registered item is rejected. Calls shared through evidence keep their first explicit item assignment and count once.
 
-The review plugin now uses a [separate task setting](../../../persistence-changes/2026-12-13-task-review-method.md). After upgrading, proactive Advisor no longer starts task reviews automatically. Update the plugin with the Host.
+The review plugin now uses a [separate task setting](../../../persistence-changes/seclab-history/2026-12-13-task-review-method.md). After upgrading, proactive Advisor no longer starts task reviews automatically. Update the plugin with the Host.
 
 ## Migration
 

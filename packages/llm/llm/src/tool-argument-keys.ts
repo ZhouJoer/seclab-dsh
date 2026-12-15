@@ -61,6 +61,7 @@ class ObjectKeys {
 }
 
 /**
+ * Check for duplicate keys before JSON parsing discards earlier values.
  * @param raw Complete argument JSON before parsing.
  * @returns Whether a member name occurs twice in the same object.
  */
@@ -73,6 +74,7 @@ export class ToolArgumentKeys {
   private readonly calls = new Map<number, ObjectKeys>()
 
   /**
+   * Track object keys across streamed argument fragments for one tool call.
    * @param chunk Next raw chunk from the adapter.
    * @returns Whether any object in this call repeats a decoded member name.
    */

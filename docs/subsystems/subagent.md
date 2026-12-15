@@ -383,6 +383,8 @@ interface SubagentProvider {
    * not accept subsequent messages.
    */
   readonly continuable?: true
+  /** Validate local access to transient children whose per-child policy cannot be restored on cold resume. */
+  assertLocalAccess?(sessionId: SessionId): void
   /**
    * Establish one external execution and return its owned handle.
    * The service has already validated that every requested start-time

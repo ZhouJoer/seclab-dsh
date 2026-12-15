@@ -6,7 +6,7 @@ import { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { TerminalCloseFailure } from '@deepseek-ai/dsh-api-terminal-controller/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-terminal/client'
 import { Button, IconPlusOutlineRegular, IconStopFillRegular, SegmentedTabs } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { useState } from 'react'
+import { useCallback, useState, type ComponentProps } from 'react'
 import { createTerminalDock, type DockState } from './terminal-dock.ts'
 import type { InjectFace, PropsLocale, PropsRuntime, PropsRenderFactories } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
@@ -46,19 +46,28 @@ interface Injected {
 }
 type Props = PropsRuntime<'research.panel'> & PropsLocale<'research-runtime'> & PropsRenderFactories & InjectFace<Injected>
 
+function RowButton<Id>({ targetId, action, ...props }: Pick<ComponentProps<typeof Button>, 'children' | 'variant' | 'className' | 'icon'>
+  & { targetId: Id; action: (id: Id) => void }) {
+  const handleClick = useCallback(() => { action(targetId) }, [action, targetId])
+  return <Button {...props} size="sm" onClick={handleClick} />
+}
+
 function Page(props: Props) {
   const state = props.useRuntime(value => value)
   const sessions = props.useSessions(value => value)
   const failures = props.useCloseFailures(value => value)
   const dock = props.useDock(value => value)
   const [editing, edit] = useState('')
+  const { moveTerminal } = props
+  const toSidebar = useCallback((key: string) => { moveTerminal(key, false) }, [moveTerminal])
+  const floatTerminal = useCallback((key: string) => { moveTerminal(key, true) }, [moveTerminal])
   const terminals = dock.sessionId === state.sessionId ? dock.items : []
   const terminal = terminals.find(tab => tab.key === dock.active && !tab.sidebar)
   const external = terminals.filter(tab => tab.sidebar)
   const [firstTab, ...otherTabs] = terminals.filter(tab => !tab.sidebar).map((tab, index) => ({
     value: tab.key,
     label: <span className={css.tabLabel} title={tab.info?.title}>{[
-      tab.info?.origin === 'agent' && (tab.info.control === 'agent' ? 'Agent' : props.t('takenOver')),
+      tab.info?.origin === 'agent' && (tab.info.control === 'agent' ? props.t('agent') : props.t('takenOver')),
       tab.info?.title || (props.t('terminal') + ' ' + (index + 1)), tab.info?.state === 'exited' && props.t('exited'),
     ].filter(Boolean).join(' · ')}</span>,
     id: 'research-tab-' + tab.key, panelId: 'research-panel-' + tab.key,
@@ -69,9 +78,11 @@ function Page(props: Props) {
       {(firstTab || external.length > 0) && <div className={css.terminalTabs}>
         {firstTab && terminal && <SegmentedTabs items={[firstTab, ...otherTabs]} value={terminal.key}
           onChange={props.selectTerminal} label={props.t('terminal')} />}
-        {external.map(tab => <Button key={tab.key} size="sm" variant="outline" onClick={() => { props.selectTerminal(tab.key) }}>
-          <span className={css.tabLabel} title={tab.info?.title}>{props.t('toBottom')} · {tab.info?.control === 'agent' && 'Agent · '}{tab.info?.title}</span>
-        </Button>)}
+        {external.map(tab => <RowButton key={tab.key} variant="outline" targetId={tab.key} action={props.selectTerminal}>
+          <span className={css.tabLabel} title={tab.info?.title}>{[
+            props.t('toBottom'), tab.info?.control === 'agent' && props.t('agent'), tab.info?.title,
+          ].filter(Boolean).join(' · ')}</span>
+        </RowButton>)}
       </div>}
       <Button size="sm" variant="outline" icon={<IconPlusOutlineRegular size={14} />}
         onClick={props.createTerminal}>{props.t('newTerminal')}</Button>
@@ -87,15 +98,15 @@ function Page(props: Props) {
               if (event.key === 'Escape') event.currentTarget.value = ''
               if (event.key === 'Escape' || event.key === 'Enter') event.currentTarget.blur()
             }} />
-          : <Button size="sm" onClick={() => { edit(terminal.key) }}>{props.t('rename')}</Button>}
-        <Button size="sm" onClick={() => { props.moveTerminal(terminal.key, false) }}>{props.t('toSidebar')}</Button>
-        <Button size="sm" onClick={() => { props.moveTerminal(terminal.key, true) }}>{props.t('float')}</Button>
+          : <RowButton targetId={terminal.key} action={edit}>{props.t('rename')}</RowButton>}
+        <RowButton targetId={terminal.key} action={toSidebar}>{props.t('toSidebar')}</RowButton>
+        <RowButton targetId={terminal.key} action={floatTerminal}>{props.t('float')}</RowButton>
       </>}
-      {terminal && <Button size="sm" className={css.endTerminal} icon={<IconStopFillRegular size={12} />}
-        onClick={() => { props.closeTerminal(terminal.key) }}>{props.t('closeTerminal')}</Button>}
+      {terminal && <RowButton className={css.endTerminal} icon={<IconStopFillRegular size={12} />}
+        targetId={terminal.key} action={props.closeTerminal}>{props.t('closeTerminal')}</RowButton>}
     </div>
     {failures.map(failure => <p role="alert" key={failure.id}>{props.t('closeFailed')} {failure.title}
-      <Button size="sm" onClick={() => { props.retryClose(failure.id) }}>{props.t('retry')}</Button>
+      <RowButton targetId={failure.id} action={props.retryClose}>{props.t('retry')}</RowButton>
     </p>)}
     {terminal && state.session ? <div key={terminal.key} className={css.terminalViewport} role="tabpanel"
       id={`research-panel-${terminal.key}`} aria-labelledby={`research-tab-${terminal.key}`}>
@@ -120,7 +131,7 @@ function Page(props: Props) {
       <span className={css.dot} />
       <span className={css.rowTitle}>{row.title}</span>
       <span className={css.status}>{props.t('recorded')}</span>
-      <Button size="sm" onClick={() =>{  props.open(row.id) }}>{props.t('open')}</Button>
+      <RowButton targetId={row.id} action={props.open}>{props.t('open')}</RowButton>
     </div>) : <div className={css.empty}>{props.t('empty')}</div>}
   </section>
 }
