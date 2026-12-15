@@ -47,6 +47,9 @@ export interface ResearchPreview {
 
 /** Browser service implemented independently from security adapters. */
 export interface ResearchWorkbench {
+  /** Reveal a registered page.
+   * @param id - contributed panel id. */
+  showPanel(id: string): void
   /** Open or select a resource without creating a conversation.
    * @param resource - stable source identity and adapter locator.
    * @param options - Open in a large floating reader, or fullscreen on narrow displays. */

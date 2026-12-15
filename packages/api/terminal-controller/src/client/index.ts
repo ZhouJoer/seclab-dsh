@@ -193,6 +193,24 @@ export class ClientTerminals extends Service {
   selectShell(path: string): void { rememberShell(path) }
 
   /**
+   * Drop an occurrence after transfer or Host removal without closing its process.
+   * @param sessionId - owning Session.
+   * @param key - former view key.
+   * @param contentId - former saved binding.
+   */
+  releaseView(sessionId: SessionId, key: string, contentId: string): void {
+    const views = this.views.get(sessionId)
+    const view = views?.get(key)
+    const id = this.bindings.get(sessionId, contentId)
+    if (id !== undefined) this.adopted.delete(id)
+    this.bindings.delete(sessionId, contentId)
+    views?.delete(key)
+    if (views?.size === 0) this.views.delete(sessionId)
+    if (view) void view.dispose().catch((error: unknown) => { this.ctx.logger.warn('Terminal detach failed', error) })
+    this.reconcileHolds()
+  }
+
+  /**
    * Save a close intent and release the tab immediately; cleanup outlives DOM unmount and reload.
    * @param sessionId - owning Session.
    * @param key - sidebar occurrence key, including an inactive restored tab.
@@ -204,6 +222,12 @@ export class ClientTerminals extends Service {
     const view = views?.get(key)
     const id = view?.id ?? terminalId ?? this.bindings.get(sessionId, contentId)
     if (id === undefined) return
+    // A transfer binds and retains the destination before removing the source.
+    if (this.openTabs.some(tab => tab.sessionId === sessionId && tab.contentId !== contentId
+      && this.bindings.get(sessionId, tab.contentId) === id)) {
+      this.releaseView(sessionId, key, contentId)
+      return
+    }
     const request: TerminalCloseRequest = { sessionId, id, title: view?.state.getSnapshot().title ?? key }
     this.closed.add(id)
     this.requests.save(request)

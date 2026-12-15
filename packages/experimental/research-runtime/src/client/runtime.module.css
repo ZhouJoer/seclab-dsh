@@ -10,10 +10,13 @@
 .rowTitle { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .status { color: var(--dsw-alias-label-secondary); font-size: 12px; }
 .dot { width: 6px; height: 6px; border-radius: 50%; corner-shape: round; background: var(--dsw-alias-label-tertiary); flex-shrink: 0; }
-.toolbar { display: flex; align-items: center; gap: 4px; padding: 4px 12px; flex-shrink: 0; border-bottom: 0.5px solid var(--dsw-alias-border-l2); }
+.rename { min-width: 72px; width: 120px; font: inherit; color: inherit; background: transparent; border: 1px solid var(--dsw-alias-border-l2); border-radius: 6px; padding: 4px; }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 4px 12px; flex-shrink: 0; border-bottom: 0.5px solid var(--dsw-alias-border-l2); }
 .terminal { display: flex; flex-direction: column; min-height: 0; flex: 1; overflow: hidden; }
-.terminalTabs { min-width: 0; max-width: 50%; overflow-x: auto; }
-.terminalTabs [role='tab'] { white-space: nowrap; min-width: 76px; height: 28px; font-size: 13px; }
+.terminalTabs { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 140px; overflow-x: auto; }
+.terminalTabs > * { flex-shrink: 0; }
+.tabLabel { display: block; max-width: 190px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.terminalTabs [role='tab'] { white-space: nowrap; min-width: 76px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; height: 28px; font-size: 13px; }
 .terminalTabs [role='tablist'] { min-width: max-content; }
 .toolbar > button { flex-shrink: 0; }
 .toolbar .endTerminal { margin-left: auto; color: var(--dsw-alias-state-error-primary); }

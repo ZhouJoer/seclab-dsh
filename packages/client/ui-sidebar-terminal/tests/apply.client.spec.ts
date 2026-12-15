@@ -98,7 +98,7 @@ async function mountPlugin() {
   ctx.provide('theme', {} as never)
   const fiber = await ctx.plugin({ inject, apply })
   return {
-    tabs, entries, dictionaries, factories, terminals, model, occurrence, openTabIn, tabsIn, closeIn, sidebarTabs, openTabs,
+    ctx, tabs, entries, dictionaries, factories, terminals, model, occurrence, openTabIn, tabsIn, closeIn, sidebarTabs, openTabs,
     commandTarget, openTabFromTarget, commands, represented, rosterListeners, releaseRoster,
     setAdopted(next: boolean) { adopted = next },
     get closeHandler() { return closeHandler },
@@ -219,6 +219,12 @@ it('opens each running agent terminal once, binds its new tab and skips other te
     const agent: WebTerminalInfo = { ...base, id: 'agent' as WebTerminalId, origin: 'agent', control: 'agent', sandboxMode: 'workspace-write' }
     const exited: WebTerminalInfo = { ...agent, id: 'exited' as WebTerminalId, state: 'exited', exitCode: 0 }
     h.represented.add('shown' as WebTerminalId)
+    const route = vi.fn(() => true as const)
+    const unregister = h.ctx.on('terminal/open-agent', route)
+    listener([base, exited, { ...agent, id: 'shown' as WebTerminalId }, agent])
+    expect(route).toHaveBeenCalledExactlyOnceWith(sessionId, agent)
+    expect(h.openTabIn).not.toHaveBeenCalled()
+    unregister()
     listener([base, exited, { ...agent, id: 'shown' as WebTerminalId }, agent])
     expect(h.openTabIn).toHaveBeenCalledExactlyOnceWith(sessionId, 'terminal', { params: { terminalId: 'agent' } })
     expect(h.terminals.bind).toHaveBeenCalledExactlyOnceWith(sessionId, 'sidebar://terminal/1', 'agent')

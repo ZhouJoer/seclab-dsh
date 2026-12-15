@@ -752,6 +752,26 @@ it('retains only open saved occurrences across inactive Sessions and deduplicate
   await expect.poll(() => calls.every(call => call[2]?.aborted)).toBe(true)
 })
 
+it('moves a retained terminal between owners without closing or replacing its process', async () => {
+  storage()
+  const h = fixture()
+  const { service } = await h.service()
+  const bottom = {}
+  const tab = (key: string) => ({ sessionId, tabId: key, contentId: key })
+  service.bind(sessionId, 'right', info.id)
+  service.retainTabs([tab('right')])
+  service.bind(sessionId, 'bottom', info.id)
+  service.retainTabs([tab('bottom')], bottom)
+  service.close(sessionId, 'right', 'right', info.id)
+  service.retainTabs([])
+  expect(service.boundTerminal(sessionId, 'right')).toBeUndefined()
+  expect(service.boundTerminal(sessionId, 'bottom')).toBe(info.id)
+  expect(service.isRepresented(sessionId, info.id)).toBe(true)
+  expect(h.remote.close).not.toHaveBeenCalled()
+  service.close(sessionId, 'bottom', 'bottom')
+  await expect.poll(() => h.remote.close).toHaveBeenCalledExactlyOnceWith(sessionId, info.id)
+})
+
 it('releasing a sidebar owner preserves the bottom workbench terminal hold', async () => {
   storage()
   const bindings = new TerminalBindings()

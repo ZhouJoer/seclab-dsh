@@ -22,6 +22,19 @@ import { AgentTerminalOpener, type AgentTerminalOpenerInjected } from './AgentTe
 import type { TerminalBodyInjected, TerminalInjected } from './face.ts'
 import { en, ja, es, fr, de, ru, pt, zh } from './locales.ts'
 
+declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /**
+     * Let an optional surface bind a new Agent terminal before the default sidebar opens.
+     * @param sessionId - Displayed Session.
+     * @param info - Unrepresented running terminal.
+     * @returns true only after accepting ownership.
+     * @mode bail
+     */
+    'terminal/open-agent'(sessionId: SessionId, info: WebTerminalInfo): true | undefined
+  }
+}
+
 /** Services needed by the terminal's two sidebar seats. */
 export const inject = ['slots', 'locale', 'sidebarRight', 'sidebarRightTabs', 'webTerminals', 'theme', 'shortcuts']
 
@@ -107,6 +120,7 @@ export function apply(ctx: Context): void {
   const openAgentTerminals = (sessionId: SessionId, terminals: readonly WebTerminalInfo[]): void => {
     for (const info of terminals) {
       if (info.origin !== 'agent' || info.state !== 'running' || ctx.webTerminals.isRepresented(sessionId, info.id)) continue
+      if (ctx.bail('terminal/open-agent', sessionId, info)) continue
       const before = new Set(ctx.sidebarRight.tabsIn(sessionId).map(tab => tab.id))
       ctx.sidebarRight.openTabIn(sessionId, 'terminal', { params: { terminalId: info.id } })
       // Binding before the body mounts keeps the tab attached to this terminal across reload.

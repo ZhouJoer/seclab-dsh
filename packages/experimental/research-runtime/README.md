@@ -43,7 +43,7 @@ Disable loader entry `research-runtime` to remove these pages while retaining fi
 
 Panel contributions use `ctx.researchWorkbench.registerPanel()` and the `research.panel` slot. The registration retains the current Session and subscribes to the assembled chat source. Tool statistics derive from call and result metadata, including nested dispatches, without reading arguments or result bodies.
 
-Terminal rendering uses the native `terminal.viewport` Factory. A separate retention owner keeps bottom-panel terminals independent of right-sidebar tabs; disposing the plugin releases its subscriptions and retention owner.
+Terminal rendering uses the native `terminal.viewport` Factory. With Persistent terminals enabled, new Agent terminals open in the bottom panel. Select a sidebar or floating terminal in the panel to bring it back. Moving preserves the process. End terminal requests cleanup.
 
 </details>
 
@@ -87,4 +87,4 @@ None. This plugin does not change tool definitions or provider requests.
 <a id="known-limitations-and-deferred-work"></a>
 
 - Statistics cover only the loaded conversation window. Ongoing work includes argument preparation. Average duration includes successful and failed results with valid recorded start times.
-- Subagent rows describe recorded direct children, not inferred live process status. Bottom terminal tabs are retained during conversation switches but are not restored after a browser reload.
+- Subagent rows describe recorded direct children, not inferred live process status. Bottom tabs survive conversation switches and reconnect on same-tab reload when browser storage and the Host process are available.

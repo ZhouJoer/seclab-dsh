@@ -55,6 +55,7 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
       actions.contributions([...sources.keys()], [...panels.values()].map(panel => ({ id: panel.id, title: panel.title() })))
     }
     const service: ResearchWorkbench = {
+      showPanel(id) { if (panels.has(id)) actions.panel(id) },
       open(resource, options) {
         for (const preview of previews.values()) if (preview.open(resource)) return
         actions.open(resource, !options?.floating || media.matches)

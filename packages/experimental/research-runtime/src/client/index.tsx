@@ -6,7 +6,8 @@ import { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { TerminalCloseFailure } from '@deepseek-ai/dsh-api-terminal-controller/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-terminal/client'
 import { Button, IconPlusOutlineRegular, IconStopFillRegular, SegmentedTabs } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
+import { useState } from 'react'
+import { createTerminalDock, type DockState } from './terminal-dock.ts'
 import type { InjectFace, PropsLocale, PropsRuntime, PropsRenderFactories } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
@@ -22,22 +23,22 @@ import { en, zh } from './locales.ts'
 import css from './runtime.module.css'
 
 type Panel = 'agents' | 'tools' | 'terminal'
-interface TerminalTab { sessionId: SessionId; tabId: string; contentId: string }
 interface RuntimeState {
   sessionId: SessionId | undefined
   session: SessionReference | undefined
   tools: ToolStatistics[]
-  terminals: TerminalTab[]
-  active: string
 }
 interface Injected {
   panel: Panel
   hooks: {
     runtime: ObservableSnapshot<RuntimeState>
+    dock: ObservableSnapshot<DockState>
     sessions: ObservableSnapshot<SessionListState>
     closeFailures: ObservableSnapshot<readonly TerminalCloseFailure[]>
   }
   open: (id: SessionId) => void
+  moveTerminal: (key: string, floating: boolean) => void
+  renameTerminal: (key: string, title: string) => void
   createTerminal: () => void
   selectTerminal: (key: string) => void
   closeTerminal: (key: string) => void
@@ -49,29 +50,57 @@ function Page(props: Props) {
   const state = props.useRuntime(value => value)
   const sessions = props.useSessions(value => value)
   const failures = props.useCloseFailures(value => value)
-  const terminals = state.terminals.filter(tab => tab.sessionId === state.sessionId)
-  const terminal = terminals.find(tab => tab.tabId === state.active) ?? terminals[0]
-  const [firstTab, ...otherTabs] = terminals.map((tab, index) => ({ value: tab.tabId,
-    label: `${props.t('terminal')} ${index + 1}`, id: `research-tab-${tab.tabId}`, panelId: `research-panel-${tab.tabId}` }))
+  const dock = props.useDock(value => value)
+  const [editing, edit] = useState('')
+  const terminals = dock.sessionId === state.sessionId ? dock.items : []
+  const terminal = terminals.find(tab => tab.key === dock.active && !tab.sidebar)
+  const external = terminals.filter(tab => tab.sidebar)
+  const [firstTab, ...otherTabs] = terminals.filter(tab => !tab.sidebar).map((tab, index) => ({
+    value: tab.key,
+    label: <span className={css.tabLabel} title={tab.info?.title}>{[
+      tab.info?.origin === 'agent' && (tab.info.control === 'agent' ? 'Agent' : props.t('takenOver')),
+      tab.info?.title || (props.t('terminal') + ' ' + (index + 1)), tab.info?.state === 'exited' && props.t('exited'),
+    ].filter(Boolean).join(' · ')}</span>,
+    id: 'research-tab-' + tab.key, panelId: 'research-panel-' + tab.key,
+  }))
   if (!state.sessionId) return <div className={css.empty}>{props.t('noSession')}</div>
   if (props.panel === 'terminal') return <section className={css.terminal}>
     <div className={css.toolbar}>
-      {firstTab && terminal && <div className={css.terminalTabs}>
-        <SegmentedTabs items={[firstTab, ...otherTabs]} value={terminal.tabId}
-          onChange={props.selectTerminal} label={props.t('terminal')} />
+      {(firstTab || external.length > 0) && <div className={css.terminalTabs}>
+        {firstTab && terminal && <SegmentedTabs items={[firstTab, ...otherTabs]} value={terminal.key}
+          onChange={props.selectTerminal} label={props.t('terminal')} />}
+        {external.map(tab => <Button key={tab.key} size="sm" variant="outline" onClick={() => { props.selectTerminal(tab.key) }}>
+          <span className={css.tabLabel} title={tab.info?.title}>{props.t('toBottom')} · {tab.info?.control === 'agent' && 'Agent · '}{tab.info?.title}</span>
+        </Button>)}
       </div>}
       <Button size="sm" variant="outline" icon={<IconPlusOutlineRegular size={14} />}
         onClick={props.createTerminal}>{props.t('newTerminal')}</Button>
+      {terminal?.info && <>
+        {editing === terminal.key
+          ? <input className={css.rename} aria-label={props.t('rename')} autoFocus defaultValue={terminal.info.title} maxLength={120}
+            onBlur={(event) => {
+              if (event.currentTarget.value.trim()) props.renameTerminal(terminal.key, event.currentTarget.value)
+              edit('')
+            }}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return
+              if (event.key === 'Escape') event.currentTarget.value = ''
+              if (event.key === 'Escape' || event.key === 'Enter') event.currentTarget.blur()
+            }} />
+          : <Button size="sm" onClick={() => { edit(terminal.key) }}>{props.t('rename')}</Button>}
+        <Button size="sm" onClick={() => { props.moveTerminal(terminal.key, false) }}>{props.t('toSidebar')}</Button>
+        <Button size="sm" onClick={() => { props.moveTerminal(terminal.key, true) }}>{props.t('float')}</Button>
+      </>}
       {terminal && <Button size="sm" className={css.endTerminal} icon={<IconStopFillRegular size={12} />}
-        onClick={() => { props.closeTerminal(terminal.tabId) }}>{props.t('closeTerminal')}</Button>}
+        onClick={() => { props.closeTerminal(terminal.key) }}>{props.t('closeTerminal')}</Button>}
     </div>
     {failures.map(failure => <p role="alert" key={failure.id}>{props.t('closeFailed')} {failure.title}
       <Button size="sm" onClick={() => { props.retryClose(failure.id) }}>{props.t('retry')}</Button>
     </p>)}
-    {terminal && state.session ? <div className={css.terminalViewport} role="tabpanel"
-      id={`research-panel-${terminal.tabId}`} aria-labelledby={`research-tab-${terminal.tabId}`}>
-      {props.renderFactorySlot('terminal.viewport', { contentId: terminal.contentId, visible: true, onNew: props.createTerminal })}
-    </div> : <div className={css.empty}>{props.t('terminalHelp')}</div>}
+    {terminal && state.session ? <div key={terminal.key} className={css.terminalViewport} role="tabpanel"
+      id={`research-panel-${terminal.key}`} aria-labelledby={`research-tab-${terminal.key}`}>
+      {props.renderFactorySlot('terminal.viewport', { contentId: terminal.key, visible: true, onNew: props.createTerminal })}
+    </div> : <div className={css.empty}>{props.t(external.length ? 'moveHelp' : 'terminalHelp')}</div>}
   </section>
   if (props.panel === 'tools') return <section className={css.page}>
     <p className={css.description}>{props.t('toolsHelp')}</p>
@@ -97,7 +126,7 @@ function Page(props: Props) {
 }
 
 /** Required services are supplied by the generic Web composition. */
-export const inject = ['researchWorkbench', 'slots', 'locale', 'uiSession', 'sessions', 'uiConversation', 'uiWorkspace', 'webTerminals']
+export const inject = ['researchWorkbench', 'slots', 'locale', 'uiSession', 'sessions', 'uiConversation', 'uiWorkspace', 'webTerminals', 'sidebarRight']
 declare module '@deepseek-ai/dsh-api-session-controller/client' { interface SessionReferenceSourceMap { researchRuntime: unknown } }
 
 /** Contribute optional bottom pages and own their retained conversation and terminal views.
@@ -108,8 +137,8 @@ export function apply(ctx: Context): void {
     scoped.effect(() => scoped.researchWorkbench.registerPreview(documentPreview(scoped.sidebarRight,
       () => ({ width: window.innerWidth, height: window.innerHeight }))))
   })
-  const state = createSnapshotStore<RuntimeState>({ sessionId: undefined, session: undefined, tools: [], terminals: [], active: '' })
-  const owner = {}
+  const dock = createTerminalDock(ctx)
+  const state = createSnapshotStore<RuntimeState>({ sessionId: undefined, session: undefined, tools: [] })
   let reference: SessionReference | undefined
   let unwatch: () => void = () => {}
   const update = () => {
@@ -119,6 +148,7 @@ export function apply(ctx: Context): void {
     reference?.release()
     reference = key ? ctx.sessions.retain(SessionId(key), { source: 'researchRuntime' }) : undefined
     state.set({ ...state.getSnapshot(), sessionId: reference?.sessionId, session: reference, tools: [] })
+    dock.follow(reference?.sessionId)
     if (!reference) return
     const chat = ctx.uiConversation.binding(reference.binding).target('chat')
     const refresh = () =>{  state.set({ ...state.getSnapshot(), tools: toolStatistics(chat.getSnapshot()) }) }
@@ -128,34 +158,17 @@ export function apply(ctx: Context): void {
   ctx.effect(() => {
     const unsubscribe = ctx.uiSession.adapter.current.subscribe(update)
     update()
-    return () => { unsubscribe(); unwatch(); reference?.release(); ctx.webTerminals.retainTabs([], owner) }
+    return () => { unsubscribe(); unwatch(); reference?.release() }
   })
-  const createTerminal = () => {
-    const current = state.getSnapshot()
-    if (!current.sessionId) return
-    const key = `research:${randomUUID()}`
-    const tab = { sessionId: current.sessionId, tabId: key, contentId: key }
-    const terminals = [...current.terminals, tab]
-    ctx.webTerminals.retainTabs(terminals, owner)
-    state.set({ ...current, terminals, active: key })
-  }
-  const closeTerminal = (key: string) => {
-    const current = state.getSnapshot()
-    const tab = current.terminals.find(tab => tab.tabId === key)
-    if (!tab) return
-    ctx.webTerminals.close(tab.sessionId, tab.tabId, tab.contentId)
-    const terminals = current.terminals.filter(tab => tab.tabId !== key)
-    ctx.webTerminals.retainTabs(terminals, owner)
-    state.set({ ...current, terminals, active: '' })
-  }
   for (const panel of ['agents', 'tools', 'terminal'] as const) {
     ctx.effect(() => ctx.researchWorkbench.registerPanel({ id: panel, title: () => ctx.locale.bind('research-runtime')(panel) }))
     ctx.slots.inject('research.panel', () => ctx.slots.register({ name: 'research.panel', key: panel, locale: 'research-runtime',
       inject: (): Injected => ({ panel,
-        hooks: { runtime: state, sessions: ctx.sessions.list, closeFailures: ctx.webTerminals.closeFailures },
-        open: (id) =>{  ctx.uiWorkspace.openSession(id) }, createTerminal, closeTerminal,
+        hooks: { runtime: state, dock: dock.state, sessions: ctx.sessions.list, closeFailures: ctx.webTerminals.closeFailures },
+        open: (id) =>{  ctx.uiWorkspace.openSession(id) },
+        createTerminal: dock.create, closeTerminal: dock.close, renameTerminal: dock.rename, moveTerminal: dock.move,
         retryClose: (id) => { ctx.webTerminals.retryClose(id) },
-        selectTerminal: (key) =>{  state.set({ ...state.getSnapshot(), active: key }) },
+        selectTerminal: dock.select,
       }),
     }, Page))
   }
