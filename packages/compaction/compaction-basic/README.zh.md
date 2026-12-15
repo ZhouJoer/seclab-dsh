@@ -36,7 +36,7 @@ kind: "package-reference"
 挂载会话存储、token 测量、可选修剪器、本后端，以及可选的按需命令：
 
 ```yaml
-- name: '@deepseek-ai/dsh-session'
+- name: '@deepseek-ai/dsh-session-store'
 - name: '@deepseek-ai/dsh-token-meter'
 - name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
 - name: '@deepseek-ai/dsh-compaction-basic'
@@ -203,40 +203,19 @@ This is an automatically generated checkpoint condensing an earlier span of the 
 ##### 压缩指令（最终 user 消息）
 
 ```markdown
-You are now acting as a compaction engine for this AI coding assistant. Condense the conversation ABOVE into a structured checkpoint that lets another model resume the work with no loss of essential context.
+You are performing a CONTEXT CHECKPOINT COMPACTION. Create a handoff summary for another LLM that will resume the task.
 
-Output EXACTLY the Markdown structure below: keep every section, in order. Use terse bullets, not prose paragraphs. Write "(none)" for an empty section — never drop a section.
+Include:
+- Current progress and key decisions made
+- Important context, constraints, or user preferences
+- What remains to be done (clear next steps)
+- Any critical data, examples, or references needed to continue
 
-## Primary Request and Intent
-- [the user's original and evolving goals; quote verbatim where the exact wording matters]
+Be concise, structured, and focused on helping the next LLM seamlessly continue the work.
 
-## Key Technical Concepts
-- [technologies, frameworks, patterns, and conventions in play]
+- Output only the checkpoint text: do not call any tool.
+- If the conversation contains an earlier <compacted-summary> block, preserve facts that are still true and merge newer information into this summary instead of copying it forward.
 
-## Files and Code
-- [exact path: why it matters, key changes or snippets]
-
-## Errors and Fixes
-- [error: how it was resolved, plus any related user feedback]
-
-## Pending Jobs
-- [explicitly requested work not yet completed]
-
-## Current Work
-- [precisely what was in progress at this checkpoint]
-
-## Next Step
-- [the single next action, directly in line with the most recent request, or "(none)"]
-
-## Critical Context
-- [decisions and their rationale, constraints, user preferences, open questions, data needed to continue]
-
-Rules:
-- Write concise English engineering prose. Preserve exact file paths, commands, error strings, identifiers, numeric values, function signatures, and syntax fragments.
-- Capture user feedback and explicit instructions faithfully, especially corrections.
-- Do NOT mention this summarization request or that the context was compacted.
-- Output only the checkpoint text: do not call any tool or take any other action.
-- If the conversation already contains a <compacted-summary> block, it is a PRIOR checkpoint. Do not copy it forward verbatim: preserve still-true facts, drop stale ones, and merge newer information into a single consolidated summary under the same structure.
 ```
 
 #### Token 影响
@@ -254,7 +233,7 @@ Rules:
 
 这些限制说明自动压缩何时不合适，或何时需要特别注意；它们是当前包约束。
 
-- **计量准确度取决于固定启发式规则**——可复用提供方用量缺失时，会回退到字符数加结构开销，而非精确的 token 化；只有在适配器声明了请求图片定价的路由上，图片出现处才携带提供方精确的视觉 token。
+- **计量准确度取决于固定启发式规则**——可复用提供方用量缺失时，会回退到字符数加结构开销，而非精确的 token 化；只有在适配器声明了请求图片定价的路由上，图片出现处才携带该路由给出的视觉 token 估值。
 - **不会跳过已不可用的回答模型**——即使产生最新助手消息的模型已无法处理请求（例如凭据被撤销或额度用尽），摘要仍发给它。在新选中的模型给出第一次回答之前，`/compact` 和压力压缩会在该模型上失败；请发送一条消息让新模型给出回答，或配置 `summarizationModel`。
 - **摘要请求不会拆分**——当摘要模型装不下所选范围加压缩指令时（例如它自己的历史已经溢出），摘要请求失败，不写入检查点；请配置窗口更大的 `summarizationModel`。
 - **溢出分类由适配器维护**——提供方措辞可能改变；两个 DeepSeek 适配器将可识别的上下文限制失败规范化为 `CONTEXT_WINDOW_EXCEEDED`。

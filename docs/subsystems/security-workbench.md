@@ -172,11 +172,11 @@ prepareAnalysisDelivery(agent: Agent, message: UserMessage): boolean
 /** Save model-authored progress with coordinator permissions and a committed receipt.
  * @param agent - Session owner on whose behalf the checkpoint is saved.
  * @param checkpoint - Validated progress fields; this never declares task completion.
- * @param callId - Logged tool call owning the save operation.
+ * @param operation - Logged call ID for a shortcut or the explicit command identity and revision.
  * @param signal - Caller cancellation, combined with service shutdown.
  * @returns Committed revision and changed record identities; rejected commands save nothing.
  */
-async saveAnalysisCheckpoint(agent: Agent, checkpoint: Omit<Extract<SecurityCommand['action'], { kind: 'checkpoint' }>, 'kind' | 'id'>, callId: ToolCallId, signal: AbortSignal): Promise<CommandReceipt>
+async saveAnalysisCheckpoint(agent: Agent, checkpoint: Omit<Extract<SecurityCommand['action'], { kind: 'checkpoint' }>, 'kind' | 'id'>, operation: ToolCallId | Pick<SecurityCommand, 'operationId' | 'expectedRevision'>, signal: AbortSignal): Promise<CommandReceipt>
 
 /** Read engineering suggestions without loading an analysis Agent.
  * @param projectId - optional task filter.

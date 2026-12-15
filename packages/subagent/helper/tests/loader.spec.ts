@@ -1,3 +1,4 @@
+import { MemorySessionDataService, replaySessionFixture } from '@deepseek-ai/dsh-agent-loop-testkit'
 /** Real Loader and AgentLoop requests; only model responses are scripted. */
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -14,7 +15,8 @@ import Commands from '@deepseek-ai/dsh-commands'
 import FsLocal from '@deepseek-ai/dsh-fs-local'
 import Llm, { ReasoningEffortId, ToolCallId, createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, RequestMessage } from '@deepseek-ai/dsh-llm'
-import Sessions, { Session, SessionId } from '@deepseek-ai/dsh-session'
+import Sessions from '@deepseek-ai/dsh-session-store'
+import { type Session, SessionId } from '@deepseek-ai/dsh-session'
 import Projections from '@deepseek-ai/dsh-session-projection'
 import Subagents from '@deepseek-ai/dsh-subagent'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
@@ -68,6 +70,7 @@ async function load(script: ConstructorParameters<typeof MockAdapter>[0], comple
   const ctx = new Context()
   contexts.push(ctx)
   ctx.baseUrl = pathToFileURL(root).href + '/'
+  await ctx.plugin(MemorySessionDataService)
   await ctx.plugin(Loader)
   ctx.loader.builtins.include = Include
   for (const [name, module] of modules) ctx.loader.builtins[name] = module
@@ -111,7 +114,8 @@ describe('tool-free Advisor role through the Loader', () => {
     }
     expect(JSON.stringify(adapter.requests[1]!.messages)).toContain('unknown tool \\"read\\"')
     const child = children[0]!
-    const restored = Session.fromRestore(child.id, child.snapshotEvents(), child.header, child.inheritedEventCount, 'shared-frozen')
+    const restored = replaySessionFixture(ctx, { id: child.id, events: child.snapshotEvents(), header: child.header,
+      inheritedEventCount: child.inheritedEventCount, eventState: 'shared-frozen' })
     expect(systemText(restored.deriveMessages())).toBe(systemText(adapter.requests[0]!.messages))
     expect(restored.snapshotEvents().filter(event => event.type === 'system/message')).toHaveLength(1)
     expect((await manual()).isError).not.toBe(true)
@@ -299,10 +303,25 @@ describe('bounded Advisor delivery through the Loader', () => {
     const { ctx, parent, adapter, manual } = await load([
       maxTokensResponse('First fragment'), maxTokensResponse('Second fragment'), textResponse('First completed'), textResponse('Second completed'),
     ], false, { apiRecoveryEnabled: true, apiRecoveryReasoningEffort: 'low', apiRecoveryMaxTokens: 96 })
+    // Admit both initial requests before either child can consume a recovery response.
+    const started = Promise.withResolvers<undefined>()
+    const stream = adapter.stream.bind(adapter)
+    let initial = 0
+    adapter.stream = async function* (options) {
+      if (options.reasoningEffort === 'high') {
+        if (++initial === 2) started.resolve(undefined)
+        await started.promise
+      }
+      yield* stream(options)
+    }
     const results = await Promise.all([manual(ToolCallId('manual-a')), manual(ToolCallId('manual-b'))])
     expect(results.map(result => result.isError ?? false)).toEqual([false, false])
     expect(adapter.requests).toHaveLength(4)
-    expect(adapter.requests.filter(request => request.reasoningEffort === 'low')).toHaveLength(2)
+    const children = new Set(adapter.requests.map(request => request.sessionId))
+    expect(children.size).toBe(2)
+    for (const id of children) {
+      expect(adapter.requests.filter(request => request.sessionId === id).map(request => request.reasoningEffort)).toEqual(['high', 'low'])
+    }
     expect(ctx.agents.list()).toEqual([parent])
   })
 })

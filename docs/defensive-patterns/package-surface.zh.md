@@ -44,7 +44,7 @@ import { isSurfaceEligibleType } from '../../core/session/src/surface.ts'
 
 ## 包只有两类，且两类都是动态插件包
 
-新增包要么是 Host 包，要么是 Host + Client 包，两类都是动态插件包；没有第三种形态可选，也没有例外。`ui-slots`、`ui-primitives`、`ui-dockkit` 是带 `immediately: true` 的 Host + Client 包；它们 `/client` 入口的实体导出是会逐步缩减的历史例外，不是先例（[导出规则](../../packages/client/AGENTS.md#export-discipline-client-plugin-packages)）。shell 播种的静态客户端库 `client-store` 以及 [packages/util/](../../packages/util/) 下的零依赖库先于本条规则存在，且**已关闭**：它们照原样继续工作，新增包永不加入其中。只有真正的双面包才拆编译面，生成物进 `lib`，`include`、`external` 与 roster 清单由扫描 workspace 得出，不手写。手写清单或新造编译面会让构建产物与清单不再一致，此后每个新增包都得各自维护清单。
+新增包要么是 Host 包，要么是 Host + Client 包，两类都是动态插件包；没有第三种形态可选，也没有例外。`ui-slots`、`ui-primitives`、`ui-dockkit` 是带 `immediately: true` 的 Host + Client 包；它们 `/client` 入口的实体导出是会逐步缩减的历史例外，不是先例（[导出规则](../../packages/client/AGENTS.md#export-discipline-client-plugin-packages)）。`ui-react` 是带 `immediately` 的 Host + Client 包，它的 bundle 向模块表提供 React、React DOM 和 TanStack Virtual；只有 `immediately` 包可以提供模块 id，新增的功能包从不这样做（[共享模块](../../packages/client/AGENTS.md#shared-modules-and-the-module-graph)）。shell 播种的静态客户端库 `client-store` 以及 [packages/util/](../../packages/util/) 下的零依赖库先于本条规则存在，且**已关闭**：它们照原样继续工作，新增包永不加入其中。只有真正的双面包才拆编译面，生成物进 `lib`，`include`、`external` 与 roster 清单由扫描 workspace 得出，不手写。手写清单或新造编译面会让构建产物与清单不再一致，此后每个新增包都得各自维护清单。
 
 - 判定条件：新增包未按动态插件包形态构建（static link 打包、手写的全 external 清单）；出现第三种 `tsconfig` 变体；手写 `include`、`external` 或 roster 清单。
 - 形态不要照抄数字，就地复算：先列 `packages/*/*` 下的 `tsconfig.json`，再列同时带 `tsconfig.client.json` 与 `tsconfig.host.json` 的包，最后列声明 `dsh.client` 的包。
@@ -153,7 +153,7 @@ Restating a required-devDependency package list or the field rules on this page 
 内部依赖写法按包族决定：`@deepseek-ai/dsh` 与 `@deepseek-ai/dsh-*` 用 `workspace:*`，其余内部包用 `workspace:~`，`workspace:^` 已退出。同一个依赖名在所有 workspace 内写法一致，不一致是扫描硬失败，不是评审可以放行的警告。写法统一才能保持一条解析路径，避免同一个依赖出现重复实例以及随之而来的解析差异。
 
 - 判定在 [verify-package-dependencies.ts](../../scripts/verify-package-dependencies.ts) 的 `workspaceRange()`：`@deepseek-ai/dsh` 与 `@deepseek-ai/dsh-*` 包族取 `workspace:*`，其余内部包取 `workspace:~`；扫描遍历受管清单，比对同一依赖名的每一处声明。
-- 边界：同命名空间但不是 workspace 成员的包按普通第三方版本范围声明，不受包族规则约束——`@deepseek-ai/libreoffice-kit` 在 `packages/bundle/web-app/package.json`（devDependencies）和 `packages/document/office-kit/package.json`（dependencies）中声明为 `0.2.4`。
+- 边界：同命名空间但不是 workspace 成员的包按普通第三方版本范围声明，不受包族规则约束——`@deepseek-ai/libreoffice-kit` 在 `packages/bundle/web-app/package.json`（devDependencies）和 `packages/document/office-kit/package.json`（dependencies）中声明为 `0.2.5`。
 - 分布不在此复述；下面的复算命令会打印 `workspace:*`、`workspace:~`、`workspace:^` 的当前数量，以及族规则之外的精确版本声明。
 - 例外：门禁机械判定；确需例外意味着修改扫描与策略文件，并须经对应领域专家确认、在改动上说明理由。
 - 复算：
@@ -169,7 +169,7 @@ python3 -c "import json,glob,collections; c=collections.Counter(); [c.update([r]
   "dependencies": {
     "@deepseek-ai/dsh-base": "workspace:*",
     "@deepseek-ai/cordis": "workspace:~",
-    "@deepseek-ai/libreoffice-kit": "0.2.4"
+    "@deepseek-ai/libreoffice-kit": "0.2.5"
   },
   "devDependencies": {
     "@deepseek-ai/dsh-typert-registry": "workspace:*"
@@ -194,7 +194,7 @@ python3 -c "import json,glob,collections; c=collections.Counter(); [c.update([r]
 
 - 判定条件：改动是否新增 `resolve` 钩子，包括包装既有钩子、改写同一批 specifier 的等价写法？
 - 边界：本条只管能否新增钩子；解析、热更新与插件管理三者的职责划分另行治理，并不因此允许新增钩子。
-- 唯一的解析路径是 `dsh` 源码启动注册的 tsx ESM 钩子，其理由见[源码启动 Agent Note](../../.agents/notes/implemented/architecture/2026-07-29-dsh-source-launch-tsx-esm.zh.md)。
+- 唯一的解析路径是 `dsh` 源码启动注册的 tsx ESM 钩子。
 - 例外：只有上述两个前置条件，且都要记录在改动上。
 
 确有新的解析需求时的合规路径，按顺序。

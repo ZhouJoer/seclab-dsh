@@ -1,3 +1,4 @@
+import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import Fs from '@deepseek-ai/dsh-fs-local'
 import WorkingDirectory from '@deepseek-ai/dsh-working-directory'
 import Helper from '@deepseek-ai/dsh-helper'
@@ -13,7 +14,8 @@ import Loader from '@deepseek-ai/cordis-plugin-loader'
 import Include from '@deepseek-ai/cordis-plugin-include'
 import Agents from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
-import Sessions, { SessionId } from '@deepseek-ai/dsh-session'
+import Sessions from '@deepseek-ai/dsh-session-store'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import Projections from '@deepseek-ai/dsh-session-projection'
 import Llm, { createUserMessage, HarnessError, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
@@ -37,6 +39,7 @@ async function setup(script: ConstructorParameters<typeof MockAdapter>[0], recov
   const ctx = new Context()
   cleanup.push(() => ctx.fiber.dispose())
   ctx.baseUrl = pathToFileURL(root).href + '/'
+  await ctx.plugin(MemorySessionDataService)
   await ctx.plugin(Loader)
   ctx.loader.builtins.include = Include
   let controller: ReturnType<typeof installHandoffDelivery> | undefined

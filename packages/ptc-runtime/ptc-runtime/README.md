@@ -51,7 +51,7 @@ const result = await ctx.ptcRuntime.run(spec)
 
 Backends expose `language` and `isolation` as diagnostic descriptors; neither grants authority or proves confinement. [`dsh-ptc-runtime-node`](../ptc-runtime-node/README.md) executes erasable TypeScript in a fresh managed Node process under the resolved sandbox policy. `sandboxMode` advertises a provider's deployment file-policy mode, or is absent when that capability is unsupported.
 
-For the optional [Node in-memory mode](../ptc-runtime-node/README.md#persistent-repl), pass the same `stateOwner` object across runs and await `release(owner)` at the owner's end. Different object identities never share an environment; omitted owners use a temporary environment. Stateless providers ignore ownership. Calls for one retained owner must not overlap.
+For the optional [Node in-memory mode](../ptc-runtime-node/README.md#persistent-repl), pass the same `stateOwner` object across runs and await `release(owner)` at the owner's end. Different object identities never share an environment; omitted owners use a temporary environment. Stateless providers ignore ownership. Calls for one retained owner must not overlap. When an owner's previously usable environment becomes permanently unavailable, the provider calls `this.reportStateLoss(owner)` once. Consumers receive `ptc-runtime/state-lost` with the provider instance and the exact owner.
 
 `registerEnvironmentInitializer(program)` registers source that prepares each new environment once before user code, after current bindings are installed. Register before the first run is admitted; only one initializer may be registered. Initialization shares the first run's logs, deadline, cancellation and output budget, and its completion value is discarded. Failure prevents user execution and discards the environment without rolling back external effects. Own the returned async disposer: it cancels and drains admitted runs and releases environments. Failed cleanup blocks new execution until disposal succeeds on retry. Registration after admission of the first run remains invalid even after all environments are released. Unsupported providers and modes reject registration; see the [Node provider](../ptc-runtime-node/README.md#persistent-repl) for supported syntax.
 
@@ -61,7 +61,7 @@ Binding-global and error-class names must match `[A-Za-z_$][A-Za-z0-9_$]*` and e
 
 ### What can go wrong
 
-Providers mark truncated captured output or diagnostics with `result.outputTruncated`; this flag does not imply execution failure. Required completion values are never truncated into successful results. Failures arrive as `result.error` with an orthogonal `kind`: `exception`, `timeout`, `abort`, `worker-exit`, `invalid-output`, `output-limit`, `protocol` or `sandbox-unavailable`. Providers return applicable `result.sandbox` facts separately from success or failure. Invalid or unsupported execution options fail during `resolve`; `run` rejects caller misuse, such as unresolved inputs, invalid binding names or a call after disposal. Contract misuse rejects with `PtcRuntimeError`: `PTC_RUNTIME_INVALID_ARGUMENT` for an invalid request or spec, `PTC_RUNTIME_UNAVAILABLE` after disposal or while a retained environment's cleanup is incomplete, and `PTC_RUNTIME_CONFLICT` for a concurrent run for one owner or a retained environment launched under another sandbox policy.
+Providers mark truncated captured output or diagnostics with `result.outputTruncated`; this flag does not imply execution failure. Required completion values are never truncated into successful results. Failures arrive as `result.error` with an orthogonal `kind`: `exception`, `timeout`, `abort`, `worker-exit`, `invalid-output`, `output-limit`, `protocol` or `sandbox-unavailable`. Providers return applicable `result.sandbox` facts separately from success or failure. Invalid or unsupported execution options fail during `resolve`; `run` rejects caller misuse, such as unresolved inputs, invalid binding names or a call after disposal. Contract misuse rejects with `PtcRuntimeError`: `PTC_RUNTIME_INVALID_ARGUMENT` for an invalid request or spec, `PTC_RUNTIME_UNAVAILABLE` after disposal or while a retained environment's cleanup is incomplete, and `PTC_RUNTIME_CONFLICT` for a concurrent run for one owner or a retained environment reused from another Session. Changing mode or workspace root retires the previous environment, starts a fresh one, and reports `ptc-runtime/state-lost`.
 
 -----
 
@@ -75,7 +75,7 @@ This section explains the design behind the seam; observable behavior is fully c
 
 ### Design concept
 
-The package is the Service Definition role of the PTC execution capability seam ([capability seams](../../../.agents/notes/implemented/architecture/2026-06-13-capability-seams.md)): an abstract `PtcRuntime extends Service` registered as `ctx.ptcRuntime`, plus the vocabulary providers and consumers share. Providers subclass `PtcRuntime`, implement `resolve` and `run`, and register the service. `dsh-tool-registry-ptc` owns tool bindings, while `dsh-workflow-ptc` owns workflow hooks and child agents. The runtime stays ignorant of tools and sessions by contract: it receives a program, named async bindings and resolved execution options, then returns captured output, the outcome and applicable sandbox facts.
+The package is the Service Definition role of the PTC execution capability seam ([capability seam](../../../docs/glossary.md#capability-seam)): an abstract `PtcRuntime extends Service` registered as `ctx.ptcRuntime`, plus the vocabulary providers and consumers share. Providers subclass `PtcRuntime`, implement `resolve` and `run`, and register the service. `dsh-tool-registry-ptc` owns tool bindings, while `dsh-workflow-ptc` owns workflow hooks and child agents. The runtime stays ignorant of tools and sessions by contract: it receives a program, named async bindings and resolved execution options, then returns captured output, the outcome and applicable sandbox facts.
 
 ### Service API
 
@@ -111,10 +111,10 @@ The runtime exports `RESERVED_BINDING_WORDS`, `RESERVED_BINDING_GLOBALS`, and `R
 
 Read these when the package-level contract is not enough. They move from the PTC mode consumer to the backends and the capability-seam model.
 
-- [PTC mode Agent Note](../../../.agents/notes/implemented/feature/2026-06-15-ptc.md) — how the tool registry consumes `ctx.ptcRuntime` and presents `run_code` to the model.
+- [PTC tool registry](../../core/tool-registry-ptc/README.md) — how the tool registry consumes `ctx.ptcRuntime` and presents `run_code` to the model.
 - [Node process backend](../ptc-runtime-node/README.md) — the shipped TypeScript execution backend.
 - [PTC runtime subsystem reference](../../../docs/subsystems/ptc-runtime.md) — request/result vocabulary, bindings, and the `ctx.ptcRuntime` cordis surface.
-- [Capability seams](../../../.agents/notes/implemented/architecture/2026-06-13-capability-seams.md) — the Service Definition / Service Provider / Consumer split.
+- [Capability seam](../../../docs/glossary.md#capability-seam) — the Service Definition / Service Provider / Consumer split.
 
 -----
 

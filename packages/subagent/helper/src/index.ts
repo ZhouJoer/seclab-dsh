@@ -150,9 +150,9 @@ export class Helper extends TypertRemoteService {
     ctx.effect(() => ctx.subagents.registerProvider({
       name: 'helper-api', inheritsParentContext: false,
       capabilities: { agentOptions: true, agentPreset: false, outputSchema: false, depthLimit: true },
-      prepareContinuable: ({ sessionId }) => {
+      continuable: true,
+      assertLocalAccess: (sessionId) => {
         if (!this.consultations.has(sessionId)) throw new Error('Advisor requires captured read-only settings')
-        return Promise.resolve({})
       },
     }), 'helper API provider')
     ctx.on('agent/created', ({ agent }) => {
@@ -180,7 +180,7 @@ export class Helper extends TypertRemoteService {
             ] }
           }, { prepend: true })
           childCtx.on('llm/stream', (request, next) => {
-            if (request.sessionId === agent.id && this.ctx.agents.currentInitiator() === agent) {
+            if (request.purpose === undefined && request.sessionId === agent.id && this.ctx.agents.currentInitiator() === agent) {
               let roleActive = false
               for (const message of request.messages) {
                 if (message.role !== 'system') continue

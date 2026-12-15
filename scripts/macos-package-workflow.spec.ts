@@ -35,7 +35,7 @@ describe.each(['arm64', 'x64'])('macOS %s packaging', (arch) => {
     expect(Object.keys(workflow.on)).toEqual(['workflow_dispatch'])
     expect(workflow.jobs.package!.env.PACKAGE_VERSION_MODE).toBe("${{ inputs.version_mode == 'follow-dsh' && 'product' || inputs.version_mode == 'build-number' && 'auto' || inputs.version_mode }}")
     expect(workflow.on.workflow_dispatch).toMatchObject({ inputs: {
-      update_channel: { default: 'stable', options: ['stable', 'nightly'] },
+      update_channel: { default: 'stable', options: ['stable', 'develop', 'nightly'] },
       version_mode: { default: 'default', options: ['default', 'follow-dsh', 'build-number', 'manual'] },
     } })
     expect(workflow.jobs.package).not.toHaveProperty('name')
@@ -92,6 +92,7 @@ describe.each(['arm64', 'x64'])('macOS %s packaging', (arch) => {
     expect(staging).toBeLessThan(steps.findIndex(step => step.name === 'Build signed installers'))
     const run = steps[staging]?.run ?? ''
     // Sources whose dsh does not ship the bundle, or that predate helper packaging, skip staging.
+    expect(run).toContain("optionalDependencies?.['@deepseek-ai/dsh-cua-macos']")
     expect(run.indexOf("dependencies?.['@deepseek-ai/dsh-cua-bundle']")).toBeLessThan(run.indexOf('scripts/cua-helper/package.ts --out'))
     expect(run.indexOf('[[ ! -f scripts/cua-helper/package.ts ]]')).toBeLessThan(run.indexOf('scripts/cua-helper/package.ts --out'))
     expect(run).toContain('pnpm exec tsx scripts/cua-helper/package.ts --out dist/cua-helper')

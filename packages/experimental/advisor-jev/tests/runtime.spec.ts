@@ -1,3 +1,4 @@
+import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { startJevFixture } from './http-fixture.ts'
 import { readFile, mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -9,7 +10,8 @@ import Loader from '@deepseek-ai/cordis-plugin-loader'
 import Include from '@deepseek-ai/cordis-plugin-include'
 import Agents from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
-import Sessions, { SessionId } from '@deepseek-ai/dsh-session'
+import Sessions from '@deepseek-ai/dsh-session-store'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import Projections from '@deepseek-ai/dsh-session-projection'
 import Llm, { createUserMessage } from '@deepseek-ai/dsh-llm'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
@@ -41,6 +43,7 @@ async function setup(script: ConstructorParameters<typeof MockAdapter>[0], respo
   const ctx = new Context()
   cleanup.push(() => ctx.fiber.dispose())
   ctx.baseUrl = pathToFileURL(root).href + '/'
+  await ctx.plugin(MemorySessionDataService)
   await ctx.plugin(Loader)
   ctx.loader.builtins.include = Include
   const modules = { llm: Llm, sessions: Sessions, projections: Projections, 'system-prompt': SystemPrompt,

@@ -3,6 +3,7 @@ import helperRemote from '@deepseek-ai/dsh-helper/remote'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import type {} from '@deepseek-ai/dsh-api-session-controller/client'
+import type {} from '@deepseek-ai/dsh-api-settings-controller/types'
 import type {} from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
@@ -26,7 +27,7 @@ declare module '@deepseek-ai/dsh-api-session-controller/client' {
   interface SessionReferenceSourceMap { helperTest: unknown }
 }
 /** Services used by the optional Helper presentation. */
-export const inject = ['remote', 'remote.session', 'slots', 'locale', 'sessions', 'workspaces', 'uiWorkspace', 'configForms', 'pluginNavigation']
+export const inject = ['remote', 'remote.session', 'remote.models', 'slots', 'locale', 'sessions', 'workspaces', 'uiWorkspace', 'configForms', 'pluginNavigation']
 
 async function unwrap<T>(promise: Promise<RemoteResult<T>>): Promise<T> {
   const result = await promise
@@ -48,7 +49,7 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
     const controller = new HelperController(scoped.configForms.get<HelperSettings>('helper'), {
       loginFailed: () => t('loginFailed'),
       api: async () => {
-        const catalog = await unwrap(scoped.remote.session.modelCatalog())
+        const catalog = await unwrap(scoped.remote.models.catalog())
         if (catalog.failures.length) throw new Error(catalog.failures.map(item => `${item.name}: ${item.message}`).join('\n'))
         return catalog.groups.flatMap(group => group.models.map(model => ({ key: `${group.id}/${model.id}`, provider: group.id, id: model.id,
           name: `${group.name} · ${model.name}`, efforts: model.reasoning?.efforts.map(effort => effort.id) ?? [] })))

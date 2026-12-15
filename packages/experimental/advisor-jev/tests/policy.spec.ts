@@ -1,5 +1,8 @@
+import { Context } from '@deepseek-ai/cordis'
+import { onTestFinished } from 'vitest'
+import { MemorySessionDataService, createUnpublishedSession } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { describe, expect, it } from 'vitest'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import { ToolCallId, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ConsultationId } from '@deepseek-ai/dsh-helper/types'
@@ -54,8 +57,11 @@ describe('Jev configuration and evidence', () => {
     expect(excerpt('😀'.repeat(20), 12)).toBe('[truncated]')
   })
 
-  it('counts one step for multiple tools and reconstructs progress without side effects', () => {
-    const session = Session.create(SessionId('projection'))
+  it('counts one step for multiple tools and reconstructs progress without side effects', async () => {
+    const fixtureCtx = new Context()
+    onTestFinished(() => fixtureCtx.fiber.dispose())
+    await fixtureCtx.plugin(MemorySessionDataService)
+    const session = await createUnpublishedSession(fixtureCtx, { id: SessionId('projection') })
     session.append('turn/start', { turn: 1 })
     session.append('user/message', createUserMessage({ content: [{ type: 'text', text: 'Investigate.' }], source: { kind: 'user' } }), { surfaceOp: 'append' })
     for (const id of ['one', 'two']) session.append('tool/call', { turn: 1, step: 1, callId: ToolCallId(id), name: 'probe', arguments: '{}' })
@@ -68,8 +74,11 @@ describe('Jev configuration and evidence', () => {
     expect(state.task).toBe('Investigate.')
   })
 
-  it('restores an unfinished automatic consultation as interrupted without a tool ID', () => {
-    const session = Session.create(SessionId('restore'))
+  it('restores an unfinished automatic consultation as interrupted without a tool ID', async () => {
+    const fixtureCtx = new Context()
+    onTestFinished(() => fixtureCtx.fiber.dispose())
+    await fixtureCtx.plugin(MemorySessionDataService)
+    const session = await createUnpublishedSession(fixtureCtx, { id: SessionId('restore') })
     const data = { consultationId: brandString<ConsultationId>('auto-1'), backend: 'api' as const, model: 'expert', startedAt: 1,
       status: 'running' as const, question: { reason: 'stalled', question: 'Inspect.' } }
     session.append('helper/auto-start', data)

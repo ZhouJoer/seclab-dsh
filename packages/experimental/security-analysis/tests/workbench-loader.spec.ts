@@ -1,3 +1,5 @@
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
+import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 /** Real Loader composition for scoped evidence, workflow, and tool enforcement. */
 import { mkdtemp, mkdir, rm, writeFile, readFile, readdir } from 'node:fs/promises'
 import { analysisDirectory } from '../src/analysis-workspace.ts'
@@ -20,7 +22,8 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import Llm, { LlmAdapter, ReasoningEffortId, ToolCallId, createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, LlmResolvedModelInfo, StreamChunk } from '@deepseek-ai/dsh-llm'
-import Sessions, { SessionId } from '@deepseek-ai/dsh-session'
+import Sessions from '@deepseek-ai/dsh-session-store'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import Projections from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import Tools, { defineTool, type ToolExecution, type ToolExecutionToken } from '@deepseek-ai/dsh-tools'
@@ -237,7 +240,7 @@ async function load(inheritJobTool = false, knowledgeIntervalMs = 0,
     ['tools', Tools],
     ['tool-registry-native', NativeToolRegistry],
     ['llm', Llm],
-    ['sessions', Sessions],
+    ['sessions', Sessions], ['session-data', options.advisor ? PersistedSessionDataService : MemorySessionDataService],
     ['agents', Agents],
     ['loop', AgentLoop],
     ['projections', Projections],
@@ -2414,7 +2417,7 @@ else if (args.includes('--output')) {
     ctx.effect(() => ctx.subagents.registerProvider({
       name: 'spawn', inheritsParentContext: false,
       capabilities: { agentOptions: true, agentPreset: true, outputSchema: true, depthLimit: true },
-      prepareContinuable: async () => ({}),
+      continuable: true,
     }))
     const root = roots[roots.length - 1]!
     await writeFile(join(root, 'delegation.bin'), 'owned sample')
@@ -3754,7 +3757,7 @@ it('keeps a delegated structured report available during budget wrap-up', async 
   ctx.effect(() => ctx.subagents.registerProvider({
     name: 'spawn', inheritsParentContext: false,
     capabilities: { agentOptions: true, agentPreset: true, outputSchema: true, depthLimit: true },
-    prepareContinuable: async () => ({}),
+    continuable: true,
   }))
   const root = roots[roots.length - 1]!
   await writeFile(join(root, 'budget.bin'), 'owned fixture')
@@ -4371,7 +4374,7 @@ it('logs check instructions and explicit evidence references in a delegated chil
   const { ctx, agent, controller, args, send, model } = await delegationFixture()
   ctx.effect(() => ctx.subagents.registerProvider({ name: 'spawn', inheritsParentContext: false,
     capabilities: { agentOptions: true, agentPreset: true, outputSchema: true, depthLimit: true },
-    prepareContinuable: async () => ({}) }))
+    continuable: true }))
   await send({ kind: 'check', check: { assetId: args.assetId, title: 'Inspect assigned parser', phase: 'assessment',
     criterion: 'Return the checked input condition', dependencies: [], evidenceIds: [] } })
   const check = controller.view(agent.id).records.find(item => item.kind === 'check')!
@@ -4395,9 +4398,9 @@ it('reserves worker capacity before asynchronous admission and replays one logge
   args.question = '  ' + args.question + '  '
   args.criterion = '  ' + args.criterion + '  '
   args.reason = '  ' + args.reason + '  '
-  const provider = vi.fn(async () => ({}))
+  const provider = vi.spyOn(ctx.subagents, 'startActivation')
   ctx.effect(() => ctx.subagents.registerProvider({ name: 'spawn', inheritsParentContext: false,
-    capabilities: { agentOptions: true, agentPreset: true, outputSchema: true, depthLimit: true }, prepareContinuable: provider }))
+    capabilities: { agentOptions: true, agentPreset: true, outputSchema: true, depthLimit: true }, continuable: true }))
   const entered = Promise.withResolvers<undefined>()
   const continueAdmission = Promise.withResolvers<undefined>()
   const original = controller.admitDelegation.bind(controller)
@@ -4453,7 +4456,7 @@ it('persists worker creation failure and admits a fresh retry after its reservat
   expect(controller.delegationForCall(agent.id, 'missing-provider')).toMatchObject({ status: 'failed' })
   ctx.effect(() => ctx.subagents.registerProvider({ name: 'spawn', inheritsParentContext: false,
     capabilities: { agentOptions: true, agentPreset: true, outputSchema: true, depthLimit: true },
-    prepareContinuable: async () => ({}) }))
+    continuable: true }))
   const retry = await execute(ctx, agent, 'security_delegate', { ...args, retryOf: controller.delegationForCall(agent.id, 'missing-provider')!.id }, 'available-provider')
   expect(retry.isError, JSON.stringify(retry)).toBe(false)
   expect((await ctx.jobs.wait(JobId((retry.value as { jobId: string }).jobId), 10000, agent.id)).status).toBe('completed')
@@ -4463,10 +4466,11 @@ it('cancels a delegated job when the user interrupts the admitting agent turn', 
   const { ctx, agent, model, controller, args } = await delegationFixture()
   ctx.effect(() => ctx.subagents.registerProvider({ name: 'spawn', inheritsParentContext: false,
     capabilities: { agentOptions: true, agentPreset: true, outputSchema: true, depthLimit: true },
-    prepareContinuable: request => new Promise((_resolve, reject) => {
-      if (request.signal.aborted) reject(new Error('Cancelled'))
-      else request.signal.addEventListener('abort', () => { reject(new Error('Cancelled')) }, { once: true })
-    }) }))
+    continuable: true }))
+  vi.spyOn(ctx.subagents, 'startActivation').mockImplementation(request => new Promise((_resolve, reject) => {
+    if (request.signal.aborted) reject(new Error('Cancelled'))
+    else request.signal.addEventListener('abort', () => { reject(new Error('Cancelled')) }, { once: true })
+  }))
   model.nativeCalls = [{ name: 'security_delegate', args }]
   ctx.on('tools/result', (exec, result) => {
     if (exec.name === 'security_delegate' && !result.isError) agent.cancel({ kind: 'user' })
@@ -4487,10 +4491,11 @@ it('records a worker deadline separately from its cancelled execution status', a
   const { ctx, agent, controller, args } = await delegationFixture({ delegationTimeoutMs: 25 })
   ctx.effect(() => ctx.subagents.registerProvider({ name: 'spawn', inheritsParentContext: false,
     capabilities: { agentOptions: true, agentPreset: true, outputSchema: true, depthLimit: true },
-    prepareContinuable: request => new Promise((_resolve, reject) => {
-      if (request.signal.aborted) reject(new Error('Worker deadline'))
-      else request.signal.addEventListener('abort', () => { reject(new Error('Worker deadline')) }, { once: true })
-    }) }))
+    continuable: true }))
+  vi.spyOn(ctx.subagents, 'startActivation').mockImplementation(request => new Promise((_resolve, reject) => {
+    if (request.signal.aborted) reject(new Error('Worker deadline'))
+    else request.signal.addEventListener('abort', () => { reject(new Error('Worker deadline')) }, { once: true })
+  }))
   const result = await execute(ctx, agent, 'security_delegate', args, 'deadline')
   expect((await ctx.jobs.wait(JobId((result.value as { jobId: string }).jobId), 10000, agent.id)).status).toBe('killed')
   expect(controller.delegationForCall(agent.id, 'deadline')).toMatchObject({ status: 'cancelled', timedOut: true })
@@ -4502,7 +4507,7 @@ it.each(['completed', 'cancelled', 'cleanup-failed'] as const)('settles %s only 
   const released = Promise.withResolvers<undefined>()
   ctx.effect(() => ctx.subagents.registerProvider({ name: 'spawn', inheritsParentContext: false,
     capabilities: { agentOptions: true, agentPreset: true, outputSchema: true, depthLimit: true },
-    prepareContinuable: async () => ({}) }))
+    continuable: true }))
   const startActivation = ctx.subagents.startActivation.bind(ctx.subagents)
   const activationSpy = vi.spyOn(ctx.subagents, 'startActivation').mockImplementation(async (spec) => {
     const run = await startActivation(spec)
@@ -4535,7 +4540,7 @@ it.each(['oversized', 'foreign-evidence'] as const)('rejects %s child reports an
   const { ctx, agent, controller, model, args } = await delegationFixture({ maxConcurrentDelegations: 1, maxOutputBytes: 4096 })
   ctx.effect(() => ctx.subagents.registerProvider({ name: 'spawn', inheritsParentContext: false,
     capabilities: { agentOptions: true, agentPreset: true, outputSchema: true, depthLimit: true },
-    prepareContinuable: async () => ({}) }))
+    continuable: true }))
   const ordinary = model.childReport
   model.childReport = failure === 'oversized' ? { ...ordinary, summary: '中文😀'.repeat(1024) } : { ...ordinary, evidenceIds: ['foreign'] }
   const result = await execute(ctx, agent, 'security_delegate', args, 'invalid-report')

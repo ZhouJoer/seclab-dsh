@@ -76,6 +76,39 @@ interface ToolDefinition extends ToolSchema {
    */
   readonly guidance?: ToolGuidance
   /**
+   * How `execute` relates to the machine a call runs on. Omitted: the tool
+   * runs only on the local host, and a call that targets another
+   * host fails as `HOST_UNSUPPORTED` before policy. `'bound'`:
+   * the tool runs on the host each call targets and reads it from
+   * `exec.host`. `'explicit'`: the tool takes hosts in its own
+   * arguments. `'independent'`: a call takes no target machine, because the
+   * tool's effect does not depend on one, such as a planning, question or web
+   * tool, or because the tool finds the machine it reads on its own. Calls to
+   * `'explicit'` and `'independent'` tools never target a host, so
+   * they run under any host selection and their `resolveHost`
+   * is not called. The declaration describes `execute`, so a copy that
+   * replaces `execute` declares the mode of its own body.
+   */
+  readonly host?: ToolHostMode
+  /**
+   * The definition a host registry derived this entry from, such as
+   * a copy it offers on an execution host. A consumer that recognizes
+   * its own entry, such as a PTC root's prompt sections, follows this chain.
+   */
+  readonly origin?: ToolDefinition
+  /**
+   * Return the execution target of one call: its host and working
+   * directory there. Set by the host registry that offers the entry,
+   * not by the tool. Preparation calls it once for a root call, after the
+   * arguments are snapshotted, and binds the returned target to the execution
+   * before `tools/pre-execute`; a program call inherits its parent's target
+   * instead. A throw refuses the call before policy.
+   * @param args - snapshotted call arguments.
+   * @param exec - the call's identity, Agent, and model step.
+   * @returns the target, or undefined for the local host.
+   */
+  resolveHost?(args: unknown, exec: Readonly<ToolExecutionInput>): ToolHostTarget | undefined
+  /**
    * Pure synchronous classifier for overlap with sibling tool calls. Only
    * `true` opts in; omission, exceptions, non-`true` returns, and invalid
    * `defineTool` arguments are exclusive. This metadata is never model-visible.
@@ -111,6 +144,11 @@ interface ToolDefinition extends ToolSchema {
 ```
 
 ```ts type-equiv
+/** How a tool relates to the machine a call runs on; see {@link ToolDefinition.host}. */
+type ToolHostMode = 'bound' | 'explicit' | 'independent'
+```
+
+```ts type-equiv
 /**
  * Literal system prompt section that `ctx.tools.register()` registers with a
  * tool and renders only while the viewing scope's registrations resolve the
@@ -119,7 +157,7 @@ interface ToolDefinition extends ToolSchema {
  * nearer same-name definition hides it. It keeps the prompt text that existing
  * tools had; adding guidance is discouraged, and a new tool puts what the
  * model needs into its description and parameter descriptions
- * ([rationale](../../../../.agents/notes/implemented/architecture/2026-11-19-composable-tool-registries.md)).
+ * ([rationale](../../../../.agents/notes/archived/architecture/2026-11-19-composable-tool-registries.md)).
  */
 interface ToolGuidance {
   /**
@@ -266,7 +304,7 @@ interface ToolRegistry {
 
 每个作用域通过 `ctx.tools.setRoot()` 选择一个**根**注册表，`ctx.tools` 以该根注册表为送达目标。`ctx.tools.register()` 与 `include()` 为调用方作用域添加贡献；贡献会送达该作用域选中的根注册表，以及其下级作用域选中的每个根注册表，稍后加载的根注册表也会收到在它之前做出的贡献。某个名称由提供该名称的最近作用域决定，作用域的限制作用于它继承的内容；同一作用域以同一名称提供两个不同定义，或出现引入环时，以 `ToolCompositionError`（`INVALID_TOOL_COMPOSITION`）失败。注册表会列出冲突名称的每一个定义，只有决定该名称的位置才会因冲突而失败：提供该名称的较近作用域会遮蔽这一冲突，注册或引入也只会因其新增的名称而失败。`ctx.tools.get()` 与 `getAll()` 按查看方作用域返回选中的根注册表的条目。原生根注册表把该作用域看到的每个工具作为条目提供；PTC 根注册表在程序中绑定这些工具，并提供一个条目 `run_code`，因此在它之下 `ctx.tools.getAll()` 的结果是 `[run_code]`。最近的根注册表胜出，已卸载的根注册表仍保持选中，因此查找与调用以 `ToolRegistryUnavailableError`（`TOOL_REGISTRY_UNAVAILABLE`）失败，而不会转到另一个根注册表；没有任何根注册表的作用域也以同样方式失败。根注册表不得引入或读取 `ctx.tools`：`setRoot()` 会以 `INVALID_TOOL_COMPOSITION` 拒绝这样的根注册表；之后才读取 `ctx.tools` 的根注册表或根注册表所引入的注册表，会使触及该读取的查找或调用以同样方式失败，而引入到 `ctx.tools` 中的注册表读取 `ctx.tools` 时，该读取视为引入环并失败；再次被选中的根注册表仍只保留对注册项的一次引入，选中或卸载根注册表都会发出 `tools/change`。注册表也可以作为单个工具被引入：Standard 引入 CUA 的私有 PTC 注册表，其 `cua_run_code` 条目只绑定 `cua`。
 
-只在工具可用时显示的工具段就是其定义中的 `guidance`；文件系统、搜索、`apply_patch`、schedule、按需加载 MCP 目录与委派段都是如此。`ctx.tools.register()` 在注册工具的同一个 effect 中注册该段，并且只有当查看方作用域的注册项解析出该定义时才渲染它；在随附的 Native 与 PTC 根注册表下，这意味着该作用域可以直接或在程序中调用该工具，因此限制或更近的同名定义会隐藏它。以同一 `section` 命名的多个工具共享该段，并且必须声明相同的使用指引，因为由最近的注册作用域中最新的注册决定它。其他工具段（例如 `tool:bash`）在其工具受限时仍会保留（[限制](../../packages/core/tools/README.zh.md#known-limitations-and-deferred-work)）。新增使用指引不被鼓励；工具在自身的 schema 中描述自己（[理由](../../.agents/notes/implemented/architecture/2026-11-19-composable-tool-registries.zh.md)）。使用指引可以提及另一个插件的工具，而无需检查该工具是否已注册。
+只在工具可用时显示的工具段就是其定义中的 `guidance`；文件系统、搜索、`apply_patch`、schedule、按需加载 MCP 目录与委派段都是如此。`ctx.tools.register()` 在注册工具的同一个 effect 中注册该段，并且只有当查看方作用域的注册项解析出该定义时才渲染它；在随附的 Native 与 PTC 根注册表下，这意味着该作用域可以直接或在程序中调用该工具，因此限制或更近的同名定义会隐藏它。以同一 `section` 命名的多个工具共享该段，并且必须声明相同的使用指引，因为由最近的注册作用域中最新的注册决定它。其他工具段（例如 `tool:bash`）在其工具受限时仍会保留（[限制](../../packages/core/tools/README.zh.md#known-limitations-and-deferred-work)）。新增使用指引不被鼓励；工具在自身的 schema 中描述自己。使用指引可以提及另一个插件的工具，而无需检查该工具是否已注册。
 
 每个模型步骤之前，AgentLoop 把 `ctx.tools.getAll(agent)` 捕获为一个 `ToolStep`。该步骤的提示词声明这些条目；其批次与嵌套程序调用只执行这些条目，PTC 根注册表还会为该步骤固定它所声明的绑定。因此在下一步骤之前，对同名替换后的工具或模型响应期间添加的工具的调用都以 `UNKNOWN_TOOL` 失败；对已声明、但其提供方已将其移除或为该 Agent 撤下的工具的调用也是如此。模型直接调用根注册表只在程序中绑定的工具时，该调用会在 `tools/pre-execute`、审批、守卫和执行包装层之前以 `UNKNOWN_TOOL` 失败，其消息会列出该步骤可以调用的条目，因此模型会看到程序条目。分发恰好运行准备该调用时捕获的定义。按 Agent 提供工具的提供方引入一个 `AgentToolRegistry`，并在该 Agent 的状态变化时调用 `set(agent, names)`；步骤捕获的是它开始之前已设置的工具。Web 工具在该 Agent 的模型路由、某个凭据或 Web 提供方变化时更新；Plan、Office 与 Team 在各自的状态变化时更新。
 
@@ -335,6 +373,22 @@ type ToolExecutionToken = symbol & { readonly [toolExecutionTokenBrand]: true }
 
 ```ts type-equiv
 /**
+ * The program execution a nested call runs under, carried by its
+ * {@link ToolExecutionInput.parent}: the token that identifies the enclosing
+ * execution, and the target that execution was prepared with, which the nested
+ * call inherits. Undefined `host` means the enclosing call runs on this
+ * machine, so the nested call stays here.
+ */
+interface ToolCallParent {
+  /** Opaque identity of the enclosing execution, for correlation only. */
+  readonly token: ToolExecutionToken
+  /** Target the enclosing execution was prepared with; undefined for the local host. */
+  readonly host: ToolHostTarget | undefined
+}
+```
+
+```ts type-equiv
+/**
  * Parsed input to the shared invocation pipeline. The pipeline
  * adds its own token to form a {@link ToolExecution};
  * callers do not choose that token.
@@ -359,15 +413,15 @@ interface ToolExecutionInput {
    */
   readonly toolStep?: ToolStep
   /**
-   * Opaque token of the enclosing program execution, when one exists. A PTC
-   * registry sets this on program calls so commit-style observers can wait for
-   * the outer program outcome without receiving its live mutable execution.
-   * The token also marks the call as a program call rather than a model-direct
+   * The enclosing program execution, when one exists. A PTC registry sets this
+   * on program calls from that execution, so commit-style observers can wait
+   * for the outer program outcome without receiving its live mutable execution.
+   * Presence also marks the call as a program call rather than a model-direct
    * call: `ctx.tools.execute()` runs only model-direct calls, and one naming a
    * tool that the selected root offers only inside programs fails as
    * `UNKNOWN_TOOL` before the policy pipeline.
    */
-  readonly parent?: ToolExecutionToken
+  readonly parent?: ToolCallParent
   /** Required caller-owned cancellation for this invocation. */
   readonly signal: AbortSignal
 }
@@ -465,6 +519,12 @@ interface ToolExecution extends ToolExecutionInput {
    * no longer offers it as dispatch starts, the call fails as `UNKNOWN_TOOL`.
    */
   readonly definition?: ToolDefinition
+  /**
+   * Target this call runs on; undefined for the local host. Fixed
+   * before `tools/pre-execute`, so policy, approval, the tool body, and result
+   * observers read the same value.
+   */
+  readonly host?: ToolHostTarget
 }
 ```
 
@@ -480,7 +540,7 @@ interface ToolDispatchExecution extends Omit<ToolExecution, 'signal'> {
 }
 ```
 
-`ToolExecutionToken` 是不透明的运行时 `Symbol`，仅用于身份比较。策略执行前，`execute()` 会物化并冻结参数、拒绝非 JSON 输入并分配 token。身份字段、调用方必需的 signal 和可选的 parent token 均保持 readonly。`ToolDispatchExecution` 包装层可以替换 signal 但不能移除；注册表会在调用工具函数体前重新融合调用方的 signal。最终观察者接收冻结的执行身份。
+`ToolExecutionToken` 是不透明的运行时 `Symbol`，仅用于身份比较。策略执行前，`execute()` 会物化并冻结参数、拒绝非 JSON 输入并分配 token。身份字段、调用方必需的 signal 和可选的父链接均保持 readonly。`ToolDispatchExecution` 包装层可以替换 signal 但不能移除；注册表会在调用工具函数体前重新融合调用方的 signal。最终观察者接收冻结的执行身份。
 
 `ToolGuard` 是感知作用域的最终预分派策略。其返回类型有意不包含 allow 结果：`undefined` 保留 waterfall 的决策，而返回的 reason 或 `ToolGuardDenial` 只能缩减权限，因此后续监听器无法撤销它。拒绝中可选的 `info` 会成为失败结果的结构化错误身份。
 
@@ -660,7 +720,7 @@ type ObjectJsonSchema = JsonSchemaNode & { type: 'object' }
 - `ToolCallView`（待执行）：`{ card: 'generic', title, kind?, rawInput?, content?, locations? }`（默认卡片；`locations` 是 `{ path, line? }[]`，表示调用读取/修改的文件，供编辑器跟随）、`{ card: 'terminal', title, description?, cwd? }`（shell 命令→终端卡片）、或 `{ card: 'diff', title, diffs, locations? }`（文件创建/修改→行内 diff 卡片；`diffs` 是 `{ path, oldText, newText }[]`，新文件时 `oldText: null`）。
 - `ToolResultView`（已完成）：`{ card: 'generic', title?, content? }`、`{ card: 'terminal', title?, output?, exitCode?, signal? }`（捕获的运行输出 + 退出状态；有能力的 UI 显示退出状态标签，其他 UI 可以派生围栏 ` ```console ` 回退）、`{ card: 'diff', title?, diffs }`（已完成的文件变更→要展示的变更，通常是从变更前后内容计算出带上下文行的已应用 hunk，或在没有前像时的整文件 diff）、`{ card: 'search', shape, title?, truncated, total, … }`（已完成的发现型搜索→`shape: 'matches'`（grep）为按文件分组的匹配，`shape: 'paths'`（glob）为扁平路径列表；`truncated`/`total` 报告内联结果是否被截断，使 UI 永不把部分结果当作完整结果呈现；该视图不携带结果文本——无 search 卡片的 UI 回退到原始结果内容）、`{ card: 'read', title?, path, offset, lines, totalLines, lang?, content? }`（已完成的文件读取→带行号、可选语法高亮的代码视图；`offset` 是窗口请求的 1-based 起始行，即使 `lines` 为空也保留；`lang` 是从扩展名推得的语言提示，`content` 是无读取能力的 UI 回退时使用的去信封文本）、或 `{ card: 'web', kind: 'search' | 'fetch', title?, … }`（已完成的 web 检索；`kind: 'search'` 携带结构化的 `sources`/`answer?`/`truncated`，`kind: 'fetch'` 携带 `url`/`statusCode`/`truncated`，不具备 `web` 能力的 UI 回退到原始结果内容——正文不会重复进视图）。已完成视图会替换待执行视图，因此变更工具即使与调用时的片段重复也要返回 diff 结果；搜索和 web 检索都没有 `card` 的调用时对应视图（其 pending 状态保持为 generic 卡片，因为结构化结果只在 `execute` 之后才存在）。
 
-`ToolCallKind`（`'read' | 'edit' | 'delete' | 'move' | 'search' | 'execute' | 'fetch' | 'other'`）用于为通用卡片选择图标。`FileLocation`（`{ path, line? }`）、`FileDiff`（`{ path, oldText, newText }`）与 `ReadFileLine`（`{ number, text }`，读取窗口中一行带 1-based 行号的内容）是共享的文件卡片词汇。该设计由[渲染意图联合类型 Agent Note](../../.agents/notes/implemented/architecture/2026-07-02-tool-render-intent-union.zh.md)固定；host/client 运行时将这套中性词汇投影为各自的视图。
+`ToolCallKind`（`'read' | 'edit' | 'delete' | 'move' | 'search' | 'execute' | 'fetch' | 'other'`）用于为通用卡片选择图标。`FileLocation`（`{ path, line? }`）、`FileDiff`（`{ path, oldText, newText }`）与 `ReadFileLine`（`{ number, text }`，读取窗口中一行带 1-based 行号的内容）是共享的文件卡片词汇。host/client 运行时将这套中性词汇投影为各自的视图；展示编写与 Web Client 渲染规则见[工具编写参考](../cookbook/adding-a-tool.zh.md)。
 
 完整的展示字段文档见 [`packages/core/tools/src/presentation.ts`](../../packages/core/tools/src/presentation.ts)。`bash` schema 与执行器见 [shell.md](shell.zh.md)；通用后台控制见 [jobs.md](jobs.zh.md)。
 
@@ -671,6 +731,106 @@ type ObjectJsonSchema = JsonSchemaNode & { type: 'object' }
 ## Cordis API
 
 Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnpm run verify-cordis-catalog` in doc-sync; regenerate with `pnpm run gen-cordis-catalog`) — the language sides differ only in locale-specific paired document paths. Signature blocks use a `ts cordis-catalog` fence and keep the original source JSDoc; dispatch modes are defined in the [primer](../cordis-primer.zh.md#dispatch-modes), and the framework-inherited `ctx` API lives in [cordis-api/inherited.md](../cordis-api/inherited.md).
+
+<a id="ctxexechostoption--exechostoptionservice"></a>
+
+### `ctx.execHostOption` — `ExecHostOptionService`
+
+Serves the New Session execution-host option. The execution hosts and the Session's selection come from `ctx.toolExecHosts`, whose `set()` validates the host and its directory and appends the Session's `workspace-root/change`; the directory menu reads the host through ExecHostFiles.
+
+```ts cordis-catalog
+/**
+ * Read what the option shows for one Session: the execution hosts its tool calls can run on and its current
+ * selection. A Host without the tool-exec-host service answers no execution hosts, which leaves the option hidden.
+ * @param session - Session whose tool execution the option describes.
+ * @param signal - request cancellation.
+ * @returns the execution hosts and the selection.
+ */
+@Remote // oxlint-disable-next-line typescript/require-await -- async keeps a refused or cancelled request a rejection, as Remote callers expect async state(session: Session, signal: AbortSignal): Promise<ExecHostOptionState>
+
+/**
+ * List one directory of an execution host, as the browser dialog lists it. Omitting `path` lists the execution host's
+ * home directory.
+ * @param handle - execution host handle from {@link ExecHostOptionState.hosts}.
+ * @param path - absolute directory to list, or undefined for the execution host's home directory.
+ * @param signal - aborts the read.
+ * @returns the canonical directory, the execution host's home anchor, its breadcrumb ancestry, and its
+ *   direct subdirectories in name order.
+ * @throws RemoteError `execHostOption/unknown-host` when no execution host has the handle,
+ *   `execHostOption/not-a-directory` when the path is missing or is not a directory, or
+ *   `execHostOption/unavailable` when the execution host cannot be reached or the Host runs no execution-host registry.
+ */
+@Remote async listDirectories(handle: string, path: string | undefined, signal: AbortSignal): Promise<ExecHostOptionListing>
+
+/**
+ * Record the execution host and directory one Session's following tool calls run on. The Session's local
+ * directory does not move: relative tool paths resolve against `cwd` on that host instead.
+ * @param session - Session whose tool calls move.
+ * @param handle - execution host handle from {@link ExecHostOptionState.hosts}.
+ * @param cwd - absolute directory on that execution host.
+ * @param signal - request cancellation.
+ * @returns the committed selection, with the canonical directory the execution host reported.
+ * @throws RemoteError `execHostOption/unknown-host` when no execution host has the handle,
+ *   `execHostOption/refused` when the Host refuses the selection, such as for a Session that has used the worktree
+ *   plugin, or `execHostOption/unavailable` when the execution host could not check the directory or the Host runs no
+ *   tool-exec-host service.
+ */
+@Remote async setSelection(session: Session, handle: string, cwd: string, signal: AbortSignal): Promise<ExecHostOptionSelection>
+
+/**
+ * Record that one Session's following tool calls run on the local machine, which keeps the Session's local directory.
+ * A Session already on the local machine records nothing.
+ * @param session - Session whose tool calls return to the local machine.
+ * @param signal - request cancellation.
+ * @throws RemoteError `execHostOption/refused` when the Host refuses the change, such as for a Session that has
+ *   used the worktree plugin, or `execHostOption/unavailable` when the Host runs no tool-exec-host service.
+ */
+@Remote async clearSelection(session: Session, signal: AbortSignal): Promise<void>
+```
+
+Types: [Session](session.zh.md)
+
+Source: [`packages/experimental/client-ui-exec-host/src/index.ts`](../../packages/experimental/client-ui-exec-host/src/index.ts)
+
+<a id="ctxtoolexechosts--toolexechostservice"></a>
+
+### `ctx.toolExecHosts` — `ToolExecHostService`
+
+Reads and records the host a Session's tool calls run on, and reports whether the model can switch hosts.
+
+```ts cordis-catalog
+/**
+ * List the hosts a Session's tool calls can run on, as configured right now.
+ * @returns the local host first, then the registered execution hosts in registration order.
+ * @throws ExecHostAliasConflictError when a registered execution host handle equals the local alias.
+ */
+hosts(): readonly ToolExecHost[]
+
+/**
+ * Read the host one Session's following tool calls run on.
+ * @param session - Session whose selection is read.
+ * @returns the selected host and directory, or undefined while the local host is selected.
+ */
+selectionOf(session: Session): ToolExecHostSelection | undefined
+
+/**
+ * Record the host one Session's following tool calls run on. The switch style reads it for every call prepared
+ * afterwards, so a Host plugin can select a host for a new Session; the Session's local working directory is kept.
+ * @param session - Session whose selection changes.
+ * @param target - host and absolute directory in it, or undefined to select the local host.
+ * @returns the committed selection, or undefined for the local host.
+ * @throws WorktreeSessionError when the Session has used the worktree plugin, whose checkouts are local directories.
+ * @throws ToolExecHostSelectionError when the host is the local one, the directory is not absolute, or the
+ *   host reports no such directory.
+ * @throws ExecHostAliasConflictError when a registered execution host handle equals the local alias.
+ * @throws the caller's abort reason.
+ */
+async set(session: Session, target: ToolExecHostSelection | undefined): Promise<ToolExecHostSelection | undefined>
+```
+
+Types: [Session](session.zh.md)
+
+Source: [`packages/experimental/tool-exec-host/src/service.ts`](../../packages/experimental/tool-exec-host/src/service.ts)
 
 <a id="ctxtools--toolsservice"></a>
 
@@ -754,16 +914,32 @@ getAll(scope?: ScopeKey): readonly ToolDefinition[]
  * registered directly in a root skips the scope's conflict check, so another
  * definition registered under its name through `ctx.tools` is accepted and
  * the next `ctx.tools.getAll()` throws. Selecting or unloading a root emits
- * `tools/change`; an observer that throws fails the selection, which
- * restores the scope's earlier selection, or none, and emits `tools/change`
- * again.
+ * `tools/change`; every observer runs, and an observer that throws fails the
+ * selection, which restores the scope's earlier selection, or none, and
+ * emits `tools/change` again.
  * @param registry - initialized root owned by the contributing plugin.
  * @returns the effect disposer. Unloading leaves the selection unavailable until it is replaced.
  * @throws Error when the calling scope already has a live root.
  * @throws ToolCompositionError when the root's own entries conflict with the registrations, or when the root reads `ctx.tools`.
- * @throws the error a `tools/change` observer throws for the selection.
+ * @throws an `AggregateError` whose `errors` holds the observer failures when a `tools/change` observer fails the selection.
  */
 setRoot(registry: ToolRegistry): () => void
+
+/**
+ * Select the execution host registry for the calling scope and the scopes
+ * below it without their own. `ctx.tools` includes the root each viewing
+ * scope selects in it, resolved at every query, so it stays above any root
+ * the scope selects, including one that loads later or reloads; lookups,
+ * declarations, and calls then go through it. It offers the root's entries
+ * on execution hosts, such as copies with `resolveHost` whose
+ * `origin` names the root's definition, and must not read `ctx.tools`.
+ * Selecting or removing it emits `tools/change`.
+ * @param registry - the execution host registry; its `include()` receives, once, a view of the root each scope selects.
+ * @returns the effect disposer that removes the registry and its inclusion.
+ * @throws Error when the calling scope already has a host registry.
+ * @throws ToolCompositionError when the registry reads `ctx.tools` or offers conflicting entries for the calling scope's root.
+ */
+setHosts(registry: ToolRegistry): () => void
 
 /**
  * Execute a complete batch of calls to the entries of the root the Agent
@@ -814,7 +990,7 @@ Source: [`packages/core/tools/src/index.ts`](../../packages/core/tools/src/index
 
 #### `tools/change` — emit
 
-A tool was registered or unregistered, a registry inclusion changed, a scoped restriction changed, or a root registry was selected or unloaded. Entries an included registry adds or removes later do not emit this event. When `ctx.tools` emits it for a registration, inclusion, restriction, or root selection, a listener that throws fails that contribution, which is undone and emits this event again; a removal is not undone. Another producer may handle a listener failure differently, for example by logging it. Unfiltered registry notification: scoped listeners receive changes from every scope because a global contribution can affect every agent's next assembly.
+A tool was registered or unregistered, a registry inclusion changed, a scoped restriction changed, or a root registry was selected or unloaded. Entries an included registry adds or removes later do not emit this event. When `ctx.tools` emits it for a registration, inclusion, restriction, or root selection, every listener runs; the listener failures are rethrown together as an `AggregateError`, which fails that contribution, undoes it, and emits this event again; a removal is not undone. Another producer may handle a listener failure differently, for example by logging it. Unfiltered registry notification: scoped listeners receive changes from every scope because a global contribution can affect every agent's next assembly.
 
 ```ts cordis-catalog
 /**
@@ -822,9 +998,10 @@ A tool was registered or unregistered, a registry inclusion changed, a scoped re
  * scoped restriction changed, or a root registry was selected or unloaded.
  * Entries an included registry adds or removes later do not emit this
  * event. When `ctx.tools` emits it for a registration, inclusion,
- * restriction, or root selection, a listener that throws fails that
- * contribution, which is undone and emits this event again; a removal is
- * not undone. Another producer may handle a listener failure differently,
+ * restriction, or root selection, every listener runs; the listener
+ * failures are rethrown together as an `AggregateError`, which fails that
+ * contribution, undoes it, and emits this event again; a removal is not
+ * undone. Another producer may handle a listener failure differently,
  * for example by logging it. Unfiltered
  * registry notification: scoped listeners receive changes from every scope
  * because a global contribution can affect every agent's next assembly.

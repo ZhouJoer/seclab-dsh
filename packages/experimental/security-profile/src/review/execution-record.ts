@@ -1,5 +1,6 @@
 /** Execution facts kept outside the model conversation. @module */
-import { appendPluginRecord, pluginRecordOf, type Session, type SessionEvent } from '@deepseek-ai/dsh-session'
+import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
+import { appendPluginRecord, pluginRecordOf } from '@deepseek-ai/dsh-session-store'
 import { z } from 'zod'
 
 /** Only executor-owned fields determine whether a check finished. */

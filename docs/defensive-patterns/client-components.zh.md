@@ -309,6 +309,8 @@ useEffect(() => { setDraftState(initialDraft) }, [])
 
 首帧渲染出空草稿，每次会话切换都会丢掉焦点、选中，以及用户已经输入的内容。
 
+<a id="uselayouteffect-is-not-a-default"></a>
+
 ## `useLayoutEffect` 不是默认选项
 
 `useLayoutEffect` 默认不用，换成 `useEffect` 也不算修好，因为二者的差别在时序，而不在代码在做什么。布局测量先回答三个问题——为何在此处发生、为何 CSS 无法表达、为何必须是像素测量；只有回答完，才收进注入的测量 hook 并取得对应领域专家的确认。两类 effect 都不承担状态记录或逻辑绑定，那是 Injection 的职责。
@@ -347,6 +349,7 @@ useEffect(() => { bindShortcut(handler) }, [])
 
 改名并不能解决布局问题，量到的高度从此取决于选了哪个 effect，而快捷键绑定迟一轮渲染生效，没有回到 Injection。
 
+<a id="effects-never-push-render-derived-data-to-a-parent"></a>
 ## effect 绝不把渲染期可派生的数据推给父层
 
 effect 体内绝不调用经 props 或 slot props 传来的 setter，把本可在渲染期由组件已有的 props / state 决定的数据推回父层。这种推送要多付一轮渲染、让父层首帧拿不到值，并把之后任何一次状态抖动放大成渲染级联。该值在渲染期决定，宿主经渲染期通道取得，或由用户手势在其处理器内更新自己的状态。
@@ -423,7 +426,7 @@ const HUGE = '...several KB of text...'   // large text inline in the module
 
 - 判定方式：hygiene 检查组中的 [`verify-css-selectors`](../../scripts/verify-css-selectors.ts) 拒绝三类写法：最右侧复合选择器没有键、却通过 `:not()`、`:empty` 或 `:has()` 匹配（`:empty:not([class])`、`.row > :not(.nav)`）；整个选择器没有任何 class、id 或属性（`*`、`body *`、`:hover`）；`:has()` 不在最右侧复合选择器上（`.row:has(.x) .label`）。评审同样拒绝换一种写法绕过检查、表达同一条件的规则。
 - 不在范围内：带键的复合选择器可以使用 `:not()` 或 `:empty`（`.reasoning:empty`、`.row:not([hidden])`），因为键已限定候选元素；以 class 限定的通配和位置选择器（`.card *`、`.list > :first-child`、`.list > * + *`）以及写在被设置样式元素自身上的 `:has()`（`.row:has(> .icon)`）都允许使用。检查列出的基础样式表不受前两类限制。其余选择器写法由[组件规则](../web-styling.zh.md#component-rules)负责。
-- 例外：无法加键的规则在紧邻其上一行写 `/* css-selector-gate: <理由> */` 说明原因，并由评审认可该理由。现有选择器记录在[检查的基线](../../scripts/css-selectors.baseline.json)中；基线只减不增，修掉一处后运行 `pnpm run verify-css-selectors --prune`。
+- 例外：无法加键的规则在紧邻其上一行写 `/* css-selector-gate: <理由> */` 说明原因，并由评审认可该理由。现有选择器记录在[检查的基线](../../scripts/css-selectors.baseline.json)中；常规检查容忍已失效的基线条目，按需运行 `pnpm run verify-css-selectors --prune` 将其移除，基线只减不增。
 - 修法：写 `:not`、`:empty` 或 `:has` 之前，先问设计指的是哪个元素、哪种状态，再把两者都命名出来。给规则所设置样式的元素加 class 或 `data-*` 属性；"有状态""已展开""为空"之类的状态在组件中算出，渲染成 class、`aria-*` 或 `data-*` 属性；"位于可见行之后"用带键复合选择器之间的兄弟组合符表达；父元素需要改变子元素样式时，在父元素上设置 CSS 自定义属性，由子元素带键的规则读取。
 
 组件命名状态，每条规则最右侧的复合选择器都带键：

@@ -1,7 +1,7 @@
 import { startJevFixture } from '../../packages/experimental/advisor-jev/tests/http-fixture.ts'
 /**
  * Keyless snapshot coverage for the TypeScript SDK path: each scenario spawns
- * the real `dsh --profile sdk` or `sdk-minimal` runtime through
+ * the real `dsh --profile sdk`, `sdk-preset` or `sdk-minimal` runtime through
  * `@deepseek-ai/dsh-sdk-client`, drives recorded turns and standalone commands over stdio JSON-RPC,
  * and pins the SDK `RunResult`, the complete notification stream, and the
  * persisted session logs. Replay serves recorded model
@@ -142,6 +142,18 @@ interface SdkAssertions {
   expectedToolDescriptions?: Readonly<Record<string, string>>
   /** Expected runtime-context state in the real assembled request. */
   runtimeContext?: false | { includes: readonly string[]; excludes: readonly string[] }
+  /**
+   * Close the runtime after each completed turn and resume the Session in a fresh process before the next turn.
+   * Replay serves each process the recorded responses of its own turn only.
+   */
+  resume?: {
+    /** Model the resuming process initializes with; defaults to the recorded route's model. */
+    model?: string
+    /** Permission preset persisted before resumed execution; omission keeps the saved permissions. */
+    permissionMode?: string
+    /** Profile patch only the replayed composition needs. */
+    replayPatch?: string
+  }
   /** An HTTP MCP fixture at `DSH_MCP_DEMO_URL`; the first prompt follows `initialize` without waiting for it. */
   mcpDemo?: {
     /** OAuth credential keys whose grants for the fixture URL are saved before the runtime starts. */
@@ -152,6 +164,15 @@ interface SdkAssertions {
 }
 
 const SDK_ASSERTIONS: Readonly<Record<string, SdkAssertions>> = {
+  'session-resume': {
+    resume: {
+      model: 'deepseek-v4-pro',
+      permissionMode: 'read-only',
+      // Switching models on resume requires known capacity for the destination route.
+      replayPatch: fileURLToPath(new URL('./session-resume/replay.cordis.yml', import.meta.url)),
+    },
+  },
+  'preset-session-resume': { resume: {} },
   'team-default-enabled': {
     expectedFinalResponse: 'TEAM_CONFIG_OK',
     patches: [
@@ -350,10 +371,13 @@ async function collectCorpus(): Promise<CorpusScenario[]> {
   return scenarios
 }
 
+/** The shipped profiles that serve the SDK protocol. */
+const SDK_PROFILES: ReadonlySet<string> = new Set(['sdk', 'sdk-preset', 'sdk-minimal'])
+
 const corpus = await collectCorpus()
 const scenarioByKey = new Map(corpus.map(scenario => [scenario.key, scenario]))
 const sdkScenarios = corpus
-  .filter(scenario => scenario.manifest.profile === 'sdk' || scenario.manifest.profile === 'sdk-minimal')
+  .filter(scenario => SDK_PROFILES.has(scenario.manifest.profile))
   .sort((left, right) => left.name.localeCompare(right.name))
 const compositionOwners = new Map<string, CorpusScenario>()
 const headerPins = new Map<string, CorpusScenario>()
@@ -840,7 +864,7 @@ async function runScenario(scenario: CorpusScenario): Promise<{
     ...legacySdkCompositions.has(scenario.manifest.composition) ? [legacySdkContextPatch] : [],
     ...authoredPatches(scenario, !recording),
     ...assertions.patches ?? [],
-    ...scenario.name === 'session-resume' && !recording ? [join(scenario.dir, 'replay.cordis.yml')] : [],
+    ...assertions.resume?.replayPatch !== undefined && !recording ? [assertions.resume.replayPatch] : [],
   ]
     .map((patch, index) => materializeProfilePatch(patch, cwd, scenario.manifest.profile, patchRoot, index))
   let childSessionsRoot: string | undefined
@@ -870,7 +894,7 @@ async function runScenario(scenario: CorpusScenario): Promise<{
   const actions = scenario.name === 'serial-created'
     ? recordedActions.filter(action => action.kind === 'turn' && action.content !== undefined)
     : recordedActions
-  const resumeReplayFile = scenario.name === 'session-resume' && !recording
+  const resumeReplayFile = assertions.resume !== undefined && !recording
     ? join(patchRoot, 'resume-replay.json') : undefined
   const prepareTurnReplay = async (turn: number): Promise<void> => {
     if (resumeReplayFile === undefined || parentFixture === undefined) return
@@ -1013,15 +1037,16 @@ async function runScenario(scenario: CorpusScenario): Promise<{
           )
           continue
         }
-        if (scenario.name === 'session-resume' && results.length > 0) {
+        if (assertions.resume !== undefined && results.length > 0) {
+          const { model, permissionMode } = assertions.resume
           subscription.close()
           await harness.close()
           await prepareTurnReplay(action.turn)
-          harness = createHarness('deepseek-v4-pro')
+          harness = createHarness(model)
           await harness.start()
           subscription = harness.client.subscribeSessionTree(sessionId)
           await expect(harness.resumeSession('missing-session')).rejects.toThrow()
-          session = await harness.resumeSession(sessionId, { permissionMode: 'read-only' })
+          session = await harness.resumeSession(sessionId, permissionMode === undefined ? {} : { permissionMode })
           expect(session.id).toBe(sessionId)
         }
         let result: RunResult | undefined
@@ -1121,7 +1146,17 @@ async function runScenario(scenario: CorpusScenario): Promise<{
       expect(jev.requests).toHaveLength(1)
       expect(logs.some(log => log.content.includes('helper/auto-end'))).toBe(true)
     }
-    return { results, notifications, observedMethods, logs, initialWorkspace, finalWorkspace, cwd }
+    const modelRequests = assertions.modelRequestsFile !== undefined
+      ? records(await readFile(join(dshHome, assertions.modelRequestsFile), 'utf8'))
+      : []
+    if (scenario.name === 'cua-run-code') {
+      const expected = new URL('../../packages/computer-use/app-cast/tests/expected/cua-run-code-window.json', import.meta.url)
+      expect(JSON.parse(await readFile(join(dshHome, 'window-target.json'), 'utf8')))
+        .toEqual(JSON.parse(await readFile(expected, 'utf8')))
+    }
+    if (planReviews !== undefined) expect(planReviews).toEqual([])
+    if (mcpDemo !== undefined) expect(mcpDemo.calls).toEqual(assertions.mcpDemo!.calls)
+    return { results, notifications, observedMethods, logs, initialWorkspace, finalWorkspace, cwd, modelRequests }
   } finally {
     await harness.close()
     await jev?.close()
@@ -1323,6 +1358,286 @@ describe('TypeScript SDK snapshots over the jsonrpc runtime', () => {
         expect(automatic.filter(event => event.type === 'tool/result')).toMatchObject([{ data: { message: {
           isError: true, content: [{ type: 'text', text: 'Error: unknown tool "read"' }],
         } } }])
+      }
+      if (scenario.name === 'team-default-enabled') {
+        const parent = ordered[0]!
+        const events = parseSessionLog(parent.content)
+        expect(events.filter(event => event.type === 'team/mode').map(event => event.data.enabled)).toEqual([true])
+        expect(events.findIndex(event => event.type === 'team/mode'))
+          .toBeLessThan(events.findIndex(event => event.type === 'step/start'))
+        expect(modelRequests).toHaveLength(6)
+        const first = modelRequests[0]!
+        expect((first.tools as JsonObject[]).map(tool => tool.name)).toEqual(expect.arrayContaining([
+          'team_task_create', 'team_task_get', 'team_task_list', 'team_task_update',
+        ]))
+        expect(JSON.stringify(first.messages)).toContain('Agent Teams is available in this session.')
+        expect(events.filter(event => event.type === 'team/task').map(event => event.data.task))
+          .toEqual([expect.objectContaining({ subject: 'Configured Team', status: 'pending' })])
+        expect(events.filter(event => event.type === 'tool/result').map(event => event.data.message.isError))
+          .toEqual([false, false, false])
+        const child = parseSessionLog(ordered[1]!.content)
+        expect(child.filter(event => event.type === 'team/mode')).toEqual([])
+        const childResults = child.filter(event => event.type === 'tool/result')
+        expect(childResults.map(event => event.data.message.isError)).toEqual([false])
+        expect(JSON.stringify(childResults)).toContain('Configured Team')
+        for (const request of modelRequests) {
+          expect((request.tools as JsonObject[]).map(tool => tool.name)).toContain('team_task_list')
+          expect(JSON.stringify(request.messages)).toContain('Agent Teams is available in this session.')
+        }
+      }
+      if (scenario.name === 'preset-session-resume') {
+        const parent = ordered[0]
+        if (parent === undefined) throw new Error('preset session resume has no persisted Session')
+        // The created Session records the registry default, and the resuming process composes the same preset.
+        expect(parent.header.agentPreset).toBe('standard')
+        const events = parseSessionLog(parent.content)
+        expect(events.filter(event => event.type === 'request/header').map(event => event.data.reason)).toEqual(['initial', 'resume'])
+        const [created, resumed] = normalizedToolSchemas(parent.content, actualContext)
+        expect(resumed, 'tools of the resumed process').toEqual(created)
+        // The `sdk` profile's Host rows do not offer this tool; the standard preset's subagent row does.
+        expect(JSON.stringify(created)).toContain('"list_subagent_models"')
+        expect(events.filter(event => event.type === 'tool/result').map(event => event.data.message.isError)).toEqual([false])
+      }
+      if (scenario.name === 'command-attachments') {
+        const parent = ordered[0]
+        if (parent === undefined) throw new Error('command attachments have no persisted Session')
+        const events = parseSessionLog(parent.content)
+        const commands = events.filter(event => event.type === 'command/run')
+        expect(commands.map(event => ({ name: event.data.name, args: event.data.args }))).toEqual([
+          { name: 'plan', args: ' Reply SDK_COMMAND_IMAGE_OK without tools.' },
+          { name: 'plan', args: ' off' },
+          { name: 'compact', args: '' },
+          { name: 'permission', args: ' read-only' },
+          { name: 'goal', args: '' },
+          { name: 'goal', args: ' pause' },
+          { name: 'goal', args: ' resume' },
+          { name: 'goal', args: ' clear' },
+        ])
+        const completed = events.filter(event => event.type === 'command/done')
+        expect(completed.map(event => event.data.commandId)).toEqual(commands.map(event => event.data.commandId))
+        expect(completed.map(event => ({ kind: event.data.kind, text: event.data.text }))).toEqual([
+          { kind: 'success', text: 'Plan mode on. Use /plan off to leave.' },
+          { kind: 'error', text: 'Attachments cannot accompany /plan off.' },
+          { kind: 'error', text: '/compact does not accept attachments' },
+          { kind: 'error', text: '/permission does not accept attachments' },
+          ...Array.from({ length: 4 }, () => ({ kind: 'error',
+            text: 'Attachments only accompany a goal objective: /goal <objective> or /goal edit <objective>.' })),
+        ])
+        expect(events.filter(event => event.type === 'plan/mode').map(event => event.data.active)).toEqual([true])
+        expect(events.filter(event => event.type === 'permission/preset').map(event => event.data.preset)).toEqual(['workspace-write'])
+        expect(events.filter(event => event.type === 'goal/change')).toEqual([])
+        expect(events.filter(event => event.type === 'turn/start')).toHaveLength(1)
+        expect(events.filter(event => event.type === 'step/start')).toHaveLength(1)
+        expect(modelRequests).toHaveLength(1)
+        const userMessages = events.filter(event => event.type === 'user/message' && event.data.source.kind === 'user')
+        expect(userMessages).toHaveLength(1)
+        const content = userMessages[0]?.data.content
+        expect(content).toEqual([
+          { type: 'image', attachment: { attachmentId: scenario.manifest.input?.attachments?.[0]?.id,
+            mediaType: 'image/png', bytes: 69, width: 1, height: 1 } },
+          { type: 'text', text: 'Reply SDK_COMMAND_IMAGE_OK without tools.' },
+        ])
+        const requestMessages = modelRequests[0]?.messages as JsonObject[]
+        expect(requestMessages.map(message => message.content)).toContainEqual(content)
+        expect(JSON.stringify(requestMessages)).toContain('You are in plan mode.')
+        expect(events.findLast(event => event.type === 'assistant/message'))
+          .toMatchObject({ data: { message: { content: [{ type: 'text', text: 'SDK_COMMAND_IMAGE_OK' }] } } })
+      }
+      if (scenario.name === 'goal-rounds') {
+        const parent = ordered[0]
+        if (parent === undefined) throw new Error('goal rounds have no persisted Session')
+        const events = parseSessionLog(parent.content)
+        expect(events.filter(event => event.type === 'goal/change').map(event => event.data.operation))
+          .toEqual(['create', 'complete'])
+        expect(events.filter(event => event.type === 'user/message' && event.data.source.kind === 'goal')
+          .map(event => event.data.source)).toMatchObject([{ round: 1, revision: 1 }, { round: 2, revision: 1 }])
+        expect(events.filter(event => event.type === 'turn/start')).toHaveLength(3)
+        expect(events.filter(event => event.type === 'step/start')).toHaveLength(5)
+        expect(modelRequests).toHaveLength(5)
+        expect(JSON.stringify(modelRequests.at(-1)?.messages)).toContain('<goal_complete>')
+        expect(events.findLast(event => event.type === 'assistant/message'))
+          .toMatchObject({ data: { message: { content: [{ type: 'text', text: 'SDK_GOAL_DONE' }] } } })
+        expect(events.filter(event => event.type === 'sandbox/mode').map(event => event.data.mode)).toEqual(['workspace-write'])
+        expect(events.filter(event => event.type === 'approval/policy').map(event => event.data.policy)).toEqual(['ask'])
+        expect(notifications.flatMap(notification => {
+          const event = notificationEvent(notification)
+          return event?.type === 'goal/change' ? [event] : []
+        })).toEqual(events.filter(event => event.type === 'goal/change'))
+      }
+      if (scenario.name === 'plan-review') {
+        const parent = ordered[0]
+        if (parent === undefined) throw new Error('plan review has no persisted Session')
+        const events = parseSessionLog(parent.content)
+        expect(events.filter(event => event.type === 'plan/mode').map(event => event.data.active))
+          .toEqual([true, false, true, false])
+        expect(events.filter(event => event.type === 'user/message').filter(event => event.data.source.kind === 'plan-mode')
+          .map(event => event.data.content)).toEqual([
+          [{ type: 'text', text: 'The user switched this session to plan mode.' }],
+          [{ type: 'text', text: 'The user switched this session to plan mode.' }],
+          [{ type: 'text', text: 'The user switched this session back to the default mode.' }],
+        ])
+        expect(events.filter(event => event.type === 'command/run').map(event => ({ name: event.data.name, args: event.data.args })))
+          .toEqual([{ name: 'plan', args: ' Prepare a plan through exit_plan_mode; revise after feedback and acknowledge approval.' },
+            { name: 'plan', args: '' }, { name: 'plan', args: ' off' }])
+        expect(events.filter(event => event.type === 'permission/preset').map(event => event.data.preset)).toEqual(['workspace-write'])
+        expect(events.filter(event => event.type === 'sandbox/mode').map(event => event.data.mode)).toEqual(['workspace-write'])
+        expect(events.filter(event => event.type === 'approval/policy').map(event => event.data.policy)).toEqual(['ask'])
+        expect(events.filter(event => event.type === 'turn/start')).toHaveLength(4)
+        expect(events.filter(event => event.type === 'step/start')).toHaveLength(6)
+        expect(modelRequests).toHaveLength(6)
+        const active = modelRequests.map((request) => {
+          const messages = request.messages as JsonObject[]
+          const system = JSON.stringify(messages.filter(message => message.role === 'system'))
+          return system.lastIndexOf('Plan mode is active. Follow the plan-mode instructions.')
+            > system.lastIndexOf('Plan mode is inactive. The plan-mode instructions no longer apply.')
+        })
+        expect(active).toEqual([false, true, true, false, true, false])
+        expect(modelRequests.map(request => (request.tools as JsonObject[]).some(tool => tool.name === 'exit_plan_mode')))
+          .toEqual([false, true, true, true, true, true])
+        const toolResults = events.filter(event => event.type === 'tool/result')
+        expect(toolResults).toHaveLength(3)
+        expect(JSON.stringify(toolResults[0]?.data)).toContain('Add rollback.')
+        expect(JSON.stringify(toolResults[1]?.data)).toContain('Plan approved')
+        expect(JSON.stringify(toolResults[2]?.data)).toContain('The user dismissed the plan review')
+      }
+      if (scenario.name === 'command-identity') {
+        const parent = ordered[0]
+        if (parent === undefined) throw new Error('Command identity has no persisted Session')
+        const events = parseSessionLog(parent.content)
+        expect(events.filter(event => event.type === 'command/run').map(event => event.data.name))
+          .toEqual(['access', 'access', 'access'])
+        expect(events.filter(event => event.type === 'command/done').map(event => event.data.kind))
+          .toEqual(['success', 'success', 'error'])
+        expect(events.filter(event => event.type === 'permission/preset').map(event => event.data.preset))
+          .toEqual(['danger-full-access', 'read-only'])
+        const userMessages = events.filter(event => event.type === 'user/message' && event.data.source.kind === 'user')
+        expect(userMessages[0]?.data.content).toEqual([{ type: 'text', text: '/permission read-only' }])
+        expect(modelRequests).toHaveLength(2)
+        const messages = modelRequests[0]?.messages as JsonObject[]
+        expect(messages.some(message => message.role === 'user'
+          && (message.content as JsonObject[]).some(block => block.type === 'text' && block.text === '/permission read-only')))
+          .toBe(true)
+      }
+      if (scenario.name === 'permission-switch') {
+        const parent = ordered[0]
+        if (parent === undefined) throw new Error('permission switch has no persisted Session')
+        const events = parseSessionLog(parent.content)
+        const commands = events.filter(event => event.type === 'command/run')
+        expect(commands.map(event => ({ name: event.data.name, args: event.data.args }))).toEqual([
+          { name: 'permission', args: ' read-only' },
+          { name: 'permission', args: ' read-only' },
+          { name: 'permission', args: ' missing-preset' },
+        ])
+        const completed = events.filter(event => event.type === 'command/done')
+        expect(completed.map(event => event.data.kind)).toEqual(['success', 'success', 'error'])
+        expect(completed.map(event => event.data.commandId)).toEqual(commands.map(event => event.data.commandId))
+        expect(events.filter(event => event.type === 'permission/preset').map(event => event.data.preset))
+          .toEqual(['danger-full-access', 'read-only'])
+        expect(events.filter(event => event.type === 'sandbox/mode').map(event => event.data.mode))
+          .toEqual(['danger-full-access', 'read-only'])
+        expect(events.filter(event => event.type === 'approval/policy').map(event => event.data.policy))
+          .toEqual(['never', 'ask'])
+        expect(events.filter(event => event.type === 'turn/start').map(event => event.data.turn)).toEqual([1, 2])
+        expect(events.filter(event => event.type === 'step/start')).toHaveLength(2)
+        const notices = events.filter(event => event.type === 'user/message' && event.data.source.kind === 'user-approval')
+        expect(notices).toHaveLength(1)
+        expect(modelRequests).toHaveLength(2)
+        const [initialRequest, continuationRequest] = modelRequests
+        if (initialRequest === undefined || continuationRequest === undefined) {
+          throw new Error('permission switch requires its initial and continuation request')
+        }
+        const initialMessages = initialRequest.messages as JsonObject[]
+        const continuationMessages = continuationRequest.messages as JsonObject[]
+        expect(continuationMessages[0]).toEqual(initialMessages[0])
+        for (const field of ['provider', 'model', 'maxTokens', 'reasoningEffort', 'tools']) {
+          expect(continuationRequest[field], `permission switch retained ${field}`).toEqual(initialRequest[field])
+        }
+        const runtimeContexts = continuationMessages.filter(message => (message.source as JsonObject | undefined)?.kind === 'runtime-context')
+        const runtimeText = JSON.stringify(runtimeContexts.at(-1))
+        expect(runtimeText).toContain('Current DSH file policy: read-only.')
+        const texts = continuationMessages.flatMap(message => message.content as JsonObject[])
+          .flatMap(block => block.type === 'text' ? [block.text] : [])
+        expect(texts).toContain('SDK_PERMISSION_READY')
+        expect(continuationMessages.map(message => message.content)).toContainEqual(notices[0]?.data.content)
+        expect(texts).not.toContain('/permission read-only')
+        expect(texts).not.toContain('preset read-only')
+      }
+      if (scenario.name === 'manual-compact') {
+        const parent = ordered[0]
+        if (parent === undefined) throw new Error('manual compact has no persisted Session')
+        const events = parseSessionLog(parent.content)
+        const commands = events.filter(event => event.type === 'command/run')
+        expect(commands).toHaveLength(1)
+        const command = commands[0]
+        if (command === undefined) throw new Error('manual compact has no command record')
+        expect(command.data.name).toBe('compact')
+        const summaries = events.filter(event => event.type === 'compaction/summary')
+        expect(summaries).toHaveLength(1)
+        const summary = summaries[0]
+        if (summary === undefined) throw new Error('manual compact has no summary')
+        expect(summary.data).toMatchObject({ sourceCommandId: command.data.commandId, llmStreamCall: true })
+        const bracket = events.filter(event => event.type === 'compaction/start' || event.type === 'compaction/end')
+        expect(bracket.map(event => event.type)).toEqual(['compaction/start', 'compaction/end'])
+        for (const event of bracket) expect(event.data).toMatchObject({ turn: null, sourceCommandId: command.data.commandId })
+        const done = events.find(event => event.type === 'command/done')
+        expect(done?.data).toMatchObject({ commandId: command.data.commandId, kind: 'success', sourceEventSeq: summary.seq })
+        const checkpoint = events.find(event => event.type === 'user/message'
+          && event.data.source.kind === 'compact-checkpoint')
+        expect(checkpoint?.surfaceOp).toEqual({
+          op: 'replace', startSeq: summary.data.shadowedRange.start, endSeq: summary.data.shadowedRange.end,
+        })
+        expect(events.filter(event => event.type === 'turn/start').map(event => event.data.turn)).toEqual([1, 2])
+        expect(events.filter(event => event.type === 'step/start')).toHaveLength(2)
+        const commandNotifications = notifications.flatMap(notification => {
+          const event = notification.params.sessionId === parent.header.id ? notificationEvent(notification) : undefined
+          return event?.type === 'command/run' || event?.type === 'command/done' ? [event.type] : []
+        })
+        expect(commandNotifications).toEqual(['command/run', 'command/done'])
+
+        expect(modelRequests.map(request => request.purpose)).toEqual([undefined, 'compaction', undefined])
+        const [initialRequest, summaryRequest, continuationRequest] = modelRequests
+        if (initialRequest === undefined || summaryRequest === undefined || continuationRequest === undefined) {
+          throw new Error('manual compact requires an initial, auxiliary, and continuation request')
+        }
+        const initialMessages = initialRequest.messages as JsonObject[]
+        const summaryMessages = summaryRequest.messages as JsonObject[]
+        const continuationMessages = continuationRequest.messages as JsonObject[]
+        expect(summaryRequest.tools).toEqual(initialRequest.tools)
+        expect(continuationRequest.tools).toEqual(initialRequest.tools)
+        expect(continuationRequest.provider).toBe(initialRequest.provider)
+        expect(continuationRequest.model).toBe(initialRequest.model)
+        expect(continuationMessages[0]).toEqual({
+          ...initialMessages[0],
+          id: expect.any(String),
+          source: { ...(initialMessages[0]?.source as JsonObject), reset: true },
+        })
+        expect(continuationMessages[0]?.id).not.toBe(initialMessages[0]?.id)
+        expect(summaryMessages.slice(0, -1)).toEqual(initialMessages)
+        expect(summaryMessages.at(-1)).toMatchObject({ role: 'user', content: [{
+          type: 'text', text: expect.stringContaining('CONTEXT CHECKPOINT COMPACTION'),
+        }] })
+        const continuationBlocks = continuationMessages.flatMap(message => message.content as JsonObject[])
+        expect(continuationBlocks).toEqual(expect.arrayContaining(summary.data.summary))
+        const texts = continuationBlocks.flatMap(block => block.type === 'text' ? [block.text] : [])
+        expect(texts).not.toContain('/compact')
+        expect(texts).not.toContain(done?.data.text)
+        expect(texts).toContain('SDK_COMPACT_READY')
+      }
+      if (scenario.name === 'ptc-cancel' || scenario.name === 'ptc-cancel-scoped') {
+        const events = results.flatMap(result => result.events)
+        expect(events.find(event => event.type === 'tool/result')).toMatchObject({ data: {
+          message: {
+            toolCallId: 'ptc-cancel',
+            isError: true,
+            content: [{ type: 'text', text: scenario.name === 'ptc-cancel'
+              ? 'Error: tool call aborted'
+              : 'Error: tool call aborted: execution canceled; retained variables were preserved' }],
+          },
+          error: { name: 'AbortError', code: 'ABORTED' },
+        } })
+        expect(events.find(event => event.type === 'turn/end')).toMatchObject({
+          data: { reason: { kind: 'aborted', reason: { kind: 'user' } } },
+        })
       }
       if (scenario.name === 'minimal-image-compaction') {
         const events = results.flatMap(result => result.events)

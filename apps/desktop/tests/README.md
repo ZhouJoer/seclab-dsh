@@ -6,7 +6,7 @@ English | [中文](README.zh.md)
 
 Local download and mandatory-dialog evidence is separate from production backend integration, visual acceptance, and installed-application upgrades. Run the command in the [Desktop README](../README.md) to produce a fresh isolated report.
 
-Installed qualification can opt into `DSH_DESKTOP_UPDATE_JOURNAL_DIR`, an absolute directory outside the installation tree that both versions retain. Each main process flushes a separate JSONL file with its installed version, state transitions, and manual-operation milestones. Raw diagnostics and request data are excluded; storage errors propagate. The [journal decision](../../../.agents/notes/implemented/testing/2026-09-14-desktop-installed-update-journal.md) defines evidence limits. Unit and main-entry tests cover journal recording; [manual installed-upgrade testing](#verification-installed) establishes the result for a selected version pair.
+Installed qualification can opt into `DSH_DESKTOP_UPDATE_JOURNAL_DIR`, an absolute directory outside the installation tree that both versions retain. Each main process flushes a separate JSONL file with its installed version, state transitions, and manual-operation milestones. Raw diagnostics and request data are excluded; storage errors propagate. Unit and main-entry tests cover journal recording; [manual installed-upgrade testing](#verification-installed) establishes the result for a selected version pair.
 
 ## Table of Contents
 
@@ -68,6 +68,8 @@ With Host, client, and Desktop artifacts built, run `node --import tsx apps/desk
 
 Use this walkthrough when a change can affect update selection, downloading, installation, restart, or retained data. The operator chooses scenarios for the affected platforms and change; this is not a required full matrix for every commit or release. An agent may obtain packages, prepare temporary scripts and a local server, and collect evidence for the run. Those helpers need not become repository tools. The operator owns the final acceptance result.
 
+To compare Windows upgrades before the Computer Use helper starts and during a CUA operation, follow the [installed A → B test spec (Chinese)](windows-update-cua-helper.md).
+
 ### Prepare the run
 
 1. Record the platform, architecture, source revision, starting version, target version, and expected behavior. Use an upgradeable version pair for installation tests; reserve equal or older targets for rejection tests. Follow the [packaging guide](../packaging/README.md) for existing build and artifact retrieval paths.
@@ -80,7 +82,7 @@ Prepare a server bound to `127.0.0.1` with the target package and matching updat
 
 Inspect how the tested version resolves its update source before redirecting it. The packaged application reads `app-update.yml`, and the current provider caches its configuration after the first check; editing a file does not guarantee that a running process uses it. Coordinate modification and restart with that version's loading behavior and verify the actual request URL. For a temporary macOS experiment, modifying `Contents/Resources/app-update.yml` changes signed resources: retain the original, record the signature impact, and do not treat the modified starting application as an untouched release package. A separately prepared test application can instead receive its feed configuration before signing. Keep publisher verification enabled; test both platforms on their own installed applications.
 
-Serve the starting version until the starting application is ready, then expose the target version. For channel or migration changes, prepare settings for each selected case and use the [current channel rules](../README.md#updates) to determine the expected channel. Exercise unlocking and switching through the actual UI when testing those actions. A package's channel marker alone does not determine the runtime channel; check version ordering and rollout eligibility before treating an absent update as a feed failure. Local responses exercise client behavior; deployed routing and public CDN delivery require separate checks against those services.
+Serve the starting version until the starting application is ready, then expose the target version. For channel or migration changes, prepare settings for each selected case and use the [current channel rules](../README.md#updates) to determine the expected channel. Exercise unlocking and switching through the actual UI when testing those actions. With no saved channel, expect a develop package to request the develop feed and other packages to request stable. Check version ordering and rollout eligibility before treating an absent update as a feed failure. Local responses exercise client behavior; deployed routing and public CDN delivery require separate checks against those services.
 
 ### Exercise the affected behavior
 

@@ -1,8 +1,10 @@
+import { onTestFinished } from 'vitest'
+import { MemorySessionDataService, createUnpublishedSession } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { ToolCallId, ReasoningEffortId, createUserMessage } from '@deepseek-ai/dsh-llm'
 import CommandRuntime from '@deepseek-ai/dsh-commands'
@@ -87,8 +89,11 @@ describe('Helper consultations', () => {
     expect(ctx.agents.list()).toEqual([parent])
   })
 
-  it('restores review choices across policy events and resets paid review on an inherited seed', () => {
-    const session = Session.create(SessionId('review-choice'))
+  it('restores review choices across policy events and resets paid review on an inherited seed', async () => {
+    const fixtureCtx = new Context()
+    onTestFinished(() => fixtureCtx.fiber.dispose())
+    await fixtureCtx.plugin(MemorySessionDataService)
+    const session = await createUnpublishedSession(fixtureCtx, { id: SessionId('review-choice') })
     session.append('helper/policy', { enabled: true, mode: 'normal', reviewMethod: 'model' })
     const selected = session.snapshotEvents().reduce<HelperState>(helperProjection.apply, helperProjection.init())
     const checkpoint = helperProjection.stateSchema.parse(JSON.parse(JSON.stringify(selected)))
@@ -353,10 +358,13 @@ describe('Helper consultations', () => {
     expect(ctx.helper.state(parent).calls[0]?.status).toBe('aborted')
   })
 
-  it('keeps statistics idempotent and marks an unfinished restored consultation interrupted', () => {
+  it('keeps statistics idempotent and marks an unfinished restored consultation interrupted', async () => {
     const state: HelperState = { enabled: true, mode: 'normal', calls: [] }
     const data = { callId: ToolCallId('call'), backend: 'codex' as const, model: 'expert', startedAt: 10, status: 'running' as const }
-    const session = Session.create(SessionId('projection'))
+    const fixtureCtx = new Context()
+    onTestFinished(() => fixtureCtx.fiber.dispose())
+    await fixtureCtx.plugin(MemorySessionDataService)
+    const session = await createUnpublishedSession(fixtureCtx, { id: SessionId('projection') })
     session.append('helper/start', data)
     session.append('helper/start', data)
     session.append('session/end-seed', {})
@@ -366,8 +374,11 @@ describe('Helper consultations', () => {
     expect(value.calls[0]?.status).toBe('interrupted')
   })
 
-  it('restores the selected mode and reads earlier policies as normal mode', () => {
-    const session = Session.create(SessionId('restored-mode'))
+  it('restores the selected mode and reads earlier policies as normal mode', async () => {
+    const fixtureCtx = new Context()
+    onTestFinished(() => fixtureCtx.fiber.dispose())
+    await fixtureCtx.plugin(MemorySessionDataService)
+    const session = await createUnpublishedSession(fixtureCtx, { id: SessionId('restored-mode') })
     session.append('helper/policy', { enabled: true, mode: 'proactive' })
     let state: HelperState = helperProjection.init()
     for (const event of session.snapshotEvents()) state = helperProjection.apply(state, event)

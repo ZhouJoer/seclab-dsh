@@ -15,8 +15,7 @@ import type { ToolFileInjected } from '../tool/file-menu.ts'
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface SlotMap {
     /**
-     * Dispatch a keyed Tool view by wire name, including plugin tools.
-     * Register with `key: '<tool name>'`; a typo never renders.
+     * Register any Tool view, including plugin tools, by exact wire name with `key: '<tool name>'`.
      * An occupied key replaces its view; unclaimed keys use the generic row.
      * The owner supplies call identity and running or settled data through phase props.
      * Every stage supplies `name` and lazy `args`; preparing arguments may be incomplete.

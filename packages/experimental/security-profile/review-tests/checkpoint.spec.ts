@@ -1,3 +1,4 @@
+import { MemorySessionDataService, createUnpublishedSession } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as NativeRegistry from '@deepseek-ai/dsh-tool-registry-native'
 /** Checkpoint adoption through the review fixture's real Loader and tool execution path. */
@@ -11,7 +12,8 @@ import Loader from '@deepseek-ai/cordis-plugin-loader'
 import Include from '@deepseek-ai/cordis-plugin-include'
 import Agents, { assembleContextFor, type Agent } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
-import Sessions, { Session, SessionId, type SessionEvent, type SessionHeader } from '@deepseek-ai/dsh-session'
+import Sessions from '@deepseek-ai/dsh-session-store'
+import { SessionId, type SessionEvent, type SessionHeader } from '@deepseek-ai/dsh-session'
 import Projections from '@deepseek-ai/dsh-session-projection'
 import Llm, { createUserMessage, ReasoningEffortId, ToolCallId } from '@deepseek-ai/dsh-llm'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
@@ -55,6 +57,7 @@ async function setup(script: ConstructorParameters<typeof MockAdapter>[0], overr
   const ctx = new Context()
   cleanup.push(() => ctx.fiber.dispose())
   ctx.baseUrl = pathToFileURL(root).href + '/'
+  await ctx.plugin(MemorySessionDataService)
   await ctx.plugin(Loader)
   ctx.loader.builtins.include = Include
   const modules = { llm: Llm, sessions: Sessions, projections: Projections, 'system-prompt': SystemPrompt,
@@ -563,9 +566,9 @@ describe('prepared research checkpoint adoption', () => {
     const checkpoint = prepared(f)
     const replayFile = join(f.root, 'replay.json')
     await writeFile(replayFile, JSON.stringify({ header: f.agent.session.header, events: f.agent.session.snapshotEvents() }))
-    // Session.create validates the decoded header, envelopes, and surface transitions before replay.
+    // The unpublished Session validates the decoded header, envelopes, and surface transitions before replay.
     const decoded = JSON.parse(await readFile(replayFile, 'utf8')) as { header: SessionHeader; events: SessionEvent[] }
-    const restored = Session.create(f.agent.id, decoded.events, decoded.header)
+    const restored = await createUnpublishedSession(f.ctx, { id: f.agent.id, seed: decoded.events, header: decoded.header })
     const { definition } = contribution(f)
     const fold = () => restored.snapshotEvents().reduce((state, event) => definition.apply(state, event), definition.init())
     expect(checkpointAdmission(checkpoint, restored, fold())).toBeUndefined()
