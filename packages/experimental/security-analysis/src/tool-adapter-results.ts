@@ -14,6 +14,71 @@ export const adapterResultSchema = z.object({ format: z.literal('security-tool-r
 /** Parsed retained adapter output. */
 export type AdapterResult = z.infer<typeof adapterResultSchema>
 
+function readResult(bytes: Uint8Array): AdapterResult {
+  return adapterResultSchema.parse(JSON.parse(Buffer.from(bytes).toString('utf8')))
+}
+
+function textLines(text: string): string[] {
+  const lines = text.split(/\r\n?|\n/u)
+  if (lines.at(-1) === '') lines.pop()
+  return lines
+}
+
+function largestTextField(item: JsonValue, itemOffset: number) {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) return
+  let itemField = ''
+  let text = ''
+  for (const [key, value] of Object.entries(item)) {
+    if (key && typeof value === 'string' && value.length > text.length && /[\r\n]/u.test(value)) {
+      itemField = key
+      text = value
+    }
+  }
+  if (itemField) return { itemOffset, itemField, totalLines: textLines(text).length }
+}
+
+/** Read a text field in place, keeping original line numbers even for literal matches.
+ * @param bytes - stored adapter artifact.
+ * @param selection - scoped evidence, zero-based item and one-based line selection.
+ * @param maxBytes - UTF-8 limit for the complete reply.
+ * @returns original lines and the next matching line, independent of collection completeness.
+ */
+export function adapterTextPage(bytes: Uint8Array, selection: {
+  evidenceId: string
+  incomplete: boolean
+  itemOffset: number
+  itemField: string
+  itemMatch?: string
+  startLine: number
+  lineCount: number
+}, maxBytes: number): JsonValue {
+  const { evidenceId, itemOffset, itemField, itemMatch, startLine, lineCount } = selection
+  z.number().int().nonnegative().parse(itemOffset)
+  z.number().int().positive().parse(startLine)
+  z.number().int().positive().parse(lineCount)
+  const result = readResult(bytes)
+  const item = result.items[itemOffset]
+  if (!item || typeof item !== 'object' || Array.isArray(item) || !Object.hasOwn(item, itemField)
+    || typeof item[itemField] !== 'string') throw new Error('Select a retained itemOffset and a top-level text itemField')
+  const lines = textLines(item[itemField])
+  if (startLine > lines.length + 1) throw new Error('startLine exceeds the retained text field')
+  const matches: { line: number; text: string }[] = []
+  for (let i = startLine - 1; matches.length <= lineCount; i++) {
+    const text = lines[i]
+    if (text === undefined) break
+    if (!itemMatch || text.includes(itemMatch)) matches.push({ line: i + 1, text })
+  }
+  const cursor = (count: number) => matches[count]?.line ?? null
+  const page = { evidenceId, itemOffset, itemField, startLine, ...(itemMatch ? { itemMatch } : {}),
+    incomplete: selection.incomplete || result.incomplete, totalLines: lines.length, lines: [] as JsonValue[], nextLine: cursor(0) }
+  const available = maxBytes - Buffer.byteLength(JSON.stringify(page))
+  if (available < 0) throw new Error('Text page metadata exceeds the response budget')
+  page.lines = fitAdapterItems(matches.slice(0, lineCount), available, cursor)
+  if (matches.length && !page.lines.length) throw new Error('One text line exceeds the response budget. Use raw byte offset and length or exportItems.')
+  page.nextLine = cursor(page.lines.length)
+  return page
+}
+
 /** Fit the complete artifact, including raw diagnostics, within its collection budget.
  * @param result - normalized observations and original process output.
  * @param maxBytes - complete artifact byte limit.
@@ -64,7 +129,7 @@ export function adapterResultPage(bytes: Uint8Array, evidenceId: string, offset:
   source: 'tool-query' | 'saved-evidence' = 'saved-evidence'): JsonValue {
   z.number().int().nonnegative().parse(offset)
   z.number().int().positive().parse(limit)
-  const result = adapterResultSchema.parse(JSON.parse(Buffer.from(bytes).toString('utf8')))
+  const result = readResult(bytes)
   if (offset > result.items.length) throw new Error('Item offset exceeds the retained result')
   const nextOffset = (count: number) => offset + count < result.items.length ? offset + count : null
   const page = { evidenceId, tool: result.tool, operation: result.operation, incomplete: result.incomplete,
@@ -90,6 +155,12 @@ export function adapterResultPage(bytes: Uint8Array, evidenceId: string, offset:
       const codePage = { ...page, items: [{ code: item.code }], nextItemOffset: nextOffset(1),
         detail: 'Complete pseudocode. Read raw evidence for annotations and diagnostics.' }
       if (Buffer.byteLength(JSON.stringify(codePage)) <= maxBytes) return codePage
+    }
+    const textField = largestTextField(item, offset)
+    if (textField) {
+      const hint = { ...page, textField,
+        detail: 'Read this field with security_evidence using evidenceId, itemOffset and itemField. Select startLine/lineCount or search with itemMatch.' }
+      if (Buffer.byteLength(JSON.stringify(hint)) <= maxBytes) return hint
     }
     page.detail = 'This item exceeds the response budget. Read raw evidence by byte offset and length.'
   }

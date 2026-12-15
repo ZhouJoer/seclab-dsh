@@ -35,8 +35,10 @@ export interface Config {
   edit?: boolean
   /** Register `apply_patch` and its guidance. Defaults to the resolved `edit` value. */
   applyPatch?: boolean
-  /** Default and maximum number of lines returned by one `read` call. */
+  /** Maximum lines per call and default when readDefaultLimit is absent. */
   readLimit?: number
+  /** Lines to preview when the caller omits limit. Must not exceed readLimit. */
+  readDefaultLimit?: number
   /** Maximum characters returned for a single line before truncation. */
   readMaxLineLength?: number
   /** Maximum bytes returned for the selected lines of one `read` call. */
@@ -52,20 +54,22 @@ export const Config: z<Config> = z.object({
   edit: z.boolean().default(true),
   applyPatch: z.boolean(),
   readLimit: z.number().default(READ_LIMIT),
+  readDefaultLimit: z.number(),
   readMaxLineLength: z.number().default(READ_MAX_LINE_LENGTH),
   readMaxBytes: z.number().default(READ_MAX_BYTES),
   readStreamMinSize: z.number().default(STREAM_MIN_SIZE),
 })
 
-/** Configuration after schemastery applied its defaults; `applyPatch` stays unset until {@link resolveConfig}. */
-type ParsedConfig = Required<Omit<Config, 'applyPatch'>> & Pick<Config, 'applyPatch'>
+/** Settings whose defaults depend on another resolved setting. */
+type DependentSettings = 'applyPatch' | 'readDefaultLimit'
+type ParsedConfig = Required<Omit<Config, DependentSettings>> & Pick<Config, DependentSettings>
 
 /** Configuration with every switch decided. */
 type ResolvedConfig = Required<Config>
 
-/** Decide `applyPatch` from `edit` when the composition leaves it unset. */
+/** Resolve dependent defaults without changing explicit settings. */
 function resolveConfig(config: ParsedConfig): ResolvedConfig {
-  return { ...config, applyPatch: config.applyPatch ?? config.edit }
+  return { ...config, applyPatch: config.applyPatch ?? config.edit, readDefaultLimit: config.readDefaultLimit ?? config.readLimit }
 }
 
 /** Every read cap counts lines/chars/bytes — a positive integer, or windowing arithmetic misbehaves silently. */
@@ -80,12 +84,15 @@ export function apply(ctx: Context, config: Config): void {
   // schemastery (Config) has already filled every defaulted field.
   const resolved = resolveConfig(config as ParsedConfig)
   assertPositiveInteger('readLimit', resolved.readLimit)
+  assertPositiveInteger('readDefaultLimit', resolved.readDefaultLimit)
+  if (resolved.readDefaultLimit > resolved.readLimit) throw new Error('tool-fs: readDefaultLimit cannot exceed readLimit')
   assertPositiveInteger('readMaxLineLength', resolved.readMaxLineLength)
   assertPositiveInteger('readMaxBytes', resolved.readMaxBytes)
   assertPositiveInteger('readStreamMinSize', resolved.readStreamMinSize)
   if (resolved.read) {
     applyReadTool(ctx, {
       limit: resolved.readLimit,
+      defaultLimit: resolved.readDefaultLimit,
       maxLineLength: resolved.readMaxLineLength,
       maxBytes: resolved.readMaxBytes,
       streamMinSize: resolved.readStreamMinSize,

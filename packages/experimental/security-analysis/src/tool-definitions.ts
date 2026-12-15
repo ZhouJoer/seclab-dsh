@@ -1,5 +1,6 @@
 /** Serializable tool packs, dependency ordering and bounded discovery. @module */
 import { z } from 'zod'
+import { toolAdapters } from './tool-adapter-catalog.ts'
 const id = z.string().regex(/^[a-z][a-z0-9_-]*$/).max(100)
 const strings = z.array(z.string().max(8192)).max(100)
 const definition = z.object({
@@ -116,9 +117,17 @@ export function discoverTools(tools: readonly ToolDefinition[], collections: Too
   }
   for (const id of selected) if (!tools.some(tool => tool.id === id)) throw new Error('Unknown tool: ' + id)
   const words = query.query?.toLowerCase().trim().split(/\s+/).filter(Boolean) ?? []
-  return tools.filter(tool => (!selected.size || selected.has(tool.id))
-    && (!query.tags?.length || query.tags.some(tag => tool.tags.includes(tag)))
-    && (!words.length || words.some(word => [tool.id, tool.label, tool.description, ...tool.tags].join(' ').toLowerCase().includes(word))))
+  return tools.filter((tool) => {
+    if (selected.size && !selected.has(tool.id)) return false
+    if (query.tags?.length && !query.tags.some(tag => tool.tags.includes(tag))) return false
+    if (!words.length) return true
+    const text = [tool.id, tool.label, tool.description, ...tool.tags].join(' ').toLowerCase()
+    if (words.some(word => text.includes(word))) return true
+    const adapter = toolAdapters.find(candidate => candidate.id === tool.id)
+    if (!adapter) return false
+    const terms = [adapter.toolName, ...adapter.operations, ...adapter.description.toLowerCase().split(/[^\p{L}\p{N}_-]+/u)]
+    return words.some(word => terms.includes(word))
+  })
 }
 
 /** Validate one operator-edited definition with catalog defaults.

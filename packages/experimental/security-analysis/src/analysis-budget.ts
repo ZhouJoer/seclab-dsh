@@ -40,11 +40,10 @@ interface TurnBudget {
   cleanupReads: Set<JobId>
   cleanupKills: Set<JobId>
   stepsSinceReview: number
-  previousBatchFailed: boolean
-  failedShellExecutions: number
+  failedBatches: number
+  shellFailures?: { count: number; recovery: string; notified: boolean }
   missedEdit?: { path: string; count: number }
   rejected?: { fingerprint: string; count: number }
-  failureHintSent?: boolean
   lastScheduledHint?: string
   lastReviewNotes?: string
   baseline?: Set<string>
@@ -164,6 +163,13 @@ const savedPremise = z.object({ status: z.literal('saved') })
 const foregroundShell = z.object({ kind: z.literal('foreground'), exitCode: z.number().nullable(),
   signal: z.string().nullable(), timedOut: z.boolean(), aborted: z.boolean() })
 
+function shellRecovery(shell: z.infer<typeof foregroundShell>) {
+  if (shell.aborted) return 'The command was cancelled. Respect the cancellation and leave dependent results unresolved.'
+  if (shell.timedOut) return 'The command timed out. Check for partial output or a running job before changing the workload.'
+  if (shell.signal !== null || shell.exitCode === null) return 'Execution was interrupted. Establish which outputs completed before using them.'
+  if (shell.exitCode !== 0) return 'Check whether the exit status was expected. For an error, isolate the failing operation on a small input and check paths, format and encoding before scaling up.'
+}
+
 function closingAction(args: unknown) {
   return closingCommand.safeParse(args).data?.action.kind
 }
@@ -211,7 +217,7 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig, roleOf
   function stateFor(id: SessionId): TurnBudget {
     let state = turns.get(id)
     if (!state) {
-      state = { used: 0, closing: false, steps: 0, stepsSinceReview: 0, previousBatchFailed: false, failedShellExecutions: 0,
+      state = { used: 0, closing: false, steps: 0, stepsSinceReview: 0, failedBatches: 0,
         collectedJobs: new Set(), cleanupReads: new Set(), cleanupKills: new Set() }
       turns.set(id, state)
     }
@@ -310,8 +316,10 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig, roleOf
       const shell = foregroundShell.safeParse(result.value)
       if (shell.success) {
         const state = stateFor(exec.agent.id)
-        const failed = shell.data.exitCode !== 0 || shell.data.signal !== null || shell.data.timedOut || shell.data.aborted
-        state.failedShellExecutions = failed ? state.failedShellExecutions + 1 : 0
+        const recovery = shellRecovery(shell.data)
+        if (recovery) state.shellFailures = { count: (state.shellFailures?.count ?? 0) + 1,
+          recovery, notified: state.shellFailures?.notified ?? false }
+        else delete state.shellFailures
       }
     }
     const state = exec.agent && turns.get(exec.agent.id)
@@ -370,16 +378,17 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig, roleOf
       }
       const review = turns.get(agent.id)
       if (!review || review.batchFailed === undefined || !roleOf(agent.id)) return decision
-      const repeatedFailure = (review.previousBatchFailed && review.batchFailed)
-        || review.failedShellExecutions >= config.analysisReviewFailures
-      review.previousBatchFailed = review.batchFailed
+      review.failedBatches = review.batchFailed ? review.failedBatches + 1 : 0
       delete review.batchFailed
       const scheduled = ++review.stepsSinceReview >= config.analysisReviewSteps
-      if (!scheduled && !repeatedFailure) return decision
       const notices: string[] = []
-      if (repeatedFailure && !review.failureHintSent) {
-        notices.push('Repeated tool or foreground shell failures. Use the returned parameter or status detail. Retry only when the input or blocking condition changes.')
-        review.failureHintSent = true
+      const shell = review.shellFailures
+      if (shell && !shell.notified && shell.count >= config.analysisReviewFailures) {
+        notices.push('Repeated foreground shell failures. ' + shell.recovery)
+        shell.notified = true
+      }
+      if (review.failedBatches === config.analysisReviewFailures) {
+        notices.push('Repeated tool failures. Use the returned parameter or status detail. Retry only when the input or blocking condition changes.')
       }
       if (scheduled && roleOf(agent.id) === 'coordinator') {
         const current = progress(agent.id)
@@ -403,8 +412,6 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig, roleOf
         for (const source of current.compared) review.compared.add(source)
       }
       if (scheduled) review.stepsSinceReview = 0
-      review.previousBatchFailed = false
-      review.failedShellExecutions = 0
       if (!notices.length) return decision
       return { ...decision, messages: [...decision.messages, createUserMessage({
         source: { kind: 'plugin:security-analysis-budget' }, content: [{ type: 'text', text: notices.join(' ') }],

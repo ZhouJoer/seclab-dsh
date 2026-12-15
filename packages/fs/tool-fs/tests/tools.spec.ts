@@ -816,6 +816,21 @@ describe('read caps are plugin config', () => {
     expect(text(result)).toContain('1: abcd... (line truncated to 4 chars)')
   })
 
+  it('previews the requested offset and lets an explicit range use the full line cap', async () => {
+    const { ctx, fs } = await setupWith({ readLimit: 4, readDefaultLimit: 2 })
+    fs.files.set('key:a.txt', 'one\ntwo\nthree\nfour')
+    const preview = await call(ctx, 'read', { file_path: 'a.txt', offset: 2 })
+    expect(text(preview)).toContain('(Showing lines 2-3 of 4. Use offset=4 to continue.)')
+    expect(text(preview)).not.toContain('4: four')
+    expect(text(await call(ctx, 'read', { file_path: 'a.txt', limit: 4 }))).toContain('4: four')
+    expect((await call(ctx, 'read', { file_path: 'a.txt', limit: 5 })).isError).toBe(true)
+    expect(JSON.stringify(ctx.tools.getAll().find(tool => tool.name === 'read'))).toContain('Preview 2 lines')
+  })
+
+  it('rejects a preview larger than the configured maximum', async () => {
+    await expect(setupWith({ readLimit: 3, readDefaultLimit: 4 })).rejects.toThrow('readDefaultLimit cannot exceed readLimit')
+  })
+
   it('a configured readMaxBytes caps the window at the configured bytes', async () => {
     const { ctx, fs } = await setupWith({ readMaxBytes: 9 })
     fs.files.set('key:a.txt', 'aaaa\nbbbb\ncccc')
@@ -841,6 +856,7 @@ describe('read caps are plugin config', () => {
   it.each([
     ['readLimit', { readLimit: 0 }],
     ['readLimit', { readLimit: 2.5 }],
+    ['readDefaultLimit', { readDefaultLimit: 0 }],
     ['readMaxLineLength', { readMaxLineLength: -1 }],
     ['readMaxBytes', { readMaxBytes: Number.NaN }],
     ['readStreamMinSize', { readStreamMinSize: 0 }],

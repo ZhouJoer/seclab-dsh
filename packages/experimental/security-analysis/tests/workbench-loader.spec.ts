@@ -841,6 +841,7 @@ describe('security workbench Loader composition', () => {
     expect(page.isError, JSON.stringify(page)).toBe(false)
     expect(JSON.stringify(page)).toContain('recorded analysis output')
     expect(JSON.stringify(page)).toContain('"offset":0')
+    expect((await execute(ctx, agent, 'security_evidence', { evidenceId: evidence.value.id, itemField: 'text' })).isError).toBe(true)
   })
   it('drains owned container consumers before removal without cancelling another environment', async () => {
     const { ctx, controller } = await load(false, 0, { native: true })
@@ -1108,6 +1109,10 @@ else throw new Error('Unexpected Docker operation: ' + op)
   it('refreshes module skills and tools after committed selection and keeps manual choices operator-owned', async () => {
     const { ctx, agent, controller } = await load(false, 0, { skills: true })
     const send = operator(controller, agent)
+    const scope = scopeOf(agent.ctx)
+    if (!scope) throw new Error('Missing agent scope')
+    const activeContext = async () => (await ctx.systemPrompt.assemble({ agent, scope })).contexts
+      .find(context => context.name === 'security:modules')?.text
     await send({ kind: 'create', title: 'Modules', objective: 'Inspect JNI', environmentIds: ['local'], maxAttempts: 3 })
     const active = async () => (await ctx.skills.list({ scope: agent }))
       .filter(skill => skill.invocation.modelInvocable).map(skill => skill.name)
@@ -1118,7 +1123,11 @@ else throw new Error('Unexpected Docker operation: ' + op)
     expect(await active()).toEqual(['security-android', 'security-investigation'])
     expect(ctx.tools.getAll(agent).map(tool => tool.name)).toContain('security_jadx')
     expect(ctx.tools.getAll(agent).map(tool => tool.name)).not.toContain('security_ghidra_headless')
+    expect(controller.moduleSelection(agent.id)?.reason).toBe('Imported APK')
+    expect(await activeContext()).toContain('reverse.android')
+    expect(await activeContext()).not.toContain('Imported APK')
     await send({ kind: 'modules', selection: { mode: 'manual', modules: ['reverse.native'], reason: 'Inspect library' } })
+    expect(await activeContext()).toContain('Inspect library')
     expect(await active()).toContain('security-native')
     expect(await active()).not.toContain('security-android')
     await expect(controller.command(agent.id, { operationId: 'override-manual', expectedRevision: controller.view(agent.id).revision,
@@ -1664,7 +1673,7 @@ else if (args.includes('--output')) {
     const provider = controller.providers.get('tool-adapter')
     const result = { format: 'security-tool-result-v1', tool: 'ghidra-headless', operation: 'ghidra-headless.functions',
       environmentId: 'local', toolVersion: '12.2', inputSha256: asset.value.artifact.sha256,
-      items: [{ name: 'main' }], diagnostics: '', incomplete: false, raw: { nextOffset: 1 } }
+      items: [{ name: 'main', description: 'first\r\nsecond\r\nthird' }], diagnostics: '', incomplete: false, raw: { nextOffset: 1 } }
     const release = Promise.withResolvers<undefined>()
     onTestFinished(() => { release.resolve(undefined) })
     const run = vi.spyOn(provider, 'run').mockImplementation(async () => {
@@ -1688,7 +1697,7 @@ else if (args.includes('--output')) {
     const replay = await query()
     expect(replay.isError, JSON.stringify(replay)).toBe(false)
     expect(replay.value).toMatchObject({ source: 'saved-evidence', evidenceId: receipt.evidenceId })
-    const read = async (range: Record<string, number> = {}): Promise<unknown> => {
+    const read = async (range: Record<string, number | string> = {}): Promise<unknown> => {
       const response = await execute(ctx, agent, 'security_evidence', { evidenceId: receipt.evidenceId, ...range }, randomUUID())
       expect(response.isError, JSON.stringify(response)).toBe(false)
       return JSON.parse(response.content.filter(block => block.type === 'text').map(block => block.text).join(''))
@@ -1696,7 +1705,54 @@ else if (args.includes('--output')) {
     expect(await read()).toMatchObject({ source: 'saved-evidence', items: result.items, nextItemOffset: null, nextQueryOffset: 1 })
     expect(await read({ itemOffset: 1, itemLimit: 1 })).toMatchObject({ source: 'saved-evidence', items: [] })
     expect(await read({ offset: 0, length: 1 })).toMatchObject({ encoding: 'utf8', text: '{', nextOffset: 1 })
+    expect(await read({ itemField: 'description', itemMatch: 'cond' })).toMatchObject({
+      lines: [{ line: 2, text: 'second' }], nextLine: null, totalLines: 3,
+    })
+    expect(await read({ itemOffset: 0, itemField: 'description', startLine: 2, lineCount: 1 })).toMatchObject({
+      lines: [{ line: 2, text: 'second' }], nextLine: 3,
+    })
+    for (const invalid of [{ itemMatch: 'first' }, { itemField: 'name', itemLimit: 1 }, { itemField: 'name', length: 1 },
+      { itemField: 'name', exportItems: { offset: 0, limit: 1 } }]) {
+      const response = await execute(ctx, agent, 'security_evidence', { evidenceId: receipt.evidenceId, ...invalid }, randomUUID())
+      expect(response.isError).toBe(true)
+    }
     expect(run).toHaveBeenCalledOnce()
+  })
+
+  it('shows same-operation alternatives for empty observations without probing or running another adapter', async () => {
+    const installations = ['radare2', 'ghidra-headless', 'jadx'].map(id =>
+      ({ id, command: process.execPath, versionArgs: [], source: 'Fixture' }))
+    const { ctx, agent, controller } = await load(false, 0, { adapters: true, installations })
+    const send = operator(controller, agent)
+    await send({ kind: 'create', title: 'Coverage', objective: 'Compare available methods', environmentIds: ['local'], maxAttempts: 2,
+      moduleSelection: { mode: 'manual', modules: ['reverse.native', 'reverse.android'], reason: 'Compare routes' } })
+    const input = join(roots[roots.length - 1]!, 'fixture.bin')
+    await writeFile(input, 'owned sample')
+    await send({ kind: 'import', path: input, label: 'Input' })
+    const asset = controller.view(agent.id).records.find(item => item.kind === 'asset')
+    if (asset?.kind !== 'asset' || !('artifact' in asset.value)) throw new Error('Missing sample')
+    const inputSha256 = asset.value.artifact.sha256
+    const run = vi.spyOn(controller.providers.get('tool-adapter'), 'run').mockImplementation(async (request) => {
+      const result = { format: 'security-tool-result-v1', tool: request.operation.split('.')[0], operation: request.operation,
+        environmentId: 'local', toolVersion: 'fixture', inputSha256, items: [], diagnostics: '', incomplete: false, raw: { nextOffset: null } }
+      return { bytes: Buffer.from(JSON.stringify(result)), mediaType: 'application/json',
+        summary: 'No matches', incomplete: false, method: 'static', toolVersion: result.toolVersion }
+    })
+    const args = { assetId: asset.value.id, operation: 'functions' }
+    const empty = await execute(ctx, agent, 'security_radare2', args, randomUUID())
+    expect(empty.value).toMatchObject({ total: 0, alternatives: [{ toolName: 'security_ghidra_headless', status: 'unchecked' }] })
+    expect(run).toHaveBeenCalledOnce()
+    const other = await execute(ctx, agent, 'security_ghidra_headless', args, randomUUID())
+    expect(other.value).toMatchObject({ total: 0, alternatives: [{ toolName: 'security_radare2' }] })
+    for (const range of [{ filter: 'specific' }, { offset: 10 }]) {
+      const page = await execute(ctx, agent, 'security_ghidra_headless', { ...args, ...range }, randomUUID())
+      expect(page.value).toMatchObject({ total: 0 })
+      expect(page.value).not.toHaveProperty('alternatives')
+    }
+    const separate = await execute(ctx, agent, 'security_ghidra_headless',
+      { ...args, operation: 'decompile', address: '0x401000' }, randomUUID())
+    expect(separate.value, JSON.stringify(separate)).toMatchObject({ total: 0, alternatives: [{ toolName: 'security_r2ghidra' }] })
+    expect(run).toHaveBeenCalledTimes(5)
   })
 
   it('dispatches a dedicated adapter through the model and reuses saved evidence without extra activity', async () => {
@@ -3365,8 +3421,8 @@ it('reviews consecutive failed steps and successful-looking long investigations 
   const reviews = agent.session.snapshotEvents().filter(event => event.type === 'user/message'
     && event.data.source?.kind === 'plugin:security-analysis-budget')
   expect(reviews).toHaveLength(1)
-  expect(JSON.stringify(model.requests[3]!.messages)).not.toContain('Repeated tool or foreground shell failures')
-  expect(JSON.stringify(model.requests[4]!.messages)).toContain('Repeated tool or foreground shell failures')
+  expect(JSON.stringify(model.requests[3]!.messages)).not.toContain('Repeated tool failures')
+  expect(JSON.stringify(model.requests[4]!.messages)).toContain('Repeated tool failures')
   expect(JSON.stringify(reviews[0])).toContain('Retry only when the input or blocking condition changes')
   expect(model.requests[16]!.tools?.some(tool => tool.name === 'security_scope')).toBe(true)
 })
@@ -3399,18 +3455,18 @@ it('keeps discovery and experiments available while scheduled reviews report mis
 })
 
 it('reviews failed shell executions across intervening reads and resets after a successful execution', async () => {
-  const { agent, controller, model } = await load(false, 0, { native: true, analysisReviewSteps: 100 })
+  const { agent, controller, model } = await load(false, 0, { native: true, analysisReviewSteps: 5 })
   await operator(controller, agent)({ kind: 'create', title: 'Validate measurement', objective: 'Compare parser behavior', environmentIds: ['local'], maxAttempts: 1 })
   const name = process.platform === 'win32' ? 'pwsh' : 'bash'
   const failed = { name, args: { command: 'exit 7', description: 'Controlled failing parser' } }
   const succeeded = { name, args: { command: 'exit 0', description: 'Successful control' } }
   const read = { name: 'security_scope', args: {} }
-  model.nativeCalls = [failed, read, succeeded, failed, read, failed]
+  model.nativeCalls = [failed, read, succeeded, failed, read, failed, read, failed, succeeded, failed, failed]
   agent.followup(webPrompt('Check the measurement before searching.'))
   await agent.whenIdle()
-  expect(JSON.stringify(model.requests[5]?.messages)).not.toContain('Repeated tool or foreground shell failures')
-  expect(JSON.stringify(model.requests[6]?.messages)).toContain('Repeated tool or foreground shell failures')
-  expect(JSON.stringify(model.requests[6]?.messages)).toContain('Use the returned parameter or status detail.')
+  expect(JSON.stringify(model.requests[5]?.messages)).not.toContain('Repeated foreground shell failures')
+  expect(JSON.stringify(model.requests[6]?.messages)).toContain('check paths, format and encoding')
+  expect(budgetNotices(agent).filter(text => text.includes('Repeated foreground shell failures'))).toHaveLength(2)
   const results = agent.session.snapshotEvents().filter(event => event.type === 'tool/result')
   expect(results.every(event => !event.data.message.isError)).toBe(true)
 })

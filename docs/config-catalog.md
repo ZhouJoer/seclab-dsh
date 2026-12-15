@@ -1888,7 +1888,7 @@ export interface WorkbenchConfig {
   analysisReviewSteps: number
   /** Include repeated cache reads in the exploration allowance; full usage remains logged either way. */
   analysisCountCacheReads: boolean
-  /** Same-kind failures without new evidence before checking the measurement with a discriminating control. */
+  /** Consecutive failed tool steps or foreground commands before a recovery hint. Also used for repeated invalid inputs. */
   analysisReviewFailures: number
   /** Maximum saved-evidence and persistence steps before a final budget summary. */
   analysisWrapUpSteps: number
@@ -3519,7 +3519,7 @@ export interface ReplayModelConfig {
 ## `@deepseek-ai/dsh-llm-retry`
 
 - `inject`: `agents` · `sessionProjections`
-- `source`: [`packages/llm/llm-retry/src/index.ts:26`](../packages/llm/llm-retry/src/index.ts)
+- `source`: [`packages/llm/llm-retry/src/index.ts:33`](../packages/llm/llm-retry/src/index.ts)
 
 ```ts config-catalog
 /** This policy executor has no config; providers own `retryPolicy`. */
@@ -5723,8 +5723,10 @@ export interface Config {
   edit?: boolean
   /** Register `apply_patch` and its guidance. Defaults to the resolved `edit` value. */
   applyPatch?: boolean
-  /** Default and maximum number of lines returned by one `read` call. */
+  /** Maximum lines per call and default when readDefaultLimit is absent. */
   readLimit?: number
+  /** Lines to preview when the caller omits limit. Must not exceed readLimit. */
+  readDefaultLimit?: number
   /** Maximum characters returned for a single line before truncation. */
   readMaxLineLength?: number
   /** Maximum bytes returned for the selected lines of one `read` call. */

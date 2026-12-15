@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ToolCatalog } from '../src/tool-catalog.ts'
-import { discoverTools, orderTools, parseToolPack } from '../src/tool-definitions.ts'
+import { discoverTools, orderTools, parseToolDefinition, parseToolPack } from '../src/tool-definitions.ts'
 import { probeArguments, probeIdentity } from '../src/tool-probes.ts'
 const roots: string[] = []
 it.each([
@@ -16,6 +16,18 @@ it.each([
   const { tools, collections } = new ToolCatalog().read()
   expect(discoverTools(tools, collections, { query }).map(tool => tool.id)).toContain(expected)
 })
+it('matches declared operations and retains explicit tool filters', () => {
+  const { tools, collections } = new ToolCatalog().read()
+  for (const [query, expected] of [['xrefs-to', ['radare2', 'ghidra-headless']],
+    ['decompile', ['ghidra-headless', 'r2ghidra', 'jadx']]] as const) {
+    expect(discoverTools(tools, collections, { query }).map(tool => tool.id)).toEqual(expect.arrayContaining([...expected]))
+  }
+  expect(discoverTools(tools, collections, { query: 'xrefs-to', toolIds: ['radare2'] }).map(tool => tool.id)).toEqual(['radare2'])
+  const project = parseToolDefinition({ id: 'ghidra-headless', label: 'Ghidra', commands: ['analyzeHeadless'] })
+  expect(discoverTools([project], [], { query: 'disassembly' })).toEqual([project])
+  expect(discoverTools([project], [], { query: 'BLE' })).toEqual([])
+})
+
 it('offers overlapping analysis collections and preserves existing selections', () => {
   const { tools, collections } = new ToolCatalog().read()
   expect(collections.map(collection => collection.id)).toEqual(expect.arrayContaining(['reverse', 'iot', 'web', 'firmware', 'android', 'capture']))

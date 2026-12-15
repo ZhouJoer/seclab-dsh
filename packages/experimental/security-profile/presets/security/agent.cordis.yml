@@ -16,6 +16,8 @@
 
 - id: tool-fs
   name: '@deepseek-ai/dsh-tool-fs'
+  config:
+    readDefaultLimit: 256
 
 - id: tool-fs-search
   name: '@deepseek-ai/dsh-tool-fs-search'

@@ -4,12 +4,31 @@ import { defineTool, type ParameterSchemaSpec } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { z } from 'zod'
 import type { LocalToolConfiguration } from './tool-configuration.ts'
+import type { ToolboxAdapter } from './toolbox-types.ts'
+import { analysisModules, moduleAllowsOperation, type ModuleSelection } from './analysis-modules.ts'
+import { canObserve, type SecurityRole } from './workbench/roles.ts'
 import type { SecurityController } from './workbench/controller.ts'
 import { operationSchema } from './workbench/model.ts'
 import { offlineMetadataTools, toolAdapters } from './tool-adapter-catalog.ts'
 import { adapterResultPage } from './tool-adapter-results.ts'
 import { parseAdapterParameters } from './tool-adapter-provider.ts'
 import { analysisFailure } from './analysis-failure.ts'
+
+type AdapterHealth = (adapter: ToolboxAdapter) => ToolboxAdapter['status']
+
+/** The same operation name may refer to unrelated inputs in different modules. */
+function otherMethods(adapters: ToolboxAdapter[], health: AdapterHealth, selection: ModuleSelection | undefined,
+  role: SecurityRole, tool: string, operation: string, environmentId: string) {
+  const peers = analysisModules.filter(module => selection?.modules.includes(module.id) && module.tools.includes(tool))
+  return adapters.flatMap((candidate) => {
+    if (candidate.id === tool || candidate.provider !== 'tool-adapter' || candidate.environmentId !== environmentId
+      || !candidate.operations.includes(operation) || !peers.some(module => module.tools.includes(candidate.id))) return []
+    const action = candidate.id + '.' + operation
+    if (!moduleAllowsOperation(candidate.provider, action, selection) || !canObserve(role, candidate.provider, action)) return []
+    const status = health(candidate)
+    return status === 'ready' || status === 'unchecked' ? [{ toolName: candidate.toolName, status }] : []
+  })
+}
 
 /** Register dedicated tools while keeping execution inside the existing observation owner.
  * @param ctx - scoped registry owner.
@@ -18,6 +37,7 @@ import { analysisFailure } from './analysis-failure.ts'
 export function registerToolAdapters(ctx: Context, options: {
   ready: Promise<SecurityController>
   settings: LocalToolConfiguration
+  health: AdapterHealth
   signal: AbortSignal
   maxItems: number
   modelResultBytes: number
@@ -83,7 +103,19 @@ export function registerToolAdapters(ctx: Context, options: {
           const page = adapterResultPage(await controller.artifacts.read(evidence.value.artifact), evidence.value.id,
             0, options.maxItems, options.modelResultBytes - 128, collected ? 'tool-query' : 'saved-evidence')
           if (!page || typeof page !== 'object' || Array.isArray(page)) throw new Error('Expected an adapter result page')
-          return { ...page, revision: controller.view(sessionId).revision }
+          const receipt = { ...page, revision: controller.view(sessionId).revision }
+          const binding = controller.binding(sessionId)
+          if (binding && page.total === 0 && !page.incomplete && !page.nextQueryOffset
+            && !parameters.filter && !parameters.offset) {
+            const alternatives = otherMethods(settings.taskAdapters(project.value.environmentIds), options.health,
+              controller.moduleSelection(sessionId), binding.role, adapter.id, operation, request.environmentId)
+            if (alternatives.length) {
+              const advisory = { ...receipt, alternatives,
+                coverage: 'No observations for this query. If completeness matters, check scope and consider another listed method.' }
+              if (Buffer.byteLength(JSON.stringify(advisory)) <= options.modelResultBytes) return advisory
+            }
+          }
+          return receipt
         }
         const pending = run()
         options.pending.add(pending)

@@ -169,7 +169,7 @@ exports[`security workbench Loader composition > loads task-specific definitions
 exports[`security workbench Loader composition > loads task-specific definitions on demand without injecting paths or unrelated guides > r2ghidra 1`] = `
 [
   {
-    "guide": "Decompile one function at a hexadecimal virtual address. Call security_r2ghidra with an imported asset and semantic parameters. Installation and execution environment are managed by the operator. Use this interface for the listed operations in supported environments. For other operations or an external container, request security_capabilities details with native: true and security_environment with native: true; existing native workflows remain available. Report adapter failures or coverage limits before choosing another method; retain failed evidence and preserve the selected executable and environment.",
+    "guide": "Get single-function pseudocode at a known virtual address through radare2. No reusable Ghidra project. Call security_r2ghidra with an imported asset and semantic parameters. Installation and execution environment are managed by the operator. Use this interface for the listed operations in supported environments. For other operations or an external container, request security_capabilities details with native: true and security_environment with native: true; existing native workflows remain available. Report adapter failures or coverage limits before choosing another method; retain failed evidence and preserve the selected executable and environment.",
     "id": "r2ghidra",
   },
 ]
@@ -187,7 +187,7 @@ exports[`security workbench Loader composition > loads task-specific definitions
 exports[`security workbench Loader composition > loads task-specific definitions on demand without injecting paths or unrelated guides > radare2 1`] = `
 [
   {
-    "guide": "Inspect binary metadata, functions, references and bounded disassembly. Call security_radare2 with an imported asset and semantic parameters. Installation and execution environment are managed by the operator. Use this interface for the listed operations in supported environments. For other operations or an external container, request security_capabilities details with native: true and security_environment with native: true; existing native workflows remain available. Report adapter failures or coverage limits before choosing another method; retain failed evidence and preserve the selected executable and environment.",
+    "guide": "Inspect binary metadata, functions, references or local disassembly. Batch related queries in one process. Call security_radare2 with an imported asset and semantic parameters. Installation and execution environment are managed by the operator. Use this interface for the listed operations in supported environments. For other operations or an external container, request security_capabilities details with native: true and security_environment with native: true; existing native workflows remain available. Report adapter failures or coverage limits before choosing another method; retain failed evidence and preserve the selected executable and environment.",
     "id": "radare2",
   },
 ]
