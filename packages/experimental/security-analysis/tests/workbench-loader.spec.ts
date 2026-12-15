@@ -123,6 +123,7 @@ afterEach(async () => {
 
 class ScopeModel extends LlmAdapter {
   nativeCalls: { name: string; args: Record<string, unknown> | ((request: GenerateOptions) => Record<string, unknown>) }[] = []
+  readonly siblings = new Map<number, { name: string; args: Record<string, unknown> }[]>()
   nativeCallId = (request: number) => 'native-' + String(request)
   readonly requests: GenerateOptions[] = []
   beforeResponse: ((request: number) => void | Promise<void>) | undefined
@@ -155,11 +156,15 @@ class ScopeModel extends LlmAdapter {
       ...(this.exactUsageTotal ? { totalTokens: this.usageTokens + this.outputTokens + this.cacheReadTokens } : {}) } }
     const native = this.nativeCalls[this.requests.length - 1]
     if (native) {
-      const call = { type: 'tool-call' as const, id: ToolCallId(this.nativeCallId(this.requests.length)), name: native.name,
-        arguments: JSON.stringify(typeof native.args === 'function' ? native.args(options) : native.args) }
-      yield { type: 'block-start', index: 0, blockType: 'tool-call' }
-      yield { type: 'tool-call-delta', index: 0, id: call.id, name: call.name, argumentsDelta: call.arguments }
-      yield { type: 'block-end', index: 0, block: call }
+      const id = this.nativeCallId(this.requests.length)
+      const batch = [native, ...this.siblings.get(this.requests.length) ?? []]
+      for (const [index, current] of batch.entries()) {
+        const block = { type: 'tool-call' as const, id: ToolCallId(index ? id + '-' + String(index) : id),
+          name: current.name, arguments: JSON.stringify(typeof current.args === 'function' ? current.args(options) : current.args) }
+        yield { type: 'block-start', index, blockType: 'tool-call' }
+        yield { type: 'tool-call-delta', index, id: block.id, name: block.name, argumentsDelta: block.arguments }
+        yield { type: 'block-end', index, block }
+      }
       yield { type: 'finish', reason: { kind: 'tool-calls' } }
       return
     }
@@ -1065,6 +1070,34 @@ else throw new Error('Unexpected Docker operation: ' + op)
     expect(ctx.tools.getAll(agent).map(tool => tool.name)).not.toContain('security_ghidra_headless')
   })
 
+  it('discovers a bundled reader before selection and reuses a saved function page without an installation', async () => {
+    const { agent, controller, model } = await load(false, 0, { skills: true, adapters: true })
+    const send = operator(controller, agent)
+    await send({ kind: 'create', title: 'Module index', objective: 'Enumerate functions', environmentIds: ['local'], maxAttempts: 1 })
+    const path = join(agent.session.header.cwd!, 'module.wasm')
+    await writeFile(path, Buffer.from('0061736d01000000010401600000030201000a040102000b', 'hex'))
+    await send({ kind: 'import', path, label: 'Module' })
+    const asset = controller.view(agent.id).records.find(record => record.kind === 'asset')
+    if (!asset) throw new Error('Missing module')
+    const read = { name: 'security_wasm', args: { assetId: asset.value.id, operation: 'functions' } }
+    model.nativeCalls = [
+      { name: 'security_capabilities', args: { query: 'WebAssembly' } },
+      { name: 'security_command', args: () => ({ operationId: 'select-native', expectedRevision: controller.view(agent.id).revision,
+        action: { kind: 'modules', selection: { mode: 'auto', modules: ['reverse.native'], reason: 'Read module metadata' } } }) },
+      read, read,
+    ]
+    agent.followup(webPrompt('List the module functions.'))
+    await agent.whenIdle()
+    const results = agent.session.snapshotEvents().filter(event => event.type === 'tool/result').map(event => event.data.message)
+    expect(JSON.stringify(results[0])).toContain('security_wasm')
+    expect(model.requests[0]?.tools?.some(tool => tool.name === 'security_wasm')).toBe(false)
+    expect(model.requests[2]?.tools?.some(tool => tool.name === 'security_wasm')).toBe(true)
+    expect(results.map(result => result.isError), JSON.stringify(results.slice(2))).toEqual([false, false, false, false])
+    expect(JSON.stringify(results[2])).toContain('definedFunctions')
+    expect(JSON.stringify(results[3])).toContain('saved-evidence')
+    expect(controller.view(agent.id).records.filter(row => row.kind === 'evidence')).toHaveLength(1)
+  })
+
   it('selects Android through the model, loads its method and derives saved evidence with the fixed script', async () => {
     const python = process.env.DSH_SECURITY_SCRIPT_PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3')
     const { agent, controller, model } = await load(false, 0, { skills: true, adapters: true,
@@ -1744,6 +1777,7 @@ else if (args.includes('--output')) {
     const args = { assetId: asset.value.id, operation: 'functions' }
     const empty = await execute(ctx, agent, 'security_radare2', args, randomUUID())
     expect(empty.value).toMatchObject({ total: 0, alternatives: [{ toolName: 'security_ghidra_headless', status: 'unchecked' }] })
+    expect(JSON.stringify(empty.value)).not.toContain('security_wasm')
     expect(run).toHaveBeenCalledOnce()
     const other = await execute(ctx, agent, 'security_ghidra_headless', args, randomUUID())
     expect(other.value).toMatchObject({ total: 0, alternatives: [{ toolName: 'security_radare2' }] })
@@ -3495,6 +3529,7 @@ it('keeps experiments available and does not treat changed checkpoint text as a 
   for (const request of model.requests) expect(request.tools).toEqual(model.requests[0]!.tools)
   expect(search).toHaveBeenCalledTimes(4)
   expect(budgetNotices(agent).filter(text => text.includes('If a result contradicts a premise'))).toHaveLength(1)
+  expect(budgetNotices(agent).join(' ')).not.toContain(checkpoint.summary)
   agent.followup(webPrompt('Continue from the saved direction.'))
   await agent.whenIdle()
   expect(JSON.stringify(model.requests.at(-1)?.messages)).toContain('Saved project data from earlier work')
@@ -4033,6 +4068,23 @@ it('validates typed checkpoints and preserves direction identity across updates'
   expect(controller.view(agent.id).records.filter(record => record.kind === 'checkpoint')).toHaveLength(2)
 })
 
+it('finishes the declared batch before requiring progress and resumes after saving it', async () => {
+  const { agent, controller, model } = await load(false, 0, { native: true, analysisProgressCalls: 1 })
+  await operator(controller, agent)({ kind: 'create', title: 'Compare samples', objective: 'Inspect two labels',
+    environmentIds: ['local'], maxAttempts: 1 })
+  const save = { name: 'security_checkpoint', args: { phase: 'recon', title: 'Labels', singleObjective: true,
+    reason: 'Compare the inputs', summary: 'Checked labels', next: 'Read next sample', evidenceIds: [], findingIds: [] } }
+  const read = { name: process.platform === 'win32' ? 'pwsh' : 'bash', args: { command: 'echo sample', description: 'Read label' } }
+  model.nativeCalls = [save, read, read, save, read]
+  model.siblings.set(2, [read])
+  agent.followup(webPrompt('Compare the two inputs.'))
+  await agent.whenIdle()
+  const results = agent.session.snapshotEvents().filter(event => event.type === 'tool/result').map(event => event.data.message)
+  expect(results.map(row => row.isError), JSON.stringify(results)).toEqual([false, false, false, true, false, false])
+  expect(JSON.stringify(model.requests[2]?.messages)).toContain('Research progress has unsaved observations')
+  expect(JSON.stringify(results[3])).toContain('save one short checkpoint for the current question')
+})
+
 it('requires a scope decision before extending research and remembers the single objective', async () => {
   const { agent, controller, model } = await load(false, 0, { native: true, analysisProgressCalls: 1 })
   await controller.createWorkspaceTask(agent.id, 'scope-fixture', agent.session.header.cwd!,
@@ -4158,6 +4210,31 @@ it('requests a research checkpoint after unreported native analysis without assi
   expect(JSON.stringify(model.requests[1]!.messages)).toContain('Research progress has unsaved observations')
   expect(JSON.stringify(model.requests[1]!.messages)).toContain('invocation counts do not establish a new phase')
   expect(controller.view(agent.id).records.filter(record => record.kind === 'checkpoint').map(record => record.value.phase)).toEqual(['recon'])
+})
+
+it('reviews missing links and repeated excerpts once each while keeping the next check available', async () => {
+  const { agent, controller, model } = await load(false, 0, { skills: true, analysisReviewSteps: 50 })
+  await operator(controller, agent)({ kind: 'create', title: 'Read receipts', objective: 'Compare dates',
+    environmentIds: ['local'], maxAttempts: 1 })
+  agent.ctx.tools.register(defineTool({
+    name: 'read', description: 'Read the receipt.', parameters: {},
+    output: { schema: { type: 'string' }, render: () => [{ type: 'text', text: 'Printed Monday, received Tuesday' }] },
+    execute: async () => 'Printed Monday, received Tuesday',
+  }))
+  const read = { name: 'read', args: {} }
+  const save = { name: 'security_checkpoint', args: { phase: 'recon', title: 'Dates', reason: 'Receipt dates',
+    summary: 'Two dates', next: 'Check another receipt', evidenceIds: [], findingIds: [] } }
+  const cited = { ...save, args: { ...save.args, observations: ['Printed Monday', 'received Tuesday'].map(quote => ({
+    callId: 'native-1', quote, scope: 'One receipt', unknown: 'Other receipts',
+  })) } }
+  model.nativeCalls = [read, save, save, cited, cited, read]
+  agent.followup(webPrompt('Compare the receipt dates.'))
+  await agent.whenIdle()
+  expect(agent.session.snapshotEvents().filter(event => event.type === 'tool/result').map(event => event.data.message.isError))
+    .toEqual([false, false, false, false, false, false])
+  const notices = budgetNotices(agent)
+  expect(notices.filter(text => text.includes('no linked usable source'))).toHaveLength(1)
+  expect(notices.filter(text => text.includes('trace to one tool call'))).toHaveLength(1)
 })
 
 it('restores a quoted result with its scope and uncertainty on the next user turn', async () => {

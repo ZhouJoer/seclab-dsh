@@ -36,6 +36,55 @@ async function fixture(tool = 'radare2', action = 'functions') {
   vi.mocked(runProcess).mockResolvedValue(success)
   return { root, provider, context, request, artifact }
 }
+async function wasmFixture(hex: string) {
+  const { provider, context, request } = await fixture('wasm', 'overview')
+  const artifact = await context.artifacts.put(Buffer.from(hex, 'hex'), 'application/wasm')
+  context.asset = fileAssetSchema.parse({ ...context.asset, artifact })
+  context.environment.tools = []
+  return async (operation: string, parameters: Record<string, number> = {}) => {
+    const resolved = provider.resolve({ ...request, operation: 'wasm.' + operation, parameters }, context)
+    const result = await provider.run(resolved, context)
+    return adapterResultPage(result.bytes, 'retained', 0, 20, 4096)
+  }
+}
+
+it('preserves imported function indices, instruction offsets and separate query and saved page cursors', async () => {
+  const read = await wasmFixture('0061736d01000000010401600000020701016d0166000003020100070501016700010a0601040010000b')
+  await expect(read('overview')).resolves.toMatchObject({
+    coverage: { importedFunctions: 1, definedFunctions: 1, total: 2 },
+    items: [{ kind: 'import', module: 'm', name: 'f', functionIndex: 0 }, { kind: 'export', name: 'g', functionIndex: 1 }],
+  })
+  await expect(read('functions')).resolves.toMatchObject({
+    items: [{ functionIndex: 1, bodyIndex: 0, typeIndex: 0, codeOffset: 39, codeBytes: 3 }],
+  })
+  await expect(read('calls', { functionIndex: 1 })).resolves.toMatchObject({
+    items: [{ operator: 'call', functionIndex: 0, offset: 39, size: 2 }], nextQueryOffset: null,
+  })
+  await expect(read('instructions', { functionIndex: 1, limit: 1 })).resolves.toMatchObject({
+    coverage: { total: 2, offset: 0 }, nextQueryOffset: 1, nextItemOffset: null,
+  })
+  await expect(read('instructions', { functionIndex: 1, offset: 1 })).resolves.toMatchObject({
+    items: [{ operator: 'end', offset: 41 }], nextQueryOffset: null,
+  })
+  await expect(read('instructions', { functionIndex: 0 })).rejects.toThrow('Imports')
+  await expect(read('calls')).rejects.toThrow('functionIndex')
+  await expect(read('overview', { functionIndex: 0 })).rejects.toThrow('Unsupported parameter')
+  await expect(read('functions', { offset: 2 })).rejects.toThrow('offset')
+  expect(inspectToolbox).not.toHaveBeenCalled()
+  expect(runProcess).not.toHaveBeenCalled()
+})
+
+it('leaves indirect call targets unresolved and rejects malformed modules', async () => {
+  const read = await wasmFixture('0061736d01000000010401600000030201000404017000010a0901070041001100000b')
+  await expect(read('calls', { functionIndex: 0 })).resolves.toMatchObject({
+    items: [{ operator: 'call_indirect', typeIndex: 0, target: 'unresolved' }],
+  })
+  const malformed = await wasmFixture('0061736d')
+  await expect(malformed('overview')).rejects.toThrow('valid WebAssembly')
+  expect(canObserve('reviewer', 'tool-adapter', 'wasm.functions')).toBe(false)
+  expect(canObserve('reconnaissance', 'tool-adapter', 'wasm.overview')).toBe(true)
+  expect(canObserve('reconnaissance', 'tool-adapter', 'wasm.instructions')).toBe(false)
+})
 it('keeps values out of Shell and radare2 command syntax and retains exact input paths', () => {
   expect(adapterArguments('radare2.symbols', {}, 'input.elf'))
     .toEqual(['-N', '-q', '-e', 'scr.color=0', '-c', 'isj', 'input.elf'])

@@ -70,6 +70,13 @@ it('shows newly linked task activity in the sidebar without extra conversation c
 it('keeps the chat entry compact and shows a live count before the sidebar opens', async () => {
   const openProgress = vi.fn()
   const signals: AbortSignal[] = []
+  const snapshot = project('Alpha')
+  for (const [id, updatedAt] of [['Reference checked', 3], ['Prior note', 2]] as const) {
+    snapshot.records.push(recordSchema.parse({ kind: 'checkpoint', value: {
+      id, engagementId: 'Alpha', phase: 'recon', title: 'Reference', summary: id, next: 'Compare two versions',
+      reason: '', evidenceIds: [], findings: [], createdAt: 1, updatedAt,
+    } }))
+  }
   const mounted = render(<ConversationProgressEntry sessionId={SessionId('session')} t={makeTranslate(en, common)}
     subscribeReset={() => () => {}} openProgress={openProgress} openDashboard={() => {}}
     followSessionView={async function* (_id, signal) {
@@ -77,17 +84,22 @@ it('keeps the chat entry compact and shows a live count before the sidebar opens
       await new Promise<void>((resolve) => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
     }} followActivity={async function* (_id, signal) {
       signals.push(signal)
-      yield { type: 'snapshot', cursor: 1, briefs: [], view: project('Alpha'),
+      yield { type: 'snapshot', cursor: 1, briefs: [], view: snapshot,
         calls: [{ checkpointId: '', total: 37, latestStart: 37, latestChange: 37 }], usage: [
           { checkpointId: '', tool: 'strings', verified: false, total: 1, running: 1, completed: 0, failed: 0, cancelled: 0, unknown: 0, incomplete: 0 },
-          { checkpointId: '', tool: 'radare2', verified: false, total: 37, running: 1, completed: 35, failed: 1, cancelled: 0, unknown: 0, incomplete: 0 },
+          { checkpointId: '', tool: 'radare2', verified: true, total: 37, running: 1, completed: 35, failed: 1, cancelled: 0, unknown: 0, incomplete: 0 },
         ] }
       await new Promise<void>((resolve) => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
     }} />)
   const entry = await screen.findByTitle('Tools & progress')
   await waitFor(() => { expect(entry.textContent).toContain('37') })
   expect(screen.getByRole('img', { name: 'Running' })).toBeTruthy()
-  fireEvent.click(entry)
+  expect(entry.textContent).toContain('radare2')
+  expect(entry.textContent).not.toContain('strings')
+  const note = screen.getByRole('button', { name: /Latest note Reference checked/u })
+  expect(note.title).toContain('Compare two versions')
+  expect(screen.queryByText('Prior note')).toBeNull()
+  fireEvent.click(note)
   expect(openProgress).toHaveBeenCalledOnce()
   expect(screen.queryByRole('region')).toBeNull()
   expect(screen.queryByText('Alpha')).toBeNull()

@@ -7,11 +7,21 @@
 .root button[aria-pressed='true'] { border-color: var(--dsw-alias-link); color: var(--dsw-alias-link); }
 .workspace { display: flex; min-height: 560px; border: 0.5px solid var(--dsw-alias-border-l2); border-radius: 12px; overflow: hidden; background: var(--dsw-alias-bg-layer-1); }
 .visual { flex: 1; min-width: 0; }
-.canvas { height: clamp(480px, 62vh, 680px); position: relative; --xy-background-color-default: var(--dsw-alias-bg-module-platform); --xy-node-background-color-default: var(--dsw-alias-bg-layer-1); --xy-edge-stroke-default: var(--dsw-alias-label-secondary); --xy-edge-label-background-color-default: var(--dsw-alias-bg-layer-1); --xy-edge-label-color-default: var(--dsw-alias-label-primary); --xy-attribution-background-color-default: var(--dsw-alias-bg-layer-1); }
-.canvas :global(.react-flow__node) { width: 240px; border-radius: 10px; }
+.canvas { height: clamp(560px, 70vh, 760px); position: relative; --xy-background-color-default: var(--dsw-alias-bg-module-platform); --xy-node-background-color-default: var(--dsw-alias-bg-layer-1); --xy-edge-stroke-default: var(--dsw-alias-label-secondary); --xy-edge-label-background-color-default: var(--dsw-alias-bg-layer-1); --xy-edge-label-color-default: var(--dsw-alias-label-primary); --xy-attribution-background-color-default: var(--dsw-alias-bg-layer-1); }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 16px; padding: 6px 16px; border-top: 0.5px solid var(--dsw-alias-border-l2); font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend span::before { content: ''; width: 24px; border-top: 2px solid; }
+.legend .sequence::before { border-top-style: dashed; border-color: var(--dsw-alias-link); }
+.legend .replacement::before { border-top-style: dotted; }
+.canvas :global(.react-flow__node) { border-radius: 10px; }
+.canvas :global(.react-flow__handle) { width: 2px; height: 2px; min-width: 0; min-height: 0; opacity: 0; }
+.canvas .neighbour .card { border-color: var(--dsw-alias-link); }
 .canvas :global(.react-flow__node.selected) { outline: 2px solid var(--dsw-alias-link); outline-offset: 3px; }
-.root .card { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; width: 240px; height: 150px; padding: 12px; line-height: 1.35; text-align: left; border: 0.5px solid var(--dsw-alias-border-l2); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); }
+.root .card { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; width: 100%; height: 100%; box-sizing: border-box; overflow: hidden; padding: 10px 12px; line-height: 1.35; text-align: left; border: 0.5px solid var(--dsw-alias-border-l2); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); }
 .card[data-attention='true'] { border-color: var(--dsw-alias-state-error-primary); }
+.card .kind, .card .counts, .card .state { flex-shrink: 0; }
+.card .summary { overflow-wrap: anywhere; }
+.card:has(.counts, .state) .summary { -webkit-line-clamp: 1; }
 .card:has(.chips) .summary { display: none; }
 .card .counts { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card strong { flex-shrink: 0; font-size: 13px; font-weight: 500; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -27,10 +37,11 @@
 .state { color: var(--dsw-alias-link); font-size: 12px; }
 .zoom { position: absolute; left: 16px; bottom: 16px; display: flex; gap: 4px; }
 .zoom button { background: var(--dsw-alias-bg-layer-1); }
-.list { display: grid; gap: 12px; padding: 16px; max-height: clamp(480px, 62vh, 680px); overflow: auto; }
+.list { display: grid; gap: 12px; padding: 16px; max-height: clamp(560px, 70vh, 760px); overflow: auto; }
 .root .list button { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; text-align: left; padding: 16px; background: var(--dsw-alias-bg-layer-1); overflow-wrap: anywhere; }
 .list strong { font-weight: 500; }
-.inspector { width: 340px; flex-shrink: 0; box-sizing: border-box; padding: 20px; border-left: 0.5px solid var(--dsw-alias-border-l2); max-height: clamp(480px, 62vh, 680px); overflow: auto; outline: none; }
+.inspector { width: 340px; flex-shrink: 0; box-sizing: border-box; padding: 20px; border-left: 0.5px solid var(--dsw-alias-border-l2); max-height: clamp(560px, 70vh, 760px); overflow: auto; outline: none; }
+.branch { margin-top: 8px; }
 .inspector header { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .inspector h3 { font-size: 16px; font-weight: 500; margin: 20px 0 12px; overflow-wrap: anywhere; }
 .inspector h4 { font-size: 13px; font-weight: 500; margin: 20px 0 8px; }

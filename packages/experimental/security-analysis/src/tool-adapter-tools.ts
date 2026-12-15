@@ -9,7 +9,7 @@ import { analysisModules, moduleAllowsOperation, type ModuleSelection } from './
 import { canObserve, type SecurityRole } from './workbench/roles.ts'
 import type { SecurityController } from './workbench/controller.ts'
 import { operationSchema } from './workbench/model.ts'
-import { offlineMetadataTools, toolAdapters } from './tool-adapter-catalog.ts'
+import { artifactReaders, offlineMetadataTools, toolAdapters } from './tool-adapter-catalog.ts'
 import { adapterResultPage } from './tool-adapter-results.ts'
 import { parseAdapterParameters } from './tool-adapter-provider.ts'
 import { analysisFailure } from './analysis-failure.ts'
@@ -19,9 +19,11 @@ type AdapterHealth = (adapter: ToolboxAdapter) => ToolboxAdapter['status']
 /** The same operation name may refer to unrelated inputs in different modules. */
 function otherMethods(adapters: ToolboxAdapter[], health: AdapterHealth, selection: ModuleSelection | undefined,
   role: SecurityRole, tool: string, operation: string, environmentId: string) {
+  // Each bundled reader accepts a specific file format, even when the operation name also exists for native binaries.
+  if (artifactReaders.has(tool)) return []
   const peers = analysisModules.filter(module => selection?.modules.includes(module.id) && module.tools.includes(tool))
   return adapters.flatMap((candidate) => {
-    if (candidate.id === tool || candidate.provider !== 'tool-adapter' || candidate.environmentId !== environmentId
+    if (candidate.id === tool || artifactReaders.has(candidate.id) || candidate.provider !== 'tool-adapter' || candidate.environmentId !== environmentId
       || !candidate.operations.includes(operation) || !peers.some(module => module.tools.includes(candidate.id))) return []
     const action = candidate.id + '.' + operation
     if (!moduleAllowsOperation(candidate.provider, action, selection) || !canObserve(role, candidate.provider, action)) return []

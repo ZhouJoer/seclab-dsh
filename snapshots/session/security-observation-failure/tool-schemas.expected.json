@@ -2817,6 +2817,52 @@
         }
       },
       {
+        "name": "security_wasm",
+        "description": "Inspect WebAssembly without execution. Overview lists imports and exports. Functions maps module indices to bodies. Inspect call sites or instruction offsets in one function. Indirect targets remain unresolved. Uses operator configuration and saves evidence. Returns a bounded item page; read further items with security_evidence itemOffset/itemLimit.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "assetId": {
+              "type": "string",
+              "description": "Imported file asset ID."
+            },
+            "operation": {
+              "type": "string",
+              "enum": [
+                "overview",
+                "functions",
+                "calls",
+                "instructions"
+              ]
+            },
+            "fresh": {
+              "type": "boolean",
+              "description": "Repeat measurement after a tool change or for explicit verification. Otherwise an identical request can return saved evidence."
+            },
+            "environmentId": {
+              "type": "string",
+              "description": "Task-authorized environment for this call; cannot override a fixed binding."
+            },
+            "functionIndex": {
+              "type": "integer",
+              "description": "Module function index, including imported functions. Required for calls and instructions."
+            },
+            "offset": {
+              "type": "integer",
+              "description": "Zero-based row in this query. Continue with nextQueryOffset."
+            },
+            "limit": {
+              "type": "integer",
+              "description": "Maximum rows to collect."
+            }
+          },
+          "required": [
+            "assetId",
+            "operation"
+          ]
+        }
+      },
+      {
         "name": "skill",
         "description": "Load the full instructions for a skill. Call it before acting on a task that names or clearly matches a skill in the session skill catalog.",
         "parameters": {

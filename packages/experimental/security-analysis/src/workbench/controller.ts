@@ -15,7 +15,7 @@ import { correctCheckpoint, reviseJudgments } from './judgments.ts'
 import { createRequirements, assertCoverage, handoff, validateSupport } from './acceptance.ts'
 import { dependentIds } from './dependencies.ts'
 import { moduleSelectionSchema, moduleAllowsOperation } from '../analysis-modules.ts'
-import { offlineMetadataTools } from '../tool-adapter-catalog.ts'
+import { artifactReaders, offlineMetadataTools } from '../tool-adapter-catalog.ts'
 import { taskContextSchema, resolveTaskContext, type TaskContext } from '../task-context.ts'
 import {
   engagementSchema,
@@ -2334,7 +2334,7 @@ export class SecurityController {
       }
       let result: AnalysisResult
       try { result = await this.runObserved(sessionId, callId, provider, resolved, context, async () => {
-        if (operation.provider === 'tool-adapter' && operation.operation !== 'apk.inventory'
+        if (operation.provider === 'tool-adapter' && !artifactReaders.has(operation.operation.split('.', 1)[0] ?? '')
           && environment.kind === 'docker' && !environment.externalContainer) {
           await this.environments.get('local').manager.ensureRunning(environment, combined)
           if (environment.containerId) snapshot.containerId = environment.containerId

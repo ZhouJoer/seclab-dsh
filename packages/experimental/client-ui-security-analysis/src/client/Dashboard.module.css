@@ -100,8 +100,21 @@
 @container security-dashboard (max-width: 800px) { .assistant { position: absolute; inset: 0 0 0 auto; z-index: 60; box-shadow: var(--dsw-elevation-prominent); } }
 @container security-dashboard (max-width: 560px) { .main { padding: 16px; } .topbar h1 { font-size: 24px; } .stats { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; } .stats article { padding: 16px; } .panel { padding: 16px; } .filters { flex-direction: column; width: 100%; } .navigation { gap: 0; } .navigation button { padding: 8px 12px; } .root .taskRow { position: relative; flex-wrap: wrap; padding: 16px; margin-bottom: 12px; border: 0.5px solid var(--dsw-alias-border-l2); border-radius: 8px; } .taskRow > .taskIcon { display: none; } .taskText { flex-basis: 100%; } .taskText > span { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; } .detailTabs { gap: 0 20px; flex-wrap: wrap; } .creation { padding: 16px; } .metadata { grid-template-columns: 1fr; } }
 .assistant > header button { font: inherit; border: 0.5px solid var(--dsw-alias-border-l2); border-radius: 8px; padding: 6px 12px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-secondary); cursor: pointer; }
-.progressLauncher { display: flex; gap: 12px; padding: 2px 16px; }
+.progressLauncher {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  padding-block: 2px;
+  padding-inline: max(16px, calc((100% - var(--dsh-chat-content-width, 100%)) / 2));
+  min-width: 0;
+  background: var(--dsw-alias-bg-base);
+}
 .progressLauncher button { display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; color: var(--dsw-alias-label-secondary); padding: 4px 0; font: inherit; font-size: 12px; cursor: pointer; }
+.progressLauncher button:hover { color: var(--dsw-alias-label-primary); }
+.progressLauncher .progressNote { flex: 0 0 100%; min-width: 0; text-align: start; }
+.progressNote > :first-child { flex-shrink: 0; }
+.progressNote > :last-child,.activeTools { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--dsw-alias-label-primary); }
+.activeTools { max-width: 15ch; }
 .countBadge { border-radius: 6px; padding: 1px 6px; background: var(--dsw-alias-bg-module-platform); color: var(--dsw-alias-label-primary); font-variant-numeric: tabular-nums; font-weight: 600; }
 .runningDot { width: 6px; height: 6px; border-radius: 50%; corner-shape: round; background: var(--dsw-alias-link); }
 .progressDock { height: 100%; min-height: 0; display: flex; flex-direction: column; font-size: 13px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); }

@@ -1,6 +1,8 @@
-# Native binary analysis
+# Native binary and WebAssembly analysis
 
 This method needs reverse.native. Respect explicit operator preferences and report any failure or coverage gap before changing methods. Without a preference, choose by operation and expected reuse. A loaded skill or earlier choice sets no priority. Read security_capabilities only for missing routing information, searching by operation if needed.
+
+For a WebAssembly core module, use security_wasm overview for imports and exports or functions for the module index of each body. Pass functionIndex to calls or instructions. Imported functions have no local body. Indirect calls leave the target unresolved. A trace describes only the exercised input and path. Before generalizing, check which alternatives that observation distinguishes.
 
 Use security_radare2 for metadata, local disassembly or a batch of known queries, security_r2ghidra for pseudocode at one known function, and security_ghidra_headless for related functions and references that benefit from a shared analysis project. Ghidra Headless incurs initial import and analysis. Reuse identical analysis settings across queries. A sparse function list or empty references may reflect coverage. If the answer depends on completeness, check the address and scope and consider another compatible analysis before implementing a replacement. Reuse sufficient evidence.
 

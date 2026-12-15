@@ -13,7 +13,8 @@ import { GhidraHeadlessSessions, type GhidraHeadlessOptions } from './ghidra-hea
 import { ghidraAnalysisSchema, resolveGhidraAnalysisProfile } from './ghidra-analysis-profile.ts'
 import { inspectToolbox } from './toolbox.ts'
 import { toolboxCatalog } from './toolbox.ts'
-import { adapterInstallation, staticToolAdapters } from './tool-adapter-catalog.ts'
+import { adapterInstallation, artifactReaders, staticToolAdapters } from './tool-adapter-catalog.ts'
+import { inspectWasm } from './wasm-reader.ts'
 import { adapterProcessFailure, retainAdapterResult } from './tool-adapter-results.ts'
 import { fileAsset } from './workbench/assessment.ts'
 import { isPacketCapture } from './workbench/artifacts.ts'
@@ -50,6 +51,7 @@ interface Radare2Batch {
 }
 const argsSchema = z.object({ seed: z.string().min(1).max(1024).optional(), direction: z.enum(['callers', 'callees']).optional(), maxDepth: count.optional(), address: address.optional(), startAddress: address.optional(), endAddress: address.optional(),
   queries: z.array(batchQuery).min(1).optional(),
+  functionIndex: z.number().int().nonnegative().optional(),
   count: count.optional(), filter: z.string().max(4096).optional(),
   offset: z.number().int().nonnegative().optional(), limit: count.optional(),
   fields: z.array(z.string().regex(/^[a-zA-Z_][a-zA-Z0-9_.-]*$/u)).min(1).max(64).optional(),
@@ -97,6 +99,8 @@ export function parseAdapterParameters(operation: string, parameters: unknown): 
     'analysis.android-callchain': ['evidenceIds', 'seed', 'direction', 'maxDepth'],
     'jadx.decompile': ['className'], 'strings.strings': ['minLength', 'encoding'],
     'objdump.disassemble': ['startAddress', 'endAddress'],
+    'wasm.overview': ['offset', 'limit'], 'wasm.functions': ['offset', 'limit'],
+    'wasm.calls': ['functionIndex', 'offset', 'limit'], 'wasm.instructions': ['functionIndex', 'offset', 'limit'],
     'ghidra-headless.identity': [],
     'ghidra-headless.functions': ['offset', 'limit', 'filter'],
     'ghidra-headless.imports': ['offset', 'limit', 'filter'],
@@ -122,6 +126,8 @@ export function parseAdapterParameters(operation: string, parameters: unknown): 
       parseAdapterParameters('radare2.' + action, inputs)
   }
   if (operation.startsWith('analysis.') && !args.evidenceIds) throw new Error('Analysis requires evidenceIds')
+  if ((operation === 'wasm.calls' || operation === 'wasm.instructions') && args.functionIndex === undefined)
+    throw new HarnessError('Use a module functionIndex from wasm.functions, including the imported function count.', 'INVALID_ARGS')
   if (['analysis.native-xref-paths', 'analysis.android-callchain'].includes(operation) && (!args.seed || !args.direction || !args.maxDepth))
     throw new Error('Graph analysis requires seed, direction and maxDepth')
   if (operation === 'analysis.native-xref-paths') address.parse(args.seed)
@@ -179,6 +185,7 @@ export function adapterArguments(operation: string, parameters: unknown, path: s
     }
     case 'nm': return ['-P', '-n', '--', path]
     case 'apk':
+    case 'wasm':
     case 'analysis': throw new Error('Bundled analysis does not accept external command arguments')
     case 'jadx': throw new Error('JADX execution belongs to the Android provider')
     case 'ghidra-headless': throw new Error('Ghidra execution uses the fixed headless provider')
@@ -368,19 +375,29 @@ export class ToolAdapterProvider implements AnalysisProvider {
     if (adapter.id === 'objdump' && action === 'disassemble' && parameters.startAddress && parameters.endAddress
       && BigInt(parameters.endAddress) - BigInt(parameters.startAddress) > BigInt(context.maxOutputBytes))
       throw new Error('Disassembly range exceeds the configured byte budget')
-    if (!['jadx', 'analysis', 'apk', 'ghidra-headless'].includes(adapter.id)) adapterArguments(request.operation, parameters, 'input')
+    if (adapter.id === 'wasm') {
+      const cap = action === 'instructions' ? Math.min(this.limits.maxInstructions, this.limits.maxItems) : this.limits.maxItems
+      parameters.offset ??= 0
+      parameters.limit = Math.min(parameters.limit ?? cap, cap)
+    }
+    if (!artifactReaders.has(adapter.id) && !['jadx', 'analysis', 'ghidra-headless'].includes(adapter.id))
+      adapterArguments(request.operation, parameters, 'input')
     return { ...request, impact: 'observe', parameters: z.record(z.string(), z.json()).parse(parameters) }
   }
   async run(request: AnalysisOperation, context: AnalysisContext): Promise<AnalysisResult> {
-    const { adapter } = operationParts(request.operation)
-    if (adapter.id === 'apk') {
+    const { adapter, action } = operationParts(request.operation)
+    if (artifactReaders.has(adapter.id)) {
       const asset = fileAsset(context.asset)
-      const inventory = await apkInventory(await context.artifacts.read(asset.artifact), this.limits.maxItems)
-      const retained = retainAdapterResult({ format: 'security-tool-result-v1', tool: 'apk', operation: request.operation,
-        environmentId: context.environment.id, toolVersion: 'dsh-apk-inventory-v1', inputSha256: asset.artifact.sha256,
-        items: inventory.entries, raw: null, diagnostics: '', incomplete: inventory.incomplete }, context.maxOutputBytes)
-      return { ...retained, mediaType: 'application/json', summary: 'APK member inventory',
-        toolVersion: 'dsh-apk-inventory-v1', method: 'static', observationKind: 'inventory' }
+      const bytes = await context.artifacts.read(asset.artifact)
+      context.signal.throwIfAborted()
+      const inventory = adapter.id === 'wasm' ? inspectWasm(bytes, request) : await apkInventory(bytes, this.limits.maxItems)
+      const toolVersion = adapter.id === 'wasm' ? 'dsh-wasm-inventory-v1' : 'dsh-apk-inventory-v1'
+      const retained = retainAdapterResult({ format: 'security-tool-result-v1', tool: adapter.id, operation: request.operation,
+        environmentId: context.environment.id, toolVersion, inputSha256: asset.artifact.sha256,
+        items: inventory.entries, raw: 'coverage' in inventory ? inventory.coverage : null,
+        diagnostics: '', incomplete: inventory.incomplete }, context.maxOutputBytes)
+      const summary = adapter.id === 'wasm' ? 'WebAssembly ' + action : 'APK member inventory'
+      return { ...retained, mediaType: 'application/json', summary, toolVersion, method: 'static', observationKind: 'inventory' }
     }
     if (adapter.id === 'analysis') return runReverseAnalysis(this.ctx, request, context, this.limits.maxItems, this.limits.graceMs)
     if (adapter.id === 'ghidra-headless') {

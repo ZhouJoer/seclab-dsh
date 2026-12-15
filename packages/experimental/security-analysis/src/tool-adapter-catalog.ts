@@ -4,11 +4,21 @@ import type { ToolboxInventory } from './toolbox-types.ts'
 import type { SecurityEnvironment } from './workbench/providers.ts'
 
 /** Read-only file metadata adapters eligible for task placement and exact historical reuse. */
-export const offlineMetadataTools: ReadonlySet<string> = new Set(['file', 'strings', 'readelf', 'nm', 'apk'])
+export const offlineMetadataTools: ReadonlySet<string> = new Set(['file', 'strings', 'readelf', 'nm', 'apk', 'wasm'])
+
+/** Bundled readers operate on immutable artifacts without starting an environment or probing a launcher. */
+export const artifactReaders: ReadonlySet<string> = new Set(['apk', 'wasm'])
 
 /** Each adapter accepts task parameters, never an executable or command program. */
 export const staticToolAdapters = [
   { id: 'apk', operations: ['inventory'], description: 'List bounded APK members without extracting them.', parameters: {} },
+  { id: 'wasm', operations: ['overview', 'functions', 'calls', 'instructions'],
+    description: 'Inspect WebAssembly without execution. Overview lists imports and exports. Functions maps module indices to bodies. Inspect call sites or instruction offsets in one function. Indirect targets remain unresolved.',
+    parameters: {
+      functionIndex: { type: 'integer', description: 'Module function index, including imported functions. Required for calls and instructions.' },
+      offset: { type: 'integer', description: 'Zero-based row in this query. Continue with nextQueryOffset.' },
+      limit: { type: 'integer', description: 'Maximum rows to collect.' },
+    } },
   { id: 'analysis', operations: ['android-fingerprint', 'android-api', 'kotlin-names', 'native-triage', 'native-xref-paths', 'android-callchain'],
     description: 'Derive located candidates from saved same-asset adapter evidence using bundled scripts.',
     parameters: { evidenceIds: { type: 'array', items: { type: 'string' }, required: true },
@@ -85,8 +95,8 @@ export interface ToolAdapterDefinition {
 export const toolAdapters = [
   ...staticToolAdapters.map(adapter => ({ ...adapter, toolName: 'security_' + adapter.id.replaceAll('-', '_'), provider: 'tool-adapter' as const,
     bindingId: adapter.id === 'r2ghidra' ? 'radare2' : adapter.id === 'analysis' ? 'python' : adapter.id,
-    installationIds: adapter.id === 'apk' ? [] : [adapter.id === 'r2ghidra' ? 'radare2' : adapter.id === 'analysis' ? 'python' : adapter.id],
-    probeIds: adapter.id === 'apk' ? [] : adapter.id === 'analysis' ? ['python'] : adapter.id === 'r2ghidra' ? ['radare2', 'r2ghidra'] : [adapter.id],
+    installationIds: artifactReaders.has(adapter.id) ? [] : [adapter.id === 'r2ghidra' ? 'radare2' : adapter.id === 'analysis' ? 'python' : adapter.id],
+    probeIds: artifactReaders.has(adapter.id) ? [] : adapter.id === 'analysis' ? ['python'] : adapter.id === 'r2ghidra' ? ['radare2', 'r2ghidra'] : [adapter.id],
     environmentKinds: ['local', 'docker'] as const, requiresDevice: false })),
   { id: 'adb', toolName: 'security_adb', provider: 'android', bindingId: 'adb',
     operations: ['device', 'packages', 'package-info'],
@@ -209,6 +219,7 @@ export function canUseAdapter(role: string, operation: string): boolean {
   if (!tool || !tool.operations.some(item => item === action) || ['researcher', 'reviewer'].includes(role)) return false
   if (id === 'packet-capture' || id === 'apk' || id === 'analysis') return role !== 'web-analyst' || id === 'packet-capture'
   if (role === 'web-analyst') return id === 'tshark'
+  if (role === 'reconnaissance' && id === 'wasm') return action === 'overview' || action === 'functions'
   if (id === 'adb') return true
   if (role !== 'reconnaissance') return true
   return id === 'tshark' || ['identity', 'headers', 'sections', 'symbols', 'dynamic', 'functions', 'imports', 'exports', 'strings'].includes(action ?? '')

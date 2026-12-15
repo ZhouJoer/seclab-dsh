@@ -14,6 +14,16 @@ export const adapterResultSchema = z.object({ format: z.literal('security-tool-r
 /** Parsed retained adapter output. */
 export type AdapterResult = z.infer<typeof adapterResultSchema>
 
+const wasmCoverage = z.object({ importedFunctions: z.number().int().nonnegative(), definedFunctions: z.number().int().nonnegative(),
+  total: z.number().int().nonnegative(), offset: z.number().int().nonnegative() })
+
+function wasmReceipt(result: AdapterResult) {
+  if (result.tool !== 'wasm') return {}
+  const coverage = wasmCoverage.parse(result.raw)
+  const next = coverage.offset + result.items.length
+  return { coverage, nextQueryOffset: result.items.length && next < coverage.total ? next : null }
+}
+
 function readResult(bytes: Uint8Array): AdapterResult {
   return adapterResultSchema.parse(JSON.parse(Buffer.from(bytes).toString('utf8')))
 }
@@ -133,6 +143,7 @@ export function adapterResultPage(bytes: Uint8Array, evidenceId: string, offset:
   if (offset > result.items.length) throw new Error('Item offset exceeds the retained result')
   const nextOffset = (count: number) => offset + count < result.items.length ? offset + count : null
   const page = { evidenceId, tool: result.tool, operation: result.operation, incomplete: result.incomplete,
+    ...wasmReceipt(result),
     ...(result.tool === 'ghidra-headless' ? ghidraReceipt(result, source) : {}),
     ...(result.tool !== 'ghidra-headless' && source === 'saved-evidence'
       ? { source, environmentId: result.environmentId, toolVersion: result.toolVersion } : {}),
@@ -140,6 +151,7 @@ export function adapterResultPage(bytes: Uint8Array, evidenceId: string, offset:
     total: result.items.length, items: [] as JsonValue[], nextItemOffset: nextOffset(0),
     detail: result.tool === 'ghidra-headless' ? 'nextItemOffset reads saved items. nextQueryOffset continues the same Ghidra query.'
       : 'Read raw evidence by byte offset for complete retained output and diagnostics.' }
+  if (result.tool === 'wasm') page.detail = 'nextItemOffset reads saved rows. nextQueryOffset continues this query at offset.'
   if (page.analysisSummary && Buffer.byteLength(JSON.stringify(page)) > maxBytes) page.analysisSummary = 'omitted-for-budget'
   const candidates = result.items.slice(offset, offset + limit)
   page.items = fitAdapterItems(candidates, maxBytes - Buffer.byteLength(JSON.stringify(page)), nextOffset)

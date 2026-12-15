@@ -1,7 +1,7 @@
 /** Investigation cards preserve the meaning and uncertainty of saved records. @module */
 import { expect, it } from 'vitest'
 import { recordSchema } from '@deepseek-ai/dsh-experimental-security-analysis/src/workbench/model.ts'
-import { investigation } from '../src/client/investigation.ts'
+import { investigation, investigationBranch } from '../src/client/investigation.ts'
 import { investigationFixture, inventoryFixture } from './investigation-fixture.client.ts'
 
 it('derives cards and structural edges from recorded references, not time or shared assets', () => {
@@ -16,7 +16,8 @@ it('derives cards and structural edges from recorded references, not time or sha
     expect.objectContaining({ source: 'asset:input', target: 'check:read', relation: 'graphExamines' }),
     expect.objectContaining({ source: 'asset:input', target: 'check:verify', relation: 'graphExamines' }),
     expect.objectContaining({ source: 'check:read', target: 'check:verify', relation: 'graphDepends' }),
-    expect.objectContaining({ source: 'check:read', target: 'finding:finding', relation: 'graphBasis' }),
+    expect.objectContaining({ source: 'check:read', target: 'finding:finding', relation: 'graphBasis', evidenceIds: ['source'] }),
+    expect.objectContaining({ source: 'finding:finding', target: 'checkpoint:second', relation: 'graphCitedFinding' }),
   ]))
   const finding = graph.cards.find(card => card.id === 'finding:finding')!
   expect(finding).toMatchObject({ title: 'Missing ownership check', state: 'suspected' })
@@ -131,4 +132,33 @@ it('keeps shared evidence distinct from check dependencies and separates directi
   const outcome = graph.cards.find(card => card.id === 'engagement:project')!
   expect(outcome.results.map(row => row.check?.id)).toEqual(['check:check-0', 'check:check-1'])
   expect(graph.missing.size).toBe(0)
+})
+
+it('keeps original citations when shared observations collapse onto the same material', () => {
+  const view = inventoryFixture(true)
+  const first = view.records.find(row => row.kind === 'evidence')!
+  const checkpoint = view.records.find(row => row.kind === 'checkpoint' && row.value.id === 'last')
+  if (checkpoint?.kind !== 'checkpoint') throw new Error('Missing checkpoint')
+  checkpoint.value.evidenceIds.push('other')
+  const other = recordSchema.parse({ ...first, value: { ...first.value, id: 'other' } })
+  const updated = { ...view, records: [...view.records, other] }
+  const graph = investigation(updated, [], { groupShared: true })
+  expect(graph.cards.some(card => card.record.kind === 'evidence')).toBe(false)
+  expect(graph.cards.find(card => card.id === 'asset:catalog')?.counts.observations).toBe(2)
+  const citations = graph.edges.filter(edge => edge.source === 'asset:catalog' && edge.target === 'checkpoint:last')
+  expect(citations).toMatchObject([{ relation: 'graphBasis', evidenceIds: ['catalog-read', 'other'] }])
+  const focused = investigation(updated, [], { groupShared: true, focus: 'evidence:other' })
+  const branch = investigationBranch(focused.edges, 'evidence:other')
+  expect(branch.cards).toEqual(new Set([
+    'asset:catalog', 'evidence:other', 'checkpoint:last', 'engagement:project',
+  ]))
+  expect(focused.edges.filter(edge => branch.edges.has(edge.id)).map(edge => edge.relation).sort())
+    .toEqual(['graphAtSubmission', 'graphBasis', 'graphSubject'])
+  expect(graph.missing.size).toBe(0)
+})
+
+it('follows both directions through a focused record without collecting siblings of its sources', () => {
+  const graph = investigation(investigationFixture())
+  const branch = investigationBranch(graph.edges, 'finding:finding')
+  expect(branch.cards).toEqual(new Set(['asset:input', 'check:read', 'finding:finding', 'checkpoint:second']))
 })

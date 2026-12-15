@@ -101,6 +101,8 @@ export interface InvestigationEdge {
   source: string
   target: string
   relation: SecurityKey
+  /** Exact observations represented by this link, including those folded into a source card. */
+  evidenceIds: string[]
 }
 /** Complete project projection, including unresolved references for detail readers. */
 export interface Investigation {
@@ -112,6 +114,33 @@ export interface Investigation {
 }
 
 const key = (kind: string, id: string) => `${kind}:${id}`
+
+/** Follow the selected record to its sources and to its consumers, without crossing into sibling work.
+ * @param edges - directed references in the project.
+ * @param focus - card selected as the root.
+ * @returns upstream and downstream cards and only the links traversed in those directions.
+ */
+export function investigationBranch(edges: readonly InvestigationEdge[], focus: string) {
+  const cards = new Set([focus])
+  const traversed = new Set<string>()
+  for (const direction of ['source', 'target'] as const) {
+    const links = new Map<string, InvestigationEdge[]>()
+    for (const edge of edges) {
+      const from = edge[direction]
+      const group = links.get(from) ?? []
+      group.push(edge)
+      links.set(from, group)
+    }
+    const visited = new Set([focus])
+    for (const id of visited) for (const edge of links.get(id) ?? []) {
+      const next = direction === 'source' ? edge.target : edge.source
+      traversed.add(edge.id)
+      visited.add(next)
+      cards.add(next)
+    }
+  }
+  return { cards, edges: traversed }
+}
 
 /** Read one record's display fields without deriving relationships from order.
  * @param record - committed domain record.
@@ -160,6 +189,10 @@ function itemOf(record: GraphRecord, view: WorkbenchView): InvestigationItem | u
     case 'evidence': {
       const value = record.value
       title = value.title; summary = value.summary
+      if (value.provider === 'tool-adapter' && title === value.provider + ' ' + value.operation) {
+        const location = value.request.address ?? value.request.className ?? value.request.path
+        title = typeof location === 'string' ? value.operation + ' · ' + location : value.operation
+      }
       state = value.failure ? 'failed' : value.incomplete ? 'incomplete' : undefined
       attention = Boolean(value.failure || value.incomplete)
       break
@@ -192,9 +225,11 @@ function itemOf(record: GraphRecord, view: WorkbenchView): InvestigationItem | u
 /** Project one committed revision onto cards, their folded records and structural relations.
  * @param view - one committed project revision.
  * @param usage - tool counts for each direction when live activity is available.
+ * @param display - group shared observations under their material while keeping a focused observation distinct.
  * @returns stable cards, card-level references, missing-reference counts and the current research direction.
  */
-export function investigation(view: WorkbenchView, usage: readonly SecurityToolUsage[] = []): Investigation {
+export function investigation(view: WorkbenchView, usage: readonly SecurityToolUsage[] = [],
+  display: { groupShared?: boolean; focus?: string } = {}): Investigation {
   const checklist = new Map(requirementProgress(view).map(row => [row.checkId, row]))
   const runningDirections = new Set(usage.filter(row => row.running > 0).map(row => row.checkpointId))
   const items = new Map<string, InvestigationItem>()
@@ -306,8 +341,13 @@ export function investigation(view: WorkbenchView, usage: readonly SecurityToolU
     if (record.kind !== 'evidence') continue
     const id = key('evidence', record.value.id)
     if (!items.has(id)) continue
-    if (shared.has(record.value.id)) {
+    if (display.focus === id) {
       ownerOf.set(id, id)
+      continue
+    }
+    if (shared.has(record.value.id)) {
+      const material = key('asset', topAsset(record.value.assetId))
+      ownerOf.set(id, display.groupShared && has(material) ? material : id)
       continue
     }
     const owner = evidenceOwner(view, record.value, planCheck, ownerOf, topAsset)
@@ -346,15 +386,16 @@ export function investigation(view: WorkbenchView, usage: readonly SecurityToolU
     card.running = card.running || item.running
   }
   for (const card of cards) card.members.sort((a, b) => createdAtOf(a) - createdAtOf(b) || a.id.localeCompare(b.id))
-  const seen = new Set<string>()
-  const edges: InvestigationEdge[] = []
-  const link = (owner: string, source: string, target: string, relation: SecurityKey) => {
+  const edges = new Map<string, InvestigationEdge>()
+  const link = (owner: string, source: string, target: string, relation: SecurityKey, evidenceId?: string) => {
     const from = cardOf.get(source)
     const to = cardOf.get(target)
     if (!from || !to) { missing.set(owner, (missing.get(owner) ?? 0) + 1); return }
     const id = JSON.stringify([source, target, relation])
-    if (source === target || seen.has(id)) return
-    seen.add(id); edges.push({ id, source, target, relation })
+    if (source === target) return
+    const edge: InvestigationEdge = edges.get(id) ?? { id, source, target, relation, evidenceIds: [] }
+    if (evidenceId && !edge.evidenceIds.includes(evidenceId)) edge.evidenceIds.push(evidenceId)
+    edges.set(id, edge)
   }
   const evidenceCheck = (evidenceId: string): string | undefined => {
     const record = view.records.find(item => item.kind === 'evidence' && item.value.id === evidenceId)
@@ -366,7 +407,9 @@ export function investigation(view: WorkbenchView, usage: readonly SecurityToolU
   const cite = (card: InvestigationCard, ids: readonly string[], primary?: string) => {
     for (const id of new Set(ids)) {
       const source = ownerOf.get(key('evidence', id)) ?? key('evidence', id)
-      if (source !== primary && source !== card.id) link(card.id, source, card.id, 'graphBasis')
+      if (source === card.id) continue
+      const primaryRelation = card.record.kind === 'checkpoint' ? 'graphProgress' : 'graphSubmitted'
+      link(card.id, source, card.id, source === primary ? primaryRelation : 'graphBasis', id)
     }
   }
   for (const card of cards) {
@@ -395,6 +438,7 @@ export function investigation(view: WorkbenchView, usage: readonly SecurityToolU
       const origin = checkId && key('check', checkId)
       if (origin) link(card.id, origin, card.id, 'graphProgress')
       if (previousCheckpointId) link(card.id, key('checkpoint', previousCheckpointId), card.id, 'graphNextDirection')
+      for (const finding of record.value.findings) link(card.id, key('finding', finding.id), card.id, 'graphCitedFinding')
       cite(card, evidenceIds, origin)
     } else if (record.kind === 'evidence') {
       link(card.id, key('asset', topAsset(record.value.assetId)), card.id, 'graphSubject')
@@ -409,22 +453,22 @@ export function investigation(view: WorkbenchView, usage: readonly SecurityToolU
       for (const reference of judgmentReferences(record.value)) {
         const related = ownerOf.get(key(reference.kind, reference.id)) ?? key(reference.kind, reference.id)
         if (reference.outgoing) link(card.id, card.id, related, reference.relation)
-        else link(card.id, related, card.id, reference.relation)
+        else link(card.id, related, card.id, reference.relation, reference.kind === 'evidence' ? reference.id : undefined)
       }
     } else if (record.kind === 'finding') {
-      const checks = [...new Set(record.value.evidenceIds.flatMap((id) => {
+      let hasBasis = false
+      for (const id of new Set(record.value.evidenceIds)) {
         const checkId = evidenceCheck(id)
-        return checkId !== undefined ? [checkId] : []
-      }))]
-      if (checks.length) for (const id of checks) link(card.id, key('check', id), card.id, 'graphBasis')
-      else link(card.id, key('asset', topAsset(record.value.assetId)), card.id, 'graphSubject')
-      for (const id of record.value.evidenceIds)
-        if (evidenceCheck(id) === undefined && !view.records.some(item => item.kind === 'evidence' && item.value.id === id))
-          missing.set(card.id, (missing.get(card.id) ?? 0) + 1)
+        const source = checkId === undefined ? ownerOf.get(key('evidence', id)) : key('check', checkId)
+        if (source === card.id) continue
+        if (source) hasBasis = true
+        link(card.id, source ?? key('evidence', id), card.id, 'graphBasis', id)
+      }
+      if (!hasBasis) link(card.id, key('asset', topAsset(record.value.assetId)), card.id, 'graphSubject')
     }
   }
   for (const card of cards) if (missing.has(card.id)) card.attention = true
-  return { cards, edges, missing, direction }
+  return { cards, edges: [...edges.values()], missing, direction }
 }
 
 /** Resolve the card that owns one observation, by its strongest recorded association.

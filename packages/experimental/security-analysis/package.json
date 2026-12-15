@@ -143,6 +143,7 @@
     "parse5": "^8.0.1",
     "tough-cookie": "^6.0.1",
     "undici": "^8.10.0",
+    "wasmparser": "5.12.0",
     "yauzl": "^3.4.0",
     "zod": "^4.4.3",
     "@deepseek-ai/dsh-atomic-write": "workspace:*",

@@ -8,6 +8,7 @@ import { discoverTools, orderTools, parseToolDefinition, parseToolPack } from '.
 import { probeArguments, probeIdentity } from '../src/tool-probes.ts'
 const roots: string[] = []
 it.each([
+  ['WebAssembly module inventory', 'wasm'], ['security_wasm', 'wasm'],
   ['逆向', 'radare2'], ['reverse', 'radare2'], ['web', 'curl'], ['HTTP', 'curl'],
   ['IoT', 'tshark'], ['物联网', 'tshark'], ['MQTT', 'tshark'], ['pcapng', 'tshark'],
   ['BLE', 'tshark'], ['Wi-Fi', 'tshark'], ['bluetooth', 'tshark'],

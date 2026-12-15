@@ -6,7 +6,7 @@ const recipes: Readonly<Record<string, string>> = {
   adb: 'android-platform-tools', fastboot: 'android-platform-tools', tshark: 'wireshark', capinfos: 'wireshark',
   mitmdump: 'mitmproxy', nmap: 'nmap',
 }
-const adapters = new Set(['apk', 'analysis', 'packet-capture', 'radare2', 'r2ghidra', 'tshark', 'jadx', 'file',
+const adapters = new Set(['apk', 'wasm', 'analysis', 'packet-capture', 'radare2', 'r2ghidra', 'tshark', 'jadx', 'file',
   'strings', 'readelf', 'objdump', 'nm', 'ghidra-headless', 'adb'])
 const manual = new Set(['hopper', 'ida', 'kuna', 'jeb'])
 

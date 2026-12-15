@@ -10,6 +10,23 @@ import { toolAdapters } from '@deepseek-ai/dsh-experimental-security-analysis/sr
 import { zh } from '../src/client/locales.ts'
 
 afterEach(cleanup)
+it.each([
+  ['security_checkpoint', { committed: true }, 'Compared'],
+  ['security_checkpoint', { status: 'saved', checkpoint: { summary: 'Pending comparison' } }, 'Pending comparison'],
+  ['security_progress', { committed: true }, 'Compared'],
+  ['security_progress', { committed: false }, ''],
+] as const)('shows only accepted %s progress for %o', (name, receipt, summary) => {
+  const argsRaw = JSON.stringify({ summary: 'Compared' })
+  const block: ToolResultNode = { kind: 'tool-result', seq: 1, time: 1, callId: 'progress', name,
+    args: PartialArguments.fromText(argsRaw), call: { name, argsRaw }, callTime: 0, isError: !summary, subCalls: [],
+    content: [{ type: 'text', text: JSON.stringify(receipt) }] }
+  const props = { phase: 'result', block, callId: 'progress', toolName: name, t: makeTranslate(zh) } as Parameters<typeof SecurityToolRow>[0]
+  const view = render(<SecurityToolRow {...props} />)
+  expect(securityToolNames).toContain(name)
+  expect(view.getByText(name === 'security_checkpoint' ? zh.toolCheckpoint : zh.toolProgress)).toBeTruthy()
+  if (summary) expect(view.getByText(summary)).toBeTruthy()
+  if (summary !== 'Compared') expect(view.queryByText('Compared')).toBeNull()
+})
 it('registers a tool card for every declared semantic adapter', () => {
   const names: readonly string[] = securityToolNames
   expect(toolAdapters.filter(adapter => !names.includes(adapter.toolName))).toEqual([])

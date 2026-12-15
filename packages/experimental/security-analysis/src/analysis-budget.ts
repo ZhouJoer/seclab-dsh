@@ -46,6 +46,8 @@ interface TurnBudget {
   rejected?: { fingerprint: string; count: number }
   lastScheduledHint?: string
   lastReviewNotes?: string
+  checkpointSaved?: boolean
+  sourceNotices?: Set<string>
   baseline?: Set<string>
   compared?: Set<string>
   /** Undefined until the current step returns its first tool result. */
@@ -69,14 +71,26 @@ function investigationProgress(view: WorkbenchView) {
   const checks = view.records.filter(item => item.kind === 'check').map(item => item.value)
   const cited = new Map(checks.filter(check => check.status === 'completed')
     .flatMap(check => check.evidenceIds.map(id => [id, check.id] as const)))
-  const complete = new Set<string>(view.records.flatMap(item => item.kind === 'evidence'
-    && !item.value.incomplete && !item.value.failure ? [item.value.id] : []))
+  const sources = new Map<string, string>()
+  for (const row of view.records) {
+    if (row.kind !== 'evidence' || row.value.incomplete || row.value.failure) continue
+    const { sessionId, callId } = row.value.source
+    sources.set(row.value.id, JSON.stringify([sessionId, callId]))
+  }
+  const complete = new Set(sources.keys())
   const supported = new Set([...cited.keys()].filter(id => complete.has(id)))
   const recorded = new Set([...supported, ...view.records.flatMap(item =>
     item.kind === 'finding' || item.kind === 'plan' ? [item.value.id] : [])])
   const requirements = requirementProgress(view)
   for (const item of requirements) if (item.state === 'passed') recorded.add(item.checkId)
   if (current?.checkId) recorded.add(JSON.stringify([current.checkId, current.summary, current.next]))
+  const linked = new Set<string>()
+  for (const id of current?.evidenceIds ?? []) {
+    const source = sources.get(id)
+    if (source) linked.add(source)
+  }
+  for (const note of current?.observations ?? []) linked.add(JSON.stringify([note.sessionId, note.callId]))
+  for (const source of linked) recorded.add(source)
   for (const row of view.records) if (row.kind === 'delegation' && row.value.disposition?.decision === 'accepted')
     recorded.add(row.value.id)
   const evidenceId = supported.values().next().value
@@ -84,7 +98,7 @@ function investigationProgress(view: WorkbenchView) {
   const compared = new Set(judgments.flatMap(row => row.status === 'active' && row.comparison
     ? [...row.evidenceIds, ...row.observations.map(note => JSON.stringify([note.sessionId, note.resultSeq]))] : []))
   return { current, checklist: requirements.length > 0, history: view.observationHistory, supported, recorded, complete,
-    judgments, compared,
+    judgments, compared, linked,
     resolvedExample: evidenceId ? { checkId: cited.get(evidenceId), evidenceId } : undefined,
     openCheckId: requirements.length
       ? (requirements.find(item => item.state === 'review') ?? requirements.find(item => item.next && item.state === 'working')
@@ -95,6 +109,21 @@ function investigationProgress(view: WorkbenchView) {
 }
 
 type InvestigationProgress = ReturnType<typeof investigationProgress>
+
+/** Distinct records can quote the same result. Report the limit once per request without requiring a new save. */
+function sourceNotice(review: TurnBudget, { current, linked, checklist }: InvestigationProgress): string | undefined {
+  if (!current || checklist || current.checkId || current.findings.length || !current.summary.trim()) return
+  let notice: string | undefined
+  if (!linked.size) {
+    notice = 'The saved summary has no linked usable source. Keep it provisional. On the next normal save cite existing evidenceIds or a short literal result in observations with callId, scope and unknown. Do not rerun tools just to cite them.'
+  } else if (linked.size === 1 && current.evidenceIds.length + (current.observations?.length ?? 0) > 1) {
+    notice = 'These citations trace to one tool call. Several excerpts do not independently confirm a claim. Limit it to the observed case. Before generalizing, look for a contrasting case or a separate source in existing results.'
+  }
+  if (!notice || review.sourceNotices?.has(notice)) return
+  review.sourceNotices ??= new Set()
+  review.sourceNotices.add(notice)
+  return notice
+}
 
 type ActivitySince = (id: SessionId, checkpoint: SecurityCheckpoint) => ReturnType<SecurityActivityStore['progress']> | undefined
 
@@ -345,6 +374,9 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig, roleOf
         }
       }
     }
+    if (state && !state.closing && !result.isError && (exec.name === 'security_checkpoint'
+      || (exec.name === 'security_command' && closingAction(exec.arguments) === 'checkpoint')
+      || (exec.name === 'premise_check' && savedPremise.safeParse(result.value).success))) state.checkpointSaved = true
     if (state?.closing && !result.isError) {
       const action = exec.name === 'security_command' ? closingAction(exec.arguments) : undefined
       if (exec.name === 'security_progress' || action === 'progress' || action === 'finish') state.progressSaved = true
@@ -390,8 +422,11 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig, roleOf
       if (review.failedBatches === config.analysisReviewFailures) {
         notices.push('Repeated tool failures. Use the returned parameter or status detail. Retry only when the input or blocking condition changes.')
       }
-      if (scheduled && roleOf(agent.id) === 'coordinator') {
-        const current = progress(agent.id)
+      const current = (scheduled || review.checkpointSaved) && roleOf(agent.id) === 'coordinator' ? progress(agent.id) : undefined
+      const source = current && review.checkpointSaved && sourceNotice(review, current)
+      delete review.checkpointSaved
+      if (source) notices.push(source)
+      if (scheduled && current) {
         const newComparison = review.compared && [...current.compared].some(id => !review.compared?.has(id))
         const busy = ctx.jobs.list(agent.id).some(job => job.owner === agent.id
           && (job.status === 'running' || job.status === 'stopping'))
@@ -400,14 +435,15 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig, roleOf
           : stalled && current.checklist ? 'Review the last result against its criterion. If verified, use security_progress now. If it only repeats an observation, identify an alternative explanation and what would distinguish it, or mark the item blocked and switch.'
             : stalled ? 'Use existing results first. If a result contradicts a premise, correct that premise and its dependent conclusions once.'
             + (current.openCheckId ? ' Open criterion: ' + current.openCheckId + '.' : '') : ''
-        if (hint && hint !== review.lastScheduledHint) notices.push(hint)
+        if (!source && hint && hint !== review.lastScheduledHint) notices.push(hint)
         review.lastScheduledHint = hint
-        if (stalled || current.judgments.length) {
+        if (current.judgments.length || (stalled && (current.linked.size || current.checklist || current.history?.observations.length))) {
           const saved = savedNotes(current)
           if (saved && saved !== review.lastReviewNotes) notices.push(saved + laterCalls(agent.id, current))
           review.lastReviewNotes = saved
         }
-        review.baseline = current.recorded
+        review.baseline ??= new Set()
+        for (const id of current.recorded) review.baseline.add(id)
         review.compared ??= new Set()
         for (const source of current.compared) review.compared.add(source)
       }

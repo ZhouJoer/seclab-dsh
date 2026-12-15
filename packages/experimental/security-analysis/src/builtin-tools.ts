@@ -8,6 +8,9 @@ export const builtinToolPack = parseToolPack({
   'label': 'Built-in tools',
   'tools': [
     ...additionalToolDefinitions,
+    { id: 'wasm', label: 'WebAssembly', category: 'reverse', tags: ['wasm', 'webassembly', 'reverse', 'disassemble'], invocation: 'provider',
+      provider: 'tool-adapter', skills: ['security-native'],
+      guide: 'Use security_wasm on an imported core module for static imports, exports, function indices, call sites and instructions.' },
     { id: 'apk', label: 'APK inventory', category: 'reverse', tags: ['android', 'reverse'], invocation: 'provider',
       provider: 'tool-adapter', skills: ['security-android'], guide: 'Use security_apk inventory with an imported APK asset.' },
     { id: 'analysis', label: 'Reverse analysis scripts', category: 'reverse', tags: ['android', 'reverse'], invocation: 'provider',
@@ -958,7 +961,7 @@ On reuse, verify saved file hashes, reread the recipe's applicability, bind the 
     {
       'id': 'reverse',
       'label': 'Reverse engineering / 逆向分析',
-      'toolIds': ['radare2', 'r2ghidra', 'r2pipe', 'capstone', 'pefile', 'ghidra-headless', 'gdb', 'rizin', 'unicorn', 'frida', 'jadx', 'readelf', 'objdump', 'nm', 'strings'],
+      'toolIds': ['radare2', 'r2ghidra', 'r2pipe', 'capstone', 'pefile', 'ghidra-headless', 'gdb', 'rizin', 'unicorn', 'frida', 'jadx', 'readelf', 'objdump', 'nm', 'strings', 'wasm'],
     },
     {
       'id': 'mining',

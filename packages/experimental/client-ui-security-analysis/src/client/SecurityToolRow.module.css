@@ -6,6 +6,8 @@
   padding: 0.4rem 0.65rem;
 }
 
+.row > span { min-width: 0; overflow-wrap: anywhere; }
+
 .row details {
   flex-basis: 100%;
 }

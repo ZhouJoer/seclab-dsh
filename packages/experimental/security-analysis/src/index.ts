@@ -39,7 +39,7 @@ import type { AnalysisScript } from './analysis-script-types.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { archiveRequestSchema, installWorkspaceArchive } from './workspace-archive.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import type { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionLogOffset, type SessionId } from '@deepseek-ai/dsh-session'
 import type { UserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
@@ -50,12 +50,12 @@ import { DatabaseSync } from 'node:sqlite'
 import { isAbsolute, join } from 'node:path'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { defineTool } from '@deepseek-ai/dsh-tools'
+import { defineTool, type ToolStep } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import { PERSONA_PREFIX_SECTION, PERSONA_SUFFIX_SECTION } from '@deepseek-ai/dsh-system-prompt'
 import type { JobId } from '@deepseek-ai/dsh-jobs'
-import type {} from '@deepseek-ai/dsh-session-query'
+import type { SessionObservation } from '@deepseek-ai/dsh-session-query'
 import { analysisCallPage, analysisLog } from './analysis-log.ts'
 import { isSecurityBrowserTool } from './browser-tools.ts'
 import { installAnalysisBudget, type AnalysisPhase } from './analysis-budget.ts'
@@ -404,6 +404,8 @@ export default class SecurityWorkbench extends TypertRemoteService {
     committed: boolean
     action: Extract<SecurityCommand['action'], { kind: 'create' }> }>()
   private readonly turnBriefs = new Map<SessionId, string>()
+  /** Only the progress reminder is shared by direct calls in one model response. */
+  private readonly collectingSteps = new WeakMap<ToolStep, string>()
   private toolAdapterProvider: ToolAdapterProvider | undefined
   private readonly analysisBudget: ReturnType<typeof installAnalysisBudget>
   private taskSources?: Awaited<ReturnType<typeof installTaskSources>>
@@ -494,9 +496,10 @@ export default class SecurityWorkbench extends TypertRemoteService {
         const controller = await this.ready
         controller.analysisAsset(exec.agent.id, request.assetId)
         using observation = await query.observeSession(exec.agent.id, { signal: exec.signal, projectionMode: 'none' })
-        if (!request.callIds) return json(analysisCallPage(observation.events, observation.inheritedEventCount,
+        const log = await observationEvents(observation)
+        if (!request.callIds) return json(analysisCallPage(log, observation.inheritedEventCount,
           request.offset ?? 0, config.modelResultBytes, request.jobId))
-        const events = analysisLog(observation.events, observation.inheritedEventCount, request.callIds)
+        const events = analysisLog(log, observation.inheritedEventCount, request.callIds)
         const ids = events.filter(event => event.type === 'tool/call').map(event => event.data.callId)
         const record = await controller.captureAnalysis(exec.agent.id, request.assetId, ids,
           Buffer.from(JSON.stringify(events)), exec.signal)
@@ -1215,7 +1218,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
       }
       if (['pwsh', 'bash', 'security_static', 'security_execute', 'security_delegate'].includes(exec.name)
         || adapterToolId(exec.name) || isSecurityBrowserTool(exec.name)) {
-        const reason = this.progressDue(exec.agent)
+        const reason = this.progressDue(exec.agent, exec.parent ? undefined : exec.toolStep)
         if (reason) return { reason, info: { name: 'HarnessError', code: 'ANALYSIS_PROGRESS_DUE' } }
       }
       if (isSecurityBrowserTool(exec.name)) {
@@ -1536,7 +1539,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
       .catch((error: unknown) => { throw analysisFailure(error) })
     return commandReceipt(before, after, Math.floor(this.config.modelResultBytes / 2))
   }
-  private progressDue(agent: Agent): string {
+  private progressDue(agent: Agent, step?: ToolStep): string {
     const binding = this.controller?.binding(agent.id)
     if (!this.controller || !this.activity || binding?.role !== 'coordinator' || this.getAnalysisPhase(agent) !== 'exploring') return ''
     const view = this.controller.view(agent.id)
@@ -1547,9 +1550,13 @@ export default class SecurityWorkbench extends TypertRemoteService {
       return 'Before further collection, use security_command requirements with the original keys in the requested items. Declare actual dependencies.'
     const linked = project.requirements && requirementProgress(view).some(row => row.required && row.state !== 'passed')
     const declared = project.requirements || view.records.some(row => row.kind === 'checkpoint' && row.value.singleObjective)
+    if (declared && step && this.collectingSteps.get(step) === project.id) return ''
     const last = declared && view.records.findLast(row => row.kind === 'checkpoint' && (!linked || row.value.checkId))
     const progress = this.activity.progress(project.id, agent.id, last && last.kind === 'checkpoint' ? last.value : undefined)
-    if (progress.pending < this.config.analysisProgressCalls) return ''
+    if (progress.pending < this.config.analysisProgressCalls) {
+      if (declared && step) this.collectingSteps.set(step, project.id)
+      return ''
+    }
     return 'Research progress has unsaved observations. Before more collection, '
       + (linked ? 'use security_progress on the item you worked on. Cite verified results now. If stalled, name the unresolved assumption and switch to an independent item or a distinguishing check.'
         : declared ? 'save one short checkpoint for the current question or submit the verified result.'
@@ -1838,7 +1845,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
           const query = this.ctx.get('sessionQuery')
           if (!query) throw new Error('Session citation reader is unavailable')
           using observation = await query.observeSession(brandString<SessionId>(sessionId), { signal, projectionMode: 'none' })
-          return resolveCitation(observation.events, observation.inheritedEventCount, observation.header.cwd, reference)
+          return resolveCitation(await observationEvents(observation), observation.inheritedEventCount, observation.header.cwd, reference)
         },
         (sessionId, project) => {
           const agent = this.ctx.agents.get(brandString<SessionId>(sessionId))
@@ -2723,7 +2730,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
       if (!projects.has(projectId)) continue
       try {
         using observed = await query.observeSession(brandString<SessionId>(session), { signal: this.shutdown.signal, projectionMode: 'none' })
-        const usage = projectSkillUsage(observed.events, observed.inheritedEventCount, session, projectId,
+        const usage = projectSkillUsage(await observationEvents(observed), observed.inheritedEventCount, session, projectId,
           projects.size === 1 ? projectId : undefined)
         result.items.push(...usage.items)
         result.unattributedReads += usage.unattributedReads
@@ -3122,3 +3129,8 @@ export type {
   WorkbenchView,
   SecurityRecord,
 } from './workbench/model.ts'
+
+/** Keep captured calls, citations and skill usage at the cursor paired with the observation header. */
+function observationEvents(observation: SessionObservation) {
+  return observation.data.readEvents(SessionLogOffset(0), SessionLogOffset(observation.cursor + 1))
+}

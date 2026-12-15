@@ -15338,6 +15338,9 @@ importers:
       undici:
         specifier: 8.12.4
         version: 8.12.4
+      wasmparser:
+        specifier: 5.12.0
+        version: 5.12.0
       yauzl:
         specifier: ^3.4.0
         version: 3.4.0
@@ -34338,6 +34341,10 @@ packages:
     resolution: {integrity: sha512-o8qghlI8NZHU1lLPrpi2+Uq7abh4GGPpYANlalzWxyWteJOCsr/P+oPBA49TOLu5FTZO4d3F9MnWJfiMo4BkmA==}
     engines: {node: '>=18'}
 
+  wasmparser@5.12.0:
+    resolution: {integrity: sha512-uxR3KA6lh4RlE26qdBIlTyn0UFT+AoqyjX00BQm866x41jUgA+zICrZG1Ob9XZr8rmI4t5nm/q9zGd8/XHQYlw==}
+    hasBin: true
+
   web-namespaces@2.0.1:
     resolution: {integrity: sha512-bKr1DkiNa2krS7qxNtdrtHAmzuYGFQLiQ13TsorsdT6ULTkPLKuu5+GsFpDlg6JFjUTwX2DyhMPG2be8uPrqsQ==}
 
@@ -43065,6 +43072,10 @@ snapshots:
   w3c-xmlserializer@5.0.0:
     dependencies:
       xml-name-validator: 5.0.0
+
+  wasmparser@5.12.0:
+    dependencies:
+      '@types/node': 18.19.130
 
   web-namespaces@2.0.1: {}
 

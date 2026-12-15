@@ -4,8 +4,10 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { afterEach, expect, it, vi } from 'vitest'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import { en as common } from '@deepseek-ai/dsh-client-locale/src/locales/en.ts'
-import { InvestigationGraph, investigationPositions } from '../src/client/InvestigationGraph.tsx'
+import { InvestigationGraph } from '../src/client/InvestigationGraph.tsx'
 import { en } from '../src/client/locales.ts'
+import { investigation } from '../src/client/investigation.ts'
+import { cardSize, connector, investigationPositions } from '../src/client/investigation-layout.ts'
 import { archiveCheckpointFixture, archiveJudgmentFixture, investigationFixture, inventoryFixture } from './investigation-fixture.client.ts'
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
@@ -78,16 +80,32 @@ it('links the cited direction version and keeps the original excerpt when that d
 it('keeps adjacent stages clear of every wrapped column', () => {
   const checks = Array.from({ length: 10 }, (_, index) => `check:${index}`)
   const validation = Array.from({ length: 5 }, (_, index) => `validation:${index}`)
-  const placed = investigationPositions(JSON.stringify({ columns: [['asset:root'], checks, validation, ['outcome']] }))
+  const graph = investigation(investigationFixture())
+  const template = graph.cards.find(card => card.record.kind === 'check')!
+  const placed = investigationPositions([
+    ...graph.cards.filter(card => card.record.kind === 'asset' || card.record.kind === 'finding'),
+    ...checks.map(id => ({ ...template, id })),
+    ...validation.map(id => ({ ...template, id, stage: 'validation' as const })),
+  ], [])
   const points = checks.map(id => placed.get(id)!)
-  expect(new Set(points.map(point => point.x)).size).toBe(3)
-  expect(points[0]!.y + points[3]!.y).toBe(0)
+  expect(new Set(points.map(point => point.x)).size).toBe(2)
+  expect(points[0]!.y + points[4]!.y).toBe(0)
   expect(Math.max(...points.map(point => point.y)) - Math.min(...points.map(point => point.y))).toBeLessThan(600)
-  expect(placed.get('asset:root')).toEqual({ x: 0, y: 0 })
-  const stageStride = placed.get('check:0')!.x - placed.get('asset:root')!.x
-  expect(stageStride).toBeGreaterThan(240)
+  expect(placed.get('asset:input')).toEqual({ x: 0, y: 0 })
+  const stageStride = placed.get('check:0')!.x - placed.get('asset:input')!.x
+  expect(stageStride).toBeGreaterThan(cardSize.width)
   expect(placed.get('validation:0')!.x - placed.get('check:9')!.x).toBe(stageStride)
-  expect(placed.get('outcome')!.x - placed.get('validation:4')!.x).toBe(stageStride)
+  expect(placed.get('finding:finding')!.x - placed.get('validation:4')!.x).toBe(stageStride)
+})
+
+it('places the cited predecessor first and routes same-column links between the facing sides', () => {
+  const graph = investigation(investigationFixture())
+  const placed = investigationPositions(graph.cards.reverse(), graph.edges)
+  const first = placed.get('checkpoint:first')!
+  const last = placed.get('checkpoint:second')!
+  expect(first.y).toBeLessThan(last.y)
+  expect(connector(first, last)).toEqual({ type: 'straight', sourceHandle: 'bottom', targetHandle: 'top' })
+  expect(connector(placed.get('asset:input')!, last).type).toBe('corridor')
 })
 
 it('filters directions by active calls even after a later direction has been saved', () => {
@@ -159,7 +177,7 @@ it('keeps an explicitly focused card visible and explains a binary preview', asy
   await screen.findByText(en.graphBinary)
   fireEvent.click(within(detail).getByRole('button', { name: en.graphFocus }))
   expect(screen.getByRole('button', { name: /Assessment .*Read handler/ })).toBeTruthy()
-  expect(screen.queryByRole('button', { name: /Material.*Invoice service/ })).toBeNull()
+  expect(screen.getByRole('button', { name: /Material.*Invoice service/ })).toBeTruthy()
   fireEvent.keyDown(detail, { key: 'Escape' })
   expect(screen.queryByRole('complementary')).toBeNull()
 })

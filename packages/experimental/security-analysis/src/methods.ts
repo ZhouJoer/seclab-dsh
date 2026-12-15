@@ -21,7 +21,7 @@ function method(name: string, description: string, content: string): SkillDefini
 
 const METHODS: readonly SkillDefinition[] = [
   ...scriptMethods(),
-  method('security-native', 'Use for PE, ELF and native shared-library triage, references and targeted decompilation.', ''),
+  method('security-native', 'Use for PE, ELF and shared libraries, targeted decompilation and static WebAssembly inspection.', ''),
   method(
     'security-investigation',
     'Use for evidence-driven security investigation, tool selection, bounded delegation, and review of findings.',
@@ -29,7 +29,7 @@ const METHODS: readonly SkillDefinition[] = [
 
 Use these methods as guidance for the current question, not a mandatory checklist. Work within the current task scope, available resources, and execution permissions. A skill or delegated assignment grants no additional authority. Stop affected work when the scope is narrowed.
 
-Choose methods from the available material and the unresolved question: security-web for source, captured requests or a permitted running application; security-native for PE, ELF and shared libraries; security-firmware for firmware images and extracted filesystems; security-android for APK, DEX, JAR or an explicitly selected adb environment; security-iot-offline for captures, logs and protocol documents; security-kali for an authorized penetration-testing engagement through a selected Kali environment; security-cve-mining for rediscovering a memory-safety weakness in imported source with sanitizer builds. Combine methods when a data flow crosses components. A role defines responsibility and permissions, not a required sequence of methods. Do not force every task through reconnaissance, analysis, design and runtime validation.
+Choose methods from the available material and the unresolved question: security-web for source, captured requests or a permitted running application; security-native for PE, ELF, shared libraries and WebAssembly; security-firmware for firmware images and extracted filesystems; security-android for APK, DEX, JAR or an explicitly selected adb environment; security-iot-offline for captures, logs and protocol documents; security-kali for an authorized penetration-testing engagement through a selected Kali environment; security-cve-mining for rediscovering a memory-safety weakness in imported source with sanitizer builds. Combine methods when a data flow crosses components. A role defines responsibility and permissions, not a required sequence of methods. Do not force every task through reconnaissance, analysis, design and runtime validation.
 
 For a workspace target, investigate the selected local files directly with native glob, grep and read. A source directory without Git metadata is still usable input. Start with the relevant entry points and trace their data flows; a second checkout, download or whole-repository hash comparison is not a prerequisite. Compare other source versions only when the user includes them in the task, respecting any restrictions on external research.
 
@@ -37,7 +37,7 @@ For uploaded directory snapshots, use the source provider's directory operation 
 
 For archives, list members first and extract only material needed for the current question. Expand extraction when relationships or requested coverage require it. Keep verbose extraction diagnostics in analysisDirectory/outputs/ and return a bounded summary with the log path, exit status and missing members; a long error listing is not useful context. Partial extraction does not establish that every required file is present.
 
-Choose by operation and expected reuse. For native binaries, see security-native. Use security-android for Android and JVM evidence, security-packet-analysis for offline captures, security-mqtt for MQTT captures and security-dynamic for native-process observations. If coverage is insufficient, consider another supported method before writing custom code. Avoid repeating a check that already answers the question.
+Choose by operation and expected reuse. For native binaries and WebAssembly, see security-native. Use security-android for Android and JVM evidence, security-packet-analysis for offline captures, security-mqtt for MQTT captures and security-dynamic for native-process observations. If coverage is insufficient, consider another supported method before writing custom code. Avoid repeating a check that already answers the question.
 
 For each useful lead, distinguish observed facts, a testable hypothesis, plausible alternative explanations, and the evidence that would distinguish them. Choose the smallest appropriate check that can resolve the current uncertainty. Preserve the original observation, target identity, conditions, and limitations with the conclusion.
 
