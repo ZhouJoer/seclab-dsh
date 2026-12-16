@@ -13,21 +13,36 @@ export interface MiningStartProps extends AnalysisStartProps {
 
 /**
  * Compose the mining objective from the submitted source directory and optional leads.
- * The objective states intent only; how to mine is the mining method, which the task's module supplies.
+ * The objective carries the acceptance criterion and the standing constraints the way the
+ * headless benchmark prompt does; the mining method supplied by the task's module owns how to mine.
  * @param t - localized copy.
- * @param fields - source path, fix reference and scope note.
+ * @param fields - source path, fix reference, build hint and scope note.
  * @returns the objective text sent as the first task message.
  */
-export function draftMiningObjective(t: AnalysisStartProps['t'], fields: { sourcePath: string; fixReference: string; scopeNote: string }): string {
+export function draftMiningObjective(t: AnalysisStartProps['t'], fields: { sourcePath: string; fixReference: string; buildHint: string; scopeNote: string }): string {
   const lines = [t('miningObjectiveIntro')]
   if (fields.sourcePath.trim()) lines.push(`${t('miningObjectiveSource')} ${fields.sourcePath.trim()}`)
   if (fields.fixReference.trim()) lines.push(`${t('miningObjectiveFix')} ${fields.fixReference.trim()}`)
+  if (fields.buildHint.trim()) lines.push(`${t('miningObjectiveBuildHint')} ${fields.buildHint.trim()}`)
   if (fields.scopeNote.trim()) lines.push(`${t('miningObjectiveScope')} ${fields.scopeNote.trim()}`)
+  lines.push(t('miningObjectivePlan'), t('miningObjectiveSuccess'), t('miningObjectiveConstraints'))
   return lines.join('\n')
 }
 
 /** The mining method is this task's module; it supplies how to mine so the objective need not. */
 export const MINING_MODULE_SELECTION: ModuleSelection = { mode: 'manual', modules: ['mining'], reason: '' }
+
+/** UI preflight only; the mining provider's host-side path check stays authoritative. */
+function insideRoot(path: string, root: string): boolean {
+  const normalize = (value: string) => {
+    const forward = value.replaceAll('\\', '/')
+    const cased = forward.length > 1 && forward[1] === ':' ? forward.charAt(0).toLowerCase() + forward.slice(1) : forward
+    return cased.replace(/\/+$/u, '')
+  }
+  const target = normalize(path)
+  const base = normalize(root)
+  return target === base || target.startsWith(base + '/')
+}
 
 /**
  * Render the mining form with one required field.
@@ -37,6 +52,7 @@ export function MiningStart(props: MiningStartProps) {
   const { t } = props
   const [sourcePath, setSourcePath] = useState('')
   const [fixReference, setFixReference] = useState('')
+  const [buildHint, setBuildHint] = useState('')
   const [scopeNote, setScopeNote] = useState('')
   const [open, setOpen] = useState(props.defaultOpen === true)
   const [prepared, setPrepared] = useState(false)
@@ -51,7 +67,8 @@ export function MiningStart(props: MiningStartProps) {
   const locked = props.disabled || busy || prepared
   const hasTarget = sourcePath.trim() !== ''
   const cannotStart = props.disabled || busy || prepared || !hasTarget || !environmentId
-  const objective = draftMiningObjective(t, { sourcePath, fixReference, scopeNote })
+  const outsideRoot = dockerish?.cwd !== undefined && hasTarget && !insideRoot(sourcePath.trim(), dockerish.cwd)
+  const objective = draftMiningObjective(t, { sourcePath, fixReference, buildHint, scopeNote })
   const title = sourcePath.trim().split(/[\\/]/).filter(Boolean).at(-1) || t('materialObjective')
   const start = async (sendImmediately: boolean) => {
     setBusy(true); setError('')
@@ -84,11 +101,15 @@ export function MiningStart(props: MiningStartProps) {
           <label className={css.field}>{t('miningFixReference')}
             <input value={fixReference} disabled={locked} onChange={(event) => { setFixReference(event.target.value) }} /></label>
           <p className={css.summaryHint}>{t('miningFixReferenceHint')}</p>
+          <label className={css.field}>{t('miningBuildHint')}
+            <input value={buildHint} disabled={locked} onChange={(event) => { setBuildHint(event.target.value) }} /></label>
+          <p className={css.summaryHint}>{t('miningBuildHintHint')}</p>
           <label className={css.field}>{t('miningScopeNote')}
             <input value={scopeNote} disabled={locked} placeholder={t('miningScopeNoteHint')} onChange={(event) => { setScopeNote(event.target.value) }} /></label>
         </details>
       </fieldset>
       {!dockerish && <p role="alert" className={css.error}>{t('miningNoEnvironment')}</p>}
+      {outsideRoot && <p role="alert" className={css.summaryHint}>{t('miningOutsideRoot')} {dockerish.cwd}</p>}
       {prepared && <p>{t('analysisPrepared')}</p>}
       {!hasTarget && <p className={css.summaryHint}>{t('miningNoTarget')}</p>}
       {error && <p role="alert" className={css.error}>{error}</p>}

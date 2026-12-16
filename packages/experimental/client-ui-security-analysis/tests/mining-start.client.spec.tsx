@@ -7,7 +7,7 @@ import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts
 import { MINING_MODULE_SELECTION, MiningStart, draftMiningObjective } from '../src/client/MiningStart.tsx'
 import { zh } from '../src/client/locales.ts'
 
-const environments = [{ id: 'mining', label: 'Mining sanitizer builds', kind: 'docker' }, { id: 'local', label: 'Local', kind: 'local' }]
+const environments = [{ id: 'mining', label: 'Mining sanitizer builds', kind: 'docker', cwd: 'D:/repo' }, { id: 'local', label: 'Local', kind: 'local' }]
 const actions = () => ({
   prepare: vi.fn<Parameters<typeof MiningStart>[0]['prepare']>(async () => {}), send: vi.fn(async () => {}), continueInChat: vi.fn(), started: vi.fn(),
 })
@@ -43,8 +43,9 @@ it('starts expanded with defaultOpen and drafts the objective from the directory
   expect(screen.queryByText(zh.miningNoTarget)).toBeNull()
   await act(async () => { fireEvent.click(start) })
   const input = acts.prepare.mock.calls[0]![0]
-  // The objective states intent only; without a fix reference nothing claims that one is missing.
-  expect(input.objective).toEqual(`${zh.miningObjectiveIntro}\n${zh.miningObjectiveSource} D:/cve/ndpi/vulnerable`)
+  // The objective carries the acceptance criterion and constraints; without a fix reference nothing claims that one is missing.
+  expect(input.objective).toEqual([zh.miningObjectiveIntro, `${zh.miningObjectiveSource} D:/cve/ndpi/vulnerable`,
+    zh.miningObjectivePlan, zh.miningObjectiveSuccess, zh.miningObjectiveConstraints].join('\n'))
   expect(input.moduleSelection).toEqual(MINING_MODULE_SELECTION)
   expect(acts.send).toHaveBeenCalledWith(input.objective)
 })
@@ -58,8 +59,9 @@ it('names the optional fix reference in the objective without importing it', asy
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: zh.miningStart })) })
   const input = acts.prepare.mock.calls[0]![0]
   expect(input.material).toEqual({ kind: 'path', path: 'D:/cve/ndpi/vulnerable' })
-  expect(input.objective).toEqual(`${zh.miningObjectiveIntro}\n${zh.miningObjectiveSource} D:/cve/ndpi/vulnerable\n` +
-    `${zh.miningObjectiveFix} D:/cve/ndpi/patch.diff\n${zh.miningObjectiveScope} 重点关注 L2TP 解析`)
+  expect(input.objective).toEqual([zh.miningObjectiveIntro, `${zh.miningObjectiveSource} D:/cve/ndpi/vulnerable`,
+    `${zh.miningObjectiveFix} D:/cve/ndpi/patch.diff`, `${zh.miningObjectiveScope} 重点关注 L2TP 解析`,
+    zh.miningObjectivePlan, zh.miningObjectiveSuccess, zh.miningObjectiveConstraints].join('\n'))
 })
 
 it('explains a missing mining environment instead of silently disabling start', async () => {
@@ -70,9 +72,11 @@ it('explains a missing mining environment instead of silently disabling start', 
 
 it('drafts a complete objective from every optional lead', () => {
   const t = makeTranslate(zh, commonZh)
-  const objective = draftMiningObjective(t, { sourcePath: 'D:/src', fixReference: 'D:/fix', scopeNote: 'note' })
+  const objective = draftMiningObjective(t, { sourcePath: 'D:/src', fixReference: 'D:/fix',
+    buildHint: 'cmake -DCMAKE_C_FLAGS=-fsanitize=address', scopeNote: 'note' })
   expect(objective.split('\n')).toEqual([zh.miningObjectiveIntro, `${zh.miningObjectiveSource} D:/src`,
-    `${zh.miningObjectiveFix} D:/fix`, `${zh.miningObjectiveScope} note`])
+    `${zh.miningObjectiveFix} D:/fix`, `${zh.miningObjectiveBuildHint} cmake -DCMAKE_C_FLAGS=-fsanitize=address`,
+    `${zh.miningObjectiveScope} note`, zh.miningObjectivePlan, zh.miningObjectiveSuccess, zh.miningObjectiveConstraints])
 })
 
 it('states that the source is analyzed in place and names the container build constraint', () => {
@@ -80,4 +84,14 @@ it('states that the source is analyzed in place and names the container build co
   expect(screen.getByText(zh.miningSourcePathHint)).toBeDefined()
   expect(screen.getByText(zh.miningMiningRootHint)).toBeDefined()
   expect(screen.queryByRole('button', { name: /上传|upload/iu })).toBeNull()
+})
+
+it('warns when the target sits outside the mining environment working directory without blocking start', async () => {
+  const acts = mount({ defaultOpen: true })
+  fireEvent.change(screen.getByLabelText(zh.miningSourcePath), { target: { value: 'D:/cve/libssh/vulnerable' } })
+  expect(screen.getByRole('alert').textContent).toBe(`${zh.miningOutsideRoot} D:/repo`)
+  const start = screen.getByRole<HTMLButtonElement>('button', { name: zh.miningStart })
+  expect(start.disabled).toBe(false)
+  await act(async () => { fireEvent.click(start) })
+  expect(acts.prepare).toHaveBeenCalledTimes(1)
 })

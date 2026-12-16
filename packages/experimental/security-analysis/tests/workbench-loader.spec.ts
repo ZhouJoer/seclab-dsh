@@ -1233,6 +1233,29 @@ else throw new Error('Unexpected Docker operation: ' + op)
     expect(loaded).toEqual(['security-investigation', 'security-cve-mining'])
   })
 
+  it('templates the four-phase check plan with mining criteria when the mining module is selected', async () => {
+    const { agent, controller } = await load(false, 0, { skills: true })
+    const root = roots[roots.length - 1]!
+    const source = join(root, 'mining-source')
+    await mkdir(source)
+    await writeFile(join(source, 'parse.c'), 'int parse(const char *s) { return s[0]; }\n')
+    const send = operator(controller, agent)
+    await send({ kind: 'create', title: 'Mining task', objective: 'Conduct an authorized vulnerability mining of the task source.',
+      environmentIds: ['local'], maxAttempts: 3, moduleSelection: { mode: 'manual', modules: ['mining'], reason: '' } })
+    await send({ kind: 'import-source', path: source, label: 'Mining source' })
+    const asset = controller.view(agent.id).records.find(item => item.kind === 'asset')!
+    if (asset.kind !== 'asset') throw new Error('Missing source asset')
+    await send({ kind: 'template', assetId: asset.value.id })
+    const checks = controller.view(agent.id).records.filter(item => item.kind === 'check')
+    expect(checks.map(item => item.kind === 'check' ? [item.value.phase, item.value.title] : [])).toEqual([
+      ['recon', 'Inventory the source and the mining environment'],
+      ['surface', 'Map the attack surface and rank the audit queue'],
+      ['assessment', 'Audit the queue and triage candidates'],
+      ['validation', 'Reproduce and validate differentially'],
+    ])
+    expect(JSON.stringify(checks)).toContain('diffcheck.py differential observation')
+  })
+
   it('reuses an explicit skill and restores method instructions after their retained message is compacted', async () => {
     const { agent, controller, model } = await load(false, 0, { skills: true })
     await operator(controller, agent)({ kind: 'create', title: 'Method recovery', objective: 'Inspect input', environmentIds: ['local'], maxAttempts: 3 })

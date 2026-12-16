@@ -131,23 +131,7 @@ Offline material does not authorize discovering, connecting to, replaying traffi
   method(
     'security-cve-mining',
     'Vulnerability rediscovery in C/C++ source: systematic static audit first, then sanitizer builds and differential reproducers in the mining environment; bounded fuzzing only as a supplement.',
-    `# CVE mining
-
-Apply security-investigation to the task's source. The mining task's workspace is the source directory itself: read it in place, and treat it as read-only. The objective is an independently established weakness: a root cause grounded in the code, a reproducer whose behavior distinguishes the claimed defect, and honest limits. A public advisory, CVE identifier or copied exploit text is reference material, never a finding.
-
-When a fix reference is part of the task (a patch file, a second checkout of the fixed tree, or a commit range in the task's history), read the changed code as a lead: reconstruct what invariant the change restores, which inputs reach the changed operation, and what the vulnerable revision allowed. Do not restate the patch as a conclusion; the code path and the trigger must come from the analyzed source itself.
-
-Without a fix reference, audit systematically instead of sampling files at random. First map the attack surface from the build system and the dispatch tables: external entry points, protocol dissectors or message parsers, and the shared memory- and length-handling primitives they call; rank those components by exposure and complexity into a review queue. Then work that queue to completion: run one static-analyzer pass over the source as a mining build step (cppcheck --enable=all over the parsing directories, or clang --analyze on the entry points), read its report in the same turn, combine its warnings with targeted searches for length-versus-consumed-byte confusion, unchecked offsets after pointer arithmetic, allocation-size mismatches and integer narrowing at trust transitions, and read every surviving function completely with its callers. A static-analyzer report dominated by preprocessor or configuration errors (for example #error lines from missing platform defines) is a failed run, not a finding source: rerun it with the project's configure defines or compile database before triaging. Record which candidates you excluded and why; queue coverage, not the number of files opened, is the deliverable of this phase.
-
-For each candidate, name the violated invariant (bounds, lifetime, integer range, type identity, format-string argument match), the exact function and source lines, the reachable input path from an external entry point, and the conditions under which the invariant does not hold. Trace the value through transformations before claiming reachability; a dangerous routine without an external caller is not a finding. Prefer one resolved candidate over several unresolved suspicions.
-
-Construct the smallest reproducer that reaches the candidate code with the violating condition. Build the source under sanitizers through approved mining provider plans: address sanitizer builds with -fno-omit-frame-pointer -g -O1, one buildTag per source variant so a vulnerable and a fixed tree never share outputs. Point sourceDir at the task's own source directory and write {sourceDir} in step arguments; the Host replaces it with the path the container sees, including inside a sh -c command string. Do not copy the tree to a staging directory on the host and compile that copy. Autotools projects run sh autogen.sh and sh ./configure inside a copy under {buildRoot} when they write next to their sources. Validate differentially: the reproducer must fail on the vulnerable build and settle normally on the fixed build; a crash on both is a build or harness defect, not a rediscovery. Record both evidence records. The toolbox image ships /opt/dsh-toolbox/diffcheck.py: one python build step runs the same reproducer under both build roots and records a bounded differential observation; cite it alongside the two run records.
-
-Coverage-guided fuzzing is not an opening move. Start a bounded campaign only when the static audit ends without a verifiable candidate, or the target is a highly stateful parser whose reachable states exceed manual tracing. First select the specific harness and a seed corpus from the audit, submit the campaign as one bounded mining run through an approved plan, and triage any crash back into the static audit. A campaign that finds nothing clears nothing by itself; state the explored surface as a limit.
-
-A sanitizer report establishes a memory-safety violation, not its security impact. State impact separately from the crash: reachable attacker input, affected configuration or platform, and consequences beyond the crash itself where the code shows them. Determine affected conditions from source preconditions, not from advisory text. A non-crashing timeout, an assertion in debug-only code, or a defect unreachable from any external input must be reported with those limits.
-
-Keep every build and run inside approved plans in the mining environment. Reproducers and build outputs belong to the isolated build root; never write into the source tree. Submit plans with security_plan_mining rather than a hand-written plan command; the plan is pending until the operator approves it through the security_execute prompt. Analysis covers the task's registered source only: do not contact vendor infrastructure, attack third-party systems, or attempt disclosure; reporting to any party is the operator's decision. Record the reconstructed weakness as a suspected finding with its evidence chain and request independent review before any confirmed verdict; report unvalidated parts as uncertainty rather than widening the claim.`,
+    '',
   ),
 ]
 
@@ -180,6 +164,21 @@ ${script.example}
   }))
 }
 
+/** Entry methods whose full instructions load from a resource file instead of the inline body. */
+const RESOURCE_BY_METHOD: Record<string, string> = {
+  'security-android': 'android.md',
+  'security-native': 'native.md',
+  'security-kali': 'kali.md',
+  'security-cve-mining': 'cve-mining.md',
+}
+
+/** Routing sentences prepended to entry methods; other methods share the module-check default. */
+const ROUTING_BY_METHOD: Record<string, string> = {
+  'security-investigation': 'Native workspace investigation can start immediately without selecting specialist modules. When a specialist capability is needed, read security_capabilities for the available module IDs and current moduleSelection, then security_help action modules for its command fields. Skill names are not module IDs. In auto mode, select only modules needed for that capability. Manual mode is operator-owned. Delegated agents ask the coordinator for missing modules.\n\n',
+  'security-kali': 'Before any active probing of the target, open the scenario playbook selected from this skill\'s decision table; the playbook owns phase order, tool choices and stop conditions, and its category guides name the registered tools for each job. Environment and target identity checks may precede it.\n\n',
+  'security-cve-mining': 'The playbook below owns phase order, deliverables and stop conditions for this mining task; run its Phase 1 environment and buildability check before substantial reading.\n\n',
+}
+
 /**
  * Register the bundled methods in the calling plugin's skill scope.
  * @param ctx - Plugin context with the skills service declared as an injection.
@@ -200,15 +199,12 @@ export function installSecurityMethods(ctx: Context, active?: readonly string[])
     get: async (candidate, options) => {
       const definition = definitions.find(item => item.name === candidate.name)
       if (!definition) return undefined
-      const resource = definition.name === 'security-android' ? 'android.md' : definition.name === 'security-native' ? 'native.md' : definition.name === 'security-kali' ? 'kali.md' : undefined
+      const resource = RESOURCE_BY_METHOD[definition.name]
       if (resource) return { ...definition,
         resourceBase: { kind: 'directory', path: fileURLToPath(new URL('../resources/skills/', import.meta.url)) },
         content: await readFile(new URL('../resources/skills/' + resource, import.meta.url), { encoding: 'utf8', signal: options.signal }) }
-      const routing = definition.name === 'security-investigation'
-        ? 'Native workspace investigation can start immediately without selecting specialist modules. When a specialist capability is needed, read security_capabilities for the available module IDs and current moduleSelection, then security_help action modules for its command fields. Skill names are not module IDs. In auto mode, select only modules needed for that capability. Manual mode is operator-owned. Delegated agents ask the coordinator for missing modules.\n\n'
-        : definition.name === 'security-kali'
-          ? 'Before any active probing of the target, open the scenario playbook selected from this skill\'s decision table; the playbook owns phase order, tool choices and stop conditions, and its category guides name the registered tools for each job. Environment and target identity checks may precede it.\n\n'
-          : 'Check the active analysis modules before using this method. Explicit skill invocation does not enable tools. In auto mode ask the coordinator to select the relevant module; in manual mode request an operator adjustment.\n\n'
+      const routing = ROUTING_BY_METHOD[definition.name]
+        ?? 'Check the active analysis modules before using this method. Explicit skill invocation does not enable tools. In auto mode ask the coordinator to select the relevant module; in manual mode request an operator adjustment.\n\n'
       return { ...definition, content: routing + definition.content }
     },
   }))

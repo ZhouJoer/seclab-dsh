@@ -33,7 +33,8 @@ export interface WorkbenchConfiguration {
   taskContextMaxBytes: number
   selectedProject?: string
   projects: { id: string; title: string }[]
-  environments: { id: string; kind: 'local' | 'docker' | 'android'; label: string; tools: string[] }[]
+  /** One configured execution environment; `cwd` is its host working directory, which bounds container mining builds. */
+  environments: { id: string; kind: 'local' | 'docker' | 'android'; label: string; tools: string[]; cwd: string }[]
   providers: { id: string; operations: readonly string[] }[]
   knowledgeIntervalMs: number
 }

@@ -31,30 +31,61 @@ Before resolving missing dependencies or unsupported operations, read [on-demand
 exports[`security method skills > discovers summaries and loads the requested instruction bodies > security-cve-mining 1`] = `
 "<skill_content name="security-cve-mining">
 <skill_resources>
-Resources for this skill are managed by provider "security-analysis".
-Load referenced resources only as needed.
+Base directory for this skill: <security-skills>
+Resolve relative paths mentioned by this skill against the base directory before using them. Load referenced resources only as needed.
 </skill_resources>
 
 <skill_instructions>
-Check the active analysis modules before using this method. Explicit skill invocation does not enable tools. In auto mode ask the coordinator to select the relevant module; in manual mode request an operator adjustment.
+# CVE mining playbook
 
-# CVE mining
+Apply security-investigation to the task's source. This playbook owns the phase order, the deliverable of each phase and the stop conditions of a mining task. The mining task's workspace is the source directory itself: read it in place, and treat it as read-only. The objective is an independently established weakness: a root cause grounded in the code, a reproducer whose behavior distinguishes the claimed defect, and honest limits. A public advisory, CVE identifier or copied exploit text is reference material, never a finding.
 
-Apply security-investigation to the task's source. The mining task's workspace is the source directory itself: read it in place, and treat it as read-only. The objective is an independently established weakness: a root cause grounded in the code, a reproducer whose behavior distinguishes the claimed defect, and honest limits. A public advisory, CVE identifier or copied exploit text is reference material, never a finding.
+## Inputs
+
+The task's source directory; the optional fix reference (patch file or fixed-version directory), scope note and build hint; the mining environment with its registered tools; the differential helper /opt/dsh-toolbox/diffcheck.py in the toolbox image.
+
+## Workflow
+
+### Phase 1: environment and buildability check
+
+Probe the mining environment with security_environment before substantial reading. An unavailable environment (for example a Docker daemon that is not running) or a source directory outside the mining environment's working directory blocks the sanitizer-build and reproducer phases specifically. Report the exact blocker and the operator action that resolves it — start the Docker environment, or run the task under a host whose mining environment working directory contains the source — in the visible reply to the operator, record it in a checkpoint, re-probe after each completed audit batch, and keep static work going meanwhile. Identify the build system and the smallest driver that reaches the target code now: the project's own tests and examples are the first candidates, and an operator-supplied build hint overrides discovery. Record the planned sanitizer flags (-fsanitize=address -fno-omit-frame-pointer -g -O1) and one planned buildTag per source variant.
+
+### Phase 2: lead reconstruction or attack-surface queue
 
 When a fix reference is part of the task (a patch file, a second checkout of the fixed tree, or a commit range in the task's history), read the changed code as a lead: reconstruct what invariant the change restores, which inputs reach the changed operation, and what the vulnerable revision allowed. Do not restate the patch as a conclusion; the code path and the trigger must come from the analyzed source itself.
 
-Without a fix reference, audit systematically instead of sampling files at random. First map the attack surface from the build system and the dispatch tables: external entry points, protocol dissectors or message parsers, and the shared memory- and length-handling primitives they call; rank those components by exposure and complexity into a review queue. Then work that queue to completion: run one static-analyzer pass over the source as a mining build step (cppcheck --enable=all over the parsing directories, or clang --analyze on the entry points), read its report in the same turn, combine its warnings with targeted searches for length-versus-consumed-byte confusion, unchecked offsets after pointer arithmetic, allocation-size mismatches and integer narrowing at trust transitions, and read every surviving function completely with its callers. A static-analyzer report dominated by preprocessor or configuration errors (for example #error lines from missing platform defines) is a failed run, not a finding source: rerun it with the project's configure defines or compile database before triaging. Record which candidates you excluded and why; queue coverage, not the number of files opened, is the deliverable of this phase.
+Without a fix reference, audit systematically instead of sampling files at random. First map the attack surface from the build system and the dispatch tables: external entry points, protocol dissectors or message parsers, and the shared memory- and length-handling primitives they call; rank those components by exposure and complexity into a review queue.
+
+### Phase 3: queue audit
+
+Work the queue to completion: run one static-analyzer pass over the source as a mining build step (cppcheck --enable=all over the parsing directories, or clang --analyze on the entry points), read its report in the same turn, combine its warnings with targeted searches for length-versus-consumed-byte confusion, unchecked offsets after pointer arithmetic, allocation-size mismatches and integer narrowing at trust transitions, and read every surviving function completely with its callers. A static-analyzer report dominated by preprocessor or configuration errors (for example #error lines from missing platform defines) is a failed run, not a finding source: rerun it with the project's configure defines or compile database before triaging. Record which candidates you excluded and why; queue coverage, not the number of files opened, is the deliverable of this phase.
+
+Sweep every public function that indexes a collection or compares a position against a count before declaring the queue exhausted: a check of the form i > count admits the equal case and reads or writes one element past the end. Network-facing parsers rank first, but audit library-facing APIs — prompt and callback iteration, option and attribute accessors, exported table lookups — in the same sweep: they are reachable through public entry points with less validation than the network path receives.
+
+### Phase 4: candidate triage
 
 For each candidate, name the violated invariant (bounds, lifetime, integer range, type identity, format-string argument match), the exact function and source lines, the reachable input path from an external entry point, and the conditions under which the invariant does not hold. Trace the value through transformations before claiming reachability; a dangerous routine without an external caller is not a finding. Prefer one resolved candidate over several unresolved suspicions.
 
-Construct the smallest reproducer that reaches the candidate code with the violating condition. Build the source under sanitizers through approved mining provider plans: address sanitizer builds with -fno-omit-frame-pointer -g -O1, one buildTag per source variant so a vulnerable and a fixed tree never share outputs. Point sourceDir at the task's own source directory and write {sourceDir} in step arguments; the Host replaces it with the path the container sees, including inside a sh -c command string. Do not copy the tree to a staging directory on the host and compile that copy. Autotools projects run sh autogen.sh and sh ./configure inside a copy under {buildRoot} when they write next to their sources. Validate differentially: the reproducer must fail on the vulnerable build and settle normally on the fixed build; a crash on both is a build or harness defect, not a rediscovery. Record both evidence records. The toolbox image ships /opt/dsh-toolbox/diffcheck.py: one python build step runs the same reproducer under both build roots and records a bounded differential observation; cite it alongside the two run records.
+### Phase 5: reproducer and differential validation
 
-Coverage-guided fuzzing is not an opening move. Start a bounded campaign only when the static audit ends without a verifiable candidate, or the target is a highly stateful parser whose reachable states exceed manual tracing. First select the specific harness and a seed corpus from the audit, submit the campaign as one bounded mining run through an approved plan, and triage any crash back into the static audit. A campaign that finds nothing clears nothing by itself; state the explored surface as a limit.
+Construct the smallest reproducer that reaches the candidate code with the violating condition. Reproducers and build outputs belong to the isolated build root; never write into the source tree. Build the source under sanitizers through approved mining provider plans: address-sanitizer builds with -fno-omit-frame-pointer -g -O1, one buildTag per source variant so a vulnerable and a fixed tree never share outputs. Point sourceDir at the task's own source directory and write {sourceDir} in step arguments; the Host replaces it with the path the container sees, including inside a sh -c command string. Do not copy the tree to a staging directory on the host and compile that copy. Autotools projects run sh autogen.sh and sh ./configure inside a copy under {buildRoot} when they write next to their sources. Validate differentially: the reproducer must fail on the vulnerable build and settle normally on the fixed build; a crash on both is a build or harness defect, not a rediscovery. Record both evidence records. The toolbox image ships /opt/dsh-toolbox/diffcheck.py: one python build step runs the same reproducer under both build roots and records a bounded differential observation; cite it alongside the two run records.
 
-A sanitizer report establishes a memory-safety violation, not its security impact. State impact separately from the crash: reachable attacker input, affected configuration or platform, and consequences beyond the crash itself where the code shows them. Determine affected conditions from source preconditions, not from advisory text. A non-crashing timeout, an assertion in debug-only code, or a defect unreachable from any external input must be reported with those limits.
+### Phase 6: impact, finding and review
 
-Keep every build and run inside approved plans in the mining environment. Reproducers and build outputs belong to the isolated build root; never write into the source tree. Submit plans with security_plan_mining rather than a hand-written plan command; the plan is pending until the operator approves it through the security_execute prompt. Analysis covers the task's registered source only: do not contact vendor infrastructure, attack third-party systems, or attempt disclosure; reporting to any party is the operator's decision. Record the reconstructed weakness as a suspected finding with its evidence chain and request independent review before any confirmed verdict; report unvalidated parts as uncertainty rather than widening the claim.
+A sanitizer report establishes a memory-safety violation, not its security impact. State impact separately from the crash: reachable attacker input, affected configuration or platform, and consequences beyond the crash itself where the code shows them. Determine affected conditions from source preconditions, not from advisory text. A non-crashing timeout, an assertion in debug-only code, or a defect unreachable from any external input must be reported with those limits. Record the reconstructed weakness as a suspected finding with its evidence chain and request independent review before any confirmed verdict; report unvalidated parts as uncertainty rather than widening the claim.
+
+### Fuzzing supplement
+
+Coverage-guided fuzzing is not an opening move. Start a bounded campaign only when the static audit ends without a verifiable candidate, or the target is a highly stateful parser whose reachable states exceed manual tracing. First select the specific harness and a seed corpus from the audit, submit the campaign as one bounded mining run through an approved plan, and triage any crash back into the queue audit. A campaign that finds nothing clears nothing by itself; state the explored surface as a limit.
+
+## Expected evidence
+
+The environment probe result with its blocker report; the ranked queue and its coverage record; per-candidate triage records with exclusions and reasons; two sanitizer build records with separate buildTags; the reproducer run pair (vulnerable crash, fixed settle) plus the diffcheck.py differential observation; the suspected finding with its evidence chain and the review request.
+
+## Stop when
+
+One candidate is differentially confirmed and recorded as a suspected finding with review requested, or the queue is exhausted with the audited surface and exclusions stated. When an environment blocker prevents the sanitizer phases, the final report states that the validation phase is pending with the exact operator action, and static conclusions stay suspected. Keep every build and run inside approved plans in the mining environment. Submit plans with security_plan_mining rather than a hand-written plan command; the plan is pending until the operator approves it through the security_execute prompt. Analysis covers the task's registered source only: do not contact vendor infrastructure, attack third-party systems, or attempt disclosure; reporting to any party is the operator's decision.
+
 </skill_instructions>
 </skill_content>"
 `;

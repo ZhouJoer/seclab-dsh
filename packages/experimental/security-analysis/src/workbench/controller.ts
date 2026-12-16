@@ -1281,7 +1281,29 @@ export class SecurityController {
           case 'template': {
             const selected = asset(action.assetId)
             const web = 'kind' in selected && (selected.kind === 'web' || selected.kind === 'external-web')
-            const stages = [
+            const mining = (this.moduleSelection(sessionId)?.modules ?? []).includes('mining')
+            const stages: readonly (readonly [phase: string, title: string, criterion: string])[] = mining ? [
+              [
+                'recon',
+                'Inventory the source and the mining environment',
+                'Record identity, build system, external entry points and the mining environment probe result with its blocker',
+              ],
+              [
+                'surface',
+                'Map the attack surface and rank the audit queue',
+                'Cite dispatch tables, parsers and shared length-handling primitives as a ranked queue with exposure and complexity reasons',
+              ],
+              [
+                'assessment',
+                'Audit the queue and triage candidates',
+                'Record each surviving candidate with its violated invariant, exact function and lines, reachable input path and conditions; record excluded candidates with reasons',
+              ],
+              [
+                'validation',
+                'Reproduce and validate differentially',
+                'Through approved mining plans, record the sanitizer build pair, the reproducer runs on both buildTags and the diffcheck.py differential observation, then the suspected finding with its review request',
+              ],
+            ] : [
               [
                 'recon',
                 web ? 'Inventory the laboratory target' : 'Inventory the sample',
@@ -1302,7 +1324,7 @@ export class SecurityController {
                 'Validate and review',
                 'Use an approved plan; record observations, reproduction conditions, cleanup and a reviewed conclusion',
               ],
-            ] as const
+            ]
             const records: SecurityRecord[] = []
             let previous: string | undefined
             for (const [phase, title, criterion] of stages) {

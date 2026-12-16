@@ -32,7 +32,7 @@ function actions(overrides: Partial<WorkbenchActions> = {}) {
     importMaterials: vi.fn(async () => view),
     subscribeReset: () => () => {},
     refine: vi.fn(async () => view), load: vi.fn(async () => view), command: vi.fn(async () => view),
-    configuration: vi.fn(async () => workbenchConfiguration({ environments: [{ id: 'local', label: 'Lab', tools: [], kind: 'local' }], providers: [] })),
+    configuration: vi.fn(async () => workbenchConfiguration({ environments: [{ id: 'local', label: 'Lab', tools: [], kind: 'local', cwd: '/workspace' }], providers: [] })),
     configureWorkspace: vi.fn(async () => workbenchConfiguration()),
     environment: vi.fn(async () => '{}'), execute: vi.fn(async () => view),
     artifact: vi.fn(async () => '{}'), report: vi.fn(async () => '# Target security\n\n## Key risk\n- Password exposure'), ...overrides,
@@ -100,7 +100,7 @@ it('opens the overview from settings after leaving or selecting a project', asyn
     command: vi.fn<WorkbenchActions['command']>(async (_id, input) =>
       (JSON.parse(input) as SecurityCommand).action.kind === 'leave' ? empty : { ...prior, revision: 10 }),
     configuration: vi.fn(async () => workbenchConfiguration({ projects: [{ id: 'project', title: 'Owned lab' }],
-      environments: [{ id: 'local', label: 'Lab', kind: 'local', tools: [] }], providers: [] })),
+      environments: [{ id: 'local', label: 'Lab', kind: 'local', tools: [], cwd: '/workspace' }], providers: [] })),
   })
   render(<DashboardSession {...props(api)} advancedOpen />)
   fireEvent.click(await screen.findByRole('button', { name: zh.checks }))
@@ -359,7 +359,7 @@ it('saves workspace environment choices and can disable intake without changing 
   const configuration = {
     ...workbenchConfiguration(),
     workspace: { cwd: '/workspace', revision: 0, environmentIds: [] as string[], maxAttempts: 5, configured: false },
-    environments: [{ id: 'local', label: 'Lab', kind: 'local', tools: [] }], providers: [],
+    environments: [{ id: 'local', label: 'Lab', kind: 'local', tools: [], cwd: '/workspace' }], providers: [],
   } satisfies WorkbenchConfiguration
   const api = actions({
     load: vi.fn(async () => ({ revision: 0, records: [] })),
@@ -394,7 +394,7 @@ it('requires an explicit attempt limit when no deployment default is configured'
     load: vi.fn(async () => ({ revision: 0, records: [] })),
     configuration: vi.fn(async () => workbenchConfiguration({
       workspace: { cwd: '/workspace', revision: 0, environmentIds: [], configured: false },
-      environments: [{ id: 'local', label: 'Lab', kind: 'local', tools: [] }], providers: [],
+      environments: [{ id: 'local', label: 'Lab', kind: 'local', tools: [], cwd: '/workspace' }], providers: [],
     })),
     configureWorkspace: vi.fn(async () => workbenchConfiguration({ workspace: {
       cwd: '/workspace', revision: 1, environmentIds: ['local'], maxAttempts: 4, configured: true,
@@ -448,7 +448,7 @@ it('ignores a saved workspace response after switching conversations', async () 
     load: vi.fn(async () => ({ revision: 0, records: [] })),
     configuration: vi.fn<WorkbenchActions['configuration']>(async session => workbenchConfiguration({
       workspace: { cwd: '/' + session, revision: 0, environmentIds: [], maxAttempts: 3, configured: false },
-      environments: [{ id: session, label: session, kind: 'local', tools: [] }], providers: [],
+      environments: [{ id: session, label: session, kind: 'local', tools: [], cwd: '/workspace' }], providers: [],
     })),
     configureWorkspace: vi.fn(() => saved),
   })
@@ -461,7 +461,7 @@ it('ignores a saved workspace response after switching conversations', async () 
   rendered.rerender(<Workbench {...props(api, 'other')} />)
   release(workbenchConfiguration({
     workspace: { cwd: '/parent', revision: 1, environmentIds: ['parent'], maxAttempts: 3, configured: true },
-    environments: [{ id: 'parent', label: 'parent', kind: 'local', tools: [] }], providers: [],
+    environments: [{ id: 'parent', label: 'parent', kind: 'local', tools: [], cwd: '/workspace' }], providers: [],
   }))
   await screen.findByRole('heading', { name: '新建分析' })
   fireEvent.click(screen.getByText('高级设置与历史任务'))
@@ -507,7 +507,7 @@ it('lets the operator remove a saved environment that the deployment no longer p
   const configuration = {
     ...workbenchConfiguration(),
     workspace: { cwd: '/workspace', revision: 2, environmentIds: ['retired'], maxAttempts: 3, configured: true },
-    environments: [{ id: 'local', label: 'Lab', kind: 'local', tools: [] }], providers: [],
+    environments: [{ id: 'local', label: 'Lab', kind: 'local', tools: [], cwd: '/workspace' }], providers: [],
   } satisfies WorkbenchConfiguration
   const api = actions({
     load: vi.fn(async () => ({ revision: 0, records: [] })),
@@ -530,7 +530,7 @@ it('waits for a workspace save before refreshing a completed turn and keeps the 
   let configuration = {
     ...workbenchConfiguration(),
     workspace: { cwd: '/workspace', revision: 1, environmentIds: ['local'], maxAttempts: 3, configured: true },
-    environments: [{ id: 'local', label: 'Lab', kind: 'local', tools: [] }], providers: [],
+    environments: [{ id: 'local', label: 'Lab', kind: 'local', tools: [], cwd: '/workspace' }], providers: [],
   } satisfies WorkbenchConfiguration
   let release!: (value: WorkbenchConfiguration) => void
   const saved = new Promise<WorkbenchConfiguration>((resolve) => { release = resolve })

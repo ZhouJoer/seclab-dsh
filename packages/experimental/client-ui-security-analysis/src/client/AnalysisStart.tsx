@@ -1,5 +1,5 @@
 /** Save analysis materials before opening the native composer or sending immediately. @module */
-import { useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { MaterialPanel, type MaterialSelection } from './MaterialPanel.tsx'
@@ -15,7 +15,7 @@ import css from './Workbench.module.css'
 /** Task preparation and native conversation submission are separate retry steps. */
 export interface AnalysisStartProps extends PropsLocale<typeof NS> {
   disabled: boolean
-  environments: { id: string; label: string; kind: string }[]
+  environments: { id: string; label: string; kind: string; cwd?: string | undefined }[]
   workspaceEnvironmentIds?: readonly string[] | undefined
   limits: { bytes: number; entries: number } | undefined
   /** Host directories whose contents the deployment allows importing. */
@@ -112,6 +112,12 @@ export function AnalysisStart(props: AnalysisStartProps) {
     } catch (error) { setError(error instanceof Error ? error.message : String(error)) }
     finally { setBusy(false) }
   }
+  const submitMaterials = useCallback((material: MaterialSelection, title: string): Promise<void> => {
+    setSelection(selection && files && material.kind === 'files'
+      ? { material: { ...material, files: [...files, ...material.files] }, title: selection.title }
+      : { material, title })
+    return Promise.resolve()
+  }, [selection, files])
   return <section className={css.taskSummary}>
     <h2>{t('newAnalysis')}</h2><p>{t('simpleStartHint')}</p>
     <p className={css.summaryHint}>{t('analysisRecordHint')}</p>
@@ -134,12 +140,7 @@ export function AnalysisStart(props: AnalysisStartProps) {
       {selection.material.kind === 'files' ? <ul>{selection.material.files.map((file, index) => <li key={index}>{file.name}</li>)}</ul> : <p>{selection.title}</p>}
       <button disabled={locked || selecting} onClick={() => { setSelection(undefined) }}>{t('removeSelection')}</button></div>}
     {(!selection || files) && <MaterialPanel t={t} disabled={locked} limits={remaining} filesOnly={!!files} onBusyChange={setSelecting}
-      submit={(material, title) => {
-        setSelection(selection && files && material.kind === 'files'
-          ? { material: { ...material, files: [...files, ...material.files] }, title: selection.title }
-          : { material, title })
-        return Promise.resolve()
-      }} />}
+      submit={submitMaterials} />}
 
     {props.environments.length === 0 ? !props.disabled && <p role="alert" className={css.error}>{t('noAnalysisEnvironment')}</p> : <>
       {environmentId ? environmentIds.map((id, index) => <p className={css.summaryHint} key={id}>

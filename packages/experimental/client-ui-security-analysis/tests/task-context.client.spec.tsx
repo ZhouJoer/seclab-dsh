@@ -68,7 +68,7 @@ it('copies workspace defaults into a task without pasting them into the objectiv
 it('saves workspace defaults only after an explicit click and retains the draft', async () => {
   const save = vi.fn(async () => {})
   render(<WorkspaceResources t={t} workspace={{ cwd: '/workspace', revision: 3, configured: true, environmentIds: ['local'], maxAttempts: 3 }}
-    environments={[{ id: 'local', kind: 'local', label: 'Local', tools: [] }]} taskContextMaxBytes={4096} disabled={false} save={save} />)
+    environments={[{ id: 'local', kind: 'local', label: 'Local', tools: [], cwd: '/workspace' }]} taskContextMaxBytes={4096} disabled={false} save={save} />)
   expand(zh.taskContextDefaults)
   fireEvent.change(screen.getByLabelText(zh.taskContextBackground), { target: { value: 'Saved default' } })
   expect(save).not.toHaveBeenCalled()

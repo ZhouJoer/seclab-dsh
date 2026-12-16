@@ -17,7 +17,7 @@ const sessionId = 'session-1' as SessionId
 function mount(overrides: Record<string, unknown> = {}) {
   const api = {
     configurationForWorkspace: vi.fn(async () => workbenchConfiguration({
-      environments: [{ id: 'mining', label: 'Mining', tools: [], kind: 'docker' }, { id: 'local', label: 'Local', tools: [], kind: 'local' }],
+      environments: [{ id: 'mining', label: 'Mining', tools: [], kind: 'docker', cwd: 'D:/cve' }, { id: 'local', label: 'Local', tools: [], kind: 'local', cwd: '/workspace' }],
       workspace: { cwd: '/workspace', revision: 0, configured: true, environmentIds: ['local', 'mining'], maxAttempts: 3 },
     })),
     configureAnalysisWorkspace: vi.fn(async () => workbenchConfiguration()),

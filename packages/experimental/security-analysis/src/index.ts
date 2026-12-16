@@ -2961,11 +2961,12 @@ export default class SecurityWorkbench extends TypertRemoteService {
       importRoots: [...this.config.importRoots],
       ...(selectedProject === undefined ? {} : { selectedProject }),
       projects: controller.projects().map(({ id, title }) => ({ id, title })),
-      environments: this.config.environments.map(({ id, kind, label, tools }) => ({
+      environments: this.config.environments.map(({ id, kind, label, tools, cwd }) => ({
         id,
         kind,
         label,
         tools: tools.map(tool => tool.id),
+        cwd,
       })),
       providers: controller.providers.list().map(id => ({ id, operations: controller.providers.get(id).operations })),
       knowledgeIntervalMs: this.config.knowledgeIntervalMs,
