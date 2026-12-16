@@ -15,8 +15,8 @@
   en: b563e4ec4727d0de
   zh: e6b4b00711a76062
 /deepseek-ai-dsh-experimental-security-profile/use-this-package:
-  en: 0c66b32c925f551c
-  zh: 49ef6fe91ecd7c84
+  en: 7ad6b616d46177a3
+  zh: 04e52a6fb4b8703c
 /deepseek-ai-dsh-experimental-security-profile/understand-the-implementation:
   en: 7e35a98e769e40c7
   zh: c3f72c324921c48b
@@ -30,14 +30,14 @@
   en: 48465898d655ca11
   zh: 5671fc2990940521
 /deepseek-ai-dsh-experimental-security-profile/model-experience/security-context/what-the-model-sees:
-  en: 5290eae09e9fc46f
-  zh: 74532a9ec522434f
+  en: 77cdbd1ade4e12b3
+  zh: 28ad09bf1eae29d8
 /deepseek-ai-dsh-experimental-security-profile/model-experience/security-context/token-effect:
   en: 99bc2312ea3b2e7a
   zh: 5c81591ae9d39d87
 /deepseek-ai-dsh-experimental-security-profile/model-experience/security-context/kv-cache-effect:
-  en: ed33ae454b6ad02b
-  zh: 35589af6d073484e
+  en: b9e8b8d887190398
+  zh: d25e3a0e30d4ae85
 /deepseek-ai-dsh-experimental-security-profile/known-limitations-and-deferred-work:
   en: d9b0c33a1b907934
   zh: 410ac5da630f1245

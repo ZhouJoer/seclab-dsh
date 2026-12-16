@@ -271,7 +271,7 @@ Later system messages supplied to the adapter stay out of the initial prompt, pr
 
 #### What the model sees
 
-pi-ai events become reasoning, text, tool-call, usage and finish chunks. The adapter serializes parsed arguments as JSON. For Responses streams that supply complete arguments only at the end, it also checks the raw text before pi-ai merges duplicate keys. A duplicate raises `DUPLICATE_TOOL_ARGUMENT`. Invalid completed arguments reported by pi-ai raise `INVALID_TOOL_ARGUMENTS`. Both end the attempt before dispatch without successful replay state and follow `INVALID_TOOL_ARGUMENTS` eligibility in normal retry mode.
+pi-ai events become reasoning, text, tool-call, usage and finish chunks. The adapter serializes parsed arguments as JSON. For Responses streams that supply complete arguments only at the end, it also checks the raw text before pi-ai merges duplicate keys. A duplicate raises `DUPLICATE_TOOL_ARGUMENT`. For an arguments-only completion the adapter uses the output index within this response to find the tool declaration for the diagnostic. Invalid completed arguments reported by pi-ai raise `INVALID_TOOL_ARGUMENTS`. Both end the attempt before dispatch without successful replay state and follow `INVALID_TOOL_ARGUMENTS` eligibility in normal retry mode.
 
 #### Token effect
 

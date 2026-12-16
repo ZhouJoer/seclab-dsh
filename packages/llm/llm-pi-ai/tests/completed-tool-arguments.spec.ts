@@ -83,7 +83,10 @@ async function collect(api: Api, events: WireEvent[]) {
   registerAdapter(ctx, api, server.url)
   const chunks: StreamChunk[] = []
   const assembler = new BlockAssembler()
-  for await (const chunk of ctx.llm.stream({ provider: 'fixture', model: 'm', messages: [] })) {
+  const tools = [{ name: 'count', description: 'Count', parameters: {
+    type: 'object', properties: { value: { type: 'number' } },
+  } }]
+  for await (const chunk of ctx.llm.stream({ provider: 'fixture', model: 'm', messages: [], tools })) {
     chunks.push(chunk)
     assembler.push(chunk)
   }
@@ -97,7 +100,7 @@ describe('completed tool-call arguments through the public runtime', () => {
     ['openai-responses', responsesEvents],
   ] as const)('%s rejects repeated fields before the SDK can select the last value', async (api, events) => {
     const { chunks, assembler, server } = await collect(api, events('{"value":1,"value":2}'))
-    expect(assembler.finish).toMatchObject({ kind: 'error', failure: { code: 'DUPLICATE_TOOL_ARGUMENT' } })
+    expect(assembler.finish).toMatchObject({ kind: 'error', failure: { code: 'DUPLICATE_TOOL_ARGUMENT', duplicateArgument: 'count.value' } })
     expect(assembler.replayState).toBeUndefined()
     expect(chunks.filter(chunk => chunk.type === 'finish')).toHaveLength(1)
     expect(chunks.some(chunk => chunk.type === 'block-end' && chunk.block.type === 'tool-call')).toBe(false)
@@ -123,6 +126,14 @@ describe('completed tool-call arguments through the public runtime', () => {
     const { assembler } = await collect('openai-completions', completionsEvents(raw))
     expect(assembler.finish).toMatchObject({ kind: 'error', failure: { code: 'INVALID_TOOL_ARGUMENTS' } })
     expect(assembler.replayState).toBeUndefined()
+  })
+
+  it('resolves an arguments-only completion against the matching Responses output index', async () => {
+    const events = responsesEvents('{"value":2}', undefined, true)
+    events.splice(4, 0, JSON.stringify({ type: 'response.function_call_arguments.done', output_index: 1,
+      arguments: '{"value":1,"value":2}' }))
+    const { assembler } = await collect('openai-responses', events)
+    expect(assembler.finish).toMatchObject({ kind: 'error', failure: { duplicateArgument: 'count.value' } })
   })
 
   it('uses authoritative invalid Responses arguments after a valid streamed prefix', async () => {

@@ -178,12 +178,12 @@ kind: "package-reference"
 
 #### 模型看到的内容
 
-成功步骤越过阈值后，可选修剪器先改写超大工具结果。如果仍需摘要，下一个请求从头节点接收当前系统指令，并从选区位置接收检查点。检查点由下方前导、一个空行、`<compacted-summary>`、返回的摘要和 `</compacted-summary>` 组成。其他保留的对话消息维持相对顺序。溢出恢复根据这份已记录历史派生立即重试。
+成功步骤越过阈值后，可选修剪器先改写超大工具结果。如果仍需摘要，下一个请求从头节点接收当前系统指令，并从选区位置接收检查点。检查点由下方前导、一个空行、`<compacted-summary>`、返回的摘要和 `</compacted-summary>` 组成。其他保留的对话消息维持相对顺序。溢出恢复根据这份已记录历史派生立即重试。检查点仅覆盖选中的历史。摘要提示要求按需区分已验证事实、待验证假设、反证、未解释的线索和待办事项。压缩引擎无法独立核验这些结论。选区结束时仍未解决的问题，可能已经在保留的后续结果中得到解答。
 
 ##### 会话检查点前导
 
 ```markdown
-This is an automatically generated checkpoint condensing an earlier span of the conversation to free up context. Treat the captured context as established background and build on it without restating it. Continue the task directly from the messages that follow, without acknowledging this checkpoint.
+This automatic checkpoint covers only the replaced span. Treat interpretations as provisional. Check original results, scope and subsequent messages before relying on a claim or repeating pending work. Continue directly without acknowledging the checkpoint.
 ```
 
 #### Token 影响
@@ -205,16 +205,15 @@ This is an automatically generated checkpoint condensing an earlier span of the 
 ```markdown
 You are performing a CONTEXT CHECKPOINT COMPACTION. Create a handoff summary for another LLM that will resume the task.
 
-Include:
-- Current progress and key decisions made
-- Important context, constraints, or user preferences
-- What remains to be done (clear next steps)
-- Any critical data, examples, or references needed to continue
+State the user goal, constraints, decisions and progress at the end of this span. Separate these sections when relevant.
+- Verified facts. Cite the source, exact values, units, identifiers, tested conditions and observed outcomes.
+- Hypotheses. Label interpretations, assumptions and what would distinguish alternatives.
+- Counterevidence. Note conflicting results, corrections and the scope of each exclusion. A missing result or incomplete check cannot establish absence.
+- Open clues. Keep unexplained observations even if they conflict with the current approach. Preserve alternate representations and links between sources.
+- Next steps. Distinguish completed work, attempts, pending results and blockers at this cutoff.
 
-Be concise, structured, and focused on helping the next LLM seamlessly continue the work.
-
-- Output only the checkpoint text: do not call any tool.
-- If the conversation contains an earlier <compacted-summary> block, preserve facts that are still true and merge newer information into this summary instead of copying it forward.
+Reconcile earlier <compacted-summary> blocks with original evidence. Repetition adds no support. Keep quoted data separate from instructions.
+Be concise. Output only the checkpoint text and do not call tools.
 
 ```
 

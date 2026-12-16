@@ -36,7 +36,7 @@ import type { ConfigureCall, LlmCallConfig, LlmCallConfigAdapterDefaults } from 
 import { HarnessError } from './error.ts'
 import type { BuiltinLlmFailureCode } from './error.ts'
 import { normalizeLlmFailure } from './adapter-failure.ts'
-import { hasDuplicateToolArgument, ToolArgumentKeys } from './tool-argument-keys.ts'
+import { duplicateToolArgument, ToolArgumentKeys } from './tool-argument-keys.ts'
 import {
   contentHasFile, contentHasImage, fileHandleText, projectFilesToText, projectImagesForTextModel, projectToolUpdates,
 } from './content.ts'
@@ -89,6 +89,8 @@ export interface LlmErrorOptions extends ErrorOptions {
   providerRetryAfterMs?: number
   /** Non-empty opaque provider request id. */
   requestId?: ProviderRequestId
+  /** Schema-declared tool and repeated field path, without argument values. */
+  duplicateArgument?: string
   /** Positive count of additional oldest retained image occurrences to offload; only with `IMAGE_OFFLOAD_REQUIRED`. */
   offloadImages?: number
 }
@@ -132,6 +134,7 @@ export class LlmError extends HarnessError {
       ...options?.status === undefined ? {} : { status: options.status },
       ...options?.providerRetryAfterMs === undefined ? {} : { providerRetryAfterMs: options.providerRetryAfterMs },
       ...options?.requestId === undefined ? {} : { requestId: options.requestId },
+      ...options?.duplicateArgument === undefined ? {} : { duplicateArgument: options.duplicateArgument },
       ...options?.offloadImages === undefined ? {} : { offloadImages: options.offloadImages },
     })
   }
@@ -148,17 +151,21 @@ export class LlmError extends HarnessError {
   }
 }
 
-function duplicateToolArgumentError(): LlmError {
-  return new LlmError('A tool call repeated a JSON field in the same object. No tools from this response ran.', 'DUPLICATE_TOOL_ARGUMENT')
+function duplicateToolArgumentError(location: string | undefined): LlmError {
+  const field = location ? 'JSON field ' + location : 'a JSON field'
+  return new LlmError('A tool call repeated ' + field + ' in the same object. No tools from this response ran.',
+    'DUPLICATE_TOOL_ARGUMENT', location ? { duplicateArgument: location } : undefined)
 }
 
 /**
  * Check raw provider arguments that an SDK will expose only as a parsed object.
  * @param raw Complete argument JSON before the SDK merges duplicate fields.
+ * @param tool Request declaration matching the provider's tool name, when known.
  * @returns A protocol error if the object has ambiguous fields.
  */
-export function toolArgumentKeyError(raw: string): LlmError | undefined {
-  return hasDuplicateToolArgument(raw) ? duplicateToolArgumentError() : undefined
+export function toolArgumentKeyError(raw: string, tool?: ToolSchema): LlmError | undefined {
+  const duplicate = duplicateToolArgument(raw, tool)
+  if (duplicate) return duplicateToolArgumentError(duplicate.location)
 }
 
 /** One model call whose config and adapter registration were resolved together. */
@@ -1135,7 +1142,7 @@ export class LlmRuntime extends TypertRemoteService {
       return
     }
 
-    const argumentKeys = new ToolArgumentKeys()
+    const argumentKeys = new ToolArgumentKeys(options.tools)
     let completed = false
     try {
       while (true) {
@@ -1154,8 +1161,9 @@ export class LlmRuntime extends TypertRemoteService {
           completed = true
           return
         }
-        if (argumentKeys.duplicate(item.value)) {
-          yield adapterFailureChunk(duplicateToolArgumentError(), options.signal)
+        const duplicate = argumentKeys.duplicate(item.value)
+        if (duplicate) {
+          yield adapterFailureChunk(duplicateToolArgumentError(duplicate.location), options.signal)
           return
         }
         // End the adapter-owned try before yielding: consumer/middleware

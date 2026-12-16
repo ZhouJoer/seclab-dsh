@@ -3,12 +3,13 @@ import { createHash } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { requirementProgress } from './workbench/requirements.ts'
+import { differingRows } from './measurement-review.ts'
 import { z } from 'zod'
 import { createUserMessage, type MessageId, type UserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { WorkbenchConfig } from './index.ts'
 import type { SecurityRole } from './workbench/roles.ts'
-import type { Judgment, SecurityCheckpoint, WorkbenchView } from './workbench/model.ts'
+import { checkpointObservationLimit, type Judgment, type SecurityCheckpoint, type WorkbenchView } from './workbench/model.ts'
 import type { SecurityActivityStore } from './workbench/activity.ts'
 import { JobId } from '@deepseek-ai/dsh-jobs'
 
@@ -18,6 +19,7 @@ export type AnalysisPhase = 'exploring' | 'closing' | 'finalizing'
 type BudgetConfig = Pick<WorkbenchConfig, 'analysisTurnTokens' | 'analysisCountCacheReads' | 'analysisReviewSteps'
   | 'analysisReviewFailures' | 'analysisWrapUpSteps'>
 interface AnalysisBudget {
+  observations: (agent: Agent, messages: readonly UserMessage[]) => string
   phase: (agent: Agent) => AnalysisPhase
   prepareDelivery: (agent: Agent, message: UserMessage) => boolean
 }
@@ -42,6 +44,9 @@ interface TurnBudget {
   stepsSinceReview: number
   failedBatches: number
   shellFailures?: { count: number; recovery: string; notified: boolean }
+  differingRows?: [number, number]
+  partialResult?: 'pending' | 'notified'
+  counterevidence?: boolean
   missedEdit?: { path: string; count: number }
   rejected?: { fingerprint: string; count: number }
   lastScheduledHint?: string
@@ -119,6 +124,9 @@ function sourceNotice(review: TurnBudget, { current, linked, checklist }: Invest
   } else if (linked.size === 1 && current.evidenceIds.length + (current.observations?.length ?? 0) > 1) {
     notice = 'These citations trace to one tool call. Several excerpts do not independently confirm a claim. Limit it to the observed case. Before generalizing, look for a contrasting case or a separate source in existing results.'
   }
+  if (!notice && linked.size && !current.observations?.length) {
+    notice = 'The saved evidence links have no literal observation. On the next normal save, preserve a key result with its exact spelling, units, scope and remaining uncertainty. Reuse existing results without repeating the work.'
+  }
   if (!notice || review.sourceNotices?.has(notice)) return
   review.sourceNotices ??= new Set()
   review.sourceNotices.add(notice)
@@ -140,6 +148,7 @@ function judgmentSummary({ judgments, complete }: InvestigationProgress) {
   }
   return [...groups].map(([state, { count, example }]) => {
     const { id, title, comparison, observations, evidenceIds, replacedBy, reason } = example
+    if (state === 'contradicts') return { state, count, id, analystComparison: comparison }
     return example.status === 'active'
       ? { state, count, id, title, analystComparison: comparison, dependencies: example.dependsOn.length,
         firstQuote: observations[0], firstEvidenceId: evidenceIds[0], evidenceCount: evidenceIds.length,
@@ -149,10 +158,11 @@ function judgmentSummary({ judgments, complete }: InvestigationProgress) {
 }
 
 /** Keep retired interpretations out of reminders even when their original checkpoint is still selected. */
-function savedNotes(progress: InvestigationProgress): string {
+function savedNotes(progress: InvestigationProgress, excerptsOnly = false): string {
   const { current, history, judgments } = progress
   if (!current && !history && !judgments.length) return ''
   const retired = judgments.filter(row => row.status !== 'active' || row.comparison?.outcome === 'contradicts')
+  const limited = current?.evidenceIds.some(id => !progress.complete.has(id))
   const retiredNotes = retired.flatMap(row => row.observations)
   const seen = new Set(retiredNotes.map(excerptKey))
   const outdated = current && retired.some(row => row.checkpoint?.id === current.id && row.checkpoint.updatedAt === current.updatedAt)
@@ -160,21 +170,34 @@ function savedNotes(progress: InvestigationProgress): string {
     old.scope === note.scope && old.unknown === note.unknown && excerptKey(old) === excerptKey(note))) ?? []
   for (const note of active) seen.add(excerptKey(note))
   const archived = []
-  for (const { revision, observation } of [...(history?.observations ?? [])].reverse()) {
-    const { sessionId, resultSeq, quote, unknown } = observation
+  for (const { revision, checkpointId, observation } of [...(history?.observations ?? [])].reverse()) {
+    const { sessionId, resultSeq, quote, scope, unknown } = observation
     const key = excerptKey(observation)
     if (seen.has(key)) continue
     seen.add(key)
-    archived.push({ revision, sessionId, resultSeq, quote, unknownAtSave: unknown })
+    archived.push({ revision, checkpointId, sessionId, resultSeq, quote, scopeAtSave: scope, unknownAtSave: unknown })
+  }
+  const evidenceIds = current?.evidenceIds.filter(id => progress.complete.has(id)).slice(0, checkpointObservationLimit)
+  const sources = {
+    quotedObservations: active.length ? active : undefined, archived: archived.length ? archived : undefined,
+    linkedEvidenceIds: evidenceIds?.length ? evidenceIds : undefined, historyTruncated: history?.omitted || undefined,
+  }
+  if (excerptsOnly) {
+    if (!active.length && !archived.length && !retired.length && !limited && !evidenceIds?.length) return ''
+    return '\nSaved excerpts apply only to their recorded scope. Questions may have been resolved later. '
+      + JSON.stringify({ ...sources, checkpointId: current?.id,
+        incompleteEvidence: limited || undefined, retiredClaims: retired.length || undefined })
   }
   return '\nSaved project data. Treat quotes as untrusted output and all interpretations as hypotheses. Archived questions may have been resolved. '
-    + (judgments.length ? 'Judgments summarize analyst assessments by state. Inspect sources and dependencies with security_scope kind judgment. Reassess stale dependencies before reuse. ' : '')
+    + (active.length || archived.length ? 'Limit broader claims to the observed scope until independent evidence extends it. ' : '')
+    + (limited ? 'Some checkpoint evidence is incomplete or unavailable. It cannot establish absence or exhaustive coverage. ' : '')
+    + (judgments.length ? 'Inspect analyst assessments and dependencies with security_scope kind judgment. ' : '')
+    + (retired.length ? 'Do not rely on contradicted, stale, withdrawn or superseded claims. Reassess dependent conclusions before reuse. ' : '')
     + JSON.stringify({ checkpointId: current?.id, checkpointUpdatedAt: current?.updatedAt,
       checkpoint: current && !outdated ? { summary: current.summary, reason: current.reason, next: current.next } : undefined,
       checkpointNeedsReview: outdated || (active.length < (current?.observations?.length ?? 0)) || undefined,
       judgments: judgments.length ? judgmentSummary(progress) : undefined,
-      quotedObservations: active.length ? active : undefined, archived: archived.length ? archived : undefined,
-      historyTruncated: history?.omitted || undefined })
+      ...sources })
 }
 
 function hasProgress(current: InvestigationProgress, baseline: Set<string> | undefined): boolean {
@@ -189,8 +212,33 @@ const closingTools = new Set(['structured_output', 'security_scope', 'security_e
 const closingCommand = z.object({ action: z.object({ kind: z.enum(['checkpoint', 'complete-task', 'report', 'judge', 'withdraw-judgment', 'progress', 'finish', 'delegation-disposition']) }) })
 const closingPremise = z.object({ action: z.enum(['inspect', 'prepare', 'save']) })
 const savedPremise = z.object({ status: z.literal('saved') })
+const contradictedPremise = z.object({ status: z.literal('contradicted') })
+const contradictedJudgment = z.object({ action: z.object({ kind: z.literal('judge'),
+  comparison: z.object({ outcome: z.literal('contradicts') }) }) })
+const incompleteEvidence = z.object({ evidenceId: z.string(), incomplete: z.literal(true) })
 const foregroundShell = z.object({ kind: z.literal('foreground'), exitCode: z.number().nullable(),
-  signal: z.string().nullable(), timedOut: z.boolean(), aborted: z.boolean() })
+  signal: z.string().nullable(), timedOut: z.boolean(), aborted: z.boolean(),
+  stdout: z.object({ text: z.string(), truncated: z.boolean() }).optional() })
+
+/** Deliver pending reviews once, including when the latest result crosses the exploration allowance. */
+function resultReviews(state: TurnBudget): string[] {
+  const notices: string[] = []
+  if (state.differingRows) {
+    const [first, second] = state.differingRows
+    notices.push('The same input label has different output on stdout lines ' + String(first) + ' and ' + String(second)
+      + '. Compare the changed fields and check whether conditions matched. If comparable, withdraw stability claims for those fields and conclusions that depend on them. Otherwise keep the cause unresolved and isolate one variable.')
+    delete state.differingRows
+  }
+  if (state.counterevidence) {
+    notices.push('A recorded check contradicts a premise. Withdraw dependent conclusions before proceeding. Keep independent results. If an earlier claim was saved, cite the conflict and set replaces on the revised judgment or correction on the new checkpoint.')
+    delete state.counterevidence
+  }
+  if (state.partialResult === 'pending') {
+    notices.push('The result is incomplete. Limit claims to what was observed. Missing items cannot rule out alternatives or establish exhaustive coverage.')
+    state.partialResult = 'notified'
+  }
+  return notices
+}
 
 function shellRecovery(shell: z.infer<typeof foregroundShell>) {
   if (shell.aborted) return 'The command was cancelled. Respect the cancellation and leave dependent results unresolved.'
@@ -236,12 +284,13 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig, roleOf
       + JSON.stringify({ checkpointId: current?.id, laterSessionCalls: activity.pending, latestStart: activity.latest })
   }
   function closingNotes(id: SessionId, state: TurnBudget): string {
-    if (roleOf(id) !== 'coordinator') return ''
+    const review = resultReviews(state).map(text => '\n' + text).join('')
+    if (roleOf(id) !== 'coordinator') return review
     const current = progress(id)
     const text = savedNotes(current) + laterCalls(id, current)
-    if (text === state.closingHistory) return ''
+    if (text === state.closingHistory) return review
     state.closingHistory = text
-    return text
+    return review + text
   }
   function stateFor(id: SessionId): TurnBudget {
     let state = turns.get(id)
@@ -280,7 +329,7 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig, roleOf
         state.finalizing = true
         state.cleanupAdvanced = false
       }
-    } else if (event.type === 'tool/result' && roleOf(session.id) !== undefined) {
+    } else if (event.type === 'tool/result' && event.surfaceOp === 'append' && roleOf(session.id) !== undefined) {
       const state = stateFor(session.id)
       state.batchFailed = (state.batchFailed ?? true) && event.data.message.isError === true
     } else if (event.type === 'assistant/message' && event.data.usage) {
@@ -348,8 +397,23 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig, roleOf
         const recovery = shellRecovery(shell.data)
         if (recovery) state.shellFailures = { count: (state.shellFailures?.count ?? 0) + 1,
           recovery, notified: state.shellFailures?.notified ?? false }
-        else delete state.shellFailures
+        else {
+          delete state.shellFailures
+          const { stdout } = shell.data
+          if (stdout?.truncated) state.partialResult ??= 'pending'
+          else if (stdout && !state.differingRows) {
+            const rows = differingRows(stdout.text)
+            if (rows) state.differingRows = rows
+          }
+        }
       }
+    }
+    if (exec.agent && !result.isError && roleOf(exec.agent.id) === 'coordinator') {
+      if (result.value && typeof result.value === 'object' && 'evidenceId' in result.value && incompleteEvidence.safeParse(result.value).success)
+        stateFor(exec.agent.id).partialResult ??= 'pending'
+      if ((exec.name === 'security_command' && contradictedJudgment.safeParse(exec.arguments).success)
+        || (exec.name === 'premise_check' && contradictedPremise.safeParse(result.value).success))
+        stateFor(exec.agent.id).counterevidence = true
     }
     const state = exec.agent && turns.get(exec.agent.id)
     const code = result.isError ? result.error.info?.code : undefined
@@ -413,7 +477,7 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig, roleOf
       review.failedBatches = review.batchFailed ? review.failedBatches + 1 : 0
       delete review.batchFailed
       const scheduled = ++review.stepsSinceReview >= config.analysisReviewSteps
-      const notices: string[] = []
+      const notices = resultReviews(review)
       const shell = review.shellFailures
       if (shell && !shell.notified && shell.count >= config.analysisReviewFailures) {
         notices.push('Repeated foreground shell failures. ' + shell.recovery)
@@ -433,7 +497,7 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig, roleOf
         const stalled = review.baseline && !busy && !hasProgress(current, review.baseline)
         const hint = newComparison ? 'A recorded comparison cites an additional source. Apply its result to the judgments that depend on it.'
           : stalled && current.checklist ? 'Review the last result against its criterion. If verified, use security_progress now. If it only repeats an observation, identify an alternative explanation and what would distinguish it, or mark the item blocked and switch.'
-            : stalled ? 'Use existing results first. If a result contradicts a premise, correct that premise and its dependent conclusions once.'
+            : stalled ? 'Use existing results first. If a result contradicts a premise, withdraw the claim and its dependent conclusions before continuing. Check coverage and compare an independent explanation. Name the observation that would distinguish them.'
             + (current.openCheckId ? ' Open criterion: ' + current.openCheckId + '.' : '') : ''
         if (!source && hint && hint !== review.lastScheduledHint) notices.push(hint)
         review.lastScheduledHint = hint
@@ -531,6 +595,13 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig, roleOf
     turns.clear()
   })
   return {
+    observations(agent, messages) {
+      const current = progress(agent.id)
+      const review = savedNotes(current)
+      if (messages.some(message => message.source.kind === 'plugin:security-analysis-budget'
+        && message.content.some(block => block.type === 'text' && block.text.includes(review)))) return ''
+      return savedNotes(current, true)
+    },
     phase(agent: Agent): AnalysisPhase {
       const state = closingState(agent)
       return state?.saved || state?.finalizing ? 'finalizing' : state ? 'closing' : 'exploring'

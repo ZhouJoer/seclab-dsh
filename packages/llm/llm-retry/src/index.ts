@@ -196,9 +196,12 @@ export async function apply(ctx: Context, config: Config = {}, internals: RetryI
     if (!await cancellableDelay(delayMs, fusedSignal)) return
     agent.session.append('llm/retry-started', { retryId, turn, step, retry })
     if (failure.code === 'DUPLICATE_TOOL_ARGUMENT') {
+      const field = failure.duplicateArgument
       agent.session.append('user/message', createUserMessage({
-        source: { kind: 'tool-argument-correction', form: 'notice', summary: 'Repeated tool parameter. Retrying once.' },
-        content: [{ type: 'text', text: 'The previous response repeated a JSON field. No calls from it ran. Generate one complete tool call with each field once per object. Follow the tool schema and use separate calls for separate operations.' }],
+        source: { kind: 'tool-argument-correction', form: 'notice',
+          summary: 'Repeated tool parameter' + (field ? ' ' + field : '') + '. Retrying once.' },
+        content: [{ type: 'text', text: 'The previous response repeated ' + (field ? 'JSON field ' + field : 'a JSON field')
+          + '. No calls from it ran. Regenerate one complete call from the tool schema. Write required fields first and include each field only once per object. Use separate calls for separate operations.' }],
       }), { surfaceOp: 'append' })
     }
     return { kind: 'retry' }

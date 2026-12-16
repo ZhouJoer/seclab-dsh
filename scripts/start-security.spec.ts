@@ -8,6 +8,7 @@ import { Context } from '@deepseek-ai/cordis'
 import Loader, { interpolate } from '@deepseek-ai/cordis-plugin-loader'
 import Group from '@deepseek-ai/cordis-plugin-group'
 import { parseEntryYaml } from '@deepseek-ai/cordis-plugin-include'
+import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import { LOADER_SMOKE_TEST_TIMEOUT_MS, resolveExampleLaunch } from '@deepseek-ai/dsh-loader-smoke'
@@ -57,6 +58,7 @@ it('keeps task intake and operator tools in the launched profile and resolves it
     expect(result.exitCode, result.stderr).toBe(0)
     const entries = parseEntryYaml(result.stdout) as DumpEntry[]
     expect(Array.isArray(entries)).toBe(true)
+    expect(entries.find(entry => entry.id === 'llm-deepseek')?.config).toMatchObject({ maxTokens: 65536 })
     const workbench = entries.find(entry => entry.id === 'security-workbench')
     expect(workbench?.disabled).not.toBe(true)
     const toolsValue: unknown = expect.arrayContaining([
@@ -129,6 +131,7 @@ it('keeps task intake and operator tools in the launched profile and resolves it
     ctx.baseUrl = new URL('../apps/cli/src/', import.meta.url).href
     await ctx.plugin(Loader)
     ctx.loader.builtins.group = Group
+    await ctx.plugin(MemorySessionDataService)
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(AgentRegistry)
     await ctx.plugin(AgentPresetRegistry, { default: 'security' })

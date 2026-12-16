@@ -76,15 +76,28 @@ import type { PiAiRequestHeaderContext } from './types.ts'
 
 // Responses may supply the entire argument string only at completion. pi-ai
 // parses that string before publishing toolcall_end, losing duplicate keys.
-function responseArgumentError(event: unknown): LlmError | undefined {
+function responseArgumentError(event: unknown, tools: readonly ToolSchema[] | undefined,
+  declarations: Map<number, ToolSchema>): LlmError | undefined {
   if (!event || typeof event !== 'object' || !('type' in event)) return
-  if (event.type === 'response.function_call_arguments.done') {
-    return 'arguments' in event && typeof event.arguments === 'string' ? toolArgumentKeyError(event.arguments) : undefined
+  const index = 'output_index' in event && typeof event.output_index === 'number' ? event.output_index : undefined
+  let call: object
+  if (event.type === 'response.function_call_arguments.done') call = event
+  else {
+    if ((event.type !== 'response.output_item.done' && event.type !== 'response.output_item.added') || !('item' in event)) return
+    const { item } = event
+    if (!item || typeof item !== 'object' || !('type' in item) || item.type !== 'function_call') return
+    call = item
   }
-  if ((event.type !== 'response.output_item.done' && event.type !== 'response.output_item.added') || !('item' in event)) return
-  const { item } = event
-  if (item && typeof item === 'object' && 'type' in item && item.type === 'function_call'
-    && 'arguments' in item && typeof item.arguments === 'string') return toolArgumentKeyError(item.arguments)
+  let tool = index === undefined ? undefined : declarations.get(index)
+  if ('name' in call) {
+    const { name } = call
+    tool = tools?.find(schema => schema.name === name)
+    if (index !== undefined) {
+      if (tool) declarations.set(index, tool)
+      else declarations.delete(index)
+    }
+  }
+  if ('arguments' in call && typeof call.arguments === 'string') return toolArgumentKeyError(call.arguments, tool)
 }
 
 /**
@@ -530,6 +543,7 @@ export class PiAiAdapter extends LlmAdapter {
         this.config.onThinkingOmitted?.({ provider: options.provider, model: options.model, count })
       })
       let argumentError: LlmError | undefined
+      const declarations = new Map<number, ToolSchema>()
       // The last response decides: pi-ai reports each one, and a call it
       // resends ends on the response to the request it sent last.
       let lastResponse: ProviderResponse | undefined
@@ -537,7 +551,7 @@ export class PiAiAdapter extends LlmAdapter {
         ...profileOptions(profile, reasoning, apiKey),
         onResponse: (response) => { lastResponse = response },
         ...model.api.endsWith('-responses') && {
-          onProviderStreamEvent: (event: unknown) => { argumentError ??= responseArgumentError(event) },
+          onProviderStreamEvent: (event: unknown) => { argumentError ??= responseArgumentError(event, options.tools, declarations) },
         },
         ...options.temperature === undefined ? {} : { temperature: options.temperature },
         ...options.maxTokens === undefined ? {} : { maxTokens: options.maxTokens },

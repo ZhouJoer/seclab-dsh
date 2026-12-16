@@ -174,6 +174,7 @@ export async function apply(ctx) {
       // Later replay calls cite these observations regardless of unrelated Session UUID allocations.
       if (exec.callId === 'observe-outside-sample') return commandIO.run({ identifier: 1000 }, next)
       if (exec.callId === 'identity-corrected') return commandIO.run({ identifier: 2000 }, next)
+      if (exec.callId === 'adapter-pe-batch') return commandIO.run({ identifier: 4000 }, next)
       if (exec.callId === 'save-research-progress') return commandIO.run({ identifier: 0 }, next)
       if (exec.callId === 'save-native-progress') return commandIO.run({ identifier: 100 }, next)
       if (exec.callId === 'compare-native-result') return commandIO.run({ identifier: 150 }, next)

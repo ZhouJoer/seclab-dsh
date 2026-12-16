@@ -58,6 +58,7 @@ import type { JobId } from '@deepseek-ai/dsh-jobs'
 import type { SessionObservation } from '@deepseek-ai/dsh-session-query'
 import { analysisCallPage, analysisLog } from './analysis-log.ts'
 import { isSecurityBrowserTool } from './browser-tools.ts'
+import { installMeasurementRecall } from './measurement-recall.ts'
 import { installAnalysisBudget, type AnalysisPhase } from './analysis-budget.ts'
 export type { AnalysisPhase } from './analysis-budget.ts'
 import { closingBrief } from './turn-brief.ts'
@@ -232,6 +233,12 @@ export interface WorkbenchConfig {
   analysisTurnTokens: number
   /** Maximum completed tool steps between logged investigation reviews in one turn. */
   analysisReviewSteps: number
+  /** Maximum measurements retained per bound Session. Zero disables post-compaction recall. */
+  analysisRecallEntries: number
+  /** Smallest unitless integer worth retaining when both decimal and hexadecimal spellings occur. */
+  analysisRecallMinUnitless: number
+  /** Relative difference allowed when comparing like units after compaction. Zero requires equality. */
+  analysisRecallTolerance: number
   /** Include repeated cache reads in the exploration allowance; full usage remains logged either way. */
   analysisCountCacheReads: boolean
   /** Consecutive failed tool steps or foreground commands before a recovery hint. Also used for repeated invalid inputs. */
@@ -329,6 +336,9 @@ export default class SecurityWorkbench extends TypertRemoteService {
     activityPageSize: Schema.number().step(1).min(1).max(100).default(20),
     analysisTurnTokens: Schema.number().step(1).min(0).default(120000),
     analysisReviewSteps: Schema.number().step(1).min(1).default(12),
+    analysisRecallEntries: Schema.number().step(1).min(0).max(1024).default(64),
+    analysisRecallMinUnitless: Schema.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(1000),
+    analysisRecallTolerance: Schema.number().min(0).max(1).default(0.0001),
     analysisCountCacheReads: Schema.boolean().default(false),
     analysisReviewFailures: Schema.number().step(1).min(1).default(2),
     analysisWrapUpSteps: Schema.number().step(1).min(1).default(3),
@@ -1889,6 +1899,8 @@ export default class SecurityWorkbench extends TypertRemoteService {
         return () =>{  clearInterval(timer) }
       })
       await installModuleRuntime(this.ctx, controller, this.journal)
+      await installMeasurementRecall(this.ctx, this.config, agent => controller.binding(agent.id),
+        (agent, messages) => this.analysisBudget.observations(agent, messages))
       return controller
     } catch (error) {
       try { await this.evolution?.close() } finally { await this.closeStorage() }

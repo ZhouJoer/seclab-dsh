@@ -273,6 +273,10 @@ describe('provider-routed retry policy', () => {
     }
     const adapter = new ScriptedAdapter([duplicate(), textResponse('done')])
     ;({ ctx: context } = await harness(adapter, { mock: normalConfig({ backoff: { initialDelayMs: 1 } }) }))
+    context.tools.register(defineContentToolFixture({
+      name: 'second', description: 'test', parameters: { key: { type: 'string', required: true } },
+      execute: async () => { throw new Error('Ambiguous calls must never run') },
+    }))
     const agent = await context.agentLoop.create(brandString<SessionId>('ambiguous-tool'), { provider: 'mock', model: 'mock' })
     agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
     await agent.whenIdle()
@@ -282,11 +286,12 @@ describe('provider-routed retry policy', () => {
     const messages = adapter.requests[1]!.messages
     expect(JSON.stringify(messages)).not.toContain('private-value')
     const correction = messages.at(-1)
+    expect(JSON.stringify(correction?.content)).toContain('second.key')
     expect(correction).toMatchObject({ role: 'user', source: { kind: 'tool-argument-correction' } })
     const events = agent.session.snapshotEvents()
     expect(events.some(e => e.type === 'tool/call')).toBe(false)
     expect(events.filter(e => e.type === 'assistant/attempt')).toHaveLength(1)
-    expect(events.filter(e => e.type === 'llm/retry')).toMatchObject([{ data: { failure: { code: 'DUPLICATE_TOOL_ARGUMENT' } } }])
+    expect(events.filter(e => e.type === 'llm/retry')).toMatchObject([{ data: { failure: { code: 'DUPLICATE_TOOL_ARGUMENT', duplicateArgument: 'second.key' } } }])
     expect(events.filter(e => e.type === 'user/message' && e.data.source.kind === 'tool-argument-correction')).toMatchObject([{ data: correction }])
     expect(events.at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
   })

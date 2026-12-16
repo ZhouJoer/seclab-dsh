@@ -41,6 +41,8 @@ function registeredDecisions(session, state) {
     const message = event.data.message
     const call = calls.get(message.toolCallId)
     if (!call) continue
+    // A later pruned copy of the result cannot register the original decision again.
+    calls.delete(message.toolCallId)
     if (message.isError || !call.args) continue
     const value = parse(text(message.content))
     if (!value) continue
@@ -57,6 +59,11 @@ function registeredDecisions(session, state) {
       dependentOperation = assessment.dependentOperation
       outcome = assessment.outcome; source = 'submitted-assessment'
       refs = [...assessment.evidenceRefs ?? [], ...assessment.checkRefs ?? []]
+      if (value.status === 'contradicted' && outcome === 'contradicted' && nonempty(claim) && nonempty(scope)) {
+        for (const candidate of decisions.values()) {
+          if (candidate.claim === claim && candidate.scope === scope) candidate.contradictedAt = event.seq
+        }
+      }
     } else continue
     if (!nonempty(claim) || !nonempty(pendingDecision) || !nonempty(dependentOperation?.name) || !object(dependentOperation.arguments)) continue
     for (const binding of value.bindings ?? []) if (nonempty(binding.callId ?? binding.ref)) refs.push(binding.callId ?? binding.ref)
@@ -104,11 +111,15 @@ export function adoptionPacket(exec, session, state, config, checkToolSchemas = 
   const candidate = decisionCandidate(session, state, exec)
   if (!candidate || commandFingerprint(candidate.dependentOperation.name, candidate.dependentOperation.arguments)
     !== commandFingerprint(exec.name, exec.arguments)) return { status: 'no-decision' }
+  if (candidate.outcome === 'contradicted' || candidate.contradictedAt !== undefined)
+    return { status: 'unreviewed', issue: 'unsupported-premise', decisionSeq: candidate.decisionSeq,
+      contradictionSeq: candidate.contradictedAt ?? candidate.decisionSeq,
+      message: '检查已反驳这项操作依赖的前提。撤回依赖结论，核对反证并用新的依据重新登记。' }
   const selected = selectedDecision(session, state, config, view, exec)
   if (selected.status !== 'selected') return selected
   if (local) {
     if (selected.unbound || !selected.pairs.length || selected.pairs.some(pair => unavailable(pair, config))
-      || ['contradicted', 'inconclusive'].includes(candidate.outcome))
+      || candidate.outcome === 'inconclusive')
       return { status: 'unreviewed', issue: 'unsupported-premise',
         message: '依赖操作需要绑定完整原始依据。被反驳或仍未决的前提不能直接采用，先做区分性检查。' }
     return { status: 'local' }

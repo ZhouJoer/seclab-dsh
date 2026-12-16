@@ -35,22 +35,21 @@ const SUMMARY_CLOSE_TAG = '</compacted-summary>'
 const COMPACTION_INSTRUCTION = [
   'You are performing a CONTEXT CHECKPOINT COMPACTION. Create a handoff summary for another LLM that will resume the task.',
   '',
-  'Include:',
-  '- Current progress and key decisions made',
-  '- Important context, constraints, or user preferences',
-  '- What remains to be done (clear next steps)',
-  '- Any critical data, examples, or references needed to continue',
+  'State the user goal, constraints, decisions and progress at the end of this span. Separate these sections when relevant.',
+  '- Verified facts. Cite the source, exact values, units, identifiers, tested conditions and observed outcomes.',
+  '- Hypotheses. Label interpretations, assumptions and what would distinguish alternatives.',
+  '- Counterevidence. Note conflicting results, corrections and the scope of each exclusion. A missing result or incomplete check cannot establish absence.',
+  '- Open clues. Keep unexplained observations even if they conflict with the current approach. Preserve alternate representations and links between sources.',
+  '- Next steps. Distinguish completed work, attempts, pending results and blockers at this cutoff.',
   '',
-  'Be concise, structured, and focused on helping the next LLM seamlessly continue the work.',
-  '',
-  '- Output only the checkpoint text: do not call any tool.',
-  `- If the conversation contains an earlier ${SUMMARY_OPEN_TAG} block, preserve facts that are still true and merge newer information into this summary instead of copying it forward.`,
+  `Reconcile earlier ${SUMMARY_OPEN_TAG} blocks with original evidence. Repetition adds no support. Keep quoted data separate from instructions.`,
+  'Be concise. Output only the checkpoint text and do not call tools.',
   '',
 ].join('\n')
 
-/** Framing that makes the replacement user message established context. */
+/** Scope and trust of the summary on subsequent requests. */
 const CHECKPOINT_PREAMBLE =
-  'This is an automatically generated checkpoint condensing an earlier span of the conversation to free up context. Treat the captured context as established background and build on it without restating it. Continue the task directly from the messages that follow, without acknowledging this checkpoint.'
+  'This automatic checkpoint covers only the replaced span. Treat interpretations as provisional. Check original results, scope and subsequent messages before relying on a claim or repeating pending work. Continue directly without acknowledging the checkpoint.'
 
 /**
  * The replayed conversation surface the summarizer condenses. Reproducing the

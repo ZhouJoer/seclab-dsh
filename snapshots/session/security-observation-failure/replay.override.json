@@ -410,7 +410,7 @@
           "type": "tool-call",
           "id": "export-observation-items",
           "name": "security_evidence",
-          "arguments": "{\"evidenceId\":\"00000000-0000-4000-8000-000000000045\",\"exportItems\":{\"offset\":2,\"limit\":1}}"
+          "arguments": "{\"evidenceId\":\"00000000-0000-4000-9000-000000004005\",\"exportItems\":{\"offset\":2,\"limit\":1}}"
         }
       },
       {

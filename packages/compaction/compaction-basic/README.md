@@ -178,12 +178,12 @@ Read these pages when the package-level contract is not enough; they move from t
 
 #### What the model sees
 
-After a successful step crosses the threshold, the optional pruner first rewrites oversized tool results. If summarization is still necessary, the next request receives the current system instructions at the head and a checkpoint at the selected range. The checkpoint contains the preamble below, a blank line, `<compacted-summary>`, the returned summary, and `</compacted-summary>`. Other retained conversation messages keep their relative order. Overflow recovery derives its immediate retry from this logged history.
+After a successful step crosses the threshold, the optional pruner first rewrites oversized tool results. If summarization is still necessary, the next request receives the current system instructions at the head and a checkpoint at the selected range. The checkpoint contains the preamble below, a blank line, `<compacted-summary>`, the returned summary, and `</compacted-summary>`. Other retained conversation messages keep their relative order. Overflow recovery derives its immediate retry from this logged history. The checkpoint describes only the selected history. The summarizer separates verified facts, hypotheses, counterevidence, open clues and pending work when relevant. These distinctions guide generation. The engine cannot independently verify the claims. Retained results can resolve questions that were still open at the cutoff.
 
 ##### Conversation checkpoint preamble
 
 ```markdown
-This is an automatically generated checkpoint condensing an earlier span of the conversation to free up context. Treat the captured context as established background and build on it without restating it. Continue the task directly from the messages that follow, without acknowledging this checkpoint.
+This automatic checkpoint covers only the replaced span. Treat interpretations as provisional. Check original results, scope and subsequent messages before relying on a claim or repeating pending work. Continue directly without acknowledging the checkpoint.
 ```
 
 #### Token effect
@@ -205,16 +205,15 @@ The summarizer receives the logged system head and selected conversation with th
 ```markdown
 You are performing a CONTEXT CHECKPOINT COMPACTION. Create a handoff summary for another LLM that will resume the task.
 
-Include:
-- Current progress and key decisions made
-- Important context, constraints, or user preferences
-- What remains to be done (clear next steps)
-- Any critical data, examples, or references needed to continue
+State the user goal, constraints, decisions and progress at the end of this span. Separate these sections when relevant.
+- Verified facts. Cite the source, exact values, units, identifiers, tested conditions and observed outcomes.
+- Hypotheses. Label interpretations, assumptions and what would distinguish alternatives.
+- Counterevidence. Note conflicting results, corrections and the scope of each exclusion. A missing result or incomplete check cannot establish absence.
+- Open clues. Keep unexplained observations even if they conflict with the current approach. Preserve alternate representations and links between sources.
+- Next steps. Distinguish completed work, attempts, pending results and blockers at this cutoff.
 
-Be concise, structured, and focused on helping the next LLM seamlessly continue the work.
-
-- Output only the checkpoint text: do not call any tool.
-- If the conversation contains an earlier <compacted-summary> block, preserve facts that are still true and merge newer information into this summary instead of copying it forward.
+Reconcile earlier <compacted-summary> blocks with original evidence. Repetition adds no support. Keep quoted data separate from instructions.
+Be concise. Output only the checkpoint text and do not call tools.
 
 ```
 

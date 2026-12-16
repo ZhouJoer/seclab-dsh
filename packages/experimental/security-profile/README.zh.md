@@ -26,6 +26,8 @@ kind: "package-bundle"
 
 Bundle 在 profile、home 和显式 CLI 补丁之前提供工作台默认值。源码启动器初始化 profile 后启动标准 `dsh`，不会替换已保存的工作台配置。`environmentConfigurationPath` 选择启动目录下的 `.dsh/security-environments.json`。工具箱安装信息使用 `.dsh/security-tools.json`；该文件不存在而 Harness home 已有 `security/tools.json` 时，默认继续使用旧文件。显式 `toolConfiguration.path` 始终选择指定文件。预设设置 `tool-jobs.waitMode: activity` 和 `maxWaitTimeoutMs: 60000`；普通 profile 保持等待任务完成。合入上游后查看[分叉兼容清单](../../../scripts/security-compatibility.json)并运行 `pnpm run check:security-compatibility`，它报告两个提交标识并检查构建产物导入、Loader 行为和 Session 记录回放。分析测试要求 PATH 中存在 Python。
 
+此 profile 将 `llm-deepseek` 适配器的默认请求输出上限设为 65,536 个 token。模型和单次请求显式指定的上限优先。自动压缩按请求实际采用的上限计算阈值。摘要有独立的输出上限，默认沿用最近一次回复所用的模型，也可在 [compaction-basic](../../compaction/compaction-basic/README.zh.md) 单独配置。
+
 此 bundle 随安装提供，默认关闭，需要显式选择。在专用 profile 中按顺序组合 `@deepseek-ai/dsh-base`、应用 bundle、`@deepseek-ai/dsh-experimental-security-profile`。Web 还需在最后加入 `@deepseek-ai/dsh-experimental-security-web-profile`。使用 `dsh --profile <name>` 启动。Web 对话会使用已配置的 `local` 环境自动初始化任务，包括启动目录以外的工作区。精确的 `taskIntake.workspaces` 映射和已保存的工作区选择优先于此默认值。详见[安全分析](../security-analysis/README.zh.md)。
 
 -----
@@ -67,7 +69,7 @@ Host patch 挂载领域服务和专用 provider。bundle 向 `agent-preset-regis
 
 #### 模型看到的内容
 
-preset 提供通用 `skill` 加载工具。安全方法摘要进入已记录的技能目录，选中的方法正文通过工具结果加载。`security_scope` 由领域服务提供，将项目状态记录在 Session 中。检查完成后，会话记录会绑定调用和结果摘要值，模型不会再收到单独的成功通知。缺少引用时可以用 `premise_check inspect` 查询。执行不完整且工具尚未报错时，会额外提示原因。检查点区分分析内容、验证状态和下一步。展示时省略的文字可在原始工具调用中查看。复核通过 `security_command` 提交的检查点时，保留调用方提供的操作 ID 和修订号。
+preset 提供通用 `skill` 加载工具。安全方法摘要进入已记录的技能目录，选中的方法正文通过工具结果加载。`security_scope` 由领域服务提供，将项目状态记录在 Session 中。检查完成后，会话记录会绑定调用和结果摘要值，模型不会再收到单独的成功通知。缺少引用时可以用 `premise_check inspect` 查询。执行不完整且工具尚未报错时，会额外提示原因。检查点区分分析内容、验证状态和下一步。展示时省略的文字可在原始工具调用中查看。后续提交的 `contradicted` 结果会阻止依赖同一主张和范围的已登记操作，即使此次没有指定操作。复核证据后需重新登记受影响的操作。复核通过 `security_command` 提交的检查点时，保留调用方提供的操作 ID 和修订号。
 
 #### Token 影响
 
@@ -75,7 +77,7 @@ preset 提供通用 `skill` 加载工具。安全方法摘要进入已记录的�
 
 #### KV Cache effect
 
-工具定义和工作流指引保持稳定。安全分析配置将 `spill-policy.maxInlineTokens` 设为 6144。大结果写入磁盘后，按预览中的路径读取相关原文，再据此作出判断。
+工具定义和工作流指引保持稳定。裁剪早期结果会改变请求前缀。若提供方报告的缓存读取减少，下一次请求的输入总量即使降低，计入探索额度的用量仍可能增加。安全分析配置将 `spill-policy.maxInlineTokens` 设为 6144。大结果写入磁盘后，按预览中的路径读取相关原文，再据此作出判断。
 
 ## 已知限制与后续工作
 

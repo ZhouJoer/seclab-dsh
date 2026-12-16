@@ -12,7 +12,7 @@
         "index": 0,
         "id": "discard-ambiguous",
         "name": "read",
-        "argumentsDelta": "{\"path\":\"first.txt\",\"pa"
+        "argumentsDelta": "{\"file_path\":\"first.txt\",\"file_pa"
       },
       {
         "type": "tool-call-delta",
@@ -28,7 +28,7 @@
           "type": "tool-call",
           "id": "discard-ambiguous",
           "name": "read",
-          "arguments": "{\"path\":\"second.txt\"}"
+          "arguments": "{\"file_path\":\"second.txt\"}"
         }
       },
       {

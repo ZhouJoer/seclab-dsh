@@ -57,6 +57,33 @@ const review = (overrides: object = {}) => ({ decision: 'check-required', ration
   evidenceRefs: ['source'], nextCheck: 'Read an omitted row before discarding odd candidates.', check: minimalCheck, ...overrides })
 
 describe('research-operation adoption packets', () => {
+  it('blocks every registered operation relying on a later contradicted claim in the same scope', () => {
+    const f = withDecision()
+    const assessment = { claim: 'Every row is even.', scope: 'Current catalogue', evidenceRefs: ['source'], checkRefs: ['source'] }
+    function submit(id: string, outcome: string, extra: object = {}) {
+      const data = { ...assessment, outcome, ...extra }
+      f.call('premise_check', id, { action: 'submit', ...data })
+      f.result(id, JSON.stringify({ status: outcome, assessment: data }))
+    }
+    const registration = { pendingDecision: decision.pendingDecision, dependentOperation: operation }
+    submit('one', 'supported', registration)
+    submit('two', 'supported', { ...registration, dependentOperation: minimalCheck })
+    submit('other', 'contradicted', { scope: 'Older catalogue' })
+    expect(adoptionPacket(operation, f.session, state, config).status).toBe('ready')
+    submit('conflict', 'contradicted')
+    const contradictionSeq = f.rows.at(-1)!.seq
+    f.result('one', JSON.stringify({ status: 'supported', assessment: { ...assessment, ...registration, outcome: 'supported' } }))
+    for (const local of [true, false]) {
+      for (const op of [operation, minimalCheck])
+        expect(adoptionPacket(op, f.session, state, config, [], undefined, local)).toMatchObject({
+          status: 'unreviewed', issue: 'unsupported-premise', contradictionSeq,
+        })
+    }
+    submit('reassess', 'supported', registration)
+    expect(adoptionPacket(operation, f.session, state, config).status).toBe('ready')
+    expect(adoptionPacket(minimalCheck, f.session, state, config).status).toBe('unreviewed')
+  })
+
   it('keeps independent operation registrations and replaces only the same operation decision', () => {
     const f = withDecision()
     const original = adoptionPacket(operation, f.session, state, config)

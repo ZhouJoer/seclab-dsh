@@ -70,6 +70,7 @@ function failureSnapshot(value: unknown): LlmFailure | undefined {
     const status = candidate.status
     const providerRetryAfterMs = candidate.providerRetryAfterMs
     const requestId = candidate.requestId
+    const duplicateArgument = candidate.duplicateArgument
     const offloadImages = candidate.offloadImages
     if (typeof message !== 'string' || message.length === 0
       || typeof code !== 'string' || code.length === 0
@@ -84,6 +85,8 @@ function failureSnapshot(value: unknown): LlmFailure | undefined {
       ...status === undefined ? {} : { status },
       ...providerRetryAfterMs === undefined ? {} : { providerRetryAfterMs },
       ...requestId === undefined ? {} : { requestId },
+      ...code === 'DUPLICATE_TOOL_ARGUMENT' && typeof duplicateArgument === 'string'
+        && /^[\w-]+(?:\.[\w-]+|\[\d+\])*\.[\w-]+$/.test(duplicateArgument) ? { duplicateArgument } : {},
       ...offloadImages === undefined ? {} : { offloadImages },
     })
   } catch (_sdkFailureGetter) {

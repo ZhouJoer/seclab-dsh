@@ -1,5 +1,9 @@
 - id: tools
 
+- id: llm-deepseek
+  config:
+    maxTokens: 65536
+
 - id: spill-policy
   config:
     maxInlineTokens: 6144

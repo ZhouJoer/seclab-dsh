@@ -114,7 +114,7 @@ Read these pages when the package-level contract is not enough. They move from t
 
 #### What the model sees
 
-Only a duplicate-key correction appends a `tool-argument-correction` notice asking for a fresh call with unique fields. The request omits failed arguments, provider errors and retry metadata.
+Only a duplicate-key correction appends a `tool-argument-correction` notice asking for a fresh call with required fields first and each field once per object. The notice names the declared path when available. It omits failed argument values, provider messages and retry metadata.
 
 #### Token effect
 

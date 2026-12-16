@@ -271,7 +271,7 @@ Anthropic 可以将每个已签名 thinking 块绑定到生成它时的请求前
 
 #### 模型看到什么
 
-pi-ai 事件转换为推理、文本、工具调用、用量和结束分片。适配器将解析后的参数重新序列化为 JSON。对于仅在结束时提供完整参数的 Responses 流，适配器还会在 pi-ai 合并同名键之前检查原文。重复字段触发 `DUPLICATE_TOOL_ARGUMENT`，pi-ai 报告的无效完整参数触发 `INVALID_TOOL_ARGUMENTS`。两种情况都在分派工具前结束，不写入成功回放状态。普通模式下，两者都按 `INVALID_TOOL_ARGUMENTS` 判断重试资格。
+pi-ai 事件转换为推理、文本、工具调用、用量和结束分片。适配器将解析后的参数重新序列化为 JSON。对于仅在结束时提供完整参数的 Responses 流，适配器还会在 pi-ai 合并同名键之前检查原文。重复字段触发 `DUPLICATE_TOOL_ARGUMENT`。若完成事件只含参数，适配器用本次响应中的输出序号匹配工具声明以定位字段。pi-ai 报告的无效完整参数触发 `INVALID_TOOL_ARGUMENTS`。两种情况都在分派工具前结束，不写入成功回放状态。普通模式下，两者都按 `INVALID_TOOL_ARGUMENTS` 判断重试资格。
 
 #### Token 影响
 

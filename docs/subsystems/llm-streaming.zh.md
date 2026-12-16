@@ -246,6 +246,8 @@ interface LlmFailure {
   readonly providerRetryAfterMs?: number
   /** Opaque provider-issued request identifier for diagnostics. */
   readonly requestId?: ProviderRequestId
+  /** Schema-declared tool and field path for DUPLICATE_TOOL_ARGUMENT, e.g. batch.rows[0].label. */
+  readonly duplicateArgument?: string
   /**
    * With code `IMAGE_OFFLOAD_REQUIRED`: how many more of the oldest retained
    * image occurrences the route needs offloaded before the same request fits

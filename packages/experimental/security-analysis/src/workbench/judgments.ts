@@ -72,7 +72,16 @@ export function reviseJudgments(records: SecurityRecord[], projectId: string, ac
   if (!target && action.reason) invalid('Supply a reason only when replacing or withdrawing a judgment.')
 
   const active = [...existing.values()].filter(row => row.status === 'active')
-  const affected = previous ? dependentIds([previous.id], active.map(row => [row.id, row.dependsOn] as const)) : new Set<string>()
+  const roots: string[] = previous ? [previous.id] : []
+  const checkpoint = sources.checkpoint
+  // Only an exact claim on the same frozen checkpoint identifies a premise without an explicit replacement ID.
+  if (action.kind === 'judge' && action.comparison?.outcome === 'contradicts' && checkpoint) {
+    for (const row of active) {
+      if (row.checkpoint?.id === checkpoint.id && row.checkpoint.updatedAt === checkpoint.updatedAt
+        && row.title === action.title && row.comparison?.outcome !== 'contradicts') roots.push(row.id)
+    }
+  }
+  const affected = roots.length ? dependentIds(roots, active.map(row => [row.id, row.dependsOn] as const)) : new Set<string>()
   const changes: Judgment[] = active.filter(row => row !== previous && affected.has(row.id)).map(row => ({ ...row, status: 'stale' }))
   if (action.kind === 'withdraw-judgment') {
     if (previous) changes.unshift({ ...previous, status: 'withdrawn', reason: action.reason })

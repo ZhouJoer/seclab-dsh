@@ -26,6 +26,8 @@ View security projects, checks, environments and evidence inside the conversatio
 
 The bundle supplies workbench defaults before profile, home and explicit CLI patches. The source launcher initializes the profile and starts standard `dsh`; it does not replace saved workbench configuration. `environmentConfigurationPath` selects `.dsh/security-environments.json` beside the launch directory. Toolbox installations use `.dsh/security-tools.json`; when that file is absent and an existing Harness-home `security/tools.json` is present, the default keeps using the existing file. Explicit `toolConfiguration.path` always selects its own file. The preset sets `tool-jobs.waitMode: activity` and `maxWaitTimeoutMs: 60000`; ordinary profiles retain completion waits. See the [fork compatibility inventory](../../../scripts/security-compatibility.json) and run `pnpm run check:security-compatibility` after merging upstream; it reports both commit identities and checks built imports, Loader behavior and recorded Session replay. Python must be available on PATH for the analysis fixtures.
 
+The profile sets the `llm-deepseek` adapter's default request output limit to 65,536 tokens. Per-model caps and explicit request limits take precedence. Automatic compaction uses the effective request limit when computing pressure. The summarizer has its own output limit and follows the most recent answering model unless configured separately in [compaction-basic](../../compaction/compaction-basic/README.md).
+
 This bundle ships disabled and must be selected explicitly. Compose `@deepseek-ai/dsh-base`, an application bundle, and `@deepseek-ai/dsh-experimental-security-profile` in a dedicated profile. For Web, append `@deepseek-ai/dsh-experimental-security-web-profile`. Launch through `dsh --profile <name>`. Web conversations automatically start tasks with the configured `local` environment, including workspaces outside the launch directory. Exact `taskIntake.workspaces` mappings and saved workspace selections override this default. See [security analysis](../security-analysis/README.md).
 
 -----
@@ -67,7 +69,7 @@ This profile enables automatic [continuous improvement](../security-analysis/REA
 
 #### What the model sees
 
-The preset exposes the shared `skill` loader. Security method summaries enter the logged skill catalog; selected method bodies are loaded as tool results. `security_scope` belongs to the domain service and records project state in the Session. Completed checks leave a Session record bound to the call and the result digest. They add no separate message to the model. Use `premise_check inspect` to look up a missing reference. Incomplete executions display a warning when the tool has not already reported an error. A checkpoint keeps the analysis, its verification status and the next action separate. Shortened notes retain the original text in the tool call.Review preserves the caller’s operation ID and revision for checkpoints submitted through `security_command`.
+The preset exposes the shared `skill` loader. Security method summaries enter the logged skill catalog; selected method bodies are loaded as tool results. `security_scope` belongs to the domain service and records project state in the Session. Completed checks leave a Session record bound to the call and the result digest. They add no separate message to the model. Use `premise_check inspect` to look up a missing reference. Incomplete executions display a warning when the tool has not already reported an error. A checkpoint keeps the analysis, its verification status and the next action separate. Shortened notes retain the original text in the tool call. A later `contradicted` submission blocks previously registered operations with the same claim and scope, even when the submission names no operation. Reassess the evidence and register the affected operation again. Review preserves the caller’s operation ID and revision for checkpoints submitted through `security_command`.
 
 #### Token effect
 
@@ -75,7 +77,7 @@ The security preset sets `readDefaultLimit` to 256 lines. The model can request 
 
 #### KV Cache effect
 
-Tool definitions and workflow guidance remain stable. The security profile sets `spill-policy.maxInlineTokens` to 6144. When a large result spills to disk, use the path in the retained preview to read the relevant passage before relying on it.
+Tool definitions and workflow guidance remain stable. Pruning an earlier result changes the request prefix. The next request can use fewer input tokens yet count more toward the allowance when the provider reports fewer cache reads. The security profile sets `spill-policy.maxInlineTokens` to 6144. When a large result spills to disk, use the path in the retained preview to read the relevant passage before relying on it.
 
 ## Known Limitations and Deferred Work
 

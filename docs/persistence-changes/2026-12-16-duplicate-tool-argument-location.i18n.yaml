@@ -1,0 +1,28 @@
+# Bilingual-pair consistency record for 2026-12-16-duplicate-tool-argument-location.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/persistence-changes/2026-12-16-duplicate-tool-argument-location.md
+/:
+  en: 3d5a424ae7d7e46b
+  zh: c22a8e4a62d8cc1a
+/2026-12-16-duplicate-tool-argument-location:
+  en: fed29d9312d20871
+  zh: 2244ca26a37b7f1c
+/2026-12-16-duplicate-tool-argument-location/summary:
+  en: 95013f9063b689c5
+  zh: 13ab404d8527aa9a
+/2026-12-16-duplicate-tool-argument-location/table-of-contents:
+  en: 6cf314a069ceb451
+  zh: 9adff678e9ecab3b
+/2026-12-16-duplicate-tool-argument-location/declaration:
+  en: 6907136f28e48c90
+  zh: 02f8298485f3d8e7
+/2026-12-16-duplicate-tool-argument-location/compatibility:
+  en: 9f4ff3ebe83f9952
+  zh: 9baf1f25775c59d9
+/2026-12-16-duplicate-tool-argument-location/verification:
+  en: fb0390b241d18f7a
+  zh: 3b32cd9cd21484dc
+/2026-12-16-duplicate-tool-argument-location/dev-note:
+  en: b75c8458928b72b9
+  zh: 003ba4e17b4b5269

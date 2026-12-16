@@ -2125,6 +2125,12 @@ export interface WorkbenchConfig {
   analysisTurnTokens: number
   /** Maximum completed tool steps between logged investigation reviews in one turn. */
   analysisReviewSteps: number
+  /** Maximum measurements retained per bound Session. Zero disables post-compaction recall. */
+  analysisRecallEntries: number
+  /** Smallest unitless integer worth retaining when both decimal and hexadecimal spellings occur. */
+  analysisRecallMinUnitless: number
+  /** Relative difference allowed when comparing like units after compaction. Zero requires equality. */
+  analysisRecallTolerance: number
   /** Include repeated cache reads in the exploration allowance; full usage remains logged either way. */
   analysisCountCacheReads: boolean
   /** Consecutive failed tool steps or foreground commands before a recovery hint. Also used for repeated invalid inputs. */
