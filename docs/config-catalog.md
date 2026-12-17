@@ -2127,7 +2127,7 @@ export interface WorkbenchConfig {
   analysisTurnTokens: number
   /** Maximum completed tool steps between logged investigation reviews in one turn. */
   analysisReviewSteps: number
-  /** Maximum measurements retained per bound Session. Zero disables post-compaction recall. */
+  /** Maximum measurements retained per bound Session. Zero disables numeric reminders but preserves the research notebook. */
   analysisRecallEntries: number
   /** Smallest unitless integer worth retaining when both decimal and hexadecimal spellings occur. */
   analysisRecallMinUnitless: number

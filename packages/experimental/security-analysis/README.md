@@ -232,7 +232,30 @@ The workbench reads [resources/prompts/unsealed.md](resources/prompts/unsealed.m
 
 Consecutive all-error tool steps and unsuccessful foreground commands have separate counters. Each issues one hint at `analysisReviewFailures` and resets on success of its own kind. Reads and periodic reviews preserve the shell count. The coordinator samples progress every `analysisReviewSteps` tool steps (default 12). An unchanged gap produces one reminder. New comparison sources, a changed open criterion or updated saved observations can add context. Active jobs defer the missing-progress reminder. All reminders share the ordinary model request. On checkpoint saves outside a checklist, the coordinator flags missing sources, evidence links without a literal observation or multiple citations from one call at most once per condition per user request. Excerpts from one call count as one source. Periodic reviews skip isolated notes without sources. The next turn retains the handoff. A checkpoint supported only by inventory records retains its scope and review warning on resume. A terminal output selector such as `head` can limit coverage even when the shell reports complete transport.
 
-After compaction the coordinator receives a logged selection of original observations, with saved scope and open questions when available. A host-only Session projection samples up to four positive quantities per successful tool result. It retains the original spelling, recognized unit and result sequence. Unitless integers need both decimal and hexadecimal spellings in one result and must reach `analysisRecallMinUnitless` (default 1000). The projection ignores inherited events and resets on a project change. `analysisRecallEntries` bounds retention (default 64, zero disables recall).
+<a id="research-notebook"></a>
+
+**Research notebook updates** can accompany a continuation, a periodic review, a progress save or budget wrap-up. If context compaction occurs in the same step, the coordinator receives a single restored notebook. A retry after context overflow uses the same recovery path.
+
+```mermaid
+flowchart TB
+  Scope["Check source status and set priority"] --> Mode{"Trigger?"}
+  Mode -->|Compaction| Restore["Restore notes without the checkpoint summary"]
+  Mode -->|First reading or start of wrap-up| Full["Show the current notebook"]
+  Mode -->|Later review| Changed{"Content changed?"}
+  Changed -->|Yes| Delta["Replace or clear sections"]
+  Changed -->|No| Skip["Skip notebook update"]
+  Restore --> Request["Logged model request"]
+  Full --> Request
+  Delta --> Request
+```
+
+[Progress calculation](src/investigation-progress.ts) reads checks and sources from the project journal. [Turn review](src/analysis-review.ts) schedules reminders. The [notebook](src/research-notebook.ts) keeps the previous selection for comparison. Changing projects or starting a new user request resets that comparison.
+
+The notebook shows the objective, priority, open criterion, completed checks with sources, blockers and failed attempts. The workbench checks sources for all saved results before deciding what needs attention. Each list shows up to four items. An omitted result can still require review. Judgments are grouped by status or comparison outcome. Read omitted records with `security_scope` and original sources with `security_evidence`.
+
+Update the same item when evidence, interpretation or the next check changes. Cite the source and explain what remains uncertain. After the first notebook in a turn, saves and periodic reviews send only changed sections and the names of sections to clear. A timestamp change alone sends nothing. These reminders use the regular logged model request. Reopening a check retires judgments tied to its checkpoints and those of dependent checks. Their explicit dependents also become stale. Independent observations remain available. A saved result alone does not establish verification.
+
+After compaction the notebook restores the saved direction, scoped quotes and open questions without copying the free-form checkpoint summary. Numeric reminders are independent. A host-only Session projection samples up to four positive quantities per successful tool result. It retains the original spelling, recognized unit and result sequence. Unitless integers need both decimal and hexadecimal spellings in one result and must reach `analysisRecallMinUnitless` (default 1000). The projection ignores inherited events and resets on a project change. `analysisRecallEntries` bounds retention (default 64, zero disables only numeric reminders).
 
 When later output contains a value with the same unit within `analysisRecallTolerance` of a summarized observation (relative to the earlier value, default 0.0001, zero for exact matches), a reminder quotes the two values and result sequences once per retained observation. Similarity alone establishes no relationship. Reminders use the normal request or overflow retry and never run tools or confirm a claim.
 

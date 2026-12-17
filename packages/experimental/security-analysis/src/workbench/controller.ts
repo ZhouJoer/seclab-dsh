@@ -11,7 +11,7 @@ import { z } from 'zod'
 import { CheckpointQuoteError, type CitationRequest, type ResolvedCitation } from '../citations.ts'
 import type { Citation } from './model.ts'
 import { commandSchema, externalTargetInput, type SecurityCommand } from './commands.ts'
-import { correctCheckpoint, reviseJudgments } from './judgments.ts'
+import { correctCheckpoint, reviseJudgments, staleCheckpointJudgments } from './judgments.ts'
 import { createRequirements, assertCoverage, handoff, validateSupport } from './acceptance.ts'
 import { dependentIds } from './dependencies.ts'
 import { moduleSelectionSchema, moduleAllowsOperation } from '../analysis-modules.ts'
@@ -1073,6 +1073,12 @@ export class SecurityController {
             asset(item.value.assetId)
           }
         }
+        const reopenedJudgments = (checkIds: ReadonlySet<string>): SecurityRecord[] => {
+          const checkpoints = new Set(view.records.flatMap(row => row.kind === 'checkpoint' && row.value.engagementId === project.id
+            && row.value.checkId && checkIds.has(row.value.checkId) ? [row.value.id] : []))
+          const changes = staleCheckpointJudgments(view.records, project.id, checkpoints)
+          return Array.from(changes.values(), value => ({ kind: 'judgment', value }))
+        }
         switch (action.kind) {
           case 'modules': {
             if (!operator && (project.moduleSelection?.mode === 'manual' || action.selection.mode !== 'auto'))
@@ -1390,15 +1396,16 @@ export class SecurityController {
             const affected = dependentIds([item.value.id], view.records.flatMap(record =>
               record.kind === 'check' && record.value.engagementId === project.id
                 ? [[record.value.id, record.value.dependencies] as const] : []))
-            if (view.records.some(record => record.kind === 'delegation' && record.value.checkId
+            if (view.records.some(record => record.kind === 'delegation' && record.value.engagementId === project.id && record.value.checkId
               && affected.has(record.value.checkId) && ['pending', 'running'].includes(record.value.status)))
               throw new Error('Cancel linked delegations and wait for cleanup before reopening checks')
-            const records: SecurityRecord[] = []
+            const records = reopenedJudgments(affected)
             if (project.completion && project.requirements?.items.some(row => affected.has(row.checkId))) {
               const { completion: _old, ...open } = project
               records.push({ kind: 'engagement', value: open })
             }
             for (const record of view.records) {
+              if (record.kind === 'engagement' || record.value.engagementId !== project.id) continue
               if (record.kind === 'check' && affected.has(record.value.id)) {
                 if (record.value.status === 'running') throw new Error('Stop dependent checks before reopening')
                 const { coverage: _coverage, progress: _progress, ...check } = record.value
@@ -1459,6 +1466,8 @@ export class SecurityController {
               : { ...base, progress: { summary: rationale, next: next ?? '', ...(reassessment && { reassessment }), blocked: action.status === 'blocked' } }
             const records: SecurityRecord[] = [...cited.records, { kind: 'check', value }]
             if (requirement) {
+              // Older journals can still have active judgments after reopening. Preserve their invalidation before the next save.
+              if (!check.progress) records.push(...reopenedJudgments(new Set([check.id])))
               const current = view.records.filter(row => row.kind === 'checkpoint' && row.value.engagementId === project.id).at(-1)
               const prior = current?.kind === 'checkpoint' ? current.value : undefined
               const same = prior?.checkId === check.id ? prior : undefined

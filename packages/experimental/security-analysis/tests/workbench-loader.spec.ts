@@ -1361,6 +1361,7 @@ else throw new Error('Unexpected Docker operation: ' + op)
     if (!skill) throw new Error('Missing fixture method')
     const methodContext = new Context()
     contexts.push(methodContext)
+    await methodContext.plugin(MemorySessionDataService)
     await methodContext.plugin(Projections)
     await methodContext.plugin(Skills)
     methodContext.skills.register(skill)
@@ -3581,34 +3582,119 @@ it('recalls original measurements across two summaries and compares once without
   const key = 'securityMeasurementRecall'
   const expected = checkpointRowsOf(ctx, agent.session)[key]
   expect(expected?.seq).toBe(log.events.at(-1)?.seq)
-  for (const cache of [{}, rows, { [key]: { ...rows[key]!, ver: 0 } }, { [key]: { ...rows[key]!, val: {} } }])
+  for (const cache of [{}, rows, { [key]: { ...rows[key]!, ver: 1 } }, { [key]: { ...rows[key]!, val: {} } }])
     expect(restoreCheckpoint(ctx, cache, log).checkpoint[key]).toEqual(expected)
 })
 
-it('restores the quoted scope mid-turn without promoting a broader checkpoint summary', async () => {
-  const { ctx, agent, controller, model } = await load(false, 0, { skills: true, analysisReviewSteps: 50 })
+it.each(['measurements', 'notes only', 'notes on retry'])('restores the quoted scope mid-turn without promoting a broader checkpoint summary (%s)', async (mode) => {
+  const { ctx, agent, controller, model } = await load(false, 0, {
+    skills: true, analysisReviewSteps: 50, analysisRecallEntries: mode === 'measurements' ? 2 : 0,
+  })
   await operator(controller, agent)({ kind: 'create', title: 'Calendar', objective: 'Check hours', environmentIds: ['local'], maxAttempts: 1 })
   const note = { callId: 'native-1', quote: 'Closed Monday', scope: 'Downtown branch only', unknown: 'Other branches' }
   const summary = 'All branches close on Monday'
-  model.nativeCalls = [readingTool(agent, 'Downtown branch: Closed Monday'), { name: 'security_checkpoint', args: {
+  model.nativeCalls = [readingTool(agent, 'Downtown branch: Closed Monday\nService time 82 min'), { name: 'security_checkpoint', args: {
     phase: 'recon', title: 'Calendar', reason: 'Branch hours', summary, next: 'Check branches', observations: [note],
     findingIds: [], evidenceIds: [],
   } }]
-  ctx.on('agent/pre-step', ({ step }, next) => {
-    if (step === 3) compactReadings(agent, agent.session.snapshotEvents().find(event => event.type === 'assistant/message')!.seq)
-    return next()
-  })
+  const compact = () => compactReadings(agent, agent.session.snapshotEvents().find(event => event.type === 'assistant/message')!.seq)
+  if (mode === 'notes on retry') {
+    model.beforeResponse = (request) => { if (request === 3) throw new Error('Fixture context overflow') }
+    ctx.on('agent/request-error', async () => { compact(); return { kind: 'retry' } })
+  } else {
+    ctx.on('agent/pre-step', ({ step }, next) => {
+      if (step === 3) compact()
+      return next()
+    })
+  }
   agent.followup(webPrompt('Check the hours.'))
   await agent.whenIdle()
   const notices = budgetNotices(agent).filter(text => text.includes('Review original observations'))
   const results = agent.session.snapshotEvents().filter(event => event.type === 'tool/result').map(event => event.data.message)
   expect(results.map(row => row.isError), JSON.stringify(results)).toEqual([false, false])
   expect(notices).toHaveLength(1)
+  expect(notices[0]).toContain('Research notebook.')
+  expect(notices[0]).toContain('"objective":"Check hours"')
+  expect(notices[0]).toContain('"next":"Check branches"')
   expect(notices[0]).toContain(note.quote)
   expect(notices[0]).toContain(note.scope)
   expect(notices[0]).toContain(note.unknown)
   expect(notices[0]).not.toContain(summary)
-  expect(JSON.stringify(model.requests[2]?.messages)).toContain(note.scope)
+  expect(model.requests.at(-1)?.messages.some(message => message.content.some(block =>
+    block.type === 'text' && block.text === notices[0]))).toBe(true)
+  if (mode === 'measurements') {
+    expect(notices[0]).toContain('"raw":"82","unit":"min"')
+  } else {
+    expect(notices[0]).not.toMatch(/"raw":"82"|Similar numbers|"observations":\[\],"comparisons":\[\]/u)
+    expect(checkpointRowsOf(ctx, agent.session)['securityMeasurementRecall']?.val)
+      .toMatchObject({ capacity: 0, entries: [], comparisons: [], recap: null })
+  }
+})
+
+it('sends one notebook update for a revised scope and restores a standalone reading on the next compaction', async () => {
+  const { ctx, agent, controller, model } = await load(false, 0, { skills: true, analysisReviewSteps: 1, analysisRecallEntries: 0 })
+  await operator(controller, agent)({ kind: 'create', title: 'Printed index', objective: 'Count pages', environmentIds: ['local'], maxAttempts: 1 })
+  const save = (scope: string) => ({ name: 'security_checkpoint', args: {
+    phase: 'recon', title: 'Index', summary: 'Preliminary interpretation', reason: 'Read page', next: 'Check the last page',
+    observations: [{ callId: 'native-1', quote: 'Page 1', scope, unknown: 'Total pages' }], findingIds: [], evidenceIds: [],
+  } })
+  const read = { name: 'security_scope', args: {} }
+  model.nativeCalls = [readingTool(agent, 'Page 1'), save('First copy'), read, save('Revised copy'), save('Revised copy'),
+    save('Reprint only'), read]
+  ctx.on('agent/pre-step', ({ step }, next) => {
+    if (step === 7) compactReadings(agent, agent.session.snapshotEvents().find(event => event.type === 'assistant/message')!.seq)
+    return next()
+  })
+  agent.followup(webPrompt('Inspect the printed index.'))
+  await agent.whenIdle()
+  expect(agent.session.snapshotEvents().filter(event => event.type === 'tool/result' && event.data.message.isError)).toEqual([])
+  const notes = budgetNotices(agent).filter(text => text.includes('Research notebook'))
+  expect(notes).toHaveLength(3)
+  expect(notes[0]).toContain('First copy')
+  expect(notes[1]).toContain('Research notebook update.')
+  expect(notes[1]).toContain('Revised copy')
+  expect(notes[1]).not.toMatch(/First copy|Count pages|Preliminary interpretation/u)
+  expect(notes[2]).toContain('Review original observations')
+  expect(notes[2]).toContain('Count pages')
+  expect(notes[2]).toContain('Reprint only')
+  expect(notes[2]).toContain('Check the last page')
+  expect(notes[2]).not.toMatch(/First copy|Revised copy|Preliminary interpretation/u)
+  expect(model.requests.at(-1)?.messages.some(message => message.content.some(block =>
+    block.type === 'text' && block.text === notes[2]))).toBe(true)
+})
+
+it('keeps the revised observation and drops the superseded interpretation after compaction', async () => {
+  const { ctx, agent, controller, model } = await load(false, 0, { skills: true, analysisRecallEntries: 0 })
+  await operator(controller, agent)({ kind: 'create', title: 'Catalogue', objective: 'Date an edition', environmentIds: ['local'], maxAttempts: 1 })
+  const entry = { phase: 'recon', title: 'Edition', next: 'Check publication history', findingIds: [], evidenceIds: [] }
+  const quote = { callId: 'native-1', quote: 'Reprinted 2024' }
+  model.nativeCalls = [
+    readingTool(agent, quote.quote),
+    { name: 'security_checkpoint', args: { ...entry, reason: 'Read imprint', summary: 'First edition in 2024',
+      observations: [{ ...quote, scope: 'Original edition', unknown: 'Publisher' }] } },
+    { name: 'security_checkpoint', args: () => {
+      const prior = controller.view(agent.id).records.find(item => item.kind === 'checkpoint')!.value
+      return { ...entry, correction: { checkpointId: prior.id, updatedAt: prior.updatedAt },
+        reason: 'The date only marks a reprint', summary: 'Edition unknown',
+        observations: [{ ...quote, scope: 'Reprint date', unknown: 'Edition date' }] }
+    } },
+  ]
+  ctx.on('agent/pre-step', ({ step }, next) => {
+    if (step === 4) compactReadings(agent, agent.session.snapshotEvents().find(event => event.type === 'assistant/message')!.seq)
+    return next()
+  })
+  agent.followup(webPrompt('Check the date.'))
+  await agent.whenIdle()
+  expect(agent.session.snapshotEvents().filter(event => event.type === 'tool/result' && event.data.message.isError)).toEqual([])
+  const notices = budgetNotices(agent).filter(text => text.includes('Review original observations'))
+  expect(notices).toHaveLength(1)
+  expect(notices[0]).toContain(quote.quote)
+  expect(notices[0]).toContain('"state":"superseded"')
+  expect(notices[0]).toContain('"state":"untested"')
+  expect(notices[0]).toContain('The date only marks a reprint')
+  expect(notices[0]).toContain('Reprint date')
+  expect(notices[0]).toContain('Edition date')
+  expect(notices[0]).not.toMatch(/Original edition|First edition in 2024|Publisher/u)
 })
 
 it('does not recall errors, inherited results or an earlier project after rebinding', async () => {
@@ -3832,6 +3918,8 @@ it('recognizes complete evidence linked to a finished check without requiring a 
   await agent.whenIdle()
   const handoff = agent.session.snapshotEvents().filter(event => event.type === 'user/message')
     .findLast(event => JSON.stringify(event.data.content).includes('Saved project data from earlier work'))
+  expect(JSON.stringify(handoff)).toContain('completedChecks')
+  expect(JSON.stringify(handoff)).toContain('The listen setting specifies loopback.')
   expect(JSON.stringify(handoff)).toContain(observation.value.id)
   expect(JSON.stringify(handoff)).not.toContain(partial.value.id)
 })
@@ -4445,6 +4533,7 @@ it('requests a research checkpoint after unreported native analysis without assi
   await agent.whenIdle()
   expect(JSON.stringify(model.requests[0]!.messages)).not.toContain('Research progress has unsaved observations')
   expect(JSON.stringify(model.requests[1]!.messages)).toContain('Research progress has unsaved observations')
+  expect(JSON.stringify(model.requests[1]!.messages)).toContain('Record what changed, its source, remaining uncertainty and the next check or unblock condition')
   expect(JSON.stringify(model.requests[1]!.messages)).toContain('invocation counts do not establish a new phase')
   expect(controller.view(agent.id).records.filter(record => record.kind === 'checkpoint').map(record => record.value.phase)).toEqual(['recon'])
 })

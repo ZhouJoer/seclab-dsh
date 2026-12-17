@@ -133,13 +133,30 @@ description: "AI 辅助的安全研究工作台，面向逆向、Web、Android �
 
 工作台通过安全插件与 profile 扩展现有 DSH agent loop（智能体循环）。[高层设计](docs/security-architecture.zh.md)解释系统分层、调查流程、证据生命周期和执行权限。
 
+```mermaid
+flowchart TB
+  UI["Analysis workbench"] --> Lead["Coordinator Session"]
+  Lead -->|Delegate| Child["Specialist Sessions"]
+  Lead --> Tools["Role-scoped tools"]
+  Child --> Tools
+  UI -->|Project actions| Domain["Security controller"]
+  Tools -->|Project actions| Domain
+  Tools -->|Calls and results| Log[("Session log")]
+  Domain --> Files[("Materials and evidence")]
+  Domain --> Journal[("Project journal")]
+  Journal -->|Checks and sources| Notebook["Research notebook"]
+  Notebook --> Review["Coordinator turn review"]
+  Log -->|Compaction and measurements| Review
+  Review -->|When needed| Request["Next coordinator request"]
+```
+
 | 层次 | 职责 |
 |---|---|
 | DSH 与 Cordis 底座 | 模型接入、Session 日志、工具、jobs、子进程监督、存储与 Host/Client 通信。 |
 | 安全领域与方法 | 项目和资产身份、检查、证据、受角色约束的委派、provider 执行、审批、复核、报告与可复用知识。 |
 | 分析工作台 | 任务创建、对话、调查链路、工具与环境管理、进展、证据查看及报告交付。 |
 
-Session 日志保留模型交互与工具结果，独立的项目日志保留领域状态，不可变产物保存导入材料和采集证据。分析者可据此回看调查过程，项目记录不依赖仅从聊天历史中还原。
+项目日志保存检查、判断和证据引用，原始材料与证据单独保存为不可变产物。Session 日志记录模型交互和工具结果。协调者从当前项目重建[研究笔记](packages/experimental/security-analysis/README.zh.md#research-notebook)，在常规请求中接收更新，无需额外调用模型。
 
 ## Run
 

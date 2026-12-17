@@ -120,6 +120,60 @@ it('registers independent deliverables and revokes dependent acceptance on reope
   await expect(send({ ...action, results })).rejects.toThrow('totals, comparison')
 })
 
+it('keeps checkpoint judgments and their dependents stale after reopening and saving new progress', async () => {
+  const { controller, assetId, send, action, journal, ctx } = await completionFixture()
+  const row = { key: 'count', title: 'Count', assetId, phase: 'assessment' as const, criterion: 'Count rows',
+    required: true, dependsOn: [] as string[] }
+  await send({ kind: 'requirements', items: [row, { ...row, key: 'comparison', dependsOn: ['count'] }] })
+  const checkId = controller.projects()[0]!.requirements!.items[0]!.checkId
+  const evidenceIds = action.results[0]!.evidenceIds
+  const pass = (requirement: string) => send({ kind: 'progress', requirement, status: 'passed', summary: 'Rows counted', evidenceIds })
+  const judge = async (title: string, sources: { checkpointId?: string; dependsOn?: string[]; evidenceIds?: string[] }) =>
+    judgments(await send({ kind: 'judge', title, ...sources })).at(-1)!.id
+  await pass('count')
+  const original = await judge('The row count is final', { checkpointId: controller.checkpointId('parent') })
+  const child = await judge('The index covers every row', { dependsOn: [original] })
+  const grandchild = await judge('The catalogue is complete', { dependsOn: [child] })
+  const independent = await judge('The title is legible', { evidenceIds })
+  await pass('comparison')
+  const comparison = await judge('Both totals match', { checkpointId: controller.checkpointId('parent') })
+  const revision = journal.view().revision
+  const reopened = await send({ kind: 'reopen', checkId, rationale: 'A page is missing' })
+  expect(reopened.revision).toBe(revision + 1)
+  expect(judgments(reopened).filter(item => item.status === 'stale').map(item => item.id).sort())
+    .toEqual([original, child, grandchild, comparison].sort())
+  await send({ kind: 'progress', requirement: 'count', status: 'working', summary: 'Checking page numbers',
+    next: 'Compare the appendix', evidenceIds })
+  await pass('count')
+  await expect(judge('Reuse the old total', { dependsOn: [grandchild] })).rejects.toMatchObject({ code: 'INVALID_JUDGMENT' })
+  const updated = await judge('The appendix adds a row', { checkpointId: controller.checkpointId('parent') })
+  await journal.close()
+  const restored = await openSecurityJournal(ctx)
+  try {
+    const rows = judgments(restored.view())
+    expect(rows.filter(item => item.status === 'active').map(item => item.id).sort()).toEqual([independent, updated].sort())
+    expect(rows.filter(item => item.status === 'stale')).toEqual(judgments(reopened).filter(item => item.status === 'stale'))
+  } finally { await restored.close() }
+})
+
+it('retires a legacy judgment before reusing a reopened checkpoint ID', async () => {
+  const { controller, assetId, send, action, journal } = await completionFixture()
+  const evidenceIds = action.results[0]!.evidenceIds
+  await send({ kind: 'requirements', items: [{ key: 'date', title: 'Date', assetId, phase: 'assessment',
+    criterion: 'Read the imprint', required: true, dependsOn: [] }] })
+  const accepted = await send({ kind: 'progress', requirement: 'date', status: 'passed', summary: 'Date recorded', evidenceIds })
+  const check = accepted.records.find(item => item.kind === 'check')!.value
+  const checkpointId = controller.checkpointId('parent')
+  await send({ kind: 'judge', title: 'First edition', checkpointId })
+  await journal.commit('legacy-reopen', undefined, {}, () => [
+    { kind: 'check', value: { ...check, status: 'planned', rationale: 'Recheck printing' } },
+  ])
+  const changed = await send({ kind: 'progress', requirement: 'date', status: 'working',
+    summary: 'Inspecting the colophon', next: 'Verify the date', evidenceIds })
+  expect(controller.checkpointId('parent')).toBe(checkpointId)
+  expect(judgments(changed)[0]?.status).toBe('stale')
+})
+
 it('rechecks artifacts and the active policy before saving local acceptance', async () => {
   const { controller, assetId, root, send, action } = await completionFixture()
   const row = { key: 'total', title: 'Total', assetId, phase: 'assessment' as const, criterion: 'Count all rows',

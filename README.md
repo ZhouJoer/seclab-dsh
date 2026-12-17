@@ -133,13 +133,30 @@ The workbench combines methods across materials. Each scenario depends on the co
 
 The workbench composes security plugins and profiles around the existing DSH agent loop. The [high-level design](docs/security-architecture.md) explains the system layers, investigation flow, evidence lifecycle and execution authority.
 
+```mermaid
+flowchart TB
+  UI["Analysis workbench"] --> Lead["Coordinator Session"]
+  Lead -->|Delegate| Child["Specialist Sessions"]
+  Lead --> Tools["Role-scoped tools"]
+  Child --> Tools
+  UI -->|Project actions| Domain["Security controller"]
+  Tools -->|Project actions| Domain
+  Tools -->|Calls and results| Log[("Session log")]
+  Domain --> Files[("Materials and evidence")]
+  Domain --> Journal[("Project journal")]
+  Journal -->|Checks and sources| Notebook["Research notebook"]
+  Notebook --> Review["Coordinator turn review"]
+  Log -->|Compaction and measurements| Review
+  Review -->|When needed| Request["Next coordinator request"]
+```
+
 | Layer | Responsibility |
 |---|---|
 | DSH and Cordis foundation | Model access, Session logs, tools, jobs, subprocess supervision, storage and Host/Client communication. |
 | Security domain and methods | Project and asset identities, checks, evidence, role-scoped delegation, provider execution, approvals, review, reports and reusable knowledge. |
 | Analysis workbench | Task intake, chat, investigation chains, tool and environment management, progress, evidence inspection and report delivery. |
 
-Session logs retain model interactions and tool results. A separate project journal retains domain state, while immutable artifacts retain imported materials and collected evidence. These records let an analyst revisit the investigation without treating chat history as the entire project.
+The project journal stores checks, judgments and evidence references. Immutable artifacts hold original materials and evidence. The Session log records model interactions and tool results. The coordinator rebuilds its [research notebook](packages/experimental/security-analysis/README.md#research-notebook) from the current project and receives updates in ordinary requests without an extra model call.
 
 ## Run
 

@@ -58,7 +58,6 @@ import type { JobId } from '@deepseek-ai/dsh-jobs'
 import type { SessionObservation } from '@deepseek-ai/dsh-session-query'
 import { analysisCallPage, analysisLog } from './analysis-log.ts'
 import { isSecurityBrowserTool } from './browser-tools.ts'
-import { installMeasurementRecall } from './measurement-recall.ts'
 import { installAnalysisBudget, type AnalysisPhase } from './analysis-budget.ts'
 export type { AnalysisPhase } from './analysis-budget.ts'
 import { closingBrief } from './turn-brief.ts'
@@ -233,7 +232,7 @@ export interface WorkbenchConfig {
   analysisTurnTokens: number
   /** Maximum completed tool steps between logged investigation reviews in one turn. */
   analysisReviewSteps: number
-  /** Maximum measurements retained per bound Session. Zero disables post-compaction recall. */
+  /** Maximum measurements retained per bound Session. Zero disables numeric reminders but preserves the research notebook. */
   analysisRecallEntries: number
   /** Smallest unitless integer worth retaining when both decimal and hexadecimal spellings occur. */
   analysisRecallMinUnitless: number
@@ -1328,10 +1327,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
       await controller.admitTask(exec.agent.id, `task-intake:${exec.agent.id}:${candidate.message.id}`, candidate.action, exec.signal)
       return next()
     })
-    this.analysisBudget = installAnalysisBudget(ctx, config, id => this.controller?.binding(id)?.role, (id) => {
-      assert(this.controller, 'Investigation progress requires a bound security task')
-      return this.controller.view(id)
-    }, (id, checkpoint) => this.activity?.progress(checkpoint.engagementId, id, checkpoint))
+    this.analysisBudget = installAnalysisBudget(ctx, config, () => this.controller)
 
     ctx.systemPrompt.context({ name: 'security:research-progress', order: ctx.systemPrompt.getContextOrder('SANDBOX_POLICY'),
       interpolate: false, text: ({ agent }) => agent ? this.progressDue(agent) : '',
@@ -1580,7 +1576,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
       + (linked ? 'use security_progress on the item you worked on. Cite verified results now. If stalled, name the unresolved assumption and switch to an independent item or a distinguishing check.'
         : declared ? 'save one short checkpoint for the current question or submit the verified result.'
           : 'for a single deliverable save security_checkpoint with singleObjective true. For multiple deliverables register requirements and record the item you worked on with security_progress. You may submit a verified result directly.')
-      + ' A repeated observation does not rule out competing explanations. Change the direction when the question changes; invocation counts do not establish a new phase.'
+      + ' Update the same item while the question holds. Record what changed, its source, remaining uncertainty and the next check or unblock condition. Correct earlier claims explicitly. Repetition cannot rule out alternatives, and invocation counts do not establish a new phase.'
   }
 
   /** Scoped persona shadows installed while an agent's engagement stays unsealed. */
@@ -1908,8 +1904,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
         return () =>{  clearInterval(timer) }
       })
       await installModuleRuntime(this.ctx, controller, this.journal)
-      await installMeasurementRecall(this.ctx, this.config, agent => controller.binding(agent.id),
-        (agent, messages) => this.analysisBudget.observations(agent, messages))
+      await this.analysisBudget.installRecall()
       return controller
     } catch (error) {
       try { await this.evolution?.close() } finally { await this.closeStorage() }

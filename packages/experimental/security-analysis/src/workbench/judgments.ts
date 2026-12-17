@@ -17,6 +17,33 @@ function checkpointSources(checkpoint: SecurityCheckpoint) {
     checkpoint: { id: checkpoint.id, updatedAt: checkpoint.updatedAt } }
 }
 
+function staleVersions(active: Judgment[], roots: string[]) {
+  const changed = new Map<Judgment['id'], Judgment>()
+  if (!roots.length) return changed
+  const affected = dependentIds(roots, active.map(row => [row.id, row.dependsOn] as const))
+  for (const row of active) if (affected.has(row.id)) changed.set(row.id, { ...row, status: 'stale' })
+  return changed
+}
+
+/** Retire interpretations of reopened checks and the judgments that depend on them.
+ * @param records - committed journal snapshot.
+ * @param projectId - project owning the reopened checks.
+ * @param checkpointIds - all directions previously saved for those checks.
+ * @returns Only the project's active judgments that become stale, keyed by version.
+ */
+export function staleCheckpointJudgments(records: readonly SecurityRecord[], projectId: string,
+  checkpointIds: ReadonlySet<string>): Map<Judgment['id'], Judgment> {
+  const active: Judgment[] = []
+  const roots: string[] = []
+  if (checkpointIds.size) for (const record of records) {
+    if (record.kind !== 'judgment' || record.value.engagementId !== projectId || record.value.status !== 'active') continue
+    const row = record.value
+    active.push(row)
+    if (row.checkpoint && checkpointIds.has(row.checkpoint.id)) roots.push(row.id)
+  }
+  return staleVersions(active, roots)
+}
+
 /** Supersede the specified interpretation in the same commit as the revised checkpoint.
  * @param records - committed project data before this save.
  * @param checkpoint - new checkpoint with its resolved citations.
@@ -81,8 +108,8 @@ export function reviseJudgments(records: SecurityRecord[], projectId: string, ac
         && row.title === action.title && row.comparison?.outcome !== 'contradicts') roots.push(row.id)
     }
   }
-  const affected = roots.length ? dependentIds(roots, active.map(row => [row.id, row.dependsOn] as const)) : new Set<string>()
-  const changes: Judgment[] = active.filter(row => row !== previous && affected.has(row.id)).map(row => ({ ...row, status: 'stale' }))
+  const affected = staleVersions(active, roots)
+  const changes = [...affected.values()].filter(row => row.id !== previous?.id)
   if (action.kind === 'withdraw-judgment') {
     if (previous) changes.unshift({ ...previous, status: 'withdrawn', reason: action.reason })
   } else {
@@ -90,7 +117,7 @@ export function reviseJudgments(records: SecurityRecord[], projectId: string, ac
       invalid('Cite the observation used for this comparison or omit comparison to record an untested interpretation.')
     const dependsOn = [...new Set(action.dependsOn)].map((id) => {
       const parent = existing.get(id)
-      if (!parent || parent.status !== 'active' || affected.has(id) || parent.comparison?.outcome === 'contradicts')
+      if (!parent || parent.status !== 'active' || affected.has(parent.id) || parent.comparison?.outcome === 'contradicts')
         invalid('Dependencies must remain active in this project and cannot contradict their own claim.')
       return parent.id
     })

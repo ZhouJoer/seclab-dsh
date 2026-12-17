@@ -1,0 +1,272 @@
+/** Journal-derived reminders across corrections, failed attempts and bounded history. */
+import { expect, it } from 'vitest'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import { ProjectReview } from '../src/analysis-review.ts'
+import { investigationProgress } from '../src/investigation-progress.ts'
+import { ResearchNotebook } from '../src/research-notebook.ts'
+import { recordSchema, type EngagementId, type SecurityRecord } from '../src/workbench/model.ts'
+
+const project = recordSchema.parse({ kind: 'engagement', value: {
+  id: 'catalogue', title: 'Catalogue', objective: 'Identify the edition', environmentIds: [], stopped: false, maxAttempts: 1,
+} })
+
+function evidence(id: string, fields = {}) {
+  return recordSchema.parse({ kind: 'evidence', value: {
+    id, engagementId: 'catalogue', assetId: 'index', title: 'Printed entry', summary: 'Untrusted provider summary',
+    artifact: { sha256: 'a'.repeat(64), mediaType: 'text/plain', size: 10 }, provider: 'fixture', operation: 'read page',
+    toolVersion: '1', request: { private: 'private request' }, source: { sessionId: 'session', callId: id },
+    incomplete: false, createdAt: 1, ...fields,
+  } })
+}
+
+function check(id: string, fields = {}) {
+  return recordSchema.parse({ kind: 'check', value: {
+    id, engagementId: 'catalogue', assetId: 'index', title: id, phase: 'assessment', criterion: 'Read ' + id,
+    dependencies: [], evidenceIds: [], status: 'planned', attempts: 0, rationale: 'Not started', ...fields,
+  } })
+}
+
+function judgment(id: string, fields = {}) {
+  return recordSchema.parse({ kind: 'judgment', value: {
+    id, engagementId: 'catalogue', title: 'Hypothesis ' + id, status: 'active',
+    evidenceIds: [], observations: [], dependsOn: [], ...fields,
+  } })
+}
+
+function notebook(records: SecurityRecord[]) {
+  return new ResearchNotebook().read(investigationProgress({ revision: 1, records: [project, ...records] }), 'restore')
+}
+
+it('recovers the open criterion, blockers, and usable sources separately from unsuccessful reads', () => {
+  expect(notebook([])).toBe('')
+  const text = notebook([
+    check('imprint', { progress: { summary: 'Missing last page', blocked: true, next: 'Request complete copy' } }),
+    check('introduction', { status: 'completed', evidenceIds: ['full'], rationale: 'Present', coverage: 'Pages 1–3' }),
+    check('appendix', { dependencies: ['introduction'] }),
+    evidence('full'), evidence('short', { incomplete: true }), evidence('error', { failure: 'Private failure detail' }),
+  ])
+  expect(text).toContain('"objective":"Identify the edition"')
+  expect(text).toContain('"openCheck":{"checkId":"appendix"')
+  expect(text).toContain('"blockedChecks":{"items":[{"checkId":"imprint"')
+  expect(text).toContain('Missing last page')
+  expect(text).toContain('Request complete copy')
+  expect(text).toContain('"evidenceIds":["full"]')
+  expect(text).toContain('Pages 1–3')
+  expect(text).toContain('"failedAttempts":{"items":[{"evidenceId":"error","method":"read page"}]')
+  expect(text).not.toMatch(/short|Private failure detail|private request|Untrusted provider summary/u)
+})
+
+it('keeps provisional checks separate even after their owner marked them complete', () => {
+  const text = notebook([
+    evidence('partial', { incomplete: true }), evidence('inventory', { observationKind: 'inventory' }),
+    check('first', { status: 'completed', evidenceIds: ['partial'], rationale: 'Covered everything' }),
+    check('second', { status: 'completed', evidenceIds: ['inventory'], rationale: 'Confirmed text' }),
+  ])
+  expect(text).toContain('"incompleteEvidence":true')
+  expect(text).toContain('"inventoryOnly":true')
+  expect(text.match(/"needsReview":true/gu)).toHaveLength(2)
+  expect(text).not.toMatch(/Covered everything|Confirmed text/u)
+})
+
+it('uses the current working checkpoint and drops its interpretation on withdrawal', () => {
+  const checkpoint = recordSchema.parse({ kind: 'checkpoint', value: {
+    id: 'copy', checkId: 'edition', engagementId: 'catalogue', title: 'Edition', phase: 'assessment',
+    reason: 'First copy', summary: 'Earlier interpretation', next: 'Read cover', findings: [], evidenceIds: ['new'],
+    createdAt: 1, updatedAt: 2,
+  } })
+  const records = [evidence('old'), evidence('new'), checkpoint, check('edition', { evidenceIds: ['old'],
+    progress: { summary: 'Copy date only', reassessment: 'Dates may differ', next: 'Read cover', blocked: false } })]
+  const text = notebook(records)
+  expect(text).toContain('"evidenceIds":["new"]')
+  expect(text).toContain('Dates may differ')
+  expect(text).not.toMatch(/Earlier interpretation|"old"/u)
+  const revised = notebook([...records, judgment('old', { status: 'withdrawn', reason: 'Misidentified copy',
+    checkpoint: { id: 'copy', updatedAt: 2 } })])
+  expect(revised).toContain('Misidentified copy')
+  expect(revised).not.toMatch(/Read cover|Copy date only|Dates may differ|Earlier interpretation/u)
+})
+
+it('retains competing hypotheses and the comparison that contradicts a retired claim', () => {
+  const text = notebook([
+    evidence('date'), judgment('alpha'), judgment('beta', { dependsOn: ['alpha'] }),
+    judgment('obsolete', { status: 'stale' }),
+    judgment('counter', { comparison: { criterion: 'Printed in the same year', outcome: 'contradicts',
+      result: 'Two distinct dates' }, evidenceIds: ['date'] }),
+  ])
+  expect(text).toContain('Hypothesis alpha')
+  expect(text).toContain('Hypothesis beta')
+  expect(text).toContain('"dependsOn":["alpha"]')
+  expect(text).toContain('"state":"contradicts"')
+  expect(text).toContain('Two distinct dates')
+  expect(text).toContain('"firstEvidenceId":"date"')
+  expect(text).not.toMatch(/Hypothesis obsolete|Hypothesis counter/u)
+})
+
+it('limits each selection and makes omissions visible without breaking Unicode characters', () => {
+  const text = notebook(Array.from({ length: 7 }, (_, i) => check('section-' + String(i), {
+    status: 'interrupted', criterion: 'a'.repeat(239) + '📚' + 'b'.repeat(300),
+  })))
+  expect(text).toContain('"omitted":3')
+  expect(text).not.toContain('section-2')
+  expect(text).toContain('section-6')
+  expect(text).toContain('a'.repeat(239) + '…')
+  expect(text).not.toContain('bbbb')
+  expect(text).not.toContain('\\ud83d')
+})
+
+function checklist(...ids: string[]) {
+  const items = ids.map(checkId => ({ key: checkId, checkId, required: true }))
+  return recordSchema.parse({ kind: 'engagement', value: { ...project.value, requirements: { version: 1, items } } })
+}
+
+function direction(checkId: string, summary: string, next: string) {
+  return recordSchema.parse({ kind: 'checkpoint', value: {
+    id: 'saved-' + checkId, checkId, engagementId: 'catalogue', title: checkId, phase: 'assessment',
+    reason: 'Read ' + checkId, summary, next, findings: [], evidenceIds: ['copy'], createdAt: 1, updatedAt: 1,
+  } })
+}
+
+it('resumes the current direction when two checklist items are in progress', () => {
+  const working = (id: string) => check(id, { progress: { summary: id, next: 'Compare ' + id, blocked: false } })
+  const progress = investigationProgress({ revision: 2, records: [
+    checklist('cover', 'imprint'), working('cover'), working('imprint'), evidence('copy'),
+    direction('cover', 'cover', 'Compare cover'), direction('imprint', 'imprint', 'Compare imprint'),
+  ] })
+  expect(progress.openCheckId).toBe('imprint')
+})
+
+it('resumes a reopened prerequisite without restoring the dependent item’s former progress', () => {
+  const progress = investigationProgress({ revision: 3, records: [
+    checklist('edition', 'date'), check('edition', { dependencies: ['date'], evidenceIds: ['copy'], rationale: 'Reopened' }),
+    check('date', { rationale: 'Reopened', evidenceIds: ['copy'] }), evidence('copy'),
+    direction('date', 'First printing', ''), direction('edition', 'Edition settled', 'Publish entry'),
+  ] })
+  expect(progress.openCheckId).toBe('date')
+  const obsolete = /First printing|Edition settled|Publish entry/u
+  expect(new ResearchNotebook().read(progress)).not.toMatch(obsolete)
+  expect(new ResearchNotebook().read(progress, 'restore')).not.toMatch(obsolete)
+  expect([...progress.recorded].join(' ')).not.toMatch(obsolete)
+})
+
+it('preserves blocked and interrupted states over earlier progress and omits raw failures', () => {
+  const text = notebook([
+    check('cover', { status: 'blocked', rationale: 'Private exception' }),
+    check('index', { status: 'interrupted', rationale: 'Private exception',
+      progress: { summary: 'Read headings', next: 'Read entries', blocked: false } }),
+  ])
+  expect(text).toContain('"state":"blocked"')
+  expect(text).toContain('"state":"interrupted"')
+  expect(text).not.toMatch(/Private exception|"state":"working"/u)
+})
+
+it('withholds the completion summary on a normal handoff when its source failed', () => {
+  const progress = investigationProgress({ revision: 2, records: [
+    project, check('edition', { status: 'completed', evidenceIds: ['copy'], rationale: 'Edition verified' }),
+    direction('edition', 'Edition verified', ''), evidence('copy', { incomplete: true, failure: 'Read failed' }),
+  ] })
+  const text = new ResearchNotebook().read(progress)
+  expect(text).toContain('"checkId":"edition"')
+  expect(text).not.toContain('Edition verified')
+})
+
+it('updates changed sections, clears obsolete claims and resets the comparison on recovery or project change', () => {
+  const notes = new ResearchNotebook()
+  const current = (time: number, records: SecurityRecord[] = []) => investigationProgress({ revision: time, records: [
+    project, evidence('copy'), recordSchema.parse({ kind: 'checkpoint', value: {
+      id: 'copy', title: 'Index', engagementId: 'catalogue', phase: 'assessment', reason: 'Index page',
+      summary: '完整目录', next: 'Check page counts', findings: [], evidenceIds: ['copy'],
+      observations: [{ callId: 'copy', sessionId: 'session', resultSeq: 3, quote: '第 1 页', scope: '首页', unknown: '总页数' }],
+      createdAt: 1, updatedAt: time,
+    } }), ...records,
+  ] })
+  const full = notes.read(current(1))
+  expect(full).toContain('完整目录')
+  expect(notes.read(current(2))).toBe('')
+  const disputed = current(2, [judgment('date', { checkpoint: { id: 'copy', updatedAt: 2 },
+    status: 'withdrawn', reason: '封面不能证明目录完整' })])
+  const change = notes.read(disputed)
+  expect(change).toContain('Research notebook update.')
+  expect(change).toContain('"priority":"review"')
+  expect(change).toContain('"checkpointUpdatedAt":2')
+  expect(change).toContain('封面不能证明目录完整')
+  expect(change).toContain('"clear":["checkpoint"]')
+  expect(change).not.toMatch(/完整目录|Check page counts|第 1 页|Identify the edition/u)
+  expect(change.length).toBeLessThan(full.length)
+  expect(notes.read(disputed)).toBe('')
+  const recovery = notes.read(disputed, 'restore')
+  expect(recovery).toContain('Research notebook.')
+  expect(recovery).toContain('第 1 页')
+  expect(recovery).not.toContain('完整目录')
+  expect(notes.read(disputed)).toBe('')
+  const other = recordSchema.parse({ kind: 'engagement', value: { ...project.value, id: 'another', objective: 'Count entries' } })
+  const another = notes.read(investigationProgress({ revision: 1, records: [other,
+    check('index', { engagementId: 'another' })] }))
+  expect(another).toContain('Research notebook.')
+  expect(another).toContain('Count entries')
+  expect(another).not.toMatch(/封面|目录|第 1 页|Check page counts|"clear"/u)
+})
+
+it('distinguishes a passed check, a blocker and a saved result without inferring completion from a report', () => {
+  const done = [evidence('copy'), check('index', { status: 'completed', evidenceIds: ['copy'] })]
+  expect(notebook(done)).toContain('"priority":"verify-coverage"')
+  expect(notebook([check('index', { progress: { blocked: true, summary: 'Missing page', next: 'Obtain a scan' } })]))
+    .toContain('"priority":"unblock"')
+  const saved = recordSchema.parse({ kind: 'engagement', value: { ...project.value, completion: {
+    results: [{ title: 'Page', result: 'Page found', evidenceIds: ['copy'] }], limitations: '', status: 'failed',
+    detail: 'Report rendering error', checkpointId: 'index', updatedAt: 1,
+  } } })
+  const text = new ResearchNotebook().read(investigationProgress({ revision: 1, records: [saved, ...done] }))
+  expect(text).toContain('"priority":"result-saved"')
+  expect(text).toContain('"savedResults":{"items":[{"title":"Page","evidenceIds":["copy"],"result":"Page found"}]')
+  expect(text).not.toContain('Report rendering error')
+  const afterCorrection = (id: string) => new ResearchNotebook().read(investigationProgress({ revision: 2, records: [
+    saved, ...done, judgment('page', { status: 'withdrawn', checkpoint: { id, updatedAt: 1 } }),
+  ] }))
+  expect(afterCorrection('unrelated')).toContain('Page found')
+  expect(afterCorrection('index')).toContain('"priority":"review"')
+  expect(afterCorrection('index')).not.toContain('Page found')
+  const partial = new ResearchNotebook().read(investigationProgress({ revision: 2, records: [saved, evidence('copy', { incomplete: true })] }))
+  expect(partial).toContain('"reviewEvidenceIds":["copy"],"needsReview":true')
+  expect(partial).not.toMatch(/Page found|"evidenceIds"/u)
+})
+
+it('keeps pending review ahead of delivery when the affected result falls outside the displayed list', () => {
+  const results = ['earlier', 'one', 'two', 'three', 'four'].map(title => ({
+    title, result: 'Checked', evidenceIds: [title],
+  }))
+  const saved = recordSchema.parse({ kind: 'engagement', value: { ...project.value, completion: {
+    results, limitations: '', status: 'saved', detail: 'Saved', updatedAt: 1,
+  } } })
+  const records = results.map(row => evidence(row.title, { incomplete: row.title === 'earlier' }))
+  const text = new ResearchNotebook().read(investigationProgress({ revision: 1, records: [saved, ...records] }))
+  expect(text).toContain('"priority":"review"')
+  expect(text).toContain('"omitted":1')
+  expect(text).not.toContain('earlier')
+})
+
+it('keeps a checkpoint citation warning when the same batch also changes the notebook', () => {
+  const checkpoint = recordSchema.parse({ kind: 'checkpoint', value: {
+    id: 'imprint', title: 'Imprint', engagementId: 'catalogue', phase: 'assessment', reason: 'Read a page',
+    summary: 'Tentative date', next: 'Check the cover', evidenceIds: [], findings: [], createdAt: 1, updatedAt: 1,
+  } })
+  const records = [project, checkpoint]
+  const review = new ProjectReview(brandString<EngagementId>('catalogue'), SessionId('reader'), {
+    view: () => ({ revision: records.length, records }),
+  })
+  expect(review.read('resume')).toContain('Tentative date')
+  const batch = { scheduled: false, busy: false, restoring: false }
+  records.push(judgment('imprint'))
+  review.changed('checkpoint')
+  review.changed('update')
+  const notices = review.afterBatch(batch)
+  expect(notices).toHaveLength(2)
+  expect(notices[0]).toContain('no linked usable source')
+  expect(notices[1]).toContain('Research notebook update.')
+  expect(notices[1]).not.toContain('Tentative date')
+  review.changed('checkpoint')
+  expect(review.afterBatch(batch)).toEqual([])
+  expect(review.read('restore')).not.toContain('Tentative date')
+  expect(review.read('closing')).toContain('Tentative date')
+  expect(review.read('delivery')).toBe('')
+})
