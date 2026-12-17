@@ -55,7 +55,7 @@ kind: "package-reference"
 
 ### 失败与恢复
 
-同一对象内的 JSON 键重复会使响应以 `DUPLICATE_TOOL_ARGUMENT` 失败。在 normal 模式下，纠正沿用 `INVALID_TOOL_ARGUMENTS` 的重试资格并占用剩余预算。两种模式每步最多纠正一次，即使切换提供方也不会增加次数。再次出现重复键时结束该步。
+同一对象内的 JSON 键重复会使响应以 `DUPLICATE_TOOL_ARGUMENT` 失败。在 normal 模式下，纠正沿用 `INVALID_TOOL_ARGUMENTS` 的重试资格并占用剩余预算。两种模式每步最多纠正一次，即使切换提供方也不会增加次数。再次出现重复键时结束该步。`INVALID_TOOL_ARRAY` 与重复键共用这一次纠正机会。提示不包含参数值。
 
 没有提供方策略的失败会交给下游。normal 模式还会将不符合条件或预算耗尽的失败交给下游。always 模式在提供方指定的延迟超过上限时采用本地退避。
 

@@ -36,7 +36,7 @@ import type { ConfigureCall, LlmCallConfig, LlmCallConfigAdapterDefaults } from 
 import { HarnessError } from './error.ts'
 import type { BuiltinLlmFailureCode } from './error.ts'
 import { normalizeLlmFailure } from './adapter-failure.ts'
-import { duplicateToolArgument, ToolArgumentKeys } from './tool-argument-keys.ts'
+import { toolArgumentIssue, ToolArgumentKeys } from './tool-argument-keys.ts'
 import {
   contentHasFile, contentHasImage, fileHandleText, projectFilesToText, projectImagesForTextModel, projectToolUpdates,
 } from './content.ts'
@@ -151,7 +151,9 @@ export class LlmError extends HarnessError {
   }
 }
 
-function duplicateToolArgumentError(location: string | undefined): LlmError {
+function toolArgumentError({ location, invalidArray }: NonNullable<ReturnType<typeof toolArgumentIssue>>): LlmError {
+  if (invalidArray) return new LlmError('A tool array' + (location ? ' ' + location : '')
+    + ' violated its item type or size limit. No tools from this response ran.', 'INVALID_TOOL_ARRAY')
   const field = location ? 'JSON field ' + location : 'a JSON field'
   return new LlmError('A tool call repeated ' + field + ' in the same object. No tools from this response ran.',
     'DUPLICATE_TOOL_ARGUMENT', location ? { duplicateArgument: location } : undefined)
@@ -161,11 +163,11 @@ function duplicateToolArgumentError(location: string | undefined): LlmError {
  * Check raw provider arguments that an SDK will expose only as a parsed object.
  * @param raw Complete argument JSON before the SDK merges duplicate fields.
  * @param tool Request declaration matching the provider's tool name, when known.
- * @returns A protocol error if the object has ambiguous fields.
+ * @returns A protocol error for repeated fields or invalid array items.
  */
 export function toolArgumentKeyError(raw: string, tool?: ToolSchema): LlmError | undefined {
-  const duplicate = duplicateToolArgument(raw, tool)
-  if (duplicate) return duplicateToolArgumentError(duplicate.location)
+  const issue = toolArgumentIssue(raw, tool)
+  if (issue) return toolArgumentError(issue)
 }
 
 /** One model call whose config and adapter registration were resolved together. */
@@ -1161,9 +1163,9 @@ export class LlmRuntime extends TypertRemoteService {
           completed = true
           return
         }
-        const duplicate = argumentKeys.duplicate(item.value)
-        if (duplicate) {
-          yield adapterFailureChunk(duplicateToolArgumentError(duplicate.location), options.signal)
+        const issue = argumentKeys.check(item.value)
+        if (issue) {
+          yield adapterFailureChunk(toolArgumentError(issue), options.signal)
           return
         }
         // End the adapter-owned try before yielding: consumer/middleware

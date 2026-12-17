@@ -128,6 +128,10 @@ const llmRetryStateSchema: zod.ZodType<LlmRetryState> = zod.record(zod.string(),
  * @returns when recovery listeners and their projection are ready.
  */
 export async function apply(ctx: Context, config: Config = {}, internals: RetryInternals = {}): Promise<void> {
+  function argumentCorrection(code: string): boolean {
+    return code === 'DUPLICATE_TOOL_ARGUMENT' || code === 'INVALID_TOOL_ARRAY'
+  }
+
   validateConfig(config)
   const projectionReady = ctx.sessionProjections.register({
     key: 'llmRetry',
@@ -140,7 +144,7 @@ export async function apply(ctx: Context, config: Config = {}, internals: RetryI
       const key = retryStateKey(event.data.provider, event.data.policyKey)
       const entry = state[key]
       if (entry?.retry === event.data.retry && entry.retryId === event.data.retryId) return state
-      const corrected = entry?.corrected === true || event.data.failure.code === 'DUPLICATE_TOOL_ARGUMENT'
+      const corrected = entry?.corrected === true || argumentCorrection(event.data.failure.code)
       return { ...state, [key]: { retry: event.data.retry, retryId: event.data.retryId, corrected } }
     },
   })
@@ -195,7 +199,12 @@ export async function apply(ctx: Context, config: Config = {}, internals: RetryI
     agent.session.append('llm/retry', eventData)
     if (!await cancellableDelay(delayMs, fusedSignal)) return
     agent.session.append('llm/retry-started', { retryId, turn, step, retry })
-    if (failure.code === 'DUPLICATE_TOOL_ARGUMENT') {
+    if (failure.code === 'INVALID_TOOL_ARRAY') {
+      agent.session.append('user/message', createUserMessage({
+        source: { kind: 'tool-argument-correction', form: 'notice', summary: 'Invalid tool array. Retrying once.' },
+        content: [{ type: 'text', text: 'The previous tool array violated its item type or size limit. No calls from that response ran. Regenerate one short call. Check the array schema and keep each object’s fields inside that object.' }],
+      }), { surfaceOp: 'append' })
+    } else if (failure.code === 'DUPLICATE_TOOL_ARGUMENT') {
       const field = failure.duplicateArgument
       agent.session.append('user/message', createUserMessage({
         source: { kind: 'tool-argument-correction', form: 'notice',
@@ -215,9 +224,9 @@ export async function apply(ctx: Context, config: Config = {}, internals: RetryI
     const llmRetryProjectionHandle = await projectionReady
     if (signal.aborted || ctx.fiber.uid === null || lifetime.signal.aborted) return
     const retryState = llmRetryProjectionHandle.stateOf(agent.session)
-    const duplicate = failure.code === 'DUPLICATE_TOOL_ARGUMENT'
+    const correction = argumentCorrection(failure.code)
     // A protocol correction changes the request once. Repeating it cannot add information.
-    if (duplicate && Object.values(retryState).some(entry => entry.corrected)) return
+    if (correction && Object.values(retryState).some(entry => entry.corrected)) return
     if (policy.mode === 'always') {
       const fusedSignal = AbortSignal.any([signal, lifetime.signal])
       // The loop and plugin lifetime stay open until delegated recovery settles.
@@ -234,7 +243,7 @@ export async function apply(ctx: Context, config: Config = {}, internals: RetryI
         return downstream.decision
       }
     } else if (!policy.retryableCodes.includes(failure.code)
-      && !(duplicate && policy.retryableCodes.includes('INVALID_TOOL_ARGUMENTS'))) {
+      && !(correction && policy.retryableCodes.includes('INVALID_TOOL_ARGUMENTS'))) {
       return next()
     }
 

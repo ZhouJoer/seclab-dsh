@@ -257,6 +257,29 @@ describe('provider-routed retry policy', () => {
     })
   })
 
+  it('stops an invalid object array before the next fragment and corrects only once', async () => {
+    let overread = false
+    async function* malformed(): AsyncGenerator<StreamChunk> {
+      yield { type: 'tool-call-delta', id: brandString<ToolCallId>('batch'), index: 0, name: 'batch', argumentsDelta: '{"rows":[{}, "private' }
+      overread = true
+    }
+    const adapter = new ScriptedAdapter([malformed(), malformed(), textResponse('unexpected retry')])
+    ;({ ctx: context } = await harness(adapter, { mock: normalConfig({ backoff: { initialDelayMs: 1 } }) }))
+    context.tools.register(defineContentToolFixture({
+      name: 'batch', description: 'test', parameters: { rows: { type: 'array', items: { type: 'object', additionalProperties: false, properties: {} } } },
+      execute: async () => { throw new Error('Invalid calls must never run') },
+    }))
+    const agent = await context.agentLoop.create(brandString<SessionId>('invalid-array'), { provider: 'mock', model: 'mock' })
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
+    await agent.whenIdle()
+    expect(overread).toBe(false)
+    expect(adapter.requests).toHaveLength(2)
+    expect(JSON.stringify(adapter.requests[1]!.messages)).not.toContain('private')
+    const events = agent.session.snapshotEvents()
+    expect(events.filter(event => event.type === 'llm/retry')).toMatchObject([{ data: { failure: { code: 'INVALID_TOOL_ARRAY' } } }])
+    expect(events.some(event => event.type === 'tool/call')).toBe(false)
+  })
+
   it('closes an ambiguous stream, discards sibling calls and logs a single correction before retry', async () => {
     const id = brandString<ToolCallId>('discard')
     let disposed = false

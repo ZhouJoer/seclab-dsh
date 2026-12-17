@@ -1,11 +1,15 @@
 /** Detect ambiguous tool arguments before a provider can discard duplicate JSON members. @module */
 import type { StreamChunk, ToolSchema } from './types.ts'
 
-type Frame = { keys: Set<string>; member: string } | { index: number }
-type Path = (string | number)[]
+type Frame = { keys: Set<string>; member: string } | {
+  index: number
+  pending: boolean
+  objects: boolean
+  maxItems: number
+}
 
 /**
- * Track only object keys. Values can be large and may contain JSON-looking strings.
+ * Track object keys and array item starts without buffering values or inspecting string contents.
  * The adapter's usual JSON parser still owns syntax and complete-value validation.
  */
 class ObjectKeys {
@@ -15,7 +19,7 @@ class ObjectKeys {
   private expectKey = false
   private key = ''
 
-  duplicate(delta: string): Path | undefined {
+  check(delta: string, tool?: ToolSchema): ArgumentIssue | undefined {
     for (const ch of delta) {
       if (this.inString) {
         if (this.expectKey) this.key += ch
@@ -23,6 +27,13 @@ class ObjectKeys {
         else if (ch === '\\') this.escaped = true
         else if (ch === '"') this.inString = false
         continue
+      }
+      const array = this.stack.at(-1)
+      if (array && 'index' in array && array.pending && !/\s/.test(ch) && ch !== ']') {
+        array.pending = false
+        if (array.index >= array.maxItems || (array.objects && ch !== '{')) {
+          return { invalidArray: true, location: declaredPath(tool, this.stack, this.stack.length - 1)?.location }
+        }
       }
       switch (ch) {
         case '"':
@@ -34,7 +45,7 @@ class ObjectKeys {
           this.expectKey = true
           break
         case '[':
-          this.stack.push({ index: 0 })
+          this.stack.push(arrayFrame(declaredPath(tool, this.stack)?.node))
           this.expectKey = false
           break
         case '}':
@@ -45,7 +56,10 @@ class ObjectKeys {
         case ',': {
           const frame = this.stack.at(-1)
           this.expectKey = !!frame && 'keys' in frame
-          if (frame && 'index' in frame) frame.index++
+          if (frame && 'index' in frame) {
+            frame.index++
+            frame.pending = true
+          }
           break
         }
         case ':': {
@@ -57,7 +71,7 @@ class ObjectKeys {
           catch (_invalidKey) { continue /* The provider reports malformed JSON at completion. */ }
           this.key = ''
           frame.member = name
-          if (frame.keys.has(name)) return this.stack.map(item => 'keys' in item ? item.member : item.index)
+          if (frame.keys.has(name)) return { location: declaredPath(tool, this.stack)?.location }
           frame.keys.add(name)
           break
         }
@@ -67,14 +81,18 @@ class ObjectKeys {
 }
 
 /** Only expose unambiguous identifiers declared by the request schema. Dynamic map keys can contain user data. */
-function location(tool: ToolSchema | undefined, path: Path): string | undefined {
+function declaredPath(
+  tool: ToolSchema | undefined, stack: readonly Frame[], depth = stack.length,
+): { location: string; node: unknown } | undefined {
   if (!tool || !/^[\w-]+$/.test(tool.name)) return
   let node: unknown = tool.parameters
   let result = tool.name
-  for (const part of path) {
+  for (const [index, frame] of stack.entries()) {
+    if (index === depth) break
+    const part = 'keys' in frame ? frame.member : frame.index
     if (!node || typeof node !== 'object') return
     if (typeof part === 'number') {
-      if (!('items' in node) || Array.isArray(node.items)) return
+      if ('prefixItems' in node || !('items' in node) || Array.isArray(node.items)) return
       node = node.items
       result += '[' + String(part) + ']'
     } else {
@@ -85,49 +103,61 @@ function location(tool: ToolSchema | undefined, path: Path): string | undefined 
       result += '.' + part
     }
   }
-  return result
+  return { location: result, node }
 }
 
-type Duplicate = { location: string | undefined }
+/** Tuple schemas can admit non-object prefixes before homogeneous items. */
+function arrayFrame(schema: unknown): Frame {
+  let objects = false
+  let maxItems = Infinity
+  if (schema && typeof schema === 'object' && 'type' in schema && schema.type === 'array') {
+    if ('maxItems' in schema && typeof schema.maxItems === 'number' && Number.isSafeInteger(schema.maxItems) && schema.maxItems >= 0)
+      maxItems = schema.maxItems
+    if (!('prefixItems' in schema) && 'items' in schema) {
+      const items = schema.items
+      objects = !!items && typeof items === 'object' && 'type' in items && items.type === 'object'
+    }
+  }
+  return { index: 0, pending: true, objects, maxItems }
+}
+
+type ArgumentIssue = { location: string | undefined; invalidArray?: true }
 
 /**
- * Check for duplicate keys before JSON parsing discards earlier values.
+ * Check duplicate keys and unambiguous array constraints before JSON parsing.
  * @param raw Complete argument JSON before parsing.
  * @param tool Matching declaration if the provider identifies the call.
- * @returns The first duplicate, with its location only when the schema identifies it.
+ * @returns The first violation, with its location only when the schema identifies it.
  */
-export function duplicateToolArgument(raw: string, tool?: ToolSchema): Duplicate | undefined {
-  const path = new ObjectKeys().duplicate(raw)
-  if (path) return { location: location(tool, path) }
+export function toolArgumentIssue(raw: string, tool?: ToolSchema): ArgumentIssue | undefined {
+  return new ObjectKeys().check(raw, tool)
 }
 
 /** Keep independent state for interleaved calls in one adapter attempt. */
 export class ToolArgumentKeys {
-  private readonly calls = new Map<number, { keys: ObjectKeys; name?: string }>()
+  private readonly calls = new Map<number, { keys: ObjectKeys; tool?: ToolSchema | undefined }>()
 
   constructor(private readonly tools?: readonly ToolSchema[]) {}
 
   /**
    * Track object keys across streamed argument fragments for one tool call.
    * @param chunk Next raw chunk from the adapter.
-   * @returns The first duplicate even when no safe location is available.
+   * @returns The first violation even when no safe location is available.
    */
-  duplicate(chunk: StreamChunk): Duplicate | undefined {
+  check(chunk: StreamChunk): ArgumentIssue | undefined {
     if (chunk.type === 'tool-call-delta') {
       let call = this.calls.get(chunk.index)
       if (!call) {
         call = { keys: new ObjectKeys() }
         this.calls.set(chunk.index, call)
       }
-      if (chunk.name) call.name = chunk.name
-      const path = call.keys.duplicate(chunk.argumentsDelta)
-      if (path) return { location: location(this.tools?.find(tool => tool.name === call.name), path) }
-      return
+      if (chunk.name && chunk.name !== call.tool?.name) call.tool = this.tools?.find(tool => tool.name === chunk.name)
+      return call.keys.check(chunk.argumentsDelta, call.tool)
     }
     if (chunk.type !== 'block-end') return
     this.calls.delete(chunk.index)
     // A final block may replace the deltas or be the only representation.
     const { block } = chunk
-    if (block.type === 'tool-call') return duplicateToolArgument(block.arguments, this.tools?.find(tool => tool.name === block.name))
+    if (block.type === 'tool-call') return toolArgumentIssue(block.arguments, this.tools?.find(tool => tool.name === block.name))
   }
 }

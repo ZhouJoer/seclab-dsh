@@ -55,7 +55,7 @@ The plugin records `llm/retry` before waiting, including the retry ID, provider,
 
 ### Failures and recovery
 
-A repeated JSON key fails the response with `DUPLICATE_TOOL_ARGUMENT`. In normal mode the correction uses the `INVALID_TOOL_ARGUMENTS` eligibility and remaining retry budget. Both modes allow at most one correction per step, even across provider changes. A second duplicate ends the step.
+A repeated JSON key fails the response with `DUPLICATE_TOOL_ARGUMENT`. In normal mode the correction uses the `INVALID_TOOL_ARGUMENTS` eligibility and remaining retry budget. Both modes allow at most one correction per step, even across provider changes. A second duplicate ends the step. `INVALID_TOOL_ARRAY` shares that single correction with duplicate keys. The notice omits argument values.
 
 Failures without a provider policy delegate downstream. Normal mode also delegates ineligible failures and exhausted budgets. Always mode uses local backoff when the provider delay exceeds its limit.
 
