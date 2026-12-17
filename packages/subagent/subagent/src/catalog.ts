@@ -38,6 +38,7 @@ export type SubagentCatalogEvent =
     | ({ readonly version: 1 } & (KnownCatalogMode | { readonly mode: 'unknown'; readonly label?: string }))
     | { readonly version: 2; readonly mode: 'external'; readonly label?: string }
     | ({ readonly version: 3; readonly name: string } & (
+      | { readonly mode: 'one-shot'; readonly label: string }
       | { readonly mode: 'continuable'; readonly label: string }
       | { readonly mode: 'external'; readonly label?: string }
     ))
@@ -78,12 +79,14 @@ const externalCatalogSchema = oneShotCatalogSchema.extend({ version: z.literal(2
 const unknownCatalogSchema = oneShotCatalogSchema.extend({ version: z.literal(1), mode: z.literal('unknown') })
 const nameSchema = z.string().refine(isAgentName, 'invalid agent name')
 const namedContinuableCatalogSchema = continuableCatalogSchema.extend({ version: z.literal(3), name: nameSchema })
+const namedOneShotCatalogSchema = namedContinuableCatalogSchema.extend({ mode: z.literal('one-shot') })
 const namedExternalCatalogSchema = externalCatalogSchema.extend({ version: z.literal(3), name: nameSchema })
 const eventDataSchema = z.union([
   oneShotCatalogSchema,
   externalCatalogSchema,
   continuableCatalogSchema,
   unknownCatalogSchema,
+  namedOneShotCatalogSchema,
   namedContinuableCatalogSchema,
   namedExternalCatalogSchema,
 ]) as z.ZodType<SubagentCatalogEvent>
@@ -91,6 +94,10 @@ const viewSchema = z.array(z.union([
   oneShotCatalogSchema.omit({ version: true, childId: true, childCreatedAt: true }).extend({
     id: sessionIdSchema,
     createdAt: oneShotCatalogSchema.shape.childCreatedAt,
+  }),
+  namedOneShotCatalogSchema.omit({ version: true, childId: true, childCreatedAt: true }).extend({
+    id: sessionIdSchema,
+    createdAt: namedOneShotCatalogSchema.shape.childCreatedAt,
   }),
   externalCatalogSchema.omit({ version: true, childId: true, childCreatedAt: true }).extend({
     id: sessionIdSchema,
@@ -149,7 +156,7 @@ export const subagentCatalogProjectionDefinition = {
 export function establishCatalogChild(
   parent: Session,
   child: SessionHeader,
-  descriptor: { readonly mode: 'continuable'; readonly label: string },
+  descriptor: { readonly mode: 'continuable' | 'one-shot'; readonly label: string },
   name: string,
 ): void {
   parent.append('subagent/catalog', {

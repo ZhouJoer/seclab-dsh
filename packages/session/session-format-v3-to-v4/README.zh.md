@@ -40,7 +40,7 @@ kind: "package-library"
 <a id="use-this-package"></a>
 ## 使用本包
 
-通过 [catalog](../session-format-catalog/README.zh.md) 完成恢复。直接导入用于 catalog 组装和测试；本库没有 Cordis 挂载配置。[公开导出](src/index.ts)提供相邻迁移、已发布的 V3 源 codec、V4 codec 和目标校验器。源 codec 仍由 [V2 到 V3](../session-format-v2-to-v3/README.zh.md) 所有。
+通过 [catalog](../session-format-catalog/README.zh.md) 完成恢复。直接导入用于 catalog 组装和测试；本库没有 Cordis 挂载配置。[公开导出](src/index.ts)提供相邻迁移、已发布的 V3 源 codec、V4 codec 和目标校验器。源 codec 仍由 [V2 到 V3](../session-format-v2-to-v3/README.zh.md) 所有。原生 V4 的 `subagent/catalog` 第 3 版接受具名的一次性和可继续子会话，两者都必须带标签。外部子项可省略标签。
 
 仅 header 迁移会校验并推进元数据，不读取正文或收集子 Session：
 

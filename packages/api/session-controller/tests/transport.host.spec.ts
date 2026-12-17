@@ -561,7 +561,10 @@ describe('Session history and Web follow', () => {
         mode: 'one-shot',
       },
       throughSeq: 0,
-    }, signal)).rejects.toMatchObject({ code: 'subagent/unauthorized' })
+    }, signal)).rejects.toMatchObject({
+      code: 'subagent/unauthorized',
+      details: { childSessionId, actualMode: 'continuable' },
+    })
     await expect(history.events({
       address: { kind: 'session', sessionId: childSessionId },
       throughSeq: 0,

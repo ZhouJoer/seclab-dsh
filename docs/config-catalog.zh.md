@@ -1018,6 +1018,8 @@ export interface BasicCompactionConfig extends CompactionPolicyConfig {
   modelPolicies?: ModelCompactPolicyConfig[]
   /** Enable automatic step-boundary pressure and overflow-recovery listeners. Defaults to `true`. */
   auto?: boolean
+  /** Smaller extra headroom for cache-dominated automatic requests. Absent keeps ordinary pressure. */
+  cachedHeadroomTokens?: number
 }
 
 /** Policy fields shared by the default policy and exact model overrides. */
@@ -2801,6 +2803,10 @@ export interface Config {
   reasoningEffort: Volatile<string>
   /** Per-request API output limit, including provider-counted reasoning. */
   apiMaxTokens: Volatile<number>
+  /** Manual API consultations finish from available evidence after this many read steps. */
+  apiReadSteps: Volatile<number>
+  /** Elapsed milliseconds before the next manual API step must deliver without more reads. */
+  apiReadTimeMs: Volatile<number>
   /** Whether API consultations may make one bounded delivery turn after known incomplete output. */
   apiRecoveryEnabled: Volatile<boolean>
   /** Supported effort for the delivery turn, validated before the consultation starts. */

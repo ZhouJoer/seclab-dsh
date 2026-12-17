@@ -11,6 +11,8 @@ export type KnownSubagentCatalogFields =
   | {
     /** A terminal one-shot child. */
     readonly mode: 'one-shot'
+    /** Unique sibling name when the parent recorded one. */
+    readonly name?: string
     /** Optional durable creation label from the parent catalog. */
     readonly label?: string
   }

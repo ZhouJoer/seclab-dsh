@@ -864,6 +864,33 @@ describe('subagent catalogs', () => {
     expect(mock.log.requests('session/page')).toEqual([])
   })
 
+  it('reopens a stale catalog address once with the verified child mode', async ({ mock, start }) => {
+    mock.load(sessionWorld)
+    const manager = new SessionManager((await start()).ctx.remote)
+    onTestFinished(() => manager.dispose())
+    const denied = new RemoteError('subagent/unauthorized', 'stale mode', { childSessionId: S2, actualMode: 'one-shot' })
+    mock.stream(FOLLOW, followScript(request => request.address.kind === 'subagent' && request.address.mode === 'one-shot'
+      ? ok({ cursor: -1, records: [], hasMore: false })
+      : err(denied)))
+    manager.resolveTarget({ parentSessionId: S1, childSessionId: S2, mode: 'continuable' })
+    const child = manager.get(S2)
+    await child.open()
+    expect(child.getSnapshot()).toMatchObject({ openState: 'open', subagent: { address: { mode: 'one-shot' } } })
+    expect(mock.log.requests(FOLLOW)).toHaveLength(2)
+  })
+
+  it('does not retry an unverified parent address', async ({ mock, start }) => {
+    mock.load(sessionWorld)
+    const manager = new SessionManager((await start()).ctx.remote)
+    onTestFinished(() => manager.dispose())
+    mock.stream(FOLLOW, followScript(err(new RemoteError('subagent/unauthorized', 'wrong parent', { childSessionId: S2 }))))
+    manager.resolveTarget({ parentSessionId: S1, childSessionId: S2, mode: 'continuable' })
+    const child = manager.get(S2)
+    await child.open()
+    expect(child.getSnapshot().openError?.code).toBe('subagent/unauthorized')
+    expect(mock.log.requests(FOLLOW)).toHaveLength(1)
+  })
+
   it('keeps a catalog-discovered child address across identity resolution and status frames', async ({ mock, remote, start }) => {
     remote.session.list.mockImplementation(() => Promise.resolve(ok({ items: [
       summary(S1),

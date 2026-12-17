@@ -36,6 +36,8 @@ export interface ApiConsultationOptions {
 export interface ApiConsultationRecovery {
   /** Explicitly selected supported delivery effort; validated before the consultation starts. */
   readonly reasoningEffort: string
+  /** Preserve the original reply format for consumers that validate structured output. */
+  readonly preserveResponseFormat?: boolean
   /** Positive output limit for the delivery request, including provider-counted reasoning. */
   readonly maxTokens: number
 }

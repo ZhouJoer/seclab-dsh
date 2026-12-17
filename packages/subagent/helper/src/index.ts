@@ -6,7 +6,7 @@ import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { CommandDefinitionId } from '@deepseek-ai/dsh-commands'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { ReasoningEffortId, lastAssistantStreamChunk } from '@deepseek-ai/dsh-llm'
+import { ReasoningEffortId, createUserMessage, lastAssistantStreamChunk } from '@deepseek-ai/dsh-llm'
 import type { TokenUsage } from '@deepseek-ai/dsh-llm'
 import { SessionId, type Session } from '@deepseek-ai/dsh-session'
 import type { SessionEvent } from '@deepseek-ai/dsh-session/types'
@@ -54,6 +54,10 @@ export interface Config {
   reasoningEffort: Volatile<string>
   /** Per-request API output limit, including provider-counted reasoning. */
   apiMaxTokens: Volatile<number>
+  /** Manual API consultations finish from available evidence after this many read steps. */
+  apiReadSteps: Volatile<number>
+  /** Elapsed milliseconds before the next manual API step must deliver without more reads. */
+  apiReadTimeMs: Volatile<number>
   /** Whether API consultations may make one bounded delivery turn after known incomplete output. */
   apiRecoveryEnabled: Volatile<boolean>
   /** Supported effort for the delivery turn, validated before the consultation starts. */
@@ -118,6 +122,8 @@ export class Helper extends TypertRemoteService {
     provider: Schema.string().default('').volatile(), model: Schema.string().default('').volatile(),
     reasoningEffort: Schema.string().default('high').volatile(),
     apiMaxTokens: Schema.natural().min(1).default(32768).volatile(),
+    apiReadSteps: Schema.natural().min(1).default(12).volatile(),
+    apiReadTimeMs: Schema.natural().min(1).default(900000).volatile(),
     apiRecoveryEnabled: Schema.boolean().default(false).volatile(),
     apiRecoveryReasoningEffort: Schema.string().default('low').volatile(),
     apiRecoveryMaxTokens: Schema.natural().min(1).default(8192).volatile(),
@@ -131,6 +137,7 @@ export class Helper extends TypertRemoteService {
   private outputRecoveryProjectionHandle!: ProjectionHandle<OutputRecoveryState>
   private readonly consultations = new Map<SessionId, {
     metrics: LocalMetrics
+    readLimit?: { steps: number; deadline: number }
     allow: string[]
     defaultEffort: boolean
     toolAccess: ApiConsultationOptions['toolAccess']
@@ -167,6 +174,26 @@ export class Helper extends TypertRemoteService {
         childCtx.tools.guard(exec => consultation.toolAccess === 'none'
           ? 'The advisor has no tool access'
           : READ_TOOLS.has(exec.name) ? undefined : 'The advisor is a read-only adviser')
+        if (consultation.readLimit) {
+          const limit = consultation.readLimit
+          let delivery = false
+          childCtx.on('session/event', (session, event) => {
+            if (session !== agent.session || delivery || event.type !== 'step/end') return
+            if (event.data.step < limit.steps && Date.now() < limit.deadline) return
+            delivery = true
+            childCtx.effect(() => childCtx.tools.restrict({ allow: [] }))
+          })
+          childCtx.on('agent/pre-step', async ({ agent: current, signal }, next) => {
+            const decision = await next()
+            if (!delivery || current !== agent || signal.aborted || decision.kind === 'reject'
+              || consultation.delivery?.isRecovering) return decision
+            const notice = createUserMessage({
+              source: { kind: 'helper-checkpoint', form: 'notice', summary: 'Return available advisor findings' },
+              content: [{ type: 'text', text: 'The read allowance has ended. Return a concise answer now without tools. Include observed facts and their sources, contradictions, remaining uncertainty and unverified assumptions.' }],
+            })
+            return { ...decision, messages: [...decision.messages, notice] }
+          })
+        }
         if (consultation.recovery !== false) {
           consultation.delivery = this.installOutputRecovery(agent, { ...consultation.recovery, resetOnUserInput: false,
             canRecover: () => !consultation.signal.aborted })
@@ -488,6 +515,9 @@ export class Helper extends TypertRemoteService {
       const allow = selected.toolAccess === 'none' ? []
         : [...READ_TOOLS].filter(name => agent.ctx.tools.get(name, agent) !== undefined)
       if (childId !== undefined) this.consultations.set(childId, { metrics, allow,
+        ...!automatic && selected.toolAccess === 'read-only' ? {
+          readLimit: { steps: this.config.apiReadSteps.get(), deadline: record.startedAt + this.config.apiReadTimeMs.get() },
+        } : {},
         defaultEffort: effort === '', toolAccess: selected.toolAccess, recovery: selected.recovery, signal })
       const persona = api ? selected.toolAccess === 'none' ? NO_TOOLS_PERSONA : PERSONA : CODEX_PERSONA
       run = await this.ctx.subagents.startActivation({

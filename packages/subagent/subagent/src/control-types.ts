@@ -132,7 +132,11 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     /** The addressed child cannot take a continuation. */
     'subagent/not-resumable': { readonly childSessionId: SessionId }
     /** The supplied address or live subagent-tree identity could not be verified. */
-    'subagent/unauthorized': { readonly childSessionId: SessionId }
+    'subagent/unauthorized': {
+      readonly childSessionId: SessionId
+      /** Only history mode mismatches with verified parentage disclose the durable mode. */
+      readonly actualMode?: 'one-shot' | 'continuable'
+    }
     /** Image admission or model image-capability refusal. */
     'subagent/attachment-invalid': { readonly reason: string }
     /** The child exists but its inbox cannot admit the message now. */

@@ -309,6 +309,8 @@ describe('named catalog membership', () => {
         data: { version: 3, childId: brandString<SessionId>('reviewer'), childCreatedAt: 2, mode: 'continuable', label: 'Review', name: 'reviewer' } },
       { type: 'subagent/catalog', seq: SessionSeq(2), time: 0,
         data: { version: 3, childId: brandString<SessionId>('auditor'), childCreatedAt: 3, mode: 'external', label: 'Audit', name: 'auditor' } },
+      { type: 'subagent/catalog', seq: SessionSeq(3), time: 0,
+        data: { version: 3, childId: brandString<SessionId>('advisor'), childCreatedAt: 4, mode: 'one-shot', label: 'Advice', name: 'advisor' } },
     ]
     const state = fold([fact(0, 'historical', 1, { mode: 'continuable', label: 'Old work' }), ...named])
     const view = subagentCatalogProjectionDefinition.wire.view(
@@ -318,9 +320,11 @@ describe('named catalog membership', () => {
       { id: brandString<SessionId>('historical'), createdAt: 1, mode: 'continuable', label: 'Old work' },
       { id: brandString<SessionId>('reviewer'), createdAt: 2, mode: 'continuable', label: 'Review', name: 'reviewer' },
       { id: brandString<SessionId>('auditor'), createdAt: 3, mode: 'external', label: 'Audit', name: 'auditor' },
+      { id: brandString<SessionId>('advisor'), createdAt: 4, mode: 'one-shot', label: 'Advice', name: 'advisor' },
     ])
     expect(subagentCatalogProjectionDefinition.wire.viewSchema.parse(view)).toEqual(view)
     expect(subagentCatalogProjectionDefinition.wire.viewSchema.safeParse([{ ...view[1], name: 'Bad name' }]).success).toBe(false)
-    expect(catalogNames(view)).toEqual(new Set(['reviewer', 'auditor']))
+    expect(subagentCatalogProjectionDefinition.wire.viewSchema.safeParse([{ ...view[3], label: undefined }]).success).toBe(false)
+    expect(catalogNames(view)).toEqual(new Set(['reviewer', 'auditor', 'advisor']))
   })
 })

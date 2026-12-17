@@ -14,7 +14,6 @@ export const Config = Schema.object({
   reasoningEffort: Schema.string().default('high'),
   recoveryEnabled: Schema.boolean().default(true),
   handoffReasoningEffort: Schema.string().default('low'),
-  automaticExperimentReasoningEffort: Schema.string().default('low'),
 })
 
 /**

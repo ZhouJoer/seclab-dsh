@@ -359,11 +359,14 @@ export class SubagentManager {
       const childDepth = resolveChildDepth(parent, spec.maxDepth)
       const agentOptions = resolveChildAgentOptions(parent, spec.agentOptions, childDepth)
       const initialModel = requireInitialModel(agentOptions)
-      const descriptor = snapshotSubagentDescriptor({
+      const identity = snapshotSubagentDescriptor({
         mode: 'continuable',
         provider: spec.provider,
         label: spec.label,
       })
+      const descriptor = currentProvider().assertLocalAccess
+        ? { ...identity, mode: 'one-shot' as const }
+        : identity
       // Capture before the first await: a later parent switch belongs to the
       // parent's future, not to this child.
       const delegatedPolicies = captureDelegatedPolicyOverrides(parent)
@@ -1028,9 +1031,7 @@ export class SubagentManager {
           if (inputs.composition.agentPreset !== undefined) {
             child.session.append('agent-preset/selected', { agentPreset: inputs.composition.agentPreset })
           }
-          child.session.append('subagent/descriptor', localProvider?.assertLocalAccess
-            ? { ...create.descriptor, mode: 'one-shot' }
-            : create.descriptor)
+          child.session.append('subagent/descriptor', create.descriptor)
           child.session.append('model/selection', create.initialModel)
           appendDelegatedPolicyOverrides(child.session, create.delegatedPolicies)
           const workingDirectory = childCtx.get('workingDirectory')

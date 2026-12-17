@@ -749,8 +749,10 @@ export class Session implements SessionFace {
 
   // ---- Private ----
 
-  /** @param generation - openGeneration at launch; stale passes cannot publish after replacement. */
-  private async doOpen(generation: number): Promise<void> {
+  /** @param generation - openGeneration at launch; stale passes cannot publish after replacement.
+   * @param resolveMode - retry a stale catalog address once with the Host-confirmed child mode.
+   */
+  private async doOpen(generation: number, resolveMode = true): Promise<void> {
     this.openState = 'loading'
     this.openError = null
     this.notifier.markDirty()
@@ -772,6 +774,13 @@ export class Session implements SessionFace {
       if (generation !== this.openGeneration || this.events !== events) return
       if (!isRemoteFailure(error)) throw error
       this.events = undefined
+      if (resolveMode && error.code === 'subagent/unauthorized' && this.address !== undefined) {
+        const { actualMode, childSessionId } = error.details
+        if (childSessionId === this.address.childSessionId && actualMode !== undefined && actualMode !== this.address.mode) {
+          this.address = { ...this.address, mode: actualMode }
+          return this.doOpen(generation, false)
+        }
+      }
       this.openState = 'error'
       this.openError = error
     } finally {

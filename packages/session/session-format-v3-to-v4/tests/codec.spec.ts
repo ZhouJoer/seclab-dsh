@@ -181,7 +181,7 @@ it('restores external membership and rejects duplicate catalog children', () => 
 
 it.each(['', 'Reviewer', 'a/b', '1reviewer', 'a'.repeat(33), 'lead'])(
   'rejects invalid names in native catalog v3: %j', (name) => {
-    for (const mode of ['continuable', 'external']) {
+    for (const mode of ['continuable', 'one-shot', 'external']) {
       const data = { version: 3, childId: 'child', childCreatedAt: 2, mode, label: 'Named', name }
       expect(() => restore([{ ...catalog, data }])).toThrow('supported versioned catalog fact')
     }
@@ -213,6 +213,7 @@ it.each([
   { version: 3, mode: 'continuable', label: 'Named', name: 'reviewer' },
   { version: 3, mode: 'external', label: 'Named', name: 'auditor' },
   { version: 3, mode: 'external', name: 'auditor' },
+  { version: 3, mode: 'one-shot', label: 'Named', name: 'advisor' },
 ])('admits a native named catalog fact: %j', (descriptor) => {
   const entry = { ...catalog, data: { ...(catalog.data as SessionFormatJsonObject), ...descriptor } }
   expect(restore([entry]).events).toEqual([entry])

@@ -19,7 +19,7 @@ import type { ConsultationId, HelperState } from '../src/types.ts'
 const contexts: Context[] = []
 afterEach(async () => { for (const ctx of contexts.splice(0)) await ctx.fiber.dispose() })
 
-async function setup(script: ConstructorParameters<typeof MockAdapter>[0], enabled = true, effort = 'high', backend: 'api' | 'codex' = 'api') {
+async function setup(script: ConstructorParameters<typeof MockAdapter>[0], enabled = true, effort = 'high', backend: 'api' | 'codex' = 'api', apiReadSteps = 12) {
   const ctx = new Context()
   contexts.push(ctx)
   await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
@@ -28,7 +28,7 @@ async function setup(script: ConstructorParameters<typeof MockAdapter>[0], enabl
   await ctx.plugin(SubagentRuntime)
   const adapter = new MockAdapter(script, { efforts: [{ id: ReasoningEffortId('high'), name: 'High' }] })
   ctx.llm.registerAdapter(['mock'], adapter)
-  const helper = await ctx.plugin(Helper, { enabled, backend, provider: 'mock', model: 'expert', reasoningEffort: effort })
+  const helper = await ctx.plugin(Helper, { enabled, backend, apiReadSteps, provider: 'mock', model: 'expert', reasoningEffort: effort })
   const parent = await ctx.agentLoop.create(SessionId('parent'), { provider: 'mock', model: 'flash' }, { cwd: process.cwd() })
   const invoke = (signal = new AbortController().signal, callId = ToolCallId('helper-1')) => executeToolFixture(parent.ctx, { name: 'advisor',
     callId, arguments: { reason: 'uncertain', question: 'Inspect evidence', attempts: 'read logs', context: 'README.md' }, agent: parent, signal })
@@ -341,6 +341,35 @@ describe('Helper consultations', () => {
     expect(result.isError).toBe(true)
     expect(adapter.requests).toHaveLength(0)
     expect(ctx.helper.state(parent).calls[0]?.status).toBe('error')
+  })
+
+  it('finishes manual consultations from recorded evidence when the read allowance ends', async () => {
+    const { ctx, parent, adapter, invoke } = await setup([
+      toolCallResponse('read-one', 'read', {}), textResponse('The observation conflicts with the earlier assumption.'),
+    ], true, 'high', 'api', 1)
+    ctx.tools.register(defineContentToolFixture({ name: 'read', description: 'Read evidence', parameters: {},
+      execute: async () => [{ type: 'text', text: 'observed evidence' }] }))
+    const result = await invoke()
+    expect(result.isError).not.toBe(true)
+    expect(result.content).toEqual([{ type: 'text', text: 'The observation conflicts with the earlier assumption.' }])
+    expect(adapter.requests[0]?.tools?.map(tool => tool.name)).toContain('read')
+    expect(adapter.requests[1]?.tools ?? []).toEqual([])
+    expect(JSON.stringify(adapter.requests[1]?.messages)).toContain('observed evidence')
+    expect(adapter.requests[1]?.messages.at(-1)?.source?.kind).toBe('helper-checkpoint')
+    expect(ctx.helper.state(parent).calls[0]?.status).toBe('completed')
+  })
+
+  it('records the same terminal mode in the named catalog row and the consultation', async () => {
+    const { ctx, parent, invoke } = await setup([textResponse('answer')])
+    const modes = new Map<string, string>()
+    ctx.on('session/event', (session, event) => {
+      if (event.type === 'subagent/descriptor' && session.header.parentSession === parent.id)
+        modes.set(session.id, event.data.mode)
+    })
+    await invoke()
+    const row = parent.session.snapshotEvents().find(event => event.type === 'subagent/catalog')
+    expect(row?.data).toMatchObject({ mode: 'one-shot', name: expect.any(String) })
+    expect(row && modes.get(row.data.childId)).toBe('one-shot')
   })
 
   it('cancels an active consultation and releases its local agent', async () => {

@@ -73,7 +73,7 @@
 | `event:step/end` | event | `e0a787e6ec76c7c94fecbc501b489164ab0293db05bc947914077ad01e674f05` | [`{ type: "step/end" }`](#persistence-type-sha256-e0a787e6ec76c7c94fecbc501b489164ab0293db05bc947914077ad01e674f05) |
 | `event:step/start` | event | `4513e088d43e6c68425be30451b9f961cc264fe7318ca62681c41d4d78615986` | [`{ type: "step/start" }`](#persistence-type-sha256-4513e088d43e6c68425be30451b9f961cc264fe7318ca62681c41d4d78615986) |
 | `event:subagent-codex/tool` | event | `f027250e1441d585d0155fab972fbe39e7bda9bb22d0c7cf3d01a93a3eb6874d` | [`{ type: "subagent-codex/tool" }`](#persistence-type-sha256-f027250e1441d585d0155fab972fbe39e7bda9bb22d0c7cf3d01a93a3eb6874d) |
-| `event:subagent/catalog` | event | `d49164d37eab0f0f70fa787c65d887abbea869c010ccb103d717fab3519c3a41` | [`{ type: "subagent/catalog" }`](#persistence-type-sha256-d49164d37eab0f0f70fa787c65d887abbea869c010ccb103d717fab3519c3a41) |
+| `event:subagent/catalog` | event | `5edaa04ac2b28da1e60852bb7b28776eeedf51aa68c3f5b476705e9200a2c56c` | [`{ type: "subagent/catalog" }`](#persistence-type-sha256-5edaa04ac2b28da1e60852bb7b28776eeedf51aa68c3f5b476705e9200a2c56c) |
 | `event:subagent/descriptor` | event | `b79ada42962cad0190a9d465805260567621fa3a4abd757eb31e6016b52d5ab5` | [`{ type: "subagent/descriptor" }`](#persistence-type-sha256-b79ada42962cad0190a9d465805260567621fa3a4abd757eb31e6016b52d5ab5) |
 | `event:subagent/model-selection-policy` | event | `a6567ccb2e530606b775371eb4fa31468d72084339968e8b0440a516a23b39dc` | [`{ type: "subagent/model-selection-policy" }`](#persistence-type-sha256-a6567ccb2e530606b775371eb4fa31468d72084339968e8b0440a516a23b39dc) |
 | `event:system/message` | event | `ed3b0ee800e0ef9ab6ddd10cb18ac8ea2e866f624e599a5201ff7ddc74780c5d` | [`{ type: "system/message" }`](#persistence-type-sha256-ed3b0ee800e0ef9ab6ddd10cb18ac8ea2e866f624e599a5201ff7ddc74780c5d) |
@@ -5636,7 +5636,7 @@ SHA-256: `2fda5d5927ad754360da3094926ce889f78482403e6f77af16e9e01f002af696`
 - [`{ type: "finish" }`](#persistence-type-sha256-36fc85bc41be00b7a5438ad0909d91369bc49b183962907268b093f31be260c0)
 - [`{ type: "usage" }`](#persistence-type-sha256-f1a96afe7503ac1817de769cd0ba13d9b80111c7034c50106b3344ecc14cc515)
 
-<a id="persistence-type-sha256-058fc9a6b4fbd5d43437c3a64170002070dfc98e18d87de294b564ae446ca8ae"></a>
+<a id="persistence-type-sha256-c79c74a57e393fddaf6220e6891ce9d4d0e739cd82b3b1a1135c0f48b7aa2d60"></a>
 
 <a id="persistence-type-packagessubagentsubagentsrccatalogtssubagentcatalogevent"></a>
 
@@ -5644,13 +5644,14 @@ SHA-256: `2fda5d5927ad754360da3094926ce889f78482403e6f77af16e9e01f002af696`
 
 ### `SubagentCatalogEvent`
 
-SHA-256: `058fc9a6b4fbd5d43437c3a64170002070dfc98e18d87de294b564ae446ca8ae`
+SHA-256: `c79c74a57e393fddaf6220e6891ce9d4d0e739cd82b3b1a1135c0f48b7aa2d60`
 
 来源：[`packages/subagent/subagent/src/catalog.ts`](../packages/subagent/subagent/src/catalog.ts)
 
 以下类型之一：
 
 - [`{ childCreatedAt, childId, label, mode, … }`](#persistence-type-sha256-8faed5b52ab2d2df40b94a926d0f0faa75280bddcc4b17b6bdd9c8bfed7c34b5)
+- [`{ childCreatedAt, childId, label, mode, … }`](#persistence-type-sha256-276b8c5d244fec811959513d6383a11ffafe4abcc3bad1e0fe21458cdbe2cf3e)
 - [`{ childCreatedAt, childId, label, mode, … }`](#persistence-type-sha256-0e10d7c096b47e61defe372a5fc8bd37d835199410eac44367f95c45082498bd)
 - [`{ childCreatedAt, childId, label, mode, … }`](#persistence-type-sha256-e2ad8f5bcd813f268ffef1b10a12d7ddd2b8ced8b9b6d0275b3f6b7ed094a187)
 - [`{ childCreatedAt, childId, label?, mode, … }`](#persistence-type-sha256-a43327a1739c3fa477f32981071fef7d8ba6ae5f32a84fd70f547b2eee59e93e)
@@ -6975,6 +6976,21 @@ SHA-256: `0e10d7c096b47e61defe372a5fc8bd37d835199410eac44367f95c45082498bd`
 | `label` | 必需 | `string` |
 | `mode` | 必需 | `"continuable"` |
 | `version` | 必需 | `0` |
+
+<a id="persistence-type-sha256-276b8c5d244fec811959513d6383a11ffafe4abcc3bad1e0fe21458cdbe2cf3e"></a>
+
+### `{ childCreatedAt, childId, label, mode, … }`
+
+SHA-256: `276b8c5d244fec811959513d6383a11ffafe4abcc3bad1e0fe21458cdbe2cf3e`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `childCreatedAt` | 必需 | `number` |
+| `childId` | 必需 | `string` |
+| `label` | 必需 | `string` |
+| `mode` | 必需 | `"one-shot"` |
+| `name` | 必需 | `string` |
+| `version` | 必需 | `3` |
 
 <a id="persistence-type-sha256-8faed5b52ab2d2df40b94a926d0f0faa75280bddcc4b17b6bdd9c8bfed7c34b5"></a>
 
@@ -10776,17 +10792,17 @@ SHA-256: `f027250e1441d585d0155fab972fbe39e7bda9bb22d0c7cf3d01a93a3eb6874d`
 | `time` | 必需 | `number` |
 | `type` | 必需 | `"subagent-codex/tool"` |
 
-<a id="persistence-type-sha256-d49164d37eab0f0f70fa787c65d887abbea869c010ccb103d717fab3519c3a41"></a>
+<a id="persistence-type-sha256-5edaa04ac2b28da1e60852bb7b28776eeedf51aa68c3f5b476705e9200a2c56c"></a>
 
 <a id="persistence-type-eventsubagentcatalog"></a>
 
 ### `{ type: "subagent/catalog" }`
 
-SHA-256: `d49164d37eab0f0f70fa787c65d887abbea869c010ccb103d717fab3519c3a41`
+SHA-256: `5edaa04ac2b28da1e60852bb7b28776eeedf51aa68c3f5b476705e9200a2c56c`
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
-| `data` | 必需 | [`SubagentCatalogEvent`](#persistence-type-sha256-058fc9a6b4fbd5d43437c3a64170002070dfc98e18d87de294b564ae446ca8ae) |
+| `data` | 必需 | [`SubagentCatalogEvent`](#persistence-type-sha256-c79c74a57e393fddaf6220e6891ce9d4d0e739cd82b3b1a1135c0f48b7aa2d60) |
 | `ignorable` | 可选 | `true` |
 | `seq` | 必需 | `number` |
 | `time` | 必需 | `number` |

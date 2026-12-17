@@ -79,7 +79,7 @@ class ShellFixture extends ShellExecutor {
   }
 }
 async function setup(script: ConstructorParameters<typeof MockAdapter>[0], overrides: Record<string, unknown> = {},
-  reviewMethod: 'local' | 'model' | 'combined' = 'model', preset?: 'security' | 'standard') {
+  reviewMethod: 'local' | 'model' | 'combined' = 'model', preset?: 'security' | 'standard', efforts = ['low', 'high', 'max']) {
   await mkdir(artifacts, { recursive: true })
   const root = await mkdtemp(join(artifacts, 'premise-'))
   cleanup.push(() => rm(root, { recursive: true, force: true }))
@@ -95,7 +95,7 @@ async function setup(script: ConstructorParameters<typeof MockAdapter>[0], overr
     shell: ShellFixture, 'shell-env': ShellEnv, pwsh: ToolPwsh }
   for (const [key, module] of Object.entries(modules)) ctx.loader.builtins[key] = module
   const config = { ...preset ? {} : { workspace: root, provider: 'mock', model: 'flash-review' },
-    checkTools: ['evaluate'], adoptionTools: ['evaluate', 'pwsh'], minConsultationIntervalMs: 0, recoveryEnabled: false,
+    checkTools: ['evaluate'], adoptionTools: ['evaluate', 'pwsh'], minConsultationIntervalMs: 0, ...preset ? {} : { recoveryEnabled: false },
     adoptionReviewEnabled: false, handoffReviewEnabled: false, ...overrides }
   const plain = ['llm', 'sessions', 'projections', 'system-prompt', 'tools', 'native', 'agents', 'fs', 'working-directory', 'subagents', 'shell', 'shell-env', 'pwsh']
   const yaml = plain.map(key => '- name: cordis:' + key).join('\n') + '\n'
@@ -109,7 +109,7 @@ async function setup(script: ConstructorParameters<typeof MockAdapter>[0], overr
   await ctx.loader.create({ name: 'cordis:include', config: { path: pathToFileURL(file).href } })
   await ctx.loader.await()
   if (preset) await ctx.agentPresets.register({ id: preset, plugins: [] })
-  const adapter = new MockAdapter(script, { efforts: ['low', 'high', 'max'].map(id => ({ id: ReasoningEffortId(id), name: id })) })
+  const adapter = new MockAdapter(script, { efforts: efforts.map(id => ({ id: ReasoningEffortId(id), name: id })) })
   ctx.llm.registerAdapter(['mock'], adapter)
   const agentOptions = { provider: 'mock', model: 'main' }
   const sessionId = SessionId('review-parent')
@@ -248,6 +248,76 @@ describe('experiment interpretation through the real loop', () => {
   const decision = (f: Fixture, id: string, explanation = 'Every decoded row has a zero field, so discard this candidate format.') =>
     toolCallResponse(id, 'write', { file_path: join(f.root, 'next.py'), content: 'discard_candidate = True\n' }, explanation)
 
+  const exhausted: StreamChunk[] = [
+    { type: 'block-start', index: 0, blockType: 'reasoning' },
+    { type: 'reasoning-delta', index: 0, text: 'analysis' },
+    { type: 'block-end', index: 0, block: { type: 'reasoning', text: 'analysis' } },
+    { type: 'usage', usage: { inputTokens: 100, outputTokens: 32768 } },
+    { type: 'finish', reason: { kind: 'max-tokens' } },
+  ]
+  const productionReview = async (responses: StreamChunk[][], overrides: Record<string, unknown> = {}, efforts?: string[]) => {
+    let f: Fixture
+    f = await setup([toolCallResponse('native', 'native_observe', {}), () => writeScript(f, 'produce-code', 20),
+      () => toolCallResponse('produce', 'pwsh', scriptOperation(f)),
+      () => decision(f, 'dependent', 'Apply the result of produce to native. Exclude the other layouts.'),
+      ...responses, textResponse('Check the sample before ruling out the candidate.')],
+    { ...config, provider: 'mock', model: 'reviewer', ...overrides }, 'combined', 'security', efforts)
+    f.shell.outcome = shellResult({ stdout: { text: 'count=3; every decoded value has a zero low word', truncated: false } })
+    f.start(); await f.agent.whenIdle()
+    return { f, requests: f.adapter.requests.filter(request => request.model === 'reviewer') }
+  }
+
+  it('recovers a reasoning-only experiment in the security preset and enforces the delivered decision', async () => {
+    const verdict = JSON.stringify(experimentVerdict('check-required', ['produce']))
+    const { f, requests } = await productionReview([exhausted, textResponse(verdict)])
+    expect(requests.map(r => [r.reasoningEffort, r.maxTokens])).toEqual([['high', 32768], ['high', 16384]])
+    expect(requests.every(r => !r.tools?.length)).toBe(true)
+    expect(JSON.stringify(requests[1]?.messages.at(-1))).toContain('exact format required by the original question')
+    expect(calls(f)).toMatchObject([{ status: 'completed', answer: verdict,
+      usage: { outputTokens: 32768 + verdict.length } }])
+    expect(JSON.stringify(executedResult(f, 'dependent'))).toContain('check-required')
+  })
+
+  it('keeps an incomplete second response unreviewed without dispatching a third request', async () => {
+    const { f, requests } = await productionReview([exhausted, maxTokensResponse('{"decision":')])
+    expect(requests).toHaveLength(2)
+    expect(calls(f)).toMatchObject([{ status: 'error' }])
+    expect(experimentNoticeValues(f)).toMatchObject([{ status: 'unreviewed' }])
+  })
+
+  it('does not treat a prose delivery as a structured review of the experiment', async () => {
+    const { f, requests } = await productionReview([exhausted, textResponse('The measured subset is consistent.')])
+    expect(requests).toHaveLength(2)
+    expect(experimentNoticeValues(f)).toMatchObject([
+      { status: 'unreviewed', scientificallyVerified: false, scope: expect.stringContaining('实际检查范围') },
+    ])
+  })
+
+  it('respects an explicit effort, limit and opt-out in the security preset', async () => {
+    const { requests } = await productionReview([exhausted],
+      { automaticExperimentReasoningEffort: 'low', automaticExperimentMaxTokens: 4096, recoveryEnabled: false })
+    expect(requests).toMatchObject([{ reasoningEffort: 'low', maxTokens: 4096 }])
+  })
+
+  it('can deliver with the sole declared effort when high is unavailable', async () => {
+    const verdict = JSON.stringify(experimentVerdict('check-required', ['produce']))
+    const { requests } = await productionReview([exhausted, textResponse(verdict)], {}, ['low'])
+    expect(requests.map(request => request.reasoningEffort)).toEqual(['low', 'low'])
+  })
+
+  it('uses the provider default if no delivery effort is identified', async () => {
+    const { f, requests } = await productionReview([exhausted], {}, ['low', 'medium'])
+    expect(requests).toHaveLength(1)
+    expect(requests[0]?.reasoningEffort).not.toBe('high')
+    expect(calls(f)).toMatchObject([{ status: 'error' }])
+  })
+
+  it('reserves delivery input and output before admitting an experiment review', async () => {
+    const { f, requests } = await productionReview([], { maxTokensPerTurn: 65000 })
+    expect(requests).toHaveLength(0)
+    expect(experimentNoticeValues(f)).toMatchObject([{ status: 'unreviewed' }])
+  })
+
   it.each([0, 1])('bounds optional combined reviews at %i and ignores an unrelated observation', async (limit) => {
     let f: Fixture
     const steps: ConstructorParameters<typeof MockAdapter>[0] = [toolCallResponse('source-id', 'native_observe', {}),
@@ -351,7 +421,7 @@ describe('experiment interpretation through the real loop', () => {
     expect(executedResult(f, 'independent-check').data.message.isError).toBe(false)
     expect(calls(f)).toHaveLength(1)
     const request = f.adapter.requests.find(item => item.model === 'flash-review')
-    expect(request).toMatchObject({ reasoningEffort: 'low', maxTokens: 8192 })
+    expect(request).toMatchObject({ reasoningEffort: 'high', maxTokens: 32768 })
     const input = JSON.stringify(request?.messages)
     expect(input).toContain('experiment-interpretation')
     expect(input).toContain('width = 20')
@@ -485,7 +555,7 @@ describe('automatic generated-script review through the real loop', () => {
     expect(calls(f)).toHaveLength(2)
     const reviews = f.adapter.requests.filter(request => request.model === 'flash-review')
     expect(reviews).toHaveLength(2)
-    for (const request of reviews) expect(request).toMatchObject({ reasoningEffort: 'low', maxTokens: 8192 })
+    for (const request of reviews) expect(request).toMatchObject({ reasoningEffort: 'high', maxTokens: 32768 })
     expect(reviews.every(request => (request.tools ?? []).length === 0)).toBe(true)
     expect(JSON.stringify(reviews[0]?.messages)).toContain('width = 20')
     expect(JSON.stringify(reviews[0]?.messages)).toContain('entryWidth')
@@ -707,7 +777,7 @@ describe('automatic generated-script review through the real loop', () => {
     expect(f.shell.requests).toEqual([])
     expect(calls(f)).toHaveLength(2)
     const requests = f.adapter.requests.filter(request => request.model === 'flash-review')
-    expect(requests[0]).toMatchObject({ reasoningEffort: 'low', maxTokens: 8192 })
+    expect(requests[0]).toMatchObject({ reasoningEffort: 'high', maxTokens: 32768 })
     expect(requests[1]).toMatchObject({ reasoningEffort: 'high', maxTokens: 32768 })
     expect(JSON.stringify(requests[1]?.messages)).toContain('premise-adoption')
   })
@@ -1198,6 +1268,51 @@ describe('automatic adoption and partial handoff through the real loop', () => {
       .toEqual([{ type: 'text', text: 'Verified: every population row is even.' }])
     expect(calls(f)).toHaveLength(1)
     expect(f.hooks.completions).toBe(0)
+  })
+})
+
+describe('exclusion review across observations', () => {
+  it.each(['grounded', 'invented', 'abstain'] as const)('checks a proposed exclusion against pre-claim results: %s', async (mode) => {
+    let f: Fixture
+    f = await setup([...baseSteps(),
+      toolCallResponse('next-branch', 'read_data', {}, 'An odd value is impossible. I will focus on even values.'),
+      () => {
+        const source = executedResult(f, 'raw')
+        return textResponse(JSON.stringify(mode === 'abstain' ? { decision: 'abstain' } : {
+          decision: 'challenge', ref: 'r' + source.seq, quote: mode === 'grounded' ? 'excludedRows=unknown' : 'excludedRows=4',
+          gap: 'The sample does not cover the omitted rows.', alternative: 'An omitted row could be odd.',
+          test: 'Compare excluded rows with the sampled population.',
+        }))
+      },
+      toolCallResponse('test-scope', 'read_data', { attempt: 2 }, 'Can we rule out an odd row?'),
+      textResponse('Only the three rows have been checked.')],
+    { provider: 'mock', model: 'reviewer' }, 'model', 'security')
+    f.start(); await f.agent.whenIdle()
+    const requests = f.adapter.requests.filter(item => item.model === 'reviewer')
+    expect(requests).toHaveLength(1)
+    expect(requests[0]?.tools ?? []).toEqual([])
+    const question = JSON.stringify(requests[0]?.messages)
+    expect(question).toContain('An odd value is impossible')
+    expect(question).toContain('excludedRows=unknown')
+    expect(question).not.toContain('r' + executedResult(f, 'next-branch').seq + '\\"')
+    const notices = f.agent.session.snapshotEvents().filter(event => event.type === 'user/message'
+      && event.data.source.kind === 'helper-checkpoint' && event.data.source.summary === 'Contrary evidence for an exclusion')
+    expect(notices).toHaveLength(mode === 'grounded' ? 1 : 0)
+    if (mode === 'grounded') {
+      expect(JSON.stringify(notices)).toContain('An omitted row could be odd.')
+      const parent = f.adapter.requests.filter(item => item.model === 'main')
+      expect(JSON.stringify(parent.at(-2)?.messages)).toContain('Compare excluded rows')
+    }
+  })
+
+  it.each(['local', 'combined', 'disabled', 'budget'] as const)('skips an extra model call for %s', async (mode) => {
+    const f = await setup([...baseSteps(), toolCallResponse('read-more', 'read_data', {}, '其他来源没有任何记录，可以排除。'),
+      textResponse('More coverage is needed.')], {
+      ...mode === 'disabled' ? { exclusionReviewSignals: [] } : {},
+      ...mode === 'budget' ? { maxTokensPerTurn: 1000 } : {},
+    }, mode === 'disabled' || mode === 'budget' ? 'model' : mode, 'security')
+    f.start(); await f.agent.whenIdle()
+    expect(calls(f)).toEqual([])
   })
 })
 
@@ -1969,6 +2084,20 @@ describe('explicit premise review through the real Cordis Loader', () => {
     expect(human).toMatchObject({ calls: 0, premiseReviews: 0, spentTokens: 0, unknownUsage: 0, budgetTurn: 2 })
   })
 
+  it('distinguishes a manual advisor timeout from cancellation and releases the child', async () => {
+    const f = await setup([...baseSteps(), textResponse('Ready to ask.'), 'hang-slow'], { timeoutMs: 250 })
+    f.start(); await f.agent.whenIdle()
+    const result = await executeToolFixture(f.agent.ctx, {
+      name: 'advisor', callId: ToolCallId('manual-timeout'), signal: new AbortController().signal, agent: f.agent,
+      arguments: { reason: 'Measured ambiguity', question: 'What distinguishes the remaining explanations?' },
+    })
+    expect(result.isError).toBe(true)
+    if (!result.isError) throw new Error('Expected the manual consultation to time out')
+    expect(result.error.info?.code).toBe('PREMISE_CHECK_CANCELLED')
+    expect(result.error.message).toContain('timed out')
+    expect(f.ctx.agents.list()).toHaveLength(1)
+  })
+
   it('reserves manual dispatch before provider resolution so parallel manual calls cannot both start', async () => {
     const f = await setup([...baseSteps(), textResponse('Ready to ask.'), 'hang-slow'])
     f.start(); await f.agent.whenIdle()
@@ -2089,7 +2218,7 @@ describe('explicit premise review through the real Cordis Loader', () => {
     expect(responses(f)[0].status).toBe('budget-exhausted')
     expect(calls(f)).toEqual([])
     const { config } = projectionFor(f)
-    expect(Review.reservation('{}', config)).toBeGreaterThan(32768 * 2 + 8192)
+    expect(Review.reservation('{}', config)).toBeGreaterThan(32768 * 2 + 16384)
   })
 
   it('retains the reserve when recovery fails without usage after the initial request reported usage', async () => {
@@ -2107,7 +2236,7 @@ describe('explicit premise review through the real Cordis Loader', () => {
       state = definition.apply(state, event)
       if (event.type === 'helper/auto-start') reserved = Object.values(state.reservations)[0] as number
     }
-    expect(reserved).toBeGreaterThan(32768 * 2 + 8192)
+    expect(reserved).toBeGreaterThan(32768 * 2 + 16384)
     expect(state).toMatchObject({ spentTokens: reserved, unknownUsage: 1, reservations: {} })
   })
 
@@ -2127,7 +2256,7 @@ describe('explicit premise review through the real Cordis Loader', () => {
       textResponse('Complete assessment: population coverage is unknown.'), textResponse('Run a full scan.')], { recoveryEnabled: true })
     f.start(); await f.agent.whenIdle()
     const childRequests = f.adapter.requests.filter(r => r.model === 'flash-review')
-    expect(childRequests.map(r => [r.reasoningEffort, r.maxTokens])).toEqual([['high', 32768], ['low', 8192]])
+    expect(childRequests.map(r => [r.reasoningEffort, r.maxTokens])).toEqual([['high', 32768], ['high', 16384]])
     expect(responses(f)[0]).toMatchObject({ status: 'advice', advice: 'Complete assessment: population coverage is unknown.' })
     expect(calls(f)).toMatchObject([{ status: 'completed' }])
     expect(f.ctx.agents.list()).toHaveLength(1)

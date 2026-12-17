@@ -8330,7 +8330,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ApiConsultationRecovery',
-    declaration: 'export interface ApiConsultationRecovery {\n    readonly reasoningEffort: string;\n    readonly maxTokens: number;\n}',
+    declaration: 'export interface ApiConsultationRecovery {\n    readonly reasoningEffort: string;\n    readonly preserveResponseFormat?: boolean;\n    readonly maxTokens: number;\n}',
   },
   {
     name: 'ApiKeyRecord',
@@ -11054,7 +11054,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'KnownSubagentCatalogFields',
-    declaration: 'export type KnownSubagentCatalogFields = {\n    readonly mode: \'one-shot\';\n    readonly label?: string;\n} | {\n    readonly mode: \'external\';\n    readonly label?: string;\n    readonly name?: string;\n} | {\n    readonly mode: \'continuable\';\n    readonly label: string;\n    readonly name?: string;\n};',
+    declaration: 'export type KnownSubagentCatalogFields = {\n    readonly mode: \'one-shot\';\n    readonly name?: string;\n    readonly label?: string;\n} | {\n    readonly mode: \'external\';\n    readonly label?: string;\n    readonly name?: string;\n} | {\n    readonly mode: \'continuable\';\n    readonly label: string;\n    readonly name?: string;\n};',
   },
   {
     name: 'KvFacet',
@@ -14486,7 +14486,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ToolboxTool',
-    declaration: 'export interface ToolboxTool {\n    id: string;\n    category: \'runtime\' | \'reverse\' | \'device\' | \'web\' | \'utility\' | \'custom\';\n    status: \'available\' | \'missing\' | \'error\' | \'not-checked\';\n    command: string;\n    prefixArgs?: string[];\n    installation?: {\n        command: string;\n        prefixArgs: string[];\n    };\n    version: string;\n    location: string;\n    python?: {\n        prefix: string;\n        basePrefix: string;\n        virtualEnvironment: boolean;\n        pipAvailable: boolean;\n    };\n    candidates?: string[];\n    source: string;\n    dependency?: string;\n    detail: string;\n    installUrl: string;\n    invocation: \'shell\' | \'plugin\' | \'python\' | \'provider\';\n    provider?: string;\n    reason?: \'unchecked\' | \'runtime-unavailable\' | \'unsupported-platform\' | \'dependency-unavailable\' | \'configuration-required\' | \'multiple-installations\' | \'missing\' | \'probe-failed\' | \'incompatible-version\';\n    checks?: ToolboxCheck[];\n    configured?: boolean;\n}',
+    declaration: 'export interface ToolboxTool {\n    id: string;\n    category: \'runtime\' | \'reverse\' | \'device\' | \'web\' | \'utility\' | \'custom\';\n    status: \'available\' | \'missing\' | \'error\' | \'not-checked\';\n    command: string;\n    prefixArgs?: string[];\n    installation?: {\n        command: string;\n        prefixArgs: string[];\n    };\n    version: string;\n    location: string;\n    architecture?: \'x86\' | \'x64\' | \'arm64\';\n    python?: {\n        prefix: string;\n        basePrefix: string;\n        virtualEnvironment: boolean;\n        pipAvailable: boolean;\n    };\n    candidates?: string[];\n    source: string;\n    dependency?: string;\n    detail: string;\n    installUrl: string;\n    invocation: \'shell\' | \'plugin\' | \'python\' | \'provider\';\n    provider?: string;\n    reason?: \'unchecked\' | \'runtime-unavailable\' | \'unsupported-platform\' | \'dependency-unavailable\' | \'configuration-required\' | \'multiple-installations\' | \'missing\' | \'probe-failed\' | \'incompatible-version\';\n    checks?: ToolboxCheck[];\n    configured?: boolean;\n}',
   },
   {
     name: 'ToolCallBlock',
@@ -15134,7 +15134,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WorkbenchConfiguration',
-    declaration: 'export interface WorkbenchConfiguration {\n    workspace: {\n        cwd: string;\n        revision: number;\n        configured: boolean;\n        environmentIds: string[];\n        maxAttempts?: number;\n        taskContext?: TaskContext | undefined;\n        unsealed?: boolean | undefined;\n        moduleSelection?: ModuleSelection | undefined;\n    } | null;\n    startup?: {\n        revision: number;\n        settings?: FirstMessageSettings | undefined;\n    };\n    materialLimits: {\n        bytes: number;\n        entries: number;\n    };\n    sourceLimits: {\n        bytes: number;\n        entries: number;\n        fileBytes: number;\n    };\n    importRoots: string[];\n    taskContextMaxBytes: number;\n    selectedProject?: string;\n    projects: {\n        id: string;\n        title: string;\n    }[];\n    environments: {\n        id: string;\n        kind: \'local\' | \'docker\' | \'android\';\n        label: string;\n        tools: string[];\n    }[];\n    providers: {\n        id: string;\n        operations: readonly string[];\n    }[];\n    knowledgeIntervalMs: number;\n}',
+    declaration: 'export interface WorkbenchConfiguration {\n    workspace: {\n        cwd: string;\n        revision: number;\n        configured: boolean;\n        environmentIds: string[];\n        maxAttempts?: number;\n        taskContext?: TaskContext | undefined;\n        unsealed?: boolean | undefined;\n        moduleSelection?: ModuleSelection | undefined;\n    } | null;\n    startup?: {\n        revision: number;\n        settings?: FirstMessageSettings | undefined;\n    };\n    materialLimits: {\n        bytes: number;\n        entries: number;\n    };\n    sourceLimits: {\n        bytes: number;\n        entries: number;\n        fileBytes: number;\n    };\n    importRoots: string[];\n    taskContextMaxBytes: number;\n    selectedProject?: string;\n    projects: {\n        id: string;\n        title: string;\n    }[];\n    environments: {\n        id: string;\n        kind: \'local\' | \'docker\' | \'android\';\n        label: string;\n        tools: string[];\n        cwd: string;\n    }[];\n    providers: {\n        id: string;\n        operations: readonly string[];\n    }[];\n    knowledgeIntervalMs: number;\n}',
   },
   {
     name: 'WorkbenchOptions',

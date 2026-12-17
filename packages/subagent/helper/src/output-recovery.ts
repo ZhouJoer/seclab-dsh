@@ -10,6 +10,8 @@ import type { ApiConsultationRecovery } from './types.ts'
 
 const PROMPT = 'Your preceding response ended before a usable answer was delivered. The original task may remain incomplete. Return exactly three short paragraphs labeled Verified observations, Remaining gaps, and Next discriminating check. Under Verified observations, report only existing raw observations or results of checks already executed in this conversation, and identify that evidence. If no independent check was executed, say so explicitly; internal derivation is not an independent check. State unresolved work and uncertainty under Remaining gaps. Propose the next smallest check that can distinguish competing explanations without claiming it was executed. Do not complete missing deliverables, generate missing results, begin new calculations, expand the analysis, perform research, or use tools. Deliver this brief report now.'
 
+const ORIGINAL_FORMAT_PROMPT = 'The previous response ended without a usable answer. Deliver one concise, complete answer now in the exact format required by the original question. Use only the supplied evidence. Preserve uncertainty and cite only supported references. Do not repeat partial output, use tools or add commentary outside the required format.'
+
 /** A committed assistant response, excluding private reasoning from its delivery text. */
 export interface DeliveryResponse {
   readonly seq: SessionSeq
@@ -236,7 +238,8 @@ export function installOutputRecoveryWithState(
         || (options.resetOnUserInput ? state.usedSinceUser : state.everUsed)
         || state.config === undefined) return
       if (response.finish !== 'max-tokens' && !(response.finish === 'stop' && !response.text.trim())) return
-      agent.followup(createUserMessage({ content: [{ type: 'text', text: PROMPT }],
+      const text = options.preserveResponseFormat ? ORIGINAL_FORMAT_PROMPT : PROMPT
+      agent.followup(createUserMessage({ content: [{ type: 'text', text }],
         source: { kind: 'helper-output-recovery', failedMessageSeq: response.seq, form: 'notice', summary: 'Deliver the available findings after an incomplete response' } }))
     }),
   ]
