@@ -29,6 +29,7 @@ import Helper from '@deepseek-ai/dsh-helper'
 import { MockAdapter, textResponse, toolCallResponse, maxTokensResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import * as Review from './review.mjs'
 import * as ProfileReview from '../src/review.ts'
+import { parseExclusionReview } from '../src/review/exclusion.mjs'
 
 const cleanup: Array<() => Promise<void>> = []
 afterEach(async () => { for (const dispose of cleanup.splice(0).reverse()) await dispose() })
@@ -1272,6 +1273,34 @@ describe('automatic adoption and partial handoff through the real loop', () => {
 })
 
 describe('exclusion review across observations', () => {
+  const checkQuote = (excerpt: string, quote: string, exclusionReviewChars = 480) => parseExclusionReview(
+    JSON.stringify({ decision: 'challenge', ref: 'r1', quote, gap: 'Missing rows', alternative: 'Selection bias', test: 'Compare rows' }),
+    { results: [{ ref: 'r1', excerpt }], claimSeq: 2 }, { exclusionReviewChars },
+  )
+
+  it('delivers the recorded line when a unique label and value differ only in separator spacing', () => {
+    const line = 'Sample 3:     missing data'
+    expect(checkQuote('Heading\n' + line + '\nEnd', 'Sample 3:   missing data')).toMatchObject({
+      status: 'challenged', quote: line,
+    })
+    expect(checkQuote(line, 'missing data')).toMatchObject({ status: 'challenged', quote: 'missing data' })
+  })
+
+  it.each([
+    'Sample 3:   missing data\nSample 3:    missing data',
+    'Sample 3:   missing  data',
+    'Sample 3:   missing data later',
+    'Sample 3:\nmissing data',
+    'Sample 4:   missing data',
+    'Sample 3:\tmissing data',
+  ])('rejects ambiguous or changed evidence in %j', (excerpt) => {
+    expect(checkQuote(excerpt, 'Sample 3: missing data').status).toBe('unreviewed')
+  })
+
+  it('applies the field limit to the recovered original line', () => {
+    expect(checkQuote('Sample 3:          missing data', 'Sample 3: missing data', 24).status).toBe('unreviewed')
+  })
+
   it.each(['grounded', 'invented', 'abstain'] as const)('checks a proposed exclusion against pre-claim results: %s', async (mode) => {
     let f: Fixture
     f = await setup([...baseSteps(),

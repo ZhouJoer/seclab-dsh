@@ -46,6 +46,17 @@ export function exclusionPacket(session, state, config) {
   return { reason, context, results, claimSeq: claim.seq, sinceSeq: state.sinceSeq }
 }
 
+// Treat the spacing after a leading label as a locator only. Publish the recorded line.
+function recordedQuote(excerpt, quote) {
+  if (excerpt.includes(quote)) return quote
+  const labeled = /^([^:\r\n]+:) +(\S[^\r\n]*)$/u.exec(quote)
+  if (!labeled) return
+  const [, label, text] = labeled
+  const matches = excerpt.split(/\r?\n/u).filter(line => line.startsWith(label + ' ')
+    && line.slice(label.length).replace(/^ +/u, '') === text)
+  if (matches.length === 1) return matches[0]
+}
+
 const nonempty = z.string().trim().min(1)
 const challenge = z.object({ decision: z.literal('challenge'), ref: nonempty, quote: nonempty,
   gap: nonempty, alternative: nonempty, test: nonempty }).strict()
@@ -54,7 +65,7 @@ const challenge = z.object({ decision: z.literal('challenge'), ref: nonempty, qu
  * @param answer Complete reviewer output.
  * @param packet Observations actually shown to the reviewer.
  * @param config Per-field limit for advice delivered to the parent.
- * @returns Only objections with a literal quotation from a supplied observation.
+ * @returns An objection citing the original text. Only a unique full line may restore spaces after its label.
  */
 export function parseExclusionReview(answer, packet, config) {
   let value
@@ -64,7 +75,9 @@ export function parseExclusionReview(answer, packet, config) {
   if (!parsed.success) return { status: 'unreviewed' }
   const objection = parsed.data
   const result = packet.results.find(row => row.ref === objection.ref)
-  if (!result?.excerpt.includes(objection.quote) || Object.values(objection).some(item => item.length > config.exclusionReviewChars))
+  if (!result || Object.values(objection).some(item => item.length > config.exclusionReviewChars))
     return { status: 'unreviewed' }
-  return { status: 'challenged', claimSeq: packet.claimSeq, ...objection }
+  const quote = recordedQuote(result.excerpt, objection.quote)
+  if (!quote || quote.length > config.exclusionReviewChars) return { status: 'unreviewed' }
+  return { status: 'challenged', claimSeq: packet.claimSeq, ...objection, quote }
 }

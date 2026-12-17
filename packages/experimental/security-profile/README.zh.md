@@ -44,7 +44,7 @@ Bundle 在 profile、home 和显式 CLI 补丁之前提供工作台默认值。�
 
 [安全 Web profile](../security-web-profile/README.zh.md) 以 `security-review` 为 ID 加载 `./review` 插件。它为任意工作区使用安全预设的顶层会话注册 `premise_check` 和任务复核。模型复核使用当前任务的服务商和模型，在独立的无工具会话中运行。如需指定其他路由，在 profile 补丁中同时设置 `security-review.config.provider` 和 `security-review.config.model`。自动实验复核的 `automaticExperimentMaxTokens` 默认允许输出 32,768 个 token，包含推理。未指定 `automaticExperimentReasoningEffort` 时，优先使用模型支持的交付档位（`recoveryReasoningEffort`，默认 `high`）。不支持时回退到模型声明的默认档位或唯一支持的档位。两者都没有时沿用服务商默认设置，跳过隐式补交。显式空字符串也选择服务商默认档位。模型支持交付档位时，输出触顶或正文为空的实验复核可按原格式补交一次，禁用工具，`recoveryMaxTokens` 默认允许输出 16,384 个 token。准入时为两次请求预留预算。其他复核未指定推理档位时使用服务商默认值，补交须显式开启。`recoveryEnabled` 设为 false 可关闭所有复核补交，设为 true 则要求模型支持交付档位。
 
-模型复核模式下，公开答复中出现排除性判断时，可在下一次模型请求前独立复核其适用范围。每次用户请求最多一次，比较先前的公开陈述和最多八条更早的结果摘录，共用复核预算并保留交接额度。只有能核对结果引用和原文、提出其他解释并给出区分方法的质疑才会传给主模型。引文只证实原始记录的内容，解释仍须核验。可按工作语言配置 `exclusionReviewSignals`，设为空数组可关闭此项检查。`exclusionReviewPairs` 和 `exclusionReviewChars` 分别限制结果数量和每条摘录的字符数。
+模型复核模式下，公开答复中出现排除性判断时，可在下一次模型请求前独立复核其适用范围。每次用户请求最多一次，比较先前的公开陈述和最多八条更早的结果摘录，共用复核预算并保留交接额度。只有能核对结果引用和原文、提出其他解释并给出区分方法的质疑才会传给主模型。若仅行首标签冒号后的空格数不同，整行能唯一匹配时会恢复原文。主模型仍须核验解释。可按工作语言配置 `exclusionReviewSignals`，设为空数组可关闭此项检查。`exclusionReviewPairs` 和 `exclusionReviewChars` 分别限制结果数量和每条摘录的字符数。
 
 Host patch 挂载领域服务和专用 provider。bundle 向 `agent-preset-registry` 注册声明式安全 preset，Web patch 将其设为默认值。安全 preset 包含原生文件读取、写入、编辑和搜索，Windows 上的 PowerShell 或 POSIX 上的 Bash，以及 jobs、goal、todo、安全方法、网页检索和 compaction。协调者与采集角色可在继承的 DSH 权限下运行工作区脚本；研究和复核角色保持仅访问证据的权限。委派先组合父级 preset，再应用子角色过滤。默认 profile 和 agent-loop 保持不变。不发布 invariant companion，因为此包拥有可撤销的组合注册，业务状态由领域服务持有。
 
