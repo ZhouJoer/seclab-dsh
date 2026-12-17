@@ -1,4 +1,5 @@
 /** Structured, declarative request editing shared by login recipes and validation drafts. @module */
+import { useCallback } from 'react'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import type { HttpStep, HttpStepId, HttpIdentityId, HttpIdentityDescription } from '@deepseek-ai/dsh-experimental-security-analysis/client'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
@@ -22,24 +23,63 @@ function ValueEditor({ value, change, t }: Locale & { value: Value; change(this:
     <option value="literal">{t('httpLiteral')}</option><option value="secret">{t('httpSecret')}</option><option value="variable">{t('httpVariable')}</option>
   </select><input aria-label={t('httpFieldValue')} value={text} onChange={(event) =>{  update(mode, event.target.value) }} /></>
 }
+type RowUpdate<T> = (index: number, patch: Partial<T> | null) => void
+
+function useRowUpdate<T extends object>(rows: T[], change: (rows: T[]) => void): RowUpdate<T> {
+  return useCallback((index, patch) => {
+    if (patch === null) change(rows.filter((_, i) => i !== index))
+    else change(rows.map((row, i) => i === index ? { ...row, ...patch } : row))
+  }, [rows, change])
+}
+
+function FieldRow({ field, index, update, t }: Locale & {
+  field: Fields[number]
+  index: number
+  update: RowUpdate<Fields[number]>
+}) {
+  const changeValue = useCallback((value: Value) => { update(index, { value }) }, [index, update])
+  return <div className={css.taskActions}>
+    <input aria-label={t('httpFieldName')} value={field.name} onChange={(event) => { update(index, { name: event.target.value }) }} />
+    <ValueEditor t={t} value={field.value} change={changeValue} />
+    <button onClick={() => { update(index, null) }}>{t('httpRemoveField')}</button>
+  </div>
+}
 function FieldEditor({ fields, change, t }: Locale & { fields: Fields; change(this: void, value: Fields): void }) {
-  return <div>{fields.map((field, index) => <div className={css.taskActions} key={index}>
-    <input aria-label={t('httpFieldName')} value={field.name} onChange={(event) =>{  change(fields.map((item, i) => i === index ? { ...item, name: event.target.value } : item)) }} />
-    <ValueEditor t={t} value={field.value} change={(value) =>
-    {  change(fields.map((item, i) => i === index ? { ...item, value } : item)) }} />
-    <button onClick={() =>{  change(fields.filter((_, i) => i !== index)) }}>{t('httpRemoveField')}</button>
-  </div>)}<button onClick={() =>{  change([...fields, { name: '', value: '' }]) }}>{t('httpAddField')}</button></div>
+  const update = useRowUpdate(fields, change)
+  return <div>
+    {fields.map((field, index) => <FieldRow key={index} field={field} index={index} update={update} t={t} />)}
+    <button onClick={() => { change([...fields, { name: '', value: '' }]) }}>{t('httpAddField')}</button>
+  </div>
+}
+type RequestEditorProps = Locale & {
+  steps: HttpStep[]
+  change(this: void, value: HttpStep[]): void
+  identities?: HttpIdentityDescription[]
 }
 /** Edit finite requests without allowing arbitrary login scripts.
  * @param props - draft steps, safe identity descriptions and update callback.
  * @returns labeled request fields and response rules. */
-export function HttpRequestEditor({ steps, change, identities, t }: Locale & {
-  steps: HttpStep[]
-  change(this: void, value: HttpStep[]): void
-  identities?: HttpIdentityDescription[]
+export function HttpRequestEditor({ steps, change, identities, t }: RequestEditorProps) {
+  const update = useRowUpdate(steps, change)
+  return <div>
+    {steps.map((step, index) => <RequestStep key={step.id} step={step} index={index} identities={identities} update={update} t={t} />)}
+    <button onClick={() => { change([...steps, newHttpStep(t('httpValidationTitle'))]) }}>{t('httpAddStep')}</button>
+  </div>
+}
+function RequestStep({ step, index, identities, update, t }: Locale & {
+  step: HttpStep
+  index: number
+  identities: RequestEditorProps['identities']
+  update: RowUpdate<HttpStep>
 }) {
-  const update = (index: number, patch: Partial<HttpStep>) =>{  change(steps.map((step, i) => i === index ? { ...step, ...patch } : step)) }
-  return <div>{steps.map((step, index) => <fieldset className={css.httpFields} key={step.id}>
+  const changeQuery = useCallback((query: Fields) => { update(index, { query }) }, [index, update])
+  const changeHeaders = useCallback((headers: Fields) => { update(index, { headers }) }, [index, update])
+  const changeText = useCallback((value: Value) => { update(index, { body: { kind: 'text', value } }) }, [index, update])
+  const bodyKind = step.body?.kind
+  const changeFields = useCallback((fields: Fields) => {
+    if (bodyKind === 'json' || bodyKind === 'form') update(index, { body: { kind: bodyKind, fields } })
+  }, [index, update, bodyKind])
+  return <fieldset className={css.httpFields}>
     <legend>{index + 1}. {step.label}</legend>
     <label className={css.field}>{t('httpStepLabel')}<input value={step.label} onChange={(event) =>{  update(index, { label: event.target.value }) }} /></label>
     <label className={css.field}>{t('httpMethod')}<select value={step.method} onChange={(event) =>{  update(index, { method: event.target.value as HttpStep['method'] }) }}>
@@ -49,14 +89,14 @@ export function HttpRequestEditor({ steps, change, identities, t }: Locale & {
     {identities && <label className={css.field}>{t('httpIdentity')}<select aria-label={t('httpIdentity')} value={step.identityId ?? ''} onChange={(event) =>{  update(index, { identityId: event.target.value ? event.target.value as HttpIdentityId : undefined }) }}>
       <option value="">{t('httpAnonymous')}</option>{identities.map(identity => <option value={identity.id} key={identity.id}>{identity.label}</option>)}
     </select></label>}
-    <details><summary>{t('httpQuery')}</summary><FieldEditor t={t} fields={step.query} change={(query) =>{  update(index, { query }) }} /></details>
-    <details><summary>{t('httpHeaders')}</summary><FieldEditor t={t} fields={step.headers} change={(headers) =>{  update(index, { headers }) }} /></details>
+    <details><summary>{t('httpQuery')}</summary><FieldEditor t={t} fields={step.query} change={changeQuery} /></details>
+    <details><summary>{t('httpHeaders')}</summary><FieldEditor t={t} fields={step.headers} change={changeHeaders} /></details>
     <label className={css.field}>{t('httpBody')}<select value={step.body?.kind ?? 'none'} onChange={(event) => {
       const kind = event.target.value
       update(index, { body: kind === 'none' ? undefined : kind === 'text' ? { kind, value: '' } : { kind: kind as 'json' | 'form', fields: [] } })
     }}><option value="none">{t('httpNone')}</option><option value="text">{t('httpText')}</option><option value="json">{t('httpJson')}</option><option value="form">{t('httpForm')}</option></select></label>
-    {step.body?.kind === 'text' && <ValueEditor t={t} value={step.body.value} change={(value) =>{  update(index, { body: { kind: 'text', value } }) }} />}
-    {step.body && step.body.kind !== 'text' && <FieldEditor t={t} fields={step.body.fields} change={(fields) =>{  update(index, { body: { kind: step.body?.kind === 'json' ? 'json' : 'form', fields } }) }} />}
+    {step.body?.kind === 'text' && <ValueEditor t={t} value={step.body.value} change={changeText} />}
+    {step.body && step.body.kind !== 'text' && <FieldEditor t={t} fields={step.body.fields} change={changeFields} />}
     <details><summary>{t('httpExtract')}</summary>{step.extract.map((item, i) => <div className={css.taskActions} key={i}>
       <input aria-label={t('httpFieldName')} value={item.name} onChange={(event) =>{  update(index, { extract: step.extract.map((entry, n) => n === i ? { ...entry, name: event.target.value } : entry) }) }} />
       <select aria-label={t('httpExtractFrom')} value={item.from} onChange={(event) =>{  update(index, { extract: step.extract.map((entry, n) => n === i ? { ...entry, from: event.target.value as typeof item.from } : entry) }) }}>
@@ -71,6 +111,6 @@ export function HttpRequestEditor({ steps, change, identities, t }: Locale & {
       <input aria-label={t('expected')} type={item.kind === 'status' ? 'number' : 'text'} value={String(item.value ?? '')} onChange={(event) =>{  update(index, { assertions: step.assertions.map((entry, n) => n === i ? item.kind === 'status' ? { ...item, value: Number(event.target.value) } : { ...item, value: event.target.value } : entry) }) }} />
       <button onClick={() =>{  update(index, { assertions: step.assertions.filter((_, n) => n !== i) }) }}>{t('httpRemoveField')}</button>
     </div>)}<button onClick={() =>{  update(index, { assertions: [...step.assertions, { kind: 'status', value: 200 }] }) }}>{t('httpAddAssertion')}</button></details>
-    <button onClick={() =>{  change(steps.filter((_, i) => i !== index)) }}>{t('httpRemoveStep')}</button>
-  </fieldset>)}<button onClick={() =>{  change([...steps, newHttpStep(t('httpValidationTitle'))]) }}>{t('httpAddStep')}</button></div>
+    <button onClick={() => { update(index, null) }}>{t('httpRemoveStep')}</button>
+  </fieldset>
 }

@@ -68,7 +68,7 @@ function Page(props: Props) {
     value: tab.key,
     label: <span className={css.tabLabel} title={tab.info?.title}>{[
       tab.info?.origin === 'agent' && (tab.info.control === 'agent' ? props.t('agent') : props.t('takenOver')),
-      tab.info?.title || (props.t('terminal') + ' ' + (index + 1)), tab.info?.state === 'exited' && props.t('exited'),
+      tab.info?.title || (props.t('terminal') + ' ' + String(index + 1)), tab.info?.state === 'exited' && props.t('exited'),
     ].filter(Boolean).join(' · ')}</span>,
     id: 'research-tab-' + tab.key, panelId: 'research-panel-' + tab.key,
   }))

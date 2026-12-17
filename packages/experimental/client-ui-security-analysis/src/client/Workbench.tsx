@@ -1,19 +1,19 @@
 import { TaskReportStatus } from './TaskReportStatus.tsx'
 /** Security project workbench presented inside the existing conversation shell. @module */
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ComponentProps } from 'react'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { MarkdownText } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type { SecurityCommand, WorkbenchView, WorkbenchConfiguration } from '@deepseek-ai/dsh-experimental-security-analysis/client'
+import type { ModuleSelection, SecurityCommand, TaskContext, WorkbenchView, WorkbenchConfiguration } from '@deepseek-ai/dsh-experimental-security-analysis/client'
 import type { NS, SecurityKey } from './locales.ts'
 import css from './Workbench.module.css'
 import { ToolPreferences, type ToolPreferenceActions } from './ToolPreferences.tsx'
-import { AnalysisStart } from './AnalysisStart.tsx'
+import { AnalysisStart, type AnalysisStartProps } from './AnalysisStart.tsx'
 import { WorkspaceResources } from './WorkspaceResources.tsx'
-import { MaterialPanel } from './MaterialPanel.tsx'
-import { ProjectManagement, projectLabel } from './ProjectManagement.tsx'
+import { MaterialPanel, type MaterialSelection } from './MaterialPanel.tsx'
+import { ProjectManagement, projectLabel, type ProjectAction, type ProjectUpdate } from './ProjectManagement.tsx'
 import { ProjectModules, ProjectUnseal } from './ModuleSelection.tsx'
 import { ProjectTaskContext } from './ProjectTaskContext.tsx'
 import { KnowledgePanel } from './KnowledgePanel.tsx'
@@ -28,16 +28,16 @@ export interface WorkbenchActions extends ActivityActions, ToolPreferenceActions
   openAnalysisChat(this: void, sessionId: SessionId, objective: string): Promise<void>
   /** Re-pull authoritative records after a new connection generation. */
   subscribeReset(this: void, listener: () => void): () => void
-  manageProject(projectId: string, input: string): Promise<void>
-  importMaterials(sessionId: SessionId, input: string): Promise<WorkbenchView>
-  load(sessionId: SessionId): Promise<WorkbenchView>
-  refine(sessionId: SessionId): Promise<WorkbenchView>
-  command(sessionId: SessionId, command: string): Promise<WorkbenchView>
-  configuration(sessionId: SessionId): Promise<WorkbenchConfiguration>
-  configureWorkspace(sessionId: SessionId, input: string): Promise<WorkbenchConfiguration>
+  manageProject(this: void, projectId: string, input: string): Promise<void>
+  importMaterials(this: void, sessionId: SessionId, input: string): Promise<WorkbenchView>
+  load(this: void, sessionId: SessionId): Promise<WorkbenchView>
+  refine(this: void, sessionId: SessionId): Promise<WorkbenchView>
+  command(this: void, sessionId: SessionId, command: string): Promise<WorkbenchView>
+  configuration(this: void, sessionId: SessionId): Promise<WorkbenchConfiguration>
+  configureWorkspace(this: void, sessionId: SessionId, input: string): Promise<WorkbenchConfiguration>
   environment(sessionId: SessionId, id: string, action: 'inspect' | 'start' | 'stop'): Promise<string>
-  execute(sessionId: SessionId, planId: string, operationId: string, revision: number): Promise<WorkbenchView>
-  artifact(sessionId: SessionId, sha256: string): Promise<string>
+  execute(this: void, sessionId: SessionId, planId: string, operationId: string, revision: number): Promise<WorkbenchView>
+  artifact(this: void, sessionId: SessionId, sha256: string): Promise<string>
   report(projectId: string, reportId: string,
     format: 'markdown' | 'json' | 'findingsMarkdown' | 'recommendationsMarkdown'): Promise<string>
 }
@@ -53,6 +53,23 @@ export type WorkbenchProps = Pick<PropsRuntime<'security.workbench.session'>, 's
   }
 const settingsTabKeys = ['environments', 'checks', 'planApprovals', 'reviews', 'knowledge'] as const
 type Tab = typeof settingsTabKeys[number] | 'overview' | 'findings' | 'reports'
+
+type PlanRowProps = Omit<ComponentProps<typeof PlanReview>, 'approve' | 'revoke' | 'preview' | 'execute'> & {
+  decide(this: void, kind: 'approve' | 'revoke', planId: string): void
+  previewScript(this: void, sha256: string | undefined): void
+  executePlan(this: void, planId: string): void
+}
+
+function PlanRow({ decide, previewScript, executePlan, ...props }: PlanRowProps) {
+  const { id, operation } = props.plan
+  const hash = operation.script?.sha256
+  const approve = useCallback(() => { decide('approve', id) }, [decide, id])
+  const revoke = useCallback(() => { decide('revoke', id) }, [decide, id])
+  const preview = useCallback(() => { previewScript(hash) }, [previewScript, hash])
+  const execute = useCallback(() => { executePlan(id) }, [executePlan, id])
+  return <PlanReview {...props} approve={approve} revoke={revoke} preview={preview} execute={execute} />
+}
+
 const ids = (text: string): string[] =>
   text
     .split(',')
@@ -106,7 +123,7 @@ export function Workbench(props: WorkbenchProps) {
     })
     return () => { cancelAnimationFrame(frame) }
   }, [sessionId, tab, props.focusCheckId, view.revision, configuration, open])
-  const perform = async (action: () => Promise<void>) => {
+  const perform = useCallback(async (action: () => Promise<void>) => {
     setBusy(count => count + 1)
     setError('')
     try {
@@ -116,15 +133,18 @@ export function Workbench(props: WorkbenchProps) {
     } finally {
       setBusy(count => count - 1)
     }
-  }
-  const load = async () => {
+  }, [sessionId])
+  const updateView = useCallback((next: WorkbenchView) => {
+    setView(previous => next.revision >= previous.revision ? next : previous)
+  }, [])
+  const load = useCallback(async () => {
     const current = ++generation.current
     const [next, config] = await Promise.all([props.load(sessionId), props.configuration(sessionId)])
     if (generation.current === current && activeSession.current === sessionId) {
-      setView(previous => next.revision >= previous.revision ? next : previous)
+      updateView(next)
       setConfiguration(config)
     }
-  }
+  }, [sessionId, props.load, props.configuration, updateView])
   useEffect(() => { void perform(load) }, [sessionId])
   useEffect(() => {
     const previous = priorActivity.current
@@ -143,7 +163,7 @@ export function Workbench(props: WorkbenchProps) {
     setDetail('')
     if (open) void perform(load)
   }), [props.subscribeReset, sessionId, open])
-  const command = async (action: SecurityCommand['action']) => {
+  const command = useCallback(async (action: SecurityCommand['action']) => {
     const current = ++generation.current
     const next = await props.command(
       sessionId,
@@ -157,11 +177,11 @@ export function Workbench(props: WorkbenchProps) {
         setDetail('')
       }
     }
-  }
-  const preview = async (request: Promise<string>, format: 'raw' | 'markdown' = 'raw') => {
+  }, [sessionId, props.command, view.revision])
+  const preview = useCallback(async (request: Promise<string>, format: 'raw' | 'markdown' = 'raw') => {
     const detail = await request
     if (activeSession.current === sessionId) { setDetail(detail); setDetailFormat(format) }
-  }
+  }, [sessionId])
   const field = (key: SecurityKey, multiline = false) => (
     <label className={css.field}>
       {t(key)}
@@ -203,14 +223,15 @@ export function Workbench(props: WorkbenchProps) {
   )
   const workspace = configuration?.workspace
   const maxAttempts = workspace?.maxAttempts
+  const saveWorkspace = useCallback<ComponentProps<typeof WorkspaceResources>['save']>(input => perform(async () => {
+    const current = ++generation.current
+    const configured = await props.configureWorkspace(sessionId, JSON.stringify(input))
+    if (activeSession.current === sessionId && generation.current === current) setConfiguration(configured)
+  }), [perform, props.configureWorkspace, sessionId])
   const workspaceControls = workspace && <WorkspaceResources
     key={`${workspace.cwd}:${workspace.revision}`} workspace={workspace} environments={configuration.environments}
     taskContextMaxBytes={configuration.taskContextMaxBytes}
-    disabled={busy > 0} t={t} save={input => perform(async () => {
-      const current = ++generation.current
-      const configured = await props.configureWorkspace(sessionId, JSON.stringify(input))
-      if (activeSession.current === sessionId && generation.current === current) setConfiguration(configured)
-    })} />
+    disabled={busy > 0} t={t} save={saveWorkspace} />
   const assets = view.records.filter(item => item.kind === 'asset')
   const checks = view.records.filter(item => item.kind === 'check')
   const project = view.records.find(item => item.kind === 'engagement')
@@ -219,6 +240,111 @@ export function Workbench(props: WorkbenchProps) {
   const blockedChecks = checks.filter(item => item.value.status === 'blocked' || item.value.status === 'interrupted')
   const childReports = view.records.filter(item => item.kind === 'binding' && item.value.report)
   const pendingPlans = view.records.filter(item => item.kind === 'plan' && item.value.status === 'pending')
+  const projectId = project?.value.id
+  const updateProject = useCallback(async (action: ProjectUpdate, clearDraft = false) => {
+    if (projectId === undefined) return false
+    await props.manageProject(projectId, JSON.stringify({ operationId: randomUUID(), expectedRevision: view.revision, action }))
+    if (activeSession.current !== sessionId) return false
+    if (clearDraft) setDraft({})
+    await load()
+    return true
+  }, [projectId, props.manageProject, view.revision, sessionId, load])
+  const saveUnsealed = useCallback(async (unsealed: boolean) => {
+    await updateProject({ kind: 'unseal', unsealed })
+  }, [updateProject])
+  const saveModules = useCallback(async (selection: ModuleSelection) => {
+    await updateProject({ kind: 'modules', selection })
+  }, [updateProject])
+  const manage = useCallback(async (action: ProjectAction, clearDraft = true) => {
+    let saved = false
+    await perform(async () => { saved = await updateProject(action, clearDraft) })
+    return saved
+  }, [perform, updateProject])
+  const saveTaskContext = useCallback((taskContext: TaskContext | null) =>
+    manage({ kind: 'task-context', taskContext }, false), [manage])
+  const saveDefaults = useCallback(async (taskContext: TaskContext | null) => {
+    if (workspace?.maxAttempts === undefined) return false
+    let saved = false
+    await perform(async () => {
+      const next = await props.configureWorkspace(sessionId, JSON.stringify({
+        expectedRevision: workspace.revision, environmentIds: workspace.environmentIds,
+        maxAttempts: workspace.maxAttempts, taskContext }))
+      if (activeSession.current === sessionId) { setConfiguration(next); saved = true }
+    })
+    return saved
+  }, [workspace, perform, props.configureWorkspace, sessionId])
+
+  const submitMaterials = useCallback(async (material: MaterialSelection, title: string) => {
+    setBusy(count => count + 1)
+    const current = ++generation.current
+    try {
+      const next = await props.importMaterials(sessionId, JSON.stringify({
+        operationId: randomUUID(), expectedRevision: view.revision,
+        material, title, objective: t('materialObjective') }))
+      if (activeSession.current === sessionId && generation.current === current) { setView(next); await load() }
+    } finally { setBusy(count => count - 1) }
+  }, [props.importMaterials, sessionId, view.revision, t, load])
+  const prepareAnalysis = useCallback<AnalysisStartProps['prepare']>(async (input) => {
+    if (maxAttempts === undefined) throw new Error(t(workspace ? 'missingAttemptLimit' : 'missingAnalysisWorkspace'))
+    await props.importMaterials(sessionId, JSON.stringify({
+      operationId: input.operationId, expectedRevision: view.revision,
+      material: input.material, target: input.target ? { ...input.target,
+        environmentId: input.environmentId, label: input.title } : undefined,
+      title: input.title, objective: input.objective,
+      taskContext: input.taskContext, moduleSelection: input.moduleSelection,
+      resources: { environmentIds: input.environmentIds, maxAttempts },
+    }))
+  }, [maxAttempts, workspace, t, props.importMaterials, sessionId, view.revision])
+  const sendAnalysis = useCallback(async (objective: string) => {
+    if (activeSession.current !== sessionId) throw new Error(t('analysisSessionChanged'))
+    await props.sendAnalysis(sessionId, objective)
+  }, [sessionId, t, props.sendAnalysis])
+  const continueInChat = useCallback((objective: string) => {
+    if (activeSession.current !== sessionId) throw new Error(t('analysisSessionChanged'))
+    return props.openAnalysisChat(sessionId, objective)
+  }, [sessionId, t, props.openAnalysisChat])
+  const analysisStarted = useCallback(() => {
+    if (activeSession.current === sessionId) setOpen(false)
+  }, [sessionId])
+  const retryReport = useCallback(() => { void perform(() => command({ kind: 'report' })) }, [perform, command])
+
+  const decidePlan = useCallback((kind: 'approve' | 'revoke', planId: string) => {
+    void perform(() => command({ kind, planId }))
+  }, [perform, command])
+  const previewScript = useCallback((sha256: string | undefined) => {
+    void perform(async () => {
+      if (sha256 !== undefined) await preview(props.artifact(sessionId, sha256))
+    })
+  }, [perform, preview, props.artifact, sessionId])
+  const executePlan = useCallback((planId: string) => {
+    void perform(async () => {
+      const operationId = randomUUID()
+      let next: WorkbenchView
+      try { next = await props.execute(sessionId, planId, operationId, view.revision) }
+      catch (error) {
+        const refreshed = await props.load(sessionId)
+        if (activeSession.current === sessionId) setView(refreshed)
+        const execution = refreshed.records.find(record => record.kind === 'execution' && record.value.id === operationId)
+        if (execution?.kind === 'execution' && ['failed', 'interrupted'].includes(execution.value.status))
+          throw new Error(t('planExecutionFailed'), { cause: error })
+        throw error
+      }
+      if (activeSession.current === sessionId) setView(next)
+    })
+  }, [perform, props.execute, props.load, sessionId, view.revision, t])
+  const saveKnowledge = useCallback(async (action: SecurityCommand['action']) => {
+    let saved = false
+    await perform(async () => { await command(action); saved = true })
+    return saved
+  }, [perform, command])
+  const refineKnowledge = useCallback(() => perform(async () => {
+    const current = ++generation.current
+    const next = await props.refine(sessionId)
+    if (generation.current === current && activeSession.current === sessionId) {
+      setView(next)
+    }
+  }), [perform, props.refine, sessionId])
+
   return (
     <>
       {open && !configuration && (error ? <p role="alert">{error}
@@ -236,11 +362,7 @@ export function Workbench(props: WorkbenchProps) {
               && <span className={css.unsealedChip} role="status"><span className={css.unsealedDot} aria-hidden="true" />{t('unsealBanner')}</span>}
             {project?.kind === 'engagement' && <ProjectUnseal key={`unseal:${project.value.id}`}
               t={t} value={project.value.unsealed} disabled={busy > 0 || !!project.value.archived}
-              save={async (unsealed) => {
-                await props.manageProject(project.value.id, JSON.stringify({ operationId: randomUUID(), expectedRevision: view.revision,
-                  action: { kind: 'unseal', unsealed } }))
-                if (activeSession.current === sessionId) await load()
-              }} />}
+              save={saveUnsealed} />}
             {tab !== 'overview' && <button onClick={() => { setTab('overview'); setDetail('') }}>{t('dashboardOverview')}</button>}
             <button disabled={busy > 0} onClick={() => void perform(load)}>{t('refresh')}</button>
             {project?.kind === 'engagement' && (
@@ -282,66 +404,27 @@ export function Workbench(props: WorkbenchProps) {
               <div className={css.body}>
                 {project?.kind === 'engagement' && <ProjectModules key={`modules:${project.value.id}:${JSON.stringify(project.value.moduleSelection)}`}
                   t={t} value={project.value.moduleSelection} disabled={busy > 0 || !!project.value.archived}
-                  save={async (selection) => {
-                    await props.manageProject(project.value.id, JSON.stringify({ operationId: randomUUID(), expectedRevision: view.revision,
-                      action: { kind: 'modules', selection } }))
-                    if (activeSession.current === sessionId) await load()
-                  }} />}
+                  save={saveModules} />}
                 {project?.kind === 'engagement' && <ProjectTaskContext
                   key={`context:${project.value.id}:${JSON.stringify(project.value.taskContext)}`} t={t}
                   value={project.value.taskContext} maxBytes={configuration.taskContextMaxBytes}
                   workspace={configuration.workspace ?? undefined}
-                  saveDefaults={workspace?.maxAttempts === undefined ? undefined
-                    : (taskContext) => {
-                      let saved = false
-                      return perform(async () => {
-                        const settings = workspace
-                        const next = await props.configureWorkspace(sessionId, JSON.stringify({
-                          expectedRevision: settings.revision, environmentIds: settings.environmentIds,
-                          maxAttempts: settings.maxAttempts, taskContext }))
-                        if (activeSession.current === sessionId) { setConfiguration(next); saved = true }
-                      }).then(() => saved)
-                    }}
-                  disabled={busy > 0 || !!project.value.archived} save={async (taskContext) => {
-                    let saved = false
-                    await perform(async () => {
-                      await props.manageProject(project.value.id, JSON.stringify({ operationId: randomUUID(),
-                        expectedRevision: view.revision, action: { kind: 'task-context', taskContext } }))
-                      if (activeSession.current === sessionId) { await load(); saved = true }
-                    })
-                    return saved
-                  }} />}
+                  saveDefaults={workspace?.maxAttempts === undefined ? undefined : saveDefaults}
+                  disabled={busy > 0 || !!project.value.archived} save={saveTaskContext} />}
                 {tab !== 'planApprovals' && <ToolPreferences key={sessionId} {...props} />}
                 {project && tab === 'overview' && <MaterialPanel key={sessionId + project.value.id} t={t}
                   disabled={busy > 0 || project.value.stopped}
                   limits={configuration.materialLimits}
-                  submit={async (material, title) => {
-                    setBusy(count => count + 1)
-                    const current = ++generation.current
-                    try {
-                      const next = await props.importMaterials(sessionId, JSON.stringify({
-                        operationId: randomUUID(), expectedRevision: view.revision,
-                        material, title, objective: t('materialObjective') }))
-                      if (activeSession.current === sessionId && generation.current === current) { setView(next); await load() }
-                    } finally { setBusy(count => count - 1) }
-                  }} />}
+                  submit={submitMaterials} />}
                 {tab === 'overview' && assets.length > 0 && <section className={css.card}><h3>{t('addedMaterials')}</h3>
                   <ul>{assets.map(item => <li key={item.value.id}>{item.value.label}</li>)}</ul>
                 </section>}
                 {tab === 'overview' && project?.kind === 'engagement' && <ProjectManagement key={project.value.id + project.value.title} t={t}
-                  title={project.value.title} disabled={busy > 0} manage={async (action) => {
-                    let saved = false
-                    await perform(async () => {
-                      await props.manageProject(project.value.id, JSON.stringify({
-                        operationId: randomUUID(), expectedRevision: view.revision, action }))
-                      if (activeSession.current === sessionId) { setDraft({}); await load(); saved = true }
-                    })
-                    return saved
-                  }} />}
+                  title={project.value.title} disabled={busy > 0} manage={manage} />}
                 {tab === 'overview' && (
                   <>
                     {project?.kind === 'engagement' && <ActivityPanel key={project.value.id} {...props} project={project.value.id} view={view}
-                      changed={(next) =>{  setView(previous => next.revision >= previous.revision ? next : previous) }} />}
+                      changed={updateView} />}
                     {project?.kind === 'engagement' ? (
                       <>
                         <section className={css.taskSummary}>
@@ -409,26 +492,7 @@ export function Workbench(props: WorkbenchProps) {
                           workspaceEnvironmentIds={workspace?.environmentIds}
                           defaultTaskContext={workspace?.taskContext} taskContextMaxBytes={configuration.taskContextMaxBytes}
                           limits={configuration.materialLimits} environments={configuration.environments}
-                          prepare={async (input) => {
-                            if (maxAttempts === undefined) throw new Error(t(workspace ? 'missingAttemptLimit' : 'missingAnalysisWorkspace'))
-                            await props.importMaterials(sessionId, JSON.stringify({
-                              operationId: input.operationId, expectedRevision: view.revision,
-                              material: input.material, target: input.target ? { ...input.target,
-                                environmentId: input.environmentId, label: input.title } : undefined,
-                              title: input.title, objective: input.objective,
-                              taskContext: input.taskContext, moduleSelection: input.moduleSelection,
-                              resources: { environmentIds: input.environmentIds, maxAttempts },
-                            }))
-                          }}
-                          send={async (objective) => {
-                            if (activeSession.current !== sessionId) throw new Error(t('analysisSessionChanged'))
-                            await props.sendAnalysis(sessionId, objective)
-                          }}
-                          continueInChat={(objective) => {
-                            if (activeSession.current !== sessionId) throw new Error(t('analysisSessionChanged'))
-                            return props.openAnalysisChat(sessionId, objective)
-                          }}
-                          started={() => { if (activeSession.current === sessionId) setOpen(false) }} />
+                          prepare={prepareAnalysis} send={sendAnalysis} continueInChat={continueInChat} started={analysisStarted} />
                         <details className={css.secondaryDetails}>
                           <summary>{t('miningTaskTitle')}</summary>
                           <p>{t('miningInPlaceHint')}</p>
@@ -485,9 +549,9 @@ export function Workbench(props: WorkbenchProps) {
                 ))}
                 {tab === 'reports' && <>
                   <TaskReportStatus completion={project?.value.completion} t={t} disabled={busy > 0 || !project || project.value.stopped}
-                    retry={() => void perform(() => command({ kind: 'report' }))} />
+                    retry={retryReport} />
                   {(!project?.value.completion || project.value.completion.status === 'completed') &&
-                    <button disabled={busy > 0 || !project || project.value.stopped} onClick={() => void perform(() => command({ kind: 'report' }))}>{t('generateReport')}</button>}
+                    <button disabled={busy > 0 || !project || project.value.stopped} onClick={retryReport}>{t('generateReport')}</button>}
                   {view.records.filter(item => item.kind === 'report').map(item => <article key={item.value.id} className={css.card}>
                     <strong>{t('revision')} {item.value.revision}</strong>
                     <button onClick={() => void perform(() => preview(props.report(item.value.engagementId, item.value.id, 'markdown'), 'markdown'))}>{t('markdownReport')}</button>
@@ -692,30 +756,11 @@ export function Workbench(props: WorkbenchProps) {
                           <p>{item.value.explanation}</p>
                           <p>{item.value.conditions}</p>
                           <p>{item.value.review}</p>
-                        </article> : <PlanReview key={item.value.id} t={t} plan={item.value} view={view}
+                        </article> : <PlanRow key={item.value.id} t={t} plan={item.value} view={view}
                           environment={configuration.environments.find(env => env.id === item.value.operation.environmentId)?.label
                             ?? item.value.operation.environmentId}
                           busy={busy > 0} disabled={Boolean(project?.value.stopped || project?.value.archived)}
-                          approve={() => void perform(() => command({ kind: 'approve', planId: item.value.id }))}
-                          revoke={() => void perform(() => command({ kind: 'revoke', planId: item.value.id }))}
-                          preview={() => void perform(async () => {
-                            const script = item.value.operation.script
-                            if (script) await preview(props.artifact(sessionId, script.sha256))
-                          })}
-                          execute={() => void perform(async () => {
-                            const operationId = randomUUID()
-                            let next: WorkbenchView
-                            try { next = await props.execute(sessionId, item.value.id, operationId, view.revision) }
-                            catch (error) {
-                              const refreshed = await props.load(sessionId)
-                              if (activeSession.current === sessionId) setView(refreshed)
-                              const execution = refreshed.records.find(record => record.kind === 'execution' && record.value.id === operationId)
-                              if (execution?.kind === 'execution' && ['failed', 'interrupted'].includes(execution.value.status))
-                                throw new Error(t('planExecutionFailed'), { cause: error })
-                              throw error
-                            }
-                            if (activeSession.current === sessionId) setView(next)
-                          })} />
+                          decide={decidePlan} previewScript={previewScript} executePlan={executePlan} />
                       ))}
                   </>
                 )}
@@ -742,18 +787,7 @@ export function Workbench(props: WorkbenchProps) {
               ))}
                 {tab === 'knowledge' && project?.kind === 'engagement' && <KnowledgePanel
                   key={project.value.id} t={t} view={view} busy={busy > 0} intervalMs={configuration.knowledgeIntervalMs}
-                  command={async (action) => {
-                    let saved = false
-                    await perform(async () => { await command(action); saved = true })
-                    return saved
-                  }}
-                  refine={() => perform(async () => {
-                    const current = ++generation.current
-                    const next = await props.refine(sessionId)
-                    if (generation.current === current && activeSession.current === sessionId) {
-                      setView(next)
-                    }
-                  })}
+                  command={saveKnowledge} refine={refineKnowledge}
                 />}
                 {tab === 'knowledge' && !project && <p className={css.emptyState}>{t('notSelected')}</p>}
                 {detail && (detailFormat === 'markdown' ? <div className={css.report}><MarkdownText text={detail} labels={{ code: { copyLabel: t('markdownCopy'), copiedLabel: t('markdownCopied') }, footnotes: t('markdownFootnotes') }} /></div> : <pre className={css.detail}>{detail}</pre>)}

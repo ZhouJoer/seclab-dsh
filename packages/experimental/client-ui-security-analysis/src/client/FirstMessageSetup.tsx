@@ -1,5 +1,5 @@
 /** First-send task settings with explicit workspace-default actions. @module */
-import { useRef, useState } from 'react'
+import { useCallback, useRef, useState, type ComponentProps } from 'react'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -53,8 +53,16 @@ export interface FirstMessageSetupInjected extends ToolPreferenceActions {
 type Props = Pick<PropsRuntime<'conversation.input.dock'>, 'sessionId' | 'useSessions' | 'useResource'>
   & PropsLocale<typeof NS> & InjectFace<FirstMessageSetupInjected>
 
+function useToolStatus(props: Props) {
+  const { sessionId } = props
+  const onDirtyChange = useCallback((dirty: boolean) => { props.editTools(sessionId, dirty) }, [props.editTools, sessionId])
+  const onReadyChange = useCallback((ready: boolean) => { props.toolsReady(sessionId, ready) }, [props.toolsReady, sessionId])
+  return { onDirtyChange, onReadyChange }
+}
+
 function SetupDetails(props: Props) {
   const { sessionId, t } = props
+  const toolStatus = useToolStatus(props)
   const state = props.usePreparation(value => value[sessionId])
   const resource = props.useResource<'security-startup'>(`dsh-resource://security-startup/${encodeURIComponent(sessionId)}?revision=${state?.revision ?? 0}`)
   const config = resource.value
@@ -73,13 +81,28 @@ function SetupDetails(props: Props) {
   const sameAsDefaults = !!custom && !!workspace && JSON.stringify([custom.environmentIds, custom.maxAttempts,
     custom.taskContext ?? null, custom.unsealed ?? false, custom.moduleSelection]) === JSON.stringify([workspace.environmentIds,
     workspace.maxAttempts, workspace.taskContext ?? null, workspace.unsealed ?? false, workspace.moduleSelection])
-  const save = async (operation: () => Promise<void>) => {
+  const save = useCallback(async (operation: () => Promise<void>) => {
     setSaving(true); setError('')
     try { await operation() }
     catch (_error) { setError(t('startupSaveFailed')) }
     finally { setSaving(false) }
-  }
-  const cancelEdits = () => { setError(''); props.refreshSetup(sessionId); setExpanded(false); summary.current?.focus() }
+  }, [t])
+  const cancelEdits = useCallback(() => {
+    setError(''); props.refreshSetup(sessionId); setExpanded(false); summary.current?.focus()
+  }, [props.refreshSetup, sessionId])
+  const onEdit = useCallback(() => { props.editSetup(sessionId) }, [props.editSetup, sessionId])
+  const revision = config?.startup?.revision ?? 0
+  const resetSetup = useCallback(() => {
+    void save(() => props.saveSetup(sessionId, JSON.stringify({ expectedRevision: revision, settings: null })))
+  }, [save, props.saveSetup, sessionId, revision])
+  const saveSetup = useCallback<ComponentProps<typeof WorkspaceResources>['save']>(({ expectedRevision: _revision, ...value }) =>
+    save(() => props.saveSetup(sessionId, JSON.stringify({ expectedRevision: revision, settings: value }))),
+  [save, props.saveSetup, sessionId, revision])
+  const saveDefaults = useCallback(() => {
+    if (!workspace || !custom) return
+    void save(() => props.saveDefaults(sessionId,
+      JSON.stringify({ expectedRevision: workspace.revision, ...custom, taskContext: custom.taskContext ?? null })))
+  }, [save, props.saveDefaults, sessionId, workspace, custom])
   return <section className={css.setup} aria-label={t('startupTitle')} aria-busy={state?.busy || saving}>
     <details open={expanded || missing || !!state?.error} onToggle={(event) => {
       const open = event.currentTarget.open
@@ -102,30 +125,24 @@ function SetupDetails(props: Props) {
         {resource.status === 'failed' && <p role="alert">{t('dashboardReadFailed')}
           <button onClick={() => { props.refreshSetup(sessionId) }}>{t('dashboardRetry')}</button></p>}
         {config && workspace && settings && <WorkspaceResources
-          key={`${workspace.cwd}:${workspace.revision}:${config.startup?.revision ?? 0}:${state?.revision ?? 0}`} t={t}
+          key={`${workspace.cwd}:${workspace.revision}:${revision}:${state?.revision ?? 0}`} t={t}
           workspace={{ ...workspace, ...settings, taskContext: settings.taskContext, unsealed: settings.unsealed,
-            moduleSelection: settings.moduleSelection, revision: config.startup?.revision ?? 0 }}
+            moduleSelection: settings.moduleSelection, revision }}
           task modified={!!state?.needsSave} taskSaved={!!custom} cancelEdits={cancelEdits}
-          cancel={() => void save(() => props.saveSetup(sessionId,
-            JSON.stringify({ expectedRevision: config.startup?.revision ?? 0, settings: null })))}
+          cancel={resetSetup}
           environments={config.environments} taskContextMaxBytes={config.taskContextMaxBytes}
-          onEdit={() => { props.editSetup(sessionId) }}
+          onEdit={onEdit}
           disabled={saving || !!state?.busy || !!state?.toolsDirty || !!state?.toolsBusy}
-          save={async ({ expectedRevision: _revision, ...value }) => {
-            await save(() => props.saveSetup(sessionId,
-              JSON.stringify({ expectedRevision: config.startup?.revision ?? 0, settings: value })))
-          }} />}
+          save={saveSetup} />}
         {custom && workspace && !state?.needsSave && !sameAsDefaults && <div className={css.actions}>
           <Button size="sm" disabled={saving || !!state?.busy || !!state?.toolsDirty || !!state?.toolsBusy}
-            onClick={() => void save(() => props.saveDefaults(sessionId,
-              JSON.stringify({ expectedRevision: workspace.revision, ...custom, taskContext: custom.taskContext ?? null })))}>
+            onClick={saveDefaults}>
             {t('startupSetDefaults')}</Button>
         </div>}
-        <ToolPreferences key={`${workspace?.cwd}:${workspace?.revision}:${config?.startup?.revision ?? 0}`}
+        <ToolPreferences key={`${workspace?.cwd}:${workspace?.revision}:${revision}`}
           t={t} sessionId={sessionId} compact disabled={saving || !!state?.busy || !!state?.needsSave}
           toolPreferenceOptions={props.toolPreferenceOptions} toolPreferences={props.toolPreferences}
-          onDirtyChange={(dirty) => { props.editTools(sessionId, dirty) }}
-          onReadyChange={(ready) => { props.toolsReady(sessionId, ready) }} />
+          {...toolStatus} />
       </div>
     </details>
     {state?.busy && <p className={css.hint} role="status"><StateDot state="ongoing" />{t('startupPreparing')}</p>}
@@ -134,7 +151,8 @@ function SetupDetails(props: Props) {
 }
 
 function AssociatedSetup(props: Props & { project: SecurityProjectSummary['project'] }) {
-  const { t, sessionId, project } = props
+  const { t, project } = props
+  const toolStatus = useToolStatus(props)
   return <section className={css.setup} aria-label={t('startupTitle')}>
     <details>
       <summary>
@@ -146,9 +164,7 @@ function AssociatedSetup(props: Props & { project: SecurityProjectSummary['proje
         <span className={css.configure}>{t('startupConfigure')}<IconChevronDownOutlineRegular className={css.chevron} size={16} /></span>
       </summary>
       <div className={css.fields}>
-        <ToolPreferences {...props} compact eager
-          onDirtyChange={(dirty) => { props.editTools(sessionId, dirty) }}
-          onReadyChange={(ready) => { props.toolsReady(sessionId, ready) }} />
+        <ToolPreferences {...props} compact eager {...toolStatus} />
       </div>
     </details>
   </section>

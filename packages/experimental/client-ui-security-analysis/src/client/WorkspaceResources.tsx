@@ -1,5 +1,5 @@
 /** Shared workspace resource settings for security task creation. @module */
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { WorkbenchConfiguration } from '@deepseek-ai/dsh-experimental-security-analysis/client'
 import type { TaskContext } from '@deepseek-ai/dsh-experimental-security-analysis/client'
@@ -46,6 +46,12 @@ PropsLocale<typeof NS> & {
     !== JSON.stringify([workspace.environmentIds, workspace.maxAttempts === undefined ? '' : String(workspace.maxAttempts),
       workspace.taskContext ?? null, workspace.unsealed ?? false, resolveModuleSelection(workspace.moduleSelection)])
   const dirty = (value: boolean) => { onEdit?.(); setUnsealed(value) }
+  const changeModules = useCallback((value: ModuleSelection) => { onEdit?.(); setModules(value) }, [onEdit])
+  const changeTaskContext = useCallback((value: TaskContext | null) => { onEdit?.(); setTaskContext(value) }, [onEdit])
+  const saveResources = useCallback(() => {
+    void save({ expectedRevision: workspace.revision, environmentIds, maxAttempts, taskContext,
+      ...(task ? { unsealed, moduleSelection: modules } : {}) })
+  }, [save, workspace.revision, environmentIds, maxAttempts, taskContext, task, unsealed, modules])
   const unavailable = environmentIds.filter(id => !environments.some(environment => environment.id === id))
   const savePending = changed || modified || workspace.maxAttempts === undefined
   return <div className={css.resourceForm} onKeyDown={(event) => {
@@ -81,20 +87,19 @@ PropsLocale<typeof NS> & {
     </details>
     {task && <details><summary>{t('moduleTitle')} · {t(modules.mode === 'auto' ? 'moduleAuto' : 'moduleManual')}</summary>
       <ModuleSelectionFields t={t} value={modules} disabled={disabled} compact
-        onChange={(value) => { onEdit?.(); setModules(value) }} />
+        onChange={changeModules} />
     </details>}
     {!task && <p className={css.summaryHint}>{t('workspaceResourcesHint')}</p>}
     {!environmentOnly && <details><summary>{t(task ? 'startupContext' : 'taskContextDefaults')}</summary>
       {!task && <p>{t('taskContextDefaultHint')}</p>}
-      <TaskContextFields t={t} value={taskContext} onChange={(value) => { onEdit?.(); setTaskContext(value) }}
+      <TaskContextFields t={t} value={taskContext} onChange={changeTaskContext}
         disabled={disabled} maxBytes={taskContextMaxBytes} compact={!!task} />
     </details>}
     {(!task || savePending || taskSaved) && <div className={css.taskActions}>
       {task && taskSaved && !savePending ? <Button variant="outline" disabled={disabled} onClick={cancel}>
         {t('startupCancelSaved')}</Button> : <Button variant="primary" disabled={disabled || !Number.isSafeInteger(maxAttempts) || maxAttempts < 1
       || !!taskContextIssue(taskContext, taskContextMaxBytes)}
-      onClick={() => void save({ expectedRevision: workspace.revision, environmentIds, maxAttempts, taskContext,
-        ...(task ? { unsealed, moduleSelection: modules } : {}) })}>
+      onClick={saveResources}>
         {t(task ? 'startupSaveTask' : environmentOnly ? 'newAnalysis' : 'saveWorkspaceResources')}
       </Button>}
     </div>}

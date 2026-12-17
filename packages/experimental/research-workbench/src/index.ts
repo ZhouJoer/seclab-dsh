@@ -3,7 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type { FsTarget } from '@deepseek-ai/dsh-fs'
-import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import { SessionLogOffset, type SessionId } from '@deepseek-ai/dsh-session/types'
 import type { SandboxExecutionPolicy } from '@deepseek-ai/dsh-sandbox'
 import type {} from '@deepseek-ai/dsh-session-query'
 import type {} from '@deepseek-ai/dsh-working-directory'
@@ -59,7 +59,7 @@ export class ResearchFiles extends TypertRemoteService {
     try { return await pending } finally { this.pending.delete(pending) }
   }
 
-  /** Resolve current directory without activating a historical Agent.
+  /** Resolve the directory and file policy at one Session cursor without activating a historical Agent.
    * @param sessionId - authenticated Session resource.
    * @param signal - operation lifetime.
    * @returns canonical directory and the Session's standing file policy. */
@@ -69,8 +69,9 @@ export class ResearchFiles extends TypertRemoteService {
     const cwd = observed.projections.values.workingDirectory ?? observed.header.cwd ?? this.ctx.workingDirectory.defaultDirectory
     const root = await this.ctx.fs.resolve(cwd, { signal })
     if ((await this.ctx.fs.stat(root, signal))?.type !== 'directory') throw new RemoteError('research/directory', 'Working directory is unavailable', {})
+    const events = await observed.data.readEvents(SessionLogOffset(0), SessionLogOffset(observed.cursor + 1))
     return { root, cwd: this.ctx.fs.processPath(root), policy: {
-      mode: observed.events.findLast(event => event.type === 'sandbox/mode')?.data.mode ?? this.ctx.sandboxPolicy.defaultMode,
+      mode: events.findLast(event => event.type === 'sandbox/mode')?.data.mode ?? this.ctx.sandboxPolicy.defaultMode,
       workspaceRoot: observed.header.cwd ?? this.ctx.sandboxPolicy.workspaceRoot,
       sessionId,
     } }

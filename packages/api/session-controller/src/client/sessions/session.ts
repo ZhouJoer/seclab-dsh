@@ -778,7 +778,8 @@ export class Session implements SessionFace {
         const { actualMode, childSessionId } = error.details
         if (childSessionId === this.address.childSessionId && actualMode !== undefined && actualMode !== this.address.mode) {
           this.address = { ...this.address, mode: actualMode }
-          return this.doOpen(generation, false)
+          await this.doOpen(generation, false)
+          return
         }
       }
       this.openState = 'error'

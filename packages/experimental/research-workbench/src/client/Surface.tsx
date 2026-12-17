@@ -5,10 +5,11 @@ import type { FactoryComponentPropsOf, PropsRuntime, PropsRenderFactories, Props
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import { Button, FileTypeIcon, Modal, DiffBlock, CodeBlock } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { ResearchDirectory } from '../types.ts'
 import type { ResearchContent } from './contract.ts'
 import type { ResearchDocument } from './store.ts'
 import './slots.ts'
-import { DockSurface, FloatLayer } from '@deepseek-ai/dsh-client-ui-dockkit/client'
+import { DockSurface, FloatLayer, type TabRecord } from '@deepseek-ai/dsh-client-ui-dockkit/client'
 import { researchDock } from './docking.ts'
 import css from './Surface.module.css'
 
@@ -25,32 +26,47 @@ export function Overlay(props: PropsRuntime<'shell.overlay'> & PropsRenderFactor
  * @param props - exact Session input actions and selected source text.
  * @returns explicit insertion button. */
 export function Reference(props: PropsRuntime<'research.reference'> & PropsLocale<'research-workbench'>) {
-  return <Button size="sm" disabled={!props.text} onClick={() => {
-    const captured = props.inputActions.captureInsertion()
-    if (!props.inputActions.insertText(props.text, captured)) props.report(props.t('referenceFailed'))
-    else props.inputActions.persistDraft()
-  }}>{props.t('reference')}</Button>
+  const { inputActions, text, report, t } = props
+  const insert = useCallback(() => {
+    const captured = inputActions.captureInsertion()
+    if (!inputActions.insertText(text, captured)) report(t('referenceFailed'))
+    else inputActions.persistDraft()
+  }, [inputActions, text, report, t])
+  return <Button size="sm" disabled={!text} onClick={insert}>{t('reference')}</Button>
+}
+
+type DirectoryEntry = ResearchDirectory['entries'][number]
+function FileButton({ entry, onOpen }: { entry: DirectoryEntry; onOpen: (entry: DirectoryEntry) => void }) {
+  const open = useCallback(() => { onOpen(entry) }, [entry, onOpen])
+  return <Button size="sm" title={entry.path} onClick={open}>{entry.directory ? '▸ ' : ''}{entry.name}</Button>
 }
 
 function Files(props: Props) {
-  const session = props.useView(value => value.session)
+  const { open } = props
+  const sessionId = props.useView(value => value.session?.sessionId)
   const [path, setPath] = useState('')
   const [retry, setRetry] = useState(0)
-  const listing = props.useResource<'research-directory'>(session ? `dsh-resource://research-directory/list?${new URLSearchParams({ session: session.sessionId, path, retry: String(retry) })}` : '')
-  if (!session) return <p>{props.t('noSession')}</p>
+  const listing = props.useResource<'research-directory'>(sessionId ? `dsh-resource://research-directory/list?${new URLSearchParams({ session: sessionId, path, retry: String(retry) })}` : '')
+  const root = listing.value?.root
+  const goToRoot = useCallback(() => { setPath('') }, [])
+  const refresh = useCallback(() => {
+    goToRoot()
+    setRetry(value => value + 1)
+  }, [goToRoot])
+  const openEntry = useCallback((entry: DirectoryEntry) => {
+    if (entry.directory) { setPath(entry.path); return }
+    if (!root || !sessionId) return
+    open({ source: 'file', id: JSON.stringify(['file', sessionId, root, entry.path]), group: JSON.stringify(['file', sessionId, root]),
+      label: entry.name, sessionId, locator: { path: entry.path, root } })
+  }, [open, root, sessionId])
+  if (!sessionId) return <p>{props.t('noSession')}</p>
   return <nav className={css.files} aria-label={props.t('tree')}>
-    <Button size="sm" onClick={() => { setPath(''); setRetry(value => value + 1) }}>{props.t('refresh')}</Button>
-    {path && <Button size="sm" onClick={() => { setPath('') }}>{props.t('parent')}</Button>}
+    <Button size="sm" onClick={refresh}>{props.t('refresh')}</Button>
+    {path && <Button size="sm" onClick={goToRoot}>{props.t('parent')}</Button>}
     {listing.status === 'loading' && <p role="status">{props.t('loading')}</p>}
     {listing.status === 'failed' && <p role="alert">{props.t('failed')}</p>}
     {listing.value?.truncated && <p>{props.t('incomplete')}</p>}
-    {listing.value?.entries.map(entry => <Button size="sm" key={entry.path} title={entry.path} onClick={() => {
-      if (entry.directory) { setPath(entry.path); return }
-      const root = listing.value?.root
-      if (!root) return
-      props.open({ source: 'file', id: JSON.stringify(['file', session.sessionId, root, entry.path]), group: JSON.stringify(['file', session.sessionId, root]),
-        label: entry.name, sessionId: session.sessionId, locator: { path: entry.path, root } })
-    }}>{entry.directory ? '▸ ' : ''}{entry.name}</Button>)}
+    {listing.value?.entries.map(entry => <FileButton key={entry.path} entry={entry} onOpen={openEntry} />)}
   </nav>
 }
 
@@ -75,7 +91,9 @@ function TextDiff(props: Props & { doc: ResearchDocument; before: string; after:
 }
 
 function Document(props: DocumentProps) {
-  const { doc, actions, t } = props
+  const { doc, actions, t, open, openChat, save: saveResource } = props
+  const { resource, draft: pendingDraft, epoch } = doc
+  const { id, label } = resource
   const state = props.useStore(value => value)
   const session = props.useView(value => value.session)
   const read = props.useResource<'research'>(address(doc))
@@ -86,8 +104,8 @@ function Document(props: DocumentProps) {
   const [records, setRecords] = useState(false)
   const [query, setQuery] = useState('')
   const area = useRef<HTMLTextAreaElement | null>(null)
-  const dirty = doc.draft !== undefined && doc.draft !== doc.original?.text
-  const draft = doc.draft ?? content?.text ?? ''
+  const dirty = pendingDraft !== undefined && pendingDraft !== doc.original?.text
+  const draft = pendingDraft ?? content?.text ?? ''
   const reading = useRef(doc)
   reading.current = doc
   const restoreReader = useCallback((node: HTMLTextAreaElement | null) => {
@@ -99,18 +117,58 @@ function Document(props: DocumentProps) {
     node.setSelectionRange(start, start + (document.selection?.text.length ?? 0))
     node.scrollTop = document.scroll || (line - 1) * 20.8
   }, [draft])
-  const save = async (close: boolean) => {
-    if (!content || doc.draft === undefined || saving) return
+  const save = useCallback(async (close: boolean) => {
+    if (!content || pendingDraft === undefined || saving) return
     setSaving(true)
     try {
-      const result = await props.save(doc.resource, content, doc.draft)
+      const result = await saveResource(resource, content, pendingDraft)
       if (!result.ok) { actions.notice(`${t('saveFailed')} (${result.error.code})`); return }
-      actions.saved(doc.resource.id, doc.draft, result.value); actions.notice(t('saved'))
-      if (close) actions.close(doc.resource.id, doc.draft)
+      actions.saved(resource.id, pendingDraft, result.value)
+      actions.notice(t('saved'))
+      if (close) actions.close(resource.id, pendingDraft)
     } catch (error) { actions.notice(`${t('saveFailed')} ${error instanceof Error ? error.message : String(error)}`) }
     finally { setSaving(false) }
-  }
-  const close = () => { if (dirty) setClosing(true); else actions.close(doc.resource.id) }
+  }, [actions, content, pendingDraft, resource, saveResource, saving, t])
+  const saveDraft = useCallback(() => { void save(false) }, [save])
+  const saveAndClose = useCallback(() => { void save(true) }, [save])
+  const closeNow = useCallback(() => { actions.close(id) }, [actions, id])
+  const close = useCallback(() => {
+    if (dirty) setClosing(true)
+    else closeNow()
+  }, [dirty, closeNow])
+  const cancelClose = useCallback(() => { setClosing(false) }, [])
+  const edit = useCallback(() => { if (content) actions.edit(id, content) }, [actions, id, content])
+  const discard = useCallback(() => { actions.discard(id) }, [actions, id])
+  const refresh = useCallback(() => { actions.refresh(id) }, [actions, id])
+  const toggleDiff = useCallback(() => { setDiff(value => !value) }, [])
+  const toggleRecords = useCallback(() => { setRecords(value => !value) }, [])
+  const compare = useCallback(() => {
+    if (content) actions.baseline(id, { ...content, text: draft })
+  }, [actions, id, content, draft])
+  const compareCurrent = useCallback(() => {
+    compare()
+    open({ ...resource, id: `${resource.id}:current:${epoch}`, label: `${resource.label} (${t('current')})` })
+  }, [compare, open, resource, epoch, t])
+  const showChat = useCallback(() => { openChat(resource) }, [openChat, resource])
+  const currentPath = content?.currentPath
+  const sessionId = session?.sessionId
+  const openCurrentFile = useCallback(() => {
+    if (!currentPath || !sessionId) return
+    const fileId = JSON.stringify(['file', sessionId, currentPath])
+    open({ source: 'file', id: fileId, group: fileId, label, sessionId, locator: { path: currentPath } })
+  }, [open, currentPath, sessionId, label])
+  const findNext = useCallback(() => {
+    const target = area.current
+    if (!target) return
+    const next = draft.indexOf(query, target.selectionEnd)
+    const start = next >= 0 ? next : draft.indexOf(query)
+    if (start >= 0) { target.focus(); target.setSelectionRange(start, start + query.length) }
+  }, [draft, query])
+  const scroll = useCallback((position: number) => { actions.scroll(id, position) }, [actions, id])
+  const change = useCallback((text: string) => { actions.change(id, text) }, [actions, id])
+  const select = useCallback((text: string, from: number, to: number) => {
+    actions.selection(id, { text, from, to })
+  }, [actions, id])
   const selected = doc.selection
   const quote = selected?.text && content ? `\n[${doc.resource.label}] ${doc.resource.source}:${JSON.stringify(doc.resource.locator)} @ ${content.version} L${selected.from}-${selected.to}${dirty ? ` (${t('dirty')})` : ''}\n${selected.text.split('\n').map(line => `> ${line}`).join('\n')}\n` : ''
   const baseline = state.documents.find(item => item.resource.id === state.comparison && item.resource.id !== doc.resource.id)
@@ -126,11 +184,14 @@ function Document(props: DocumentProps) {
   return <article className={css.document}>
     <div className={css.toolbar}>
 
-      {content?.file?.writable && doc.draft === undefined && available && <Button size="sm" onClick={() =>{  actions.edit(doc.resource.id, content) }}>{t('edit')}</Button>}
-      {doc.draft !== undefined && <><Button size="sm" disabled={saving || !dirty || !available} onClick={() => { void save(false) }}>{t('save')}</Button>
-        <Button size="sm" disabled={saving} onClick={() =>{  actions.discard(doc.resource.id) }}>{t('discard')}</Button><Button size="sm" onClick={() =>{  setDiff(value => !value) }}>{t('draftDiff')}</Button></>}
-      {content?.complete && <Button size="sm" onClick={() =>{  actions.baseline(doc.resource.id, { ...content, text: draft }) }}>{t('compare')}</Button>}
-      <Button size="sm" disabled={doc.draft !== undefined} onClick={() =>{  actions.refresh(doc.resource.id) }}>{t('refresh')}</Button>
+      {content?.file?.writable && pendingDraft === undefined && available && <Button size="sm" onClick={edit}>{t('edit')}</Button>}
+      {pendingDraft !== undefined && <>
+        <Button size="sm" disabled={saving || !dirty || !available} onClick={saveDraft}>{t('save')}</Button>
+        <Button size="sm" disabled={saving} onClick={discard}>{t('discard')}</Button>
+        <Button size="sm" onClick={toggleDiff}>{t('draftDiff')}</Button>
+      </>}
+      {content?.complete && <Button size="sm" onClick={compare}>{t('compare')}</Button>}
+      <Button size="sm" disabled={pendingDraft !== undefined} onClick={refresh}>{t('refresh')}</Button>
       <Button size="sm" disabled={saving} onClick={close}>{t('close')}</Button>
     </div>
     {!available && <p role="status">{t('unavailable')}</p>}
@@ -140,31 +201,20 @@ function Document(props: DocumentProps) {
       <p className={css.origins} title={`${doc.resource.label} · ${content.version}`}>{content.file?.path ?? doc.resource.locator.path ?? doc.resource.label} · {content.version.slice(0, 16)} {content.file?.writable ? '' : t('readonly')} {dirty ? t('dirty') : ''}</p>
       {!content.complete && <p role="status">{t('incomplete')}</p>}
       <div className={css.toolbar}>
-        {doc.draft !== undefined && content.file && <Button size="sm" onClick={() => {
-          actions.baseline(doc.resource.id, { ...content, text: draft })
-          props.open({ ...doc.resource, id: `${doc.resource.id}:current:${doc.epoch}`, label: `${doc.resource.label} (${t('current')})` })
-        }}>{t('current')}</Button>}
+        {pendingDraft !== undefined && content.file && <Button size="sm" onClick={compareCurrent}>{t('current')}</Button>}
         {session ? <props.SessionProvider session={session}>{props.renderSlot('research.reference', { text: quote, report: actions.notice })}</props.SessionProvider>
-          : <Button size="sm" disabled={!doc.resource.sessionId} onClick={() =>{  props.openChat(doc.resource) }}>{t('noSession')}</Button>}
-        {content.currentPath && session && <Button size="sm" onClick={() =>{  props.open({ source: 'file', id: JSON.stringify(['file', session.sessionId, content.currentPath]),
-          group: JSON.stringify(['file', session.sessionId, content.currentPath]), label: doc.resource.label, sessionId: session.sessionId, locator: { path: content.currentPath ?? '' } }) }}>{t('current')}</Button>}
+          : <Button size="sm" disabled={!resource.sessionId} onClick={showChat}>{t('noSession')}</Button>}
+        {currentPath && session && <Button size="sm" onClick={openCurrentFile}>{t('current')}</Button>}
         <label>{t('find')} <input value={query} onChange={(event) =>{  setQuery(event.target.value) }} /></label>
-        <Button size="sm" disabled={!query} onClick={() => {
-          const target = area.current
-          if (!target) return
-          const start = draft.indexOf(query, target.selectionEnd) >= 0 ? draft.indexOf(query, target.selectionEnd) : draft.indexOf(query)
-          if (start >= 0) { target.focus(); target.setSelectionRange(start, start + query.length) }
-        }}>{t('next')}</Button>
-        {/jsonl?|ndjson/.test(content.language) && <Button size="sm" onClick={() =>{  setRecords(value => !value) }}>{records ? t('raw') : t('records')}</Button>}
+        <Button size="sm" disabled={!query} onClick={findNext}>{t('next')}</Button>
+        {/jsonl?|ndjson/.test(content.language) && <Button size="sm" onClick={toggleRecords}>{records ? t('raw') : t('records')}</Button>}
       </div>
       <div className={css.content}>
         {diff && doc.original ? <TextDiff {...props} before={doc.original.text} after={draft} />
           : baseline ? <Comparison {...props} baseline={baseline} content={{ ...content, text: draft }} />
-            : doc.draft !== undefined ? <Suspense fallback={<p>{t('loading')}</p>}><Editor key={doc.resource.id}
-              initial={draft} newline={content.file?.newline === 'crlf' ? 'crlf' : 'lf'} label={doc.resource.label}
-              scroll={doc.scroll} onScroll={(position) =>{  actions.scroll(doc.resource.id, position) }}
-              onChange={(text) =>{  actions.change(doc.resource.id, text) }}
-              onSelection={(text, from, to) =>{  actions.selection(doc.resource.id, { text, from, to }) }} /></Suspense>
+            : pendingDraft !== undefined ? <Suspense fallback={<p>{t('loading')}</p>}><Editor key={id}
+              initial={draft} newline={content.file?.newline === 'crlf' ? 'crlf' : 'lf'} label={label}
+              scroll={doc.scroll} onScroll={scroll} onChange={change} onSelection={select} /></Suspense>
               : records ? <ol>{(content.language === 'json' ? [draft] : draft.split(/\r?\n/)).map((line, index) => {
                 let parsed: string
                 try { parsed = JSON.stringify(JSON.parse(line), null, 2) } catch (error) { return <li key={index}><p>{t('invalidJson')} {index + 1}: {error instanceof Error ? error.message : String(error)}</p><pre>{line}</pre></li> }
@@ -178,10 +228,10 @@ function Document(props: DocumentProps) {
                       from: draft.slice(0, field.selectionStart).split('\n').length, to: draft.slice(0, field.selectionEnd).split('\n').length }) }} /></div>}
       </div>
     </>}
-    <Modal open={closing} title={t('confirmClose')} closeLabel={t('cancel')} onClose={() =>{  setClosing(false) }}>
-      <Button size="sm" disabled={saving || !available} onClick={() => { void save(true) }}>{t('save')}</Button>
-      <Button size="sm" disabled={saving} onClick={() =>{  actions.close(doc.resource.id) }}>{t('discard')}</Button>
-      <Button size="sm" onClick={() =>{  setClosing(false) }}>{t('cancel')}</Button>
+    <Modal open={closing} title={t('confirmClose')} closeLabel={t('cancel')} onClose={cancelClose}>
+      <Button size="sm" disabled={saving || !available} onClick={saveAndClose}>{t('save')}</Button>
+      <Button size="sm" disabled={saving} onClick={closeNow}>{t('discard')}</Button>
+      <Button size="sm" onClick={cancelClose}>{t('cancel')}</Button>
     </Modal>
   </article>
 }
@@ -196,10 +246,21 @@ function ImagePreview({ media, label }: { media: NonNullable<ResearchContent['me
   return url ? <img className={css.image} src={url} alt={label} /> : null
 }
 
+function PanelButton({ id, title, active, onSelect }: { id: string; title: string; active: boolean; onSelect: Props['actions']['panel'] }) {
+  const select = useCallback(() => { onSelect(id) }, [id, onSelect])
+  return <Button size="sm" aria-pressed={active} onClick={select}>{title}</Button>
+}
+
+function canAddTab() { return false }
+function renderTabTitle(tab: TabRecord) {
+  return <span className={css.tabTitle}><FileTypeIcon size={16} path={tab.title} />{tab.title}</span>
+}
+
 /** Shared native docking chrome with independent floating document windows.
  * @param props - framework state, resources and localized actions.
  * @returns bottom tools, floating readers or narrow-screen fullscreen reader. */
 export function Surface(props: Props) {
+  const { actions } = props
   const state = props.useStore(value => value)
   const view = props.useView(value => value)
   const drag = useRef<{ y: number; height: number } | undefined>(undefined)
@@ -207,7 +268,12 @@ export function Surface(props: Props) {
   const docking = researchDock(state, props, view.narrow)
   const groups = [...new Map(state.documents.map(doc => [doc.resource.group,
     doc.resource.locator.root ?? doc.resource.label])).entries()]
-  const renderTab = (tab: import('@deepseek-ai/dsh-client-ui-dockkit/client').TabRecord) => {
+  const toggleFullscreen = useCallback(() => {
+    if (view.narrow) actions.toggle()
+    else actions.fullscreen(!state.fullscreen)
+  }, [actions, view.narrow, state.fullscreen])
+  const clearComparison = useCallback(() => { actions.compare(null) }, [actions])
+  const renderTab = (tab: TabRecord) => {
     const doc = state.documents.find(item => item.resource.id === tab.contentId)
     return doc ? <Document key={doc.resource.id} {...props} doc={doc} /> : null
   }
@@ -219,10 +285,10 @@ export function Surface(props: Props) {
   const floats = <div className={css.floats}><FloatLayer {...native} /></div>
   if (props.overlay && !fullscreen) return view.narrow ? null : floats
   if (!props.overlay && fullscreen) return <div className={css.launcher}>
-    <Button size="sm" onClick={() =>{  props.actions.toggle() }}>{props.t('title')}</Button>
+    <Button size="sm" onClick={actions.toggle}>{props.t('title')}</Button>
   </div>
-  const documentArea = <DockSurface {...native} canSplit={false} hideSplitWhenBlocked canAddTab={() => false}
-    renderTabTitle={tab => <span className={css.tabTitle}><FileTypeIcon size={16} path={tab.title} />{tab.title}</span>} />
+  const documentArea = <DockSurface {...native} canSplit={false} hideSplitWhenBlocked
+    canAddTab={canAddTab} renderTabTitle={renderTabTitle} />
   const body = <section className={css.surface} style={fullscreen ? undefined : {
     height: state.expanded ? `${state.height}dvh` : 'auto',
   }} aria-label={props.t('title')}>
@@ -247,19 +313,16 @@ export function Surface(props: Props) {
       }} />}
     <header className={css.header}>
       <div className={css.tools}>
-        <Button size="sm" aria-expanded={state.expanded} onClick={() =>{  props.actions.toggle() }}>{props.t('title')}</Button>
-        <Button size="sm" aria-pressed={state.panel === 'files'} onClick={() =>{  props.actions.panel('files') }}>{props.t('files')}</Button>
-        {state.panels.map(panel => <Button size="sm" key={panel.id} aria-pressed={state.panel === panel.id}
-          onClick={() =>{  props.actions.panel(panel.id) }}>{panel.title}</Button>)}
+        <Button size="sm" aria-expanded={state.expanded} onClick={actions.toggle}>{props.t('title')}</Button>
+        <PanelButton id="files" title={props.t('files')} active={state.panel === 'files'} onSelect={actions.panel} />
+        {state.panels.map(panel => <PanelButton key={panel.id} id={panel.id} title={panel.title}
+          active={state.panel === panel.id} onSelect={actions.panel} />)}
       </div>
       {state.expanded && <div className={css.controls}>
-        <Button size="sm" onClick={() => {
-          if (view.narrow) props.actions.toggle()
-          else props.actions.fullscreen(!state.fullscreen)
-        }}>
+        <Button size="sm" onClick={toggleFullscreen}>
           {props.t(view.narrow ? 'close' : fullscreen ? 'restore' : 'fullscreen')}
         </Button>
-        {!view.narrow && <Button size="sm" onClick={() =>{  props.actions.toggle() }}>{props.t('collapse')}</Button>}
+        {!view.narrow && <Button size="sm" onClick={actions.toggle}>{props.t('collapse')}</Button>}
       </div>}
     </header>
     {state.expanded && <>
@@ -279,11 +342,11 @@ export function Surface(props: Props) {
           <div className={css.documents}>{documentArea}</div>
         </div>}
       {state.comparison && <div className={css.comparisonBar}><span>{props.t('comparing')}</span>
-        <Button size="sm" onClick={() =>{  props.actions.compare(null) }}>{props.t('clearCompare')}</Button></div>}
+        <Button size="sm" onClick={clearComparison}>{props.t('clearCompare')}</Button></div>}
     </>}
   </section>
   return fullscreen ? <Modal open title={props.t('title')} closeLabel={props.t('close')}
-    onClose={() =>{  props.actions.toggle() }} className={css.modal ?? ''} contentClassName={css.modalContent ?? ''}>
+    onClose={actions.toggle} className={css.modal ?? ''} contentClassName={css.modalContent ?? ''}>
     {body}{!view.narrow && floats}
   </Modal> : body
 }

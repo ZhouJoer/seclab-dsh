@@ -7,8 +7,8 @@ import type { ToolboxActions } from './Toolbox.tsx'
 /** Authenticated project reads and explicit laboratory gestures. */
 export interface ProjectActions extends ToolboxActions {
   manageProject(this: void, projectId: string, input: string): Promise<void>
-  project(id: string): Promise<WorkbenchView>
-  laboratory(projectId: string, action: string, id: string): Promise<WorkbenchView>
+  project(this: void, id: string): Promise<WorkbenchView>
+  laboratory(this: void, projectId: string, action: string, id: string): Promise<WorkbenchView>
   report(this: void, projectId: string, reportId: string,
     format: 'markdown' | 'json' | 'findingsMarkdown' | 'recommendationsMarkdown'): Promise<string>
   subscribeReset(this: void, listener: () => void): () => void

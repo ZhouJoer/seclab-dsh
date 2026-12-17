@@ -1,11 +1,11 @@
 /** Mining-mode creation page: the source directory becomes the task workspace and is analyzed in place. @module */
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ComponentProps } from 'react'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { WorkbenchConfiguration } from '@deepseek-ai/dsh-experimental-security-analysis/client'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { MiningStart } from './MiningStart.tsx'
+import { MiningStart, type MiningStartProps } from './MiningStart.tsx'
 import type { AnalysisCreationActions } from './AnalysisCreation.tsx'
 import { WorkspaceResources } from './WorkspaceResources.tsx'
 import type { NS } from './locales.ts'
@@ -36,7 +36,7 @@ export function MiningCreation(props: MiningCreationActions & PropsLocale<typeof
   // One stable identity per submitted directory: retries reuse the same workspace, task and conversation.
   const attempts = useRef(new Map<string, { operationId: string; sessionId: SessionId; workspaceId: WorkspaceId }>())
   const started = useRef<SessionId | undefined>(undefined)
-  const run = async (action: () => Promise<WorkbenchConfiguration>) => {
+  const run = useCallback(async (action: () => Promise<WorkbenchConfiguration>) => {
     const current = generation.current
     setBusy(true); setError('')
     try {
@@ -45,12 +45,44 @@ export function MiningCreation(props: MiningCreationActions & PropsLocale<typeof
       setConfiguration(config)
     } catch (error) { if (current === generation.current) setError(error instanceof Error ? error.message : String(error)) }
     finally { if (current === generation.current) setBusy(false) }
-  }
+  }, [])
   useEffect(() => {
     generation.current++
     void run(() => props.configurationForWorkspace(workspaceId))
     return () => { generation.current++ }
-  }, [workspaceId])
+  }, [workspaceId, run])
+  const prepare = useCallback<MiningStartProps['prepare']>(async (input) => {
+    // Mining analyzes the directory in place, so the target must be a host directory rather than an upload.
+    if (input.material?.kind !== 'path') throw new Error(t('miningNoTarget'))
+    const sourcePath = input.material.path
+    const attempt = attempts.current.get(sourcePath) ?? {
+      operationId: randomUUID(), sessionId: randomUUID() as SessionId, workspaceId: await props.createWorkspace(sourcePath),
+    }
+    attempts.current.set(sourcePath, attempt)
+    // The Host owns conversation identity; use the session it actually created, not the one requested.
+    const created = await props.startAnalysis(attempt.workspaceId, JSON.stringify({ operationId: attempt.operationId,
+      sessionId: attempt.sessionId, title: input.title, environmentIds: input.environmentIds,
+      moduleSelection: input.moduleSelection }))
+    started.current = created.sessionId
+  }, [props.createWorkspace, props.startAnalysis, t])
+  const send = useCallback(async (objective: string) => {
+    const sessionId = started.current
+    if (!sessionId) throw new Error(t('analysisSessionChanged'))
+    await props.sendAnalysis(sessionId, objective)
+  }, [props.sendAnalysis, t])
+  const continueInChat = useCallback((objective: string) => {
+    const sessionId = started.current
+    if (!sessionId) throw new Error(t('analysisSessionChanged'))
+    return props.openAnalysisChat(sessionId, objective)
+  }, [props.openAnalysisChat, t])
+  const openStartedChat = useCallback(() => {
+    const sessionId = started.current
+    if (sessionId) props.openChat(sessionId)
+  }, [props.openChat])
+  const saveWorkspace = useCallback<ComponentProps<typeof WorkspaceResources>['save']>(
+    input => run(() => props.configureAnalysisWorkspace(workspaceId, JSON.stringify(input))),
+    [run, props.configureAnalysisWorkspace, workspaceId],
+  )
   const workspace = configuration?.workspace
   const hasMiningEnvironment = configuration?.environments.some(item => item.kind === 'docker') ?? false
   return <section className={css.creation} aria-label={t('newMiningTask')}>
@@ -61,39 +93,11 @@ export function MiningCreation(props: MiningCreationActions & PropsLocale<typeof
       defaultTaskContext={workspace?.taskContext}
       taskContextMaxBytes={configuration.taskContextMaxBytes}
       limits={configuration.materialLimits} environments={configuration.environments}
-      prepare={async (input) => {
-        // Mining analyzes the directory in place, so the target must be a host directory rather than an upload.
-        if (input.material?.kind !== 'path') throw new Error(t('miningNoTarget'))
-        const sourcePath = input.material.path
-        const existing = attempts.current.get(sourcePath)
-        const attempt: { operationId: string; sessionId: SessionId; workspaceId: WorkspaceId } = existing ?? {
-          operationId: randomUUID(), sessionId: randomUUID() as SessionId, workspaceId: await props.createWorkspace(sourcePath),
-        }
-        attempts.current.set(sourcePath, attempt)
-        // The Host owns conversation identity; use the session it actually created, not the one requested.
-        const created = await props.startAnalysis(attempt.workspaceId, JSON.stringify({ operationId: attempt.operationId,
-          sessionId: attempt.sessionId, title: input.title, environmentIds: input.environmentIds,
-          moduleSelection: input.moduleSelection }))
-        started.current = created.sessionId
-      }}
-      send={async (objective) => {
-        const sessionId = started.current
-        if (!sessionId) throw new Error(t('analysisSessionChanged'))
-        await props.sendAnalysis(sessionId, objective)
-      }}
-      continueInChat={(objective) => {
-        const sessionId = started.current
-        if (!sessionId) throw new Error(t('analysisSessionChanged'))
-        return props.openAnalysisChat(sessionId, objective)
-      }}
-      started={() => {
-        const sessionId = started.current
-        if (sessionId) props.openChat(sessionId)
-      }} />}
+      prepare={prepare} send={send} continueInChat={continueInChat} started={openStartedChat} />}
     {configuration?.workspace && (!configuration.workspace.environmentIds.length || workspace?.maxAttempts === undefined)
       && <WorkspaceResources environmentOnly t={t} workspace={configuration.workspace} environments={configuration.environments}
         taskContextMaxBytes={configuration.taskContextMaxBytes} disabled={busy}
-        save={input => run(() => props.configureAnalysisWorkspace(workspaceId, JSON.stringify(input)))} />}
+        save={saveWorkspace} />}
     {busy && <span role="status">{t('dashboardLoading')}</span>}
   </section>
 }

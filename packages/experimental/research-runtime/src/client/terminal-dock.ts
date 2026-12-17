@@ -16,12 +16,12 @@ export interface DockState { sessionId?: SessionId; items: Item[]; active?: stri
 
 interface TerminalDock {
   state: SnapshotStore<DockState>
-  follow(id: SessionId | undefined): void
-  select(key: string): void
-  move(key: string, floating: boolean): void
-  create(): void
-  close(key: string): void
-  rename(key: string, title: string): void
+  follow: (id: SessionId | undefined) => void
+  select: (key: string) => void
+  move: (key: string, floating: boolean) => void
+  create: () => void
+  close: (key: string) => void
+  rename: (key: string, title: string) => void
 }
 
 function restore(ctx: Context): Layout {
@@ -31,7 +31,8 @@ function restore(ctx: Context): Layout {
     const data: unknown = JSON.parse(sessionStorage.getItem(storageKey) ?? '[]')
     if (Array.isArray(data)) for (const row of data) {
       if (!Array.isArray(row)) continue
-      const [session, key, selected] = row
+      const fields: readonly unknown[] = row
+      const [session, key, selected] = fields
       if (typeof session !== 'string' || !session || typeof key !== 'string' || !/^research:[\da-f-]{36}$/iu.test(key)) continue
       const sessionId = SessionId(session)
       if (tabs.some(tab => tab.tabId === key) || !ctx.webTerminals.boundTerminal(sessionId, key)) continue

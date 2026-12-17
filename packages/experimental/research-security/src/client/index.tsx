@@ -1,4 +1,5 @@
 /** Optional immutable security material and evidence adapters. @module */
+import { useCallback, useMemo } from 'react'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
@@ -16,18 +17,21 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' { interface LocaleNames
 /** Independently disabled bridge dependencies. */
 export const inject = ['researchWorkbench', 'remote', 'remote.securityWorkbench', 'slots', 'locale']
 type Props = PropsRuntime<'security.resource.actions.item'> & PropsLocale<'research-security'> & {
-  preview(resource: ResearchResource): void
-  compare(resource: ResearchResource): void
+  preview(this: void, resource: ResearchResource): void
+  compare(this: void, resource: ResearchResource): void
 }
-function Actions(props: Props) {
-  const item = props.resource
-  const resource: ResearchResource = { source: 'security', group: `security:${props.projectId}`,
-    id: JSON.stringify(['security', props.projectId, item.kind, item.kind === 'material' ? item.assetId : item.evidenceId, item.kind === 'material' ? item.path : item.sha256]),
-    label: item.label, ...(props.sessionId ? { sessionId: props.sessionId } : {}),
-    locator: item.kind === 'material' ? { project: props.projectId, kind: item.kind, asset: item.assetId, path: item.path, ...(item.sourceRoot ? { sourceRoot: item.sourceRoot } : {}) }
-      : { project: props.projectId, kind: item.kind, evidence: item.evidenceId, sha256: item.sha256 } }
-  return <><Button size="sm" onClick={() => { props.preview(resource) }}>{props.t('open')}</Button>
-    <Button size="sm" onClick={() => { props.compare(resource) }}>{props.t('compare')}</Button></>
+function Actions({ resource: item, projectId, sessionId, preview, compare, t }: Props) {
+  const resource = useMemo<ResearchResource>(() => ({
+    source: 'security', group: `security:${projectId}`,
+    id: JSON.stringify(['security', projectId, item.kind, item.kind === 'material' ? item.assetId : item.evidenceId, item.kind === 'material' ? item.path : item.sha256]),
+    label: item.label, ...(sessionId ? { sessionId } : {}),
+    locator: item.kind === 'material' ? { project: projectId, kind: item.kind, asset: item.assetId, path: item.path, ...(item.sourceRoot ? { sourceRoot: item.sourceRoot } : {}) }
+      : { project: projectId, kind: item.kind, evidence: item.evidenceId, sha256: item.sha256 },
+  }), [item, projectId, sessionId])
+  const onPreview = useCallback(() => { preview(resource) }, [preview, resource])
+  const onCompare = useCallback(() => { compare(resource) }, [compare, resource])
+  return <><Button size="sm" onClick={onPreview}>{t('open')}</Button>
+    <Button size="sm" onClick={onCompare}>{t('compare')}</Button></>
 }
 /** Register the adapter and resource commands; disabling removes both.
  * @param ctx - optional research and security services. */

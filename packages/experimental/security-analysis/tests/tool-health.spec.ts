@@ -21,9 +21,9 @@ it('keeps installation discovery distinct from unsupported Java and unchecked ta
 it('reports the debugger machine without granting target compatibility', () => {
   const tool = parseToolDefinition({ id: 'cdb', label: 'Debugger', commands: ['cdb'] })
   const result = toolHealth({ ...row, id: 'cdb', architecture: 'x86' }, tool)
-  expect(result.checks).toContainEqual(expect.objectContaining({
-    kind: 'compatibility', status: 'unknown', code: 'target-architecture-unchecked', detail: expect.stringContaining('x86'),
-  }))
+  const check = result.checks?.find(entry => entry.code === 'target-architecture-unchecked')
+  expect(check).toMatchObject({ kind: 'compatibility', status: 'unknown' })
+  expect(check?.detail).toContain('x86')
 })
 
 it('does not infer compatibility from unrecognized output', () => {

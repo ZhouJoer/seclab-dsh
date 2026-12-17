@@ -1,4 +1,5 @@
 /** Native conversation and sidebar entries addressing the exact security task. @module */
+import { useCallback } from 'react'
 import type { InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { MenuItemButton, Tooltip, IconShieldOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
@@ -9,7 +10,7 @@ import css from './Navigation.module.css'
 /** Shared business facts and identity-preserving navigation. */
 export interface SecurityNavigationInjected {
   hooks: DirectoryHooks
-  openWorkbench(projectId: string, sessionId: SessionId): void
+  openWorkbench: (projectId: string, sessionId: SessionId) => void
 }
 type Props = InjectFace<SecurityNavigationInjected> & PropsLocale<typeof NS> & { sessionId: SessionId }
 
@@ -21,10 +22,13 @@ function associatedProject(directory: SecurityDirectorySnapshot, sessionId: Sess
 /** Start security analysis from the ordinary creation menu.
  * @param props - localized creation action and menu dismissal.
  * @returns the security creation mode. */
-export function NewAnalysisMenu(props: PropsLocale<typeof NS> & { close(): void; beginAnalysis(): void; beginMining(): void }) {
+export function NewAnalysisMenu(props: PropsLocale<typeof NS> & { close: () => void; beginAnalysis: () => void; beginMining: () => void }) {
+  const { close, beginAnalysis, beginMining, t } = props
+  const analyze = useCallback(() => { close(); beginAnalysis() }, [close, beginAnalysis])
+  const mine = useCallback(() => { close(); beginMining() }, [close, beginMining])
   return <>
-    <MenuItemButton onSelect={() => { props.close(); props.beginAnalysis() }}>{props.t('newAnalysis')}</MenuItemButton>
-    <MenuItemButton onSelect={() => { props.close(); props.beginMining() }}>{props.t('newMiningTask')}</MenuItemButton>
+    <MenuItemButton onSelect={analyze}>{t('newAnalysis')}</MenuItemButton>
+    <MenuItemButton onSelect={mine}>{t('newMiningTask')}</MenuItemButton>
   </>
 }
 
@@ -61,6 +65,13 @@ export function SecurityConversationNavigation(props: Props) {
 export function SecuritySessionMenu(props: Props & { useMenuOpenState(): readonly [boolean, (open: boolean) => void] }) {
   const project = props.useDirectory(value => associatedProject(value, props.sessionId))
   const [, setOpen] = props.useMenuOpenState()
+  const { openWorkbench, sessionId } = props
+  const projectId = project?.project.id
+  const open = useCallback(() => {
+    if (projectId === undefined) return
+    setOpen(false)
+    openWorkbench(projectId, sessionId)
+  }, [projectId, sessionId, setOpen, openWorkbench])
   if (!project) return null
-  return <MenuItemButton onSelect={() => { setOpen(false); props.openWorkbench(project.project.id, props.sessionId) }}>{props.t('dashboardEntry')}</MenuItemButton>
+  return <MenuItemButton onSelect={open}>{props.t('dashboardEntry')}</MenuItemButton>
 }

@@ -43,7 +43,7 @@ The `researchWorkbench` browser service registers resource adapters and panels w
 
 `registerPreview()` contributes an optional reader for explicit open actions. Readers return whether they handled a resource; unmatched resources and comparisons use their text adapter. Disposing a reader removes its routing without changing existing text drafts.
 
-Reads and saves resolve the effective Session directory and canonical file target. Saves require the original root key, target key and version, then use `replaceIfVersion`; they never create a missing file. Historical resource adapters have no save operation.
+Each read or save uses the working directory and sandbox mode from the same point in the Session log. The workbench resolves the canonical file target within that directory. Saves require the original root key, target key and version, then use `replaceIfVersion`; they never create a missing file. Historical resource adapters have no save operation.
 
 File tabs use the native docking chrome. Drag a tab outside the bottom area to open a movable, resizable preview; return it using the window’s dock control. Narrow screens keep the reader in one fullscreen layer.
 

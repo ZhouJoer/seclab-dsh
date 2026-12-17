@@ -34,7 +34,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
     /** Shared creation menu in the sidebar and collapsed macOS window header. */
     'sidebar.new.options': {
       scope: 'root'
-      props: { startSession(): void; className: string | undefined }
+      props: { startSession(this: void): void; className: string | undefined }
       locale: 'sidebar'
       children: { 'sidebar.new.item': { kind: 'list'; scope: 'root' } }
     }

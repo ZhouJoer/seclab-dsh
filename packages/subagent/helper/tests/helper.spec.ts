@@ -368,7 +368,8 @@ describe('Helper consultations', () => {
     })
     await invoke()
     const row = parent.session.snapshotEvents().find(event => event.type === 'subagent/catalog')
-    expect(row?.data).toMatchObject({ mode: 'one-shot', name: expect.any(String) })
+    expect(row?.data.mode).toBe('one-shot')
+    expect(row?.data).toHaveProperty('name', expect.any(String))
     expect(row && modes.get(row.data.childId)).toBe('one-shot')
   })
 

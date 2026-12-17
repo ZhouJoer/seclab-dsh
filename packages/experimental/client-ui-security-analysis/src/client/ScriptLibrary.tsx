@@ -1,5 +1,5 @@
 /** Read-only discovery of packaged analysis scripts, independent of environment probes. @module */
-import { useEffect, useState } from 'react'
+import { useEffect, useReducer, useState } from 'react'
 import type { AnalysisScript } from '@deepseek-ai/dsh-experimental-security-analysis/client'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { Button, IconRefreshOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
@@ -25,7 +25,7 @@ export function ScriptLibrary({ scriptCatalog, t }: PropsLocale<typeof NS> & {
   const [entries, setEntries] = useState<AnalysisScript[]>()
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState('')
-  const [revision, setRevision] = useState(0)
+  const [revision, retry] = useReducer((value: number) => value + 1, 0)
   const [failed, setFailed] = useState(false)
   const [busy, setBusy] = useState(true)
   useEffect(() => {
@@ -51,7 +51,7 @@ export function ScriptLibrary({ scriptCatalog, t }: PropsLocale<typeof NS> & {
       </select></label>
     </div>
     {failed && <div role="alert" className={css.failure}>{t('scriptLoadFailed')}
-      <Button disabled={busy} onClick={() => { setRevision(value => value + 1) }}>
+      <Button disabled={busy} onClick={retry}>
         <IconRefreshOutlineRegular />{t('scriptRetry')}
       </Button>
     </div>}

@@ -23,7 +23,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
     'research.panel': { kind: 'keyed'; scope: 'session-maybe' }
     /** Contribute the selected-text insertion action. Receives text and an error reporter;
      * replaces the single action, absent means no control. */
-    'research.reference': { kind: 'single'; scope: 'session'; owner: { text: string; report(message: string): void } }
+    'research.reference': { kind: 'single'; scope: 'session'; owner: { text: string; report(this: void, message: string): void } }
   }
   interface SlotFactoryMap {
     'research.surface': {

@@ -1,6 +1,6 @@
 /** Expandable material snapshots with file previews and framework-owned reads. @module */
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import type { PropsRenderFactories, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { MaterialBrowserView } from '@deepseek-ai/dsh-experimental-security-analysis/client'
 import { CodeBlock, IconFolderCloseRegular, IconFolderOpenRegular, StateDot } from '@deepseek-ai/dsh-client-ui-primitives/client'
@@ -87,12 +87,12 @@ function FilePreview(props: ReadProps) {
 export function MaterialBrowser(props: Props) {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
   const [selected, setSelected] = useState<string>()
-  const toggle = (path: string) => { setExpanded((previous) => {
+  const toggle = useCallback((path: string) => { setExpanded((previous) => {
     const next = new Set(previous)
     if (next.has(path)) next.delete(path)
     else next.add(path)
     return next
-  }) }
+  }) }, [])
   return <section className={css.browser} aria-label={props.label}>
     <header className={css.heading}><IconFolderOpenRegular /><h3 title={props.label}>{basename(props.label)}</h3></header>
     {props.directory ? <div className={css.columns}>

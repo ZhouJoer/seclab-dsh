@@ -1,5 +1,5 @@
 /** Operator workflow for registered sites, private identities and approved request sequences. @module */
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ComponentProps } from 'react'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
@@ -19,6 +19,21 @@ export interface HttpActions extends HttpReadActions {
   command(this: void, session: SessionId, input: string): Promise<WorkbenchView>
   execute(this: void, session: SessionId, plan: string, operation: string, revision: number): Promise<WorkbenchView>
 }
+
+type PlanProps = Omit<ComponentProps<typeof PlanReview>, 'approve' | 'revoke' | 'execute' | 'preview'>
+type PlanAction = (kind: 'approve' | 'revoke' | 'execute', planId: PlanProps['plan']['id']) => void
+
+// HTTP sequences have no script preview.
+function noPreview() {}
+
+function HttpPlan({ onAction, ...review }: PlanProps & { onAction: PlanAction }) {
+  const { id } = review.plan
+  const approve = useCallback(() => { onAction('approve', id) }, [id, onAction])
+  const revoke = useCallback(() => { onAction('revoke', id) }, [id, onAction])
+  const execute = useCallback(() => { onAction('execute', id) }, [id, onAction])
+  return <PlanReview {...review} approve={approve} revoke={revoke} execute={execute} preview={noPreview} />
+}
+
 /** Register targets and prepare plans without sending network requests before approval.
  * @param props - retained session, current project and authenticated Host actions.
  * @returns target, identity, request and evidence controls. */
@@ -61,12 +76,30 @@ export function HttpWorkbench(props: PropsLocale<typeof NS> & HttpActions & {
     { if (active) setError(String(error)) })
     return () => { active = false }
   }, [props.project, target?.id, props.httpIdentities])
-  const run = async (action: () => Promise<void>) => { setBusy(true); setError(''); setNotice(''); try { await action() } catch (error) { setError(String(error)) } finally { setBusy(false) } }
-  const command = async (action: object, view = props.view) => {
+  const run = useCallback(async (action: () => Promise<void>) => {
+    setBusy(true); setError(''); setNotice('')
+    try { await action() } catch (error) { setError(String(error)) } finally { setBusy(false) }
+  }, [])
+  const command = useCallback(async (action: object, view = props.view) => {
     if (!props.session) throw new Error(t('httpNeedSession'))
     const next = await props.command(props.session, JSON.stringify({ operationId: randomUUID(), expectedRevision: view.revision, action }))
     props.changed(next); return next
-  }
+  }, [props.view, props.session, props.command, props.changed, t])
+  const handlePlan = useCallback<PlanAction>((kind, planId) => {
+    void run(async () => {
+      if (kind !== 'execute') {
+        await command({ kind, planId })
+        return
+      }
+      if (!props.session) throw new Error(t('httpNeedSession'))
+      let operation = attempts.current.get(planId)
+      if (!operation) {
+        operation = randomUUID()
+        attempts.current.set(planId, operation)
+      }
+      props.changed(await props.execute(props.session, planId, operation, props.view.revision))
+    })
+  }, [run, command, props.session, props.changed, props.execute, props.view.revision, t])
   const prepare = async () => {
     if (!target) return
     let view = props.view
@@ -81,7 +114,7 @@ export function HttpWorkbench(props: PropsLocale<typeof NS> & HttpActions & {
       operation: { provider: 'external-web', operation: 'sequence', environmentId: target.environmentId, assetId: target.id, impact: 'observe', parameters: { steps, ...(replayOf ? { replayOf } : {}) } } }, view)
     check.current = undefined; setNotice(t('httpPrepared'))
   }
-  const replay = (row: HttpHistoryItem) => {
+  const replay = useCallback((row: HttpHistoryItem) => {
     const evidence = props.view.records.find(item => item.kind === 'evidence' && item.value.id === row.evidenceId)
     const plan = evidence?.kind === 'evidence' ? props.view.records.find(item => item.kind === 'plan' && item.value.id === evidence.value.planId) : undefined
     if (plan?.kind !== 'plan') { setError(t('unavailableReference')); return }
@@ -91,7 +124,7 @@ export function HttpWorkbench(props: PropsLocale<typeof NS> & HttpActions & {
     setHypothesis(plan.value.hypothesis)
     setExpected(plan.value.expectedObservation)
     setImpact(plan.value.impact); setCleanup(plan.value.cleanup); setDuration(plan.value.durationMs); check.current = undefined
-  }
+  }, [props.view.records, t])
   const httpEnvironments = configuration?.environments.filter(item => item.kind === 'local' || item.kind === 'docker') ?? []
   const disabled = busy || props.disabled || !props.session
   return <section className={css.planReview} aria-label={t('httpTitle')}><h2>{t('httpTitle')}</h2>
@@ -125,14 +158,10 @@ export function HttpWorkbench(props: PropsLocale<typeof NS> & HttpActions & {
       <label className={css.field}>{t('httpDuration')}<input type="number" min={1} value={duration} onChange={(event) =>{  setDuration(Number(event.target.value)) }} /></label>
       <button disabled={!steps.length || !hypothesis || !expected || !impact || !cleanup} onClick={() => void run(prepare)}>{t('httpPrepare')}</button>
     </fieldset>
-    {props.view.records.filter(item => item.kind === 'plan' && item.value.operation.provider === 'external-web' && item.value.operation.assetId === target.id).map(item => item.kind === 'plan' && <PlanReview key={item.value.id} t={t} plan={item.value} view={props.view} environment={target.environmentId} busy={busy} disabled={disabled}
-      approve={() => void run(async () => { await command({ kind: 'approve', planId: item.value.id }) })}
-      revoke={() => void run(async () => { await command({ kind: 'revoke', planId: item.value.id }) })}
-      execute={() => void run(async () => { let operation = attempts.current.get(item.value.id)
-        if (!operation) { operation = randomUUID()
-          attempts.current.set(item.value.id, operation) } props.changed(await props.execute(props.session as SessionId,
-          item.value.id, operation, props.view.revision)) })} preview={() =>
-      {}} />)}
+    {props.view.records.map(item => item.kind === 'plan' && item.value.operation.provider === 'external-web'
+      && item.value.operation.assetId === target.id &&
+      <HttpPlan key={item.value.id} t={t} plan={item.value} view={props.view} environment={target.environmentId}
+        busy={busy} disabled={disabled} onAction={handlePlan} />)}
     </>}
     {link && <fieldset className={css.httpFields} disabled={disabled}><legend>{t('httpLinkFinding')}</legend><p>{link.method} {link.path}</p>
       <select aria-label={t('findings')} value={findingId} onChange={(event) =>{  setFindingId(event.target.value) }}><option value="">{t('notSelected')}</option>{props.view.records.filter(item => item.kind === 'finding' && item.value.assetId === link.assetId).map(item => item.kind === 'finding' && <option value={item.value.id} key={item.value.id}>{item.value.title}</option>)}</select>

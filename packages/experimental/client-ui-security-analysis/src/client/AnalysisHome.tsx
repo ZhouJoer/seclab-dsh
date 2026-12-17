@@ -1,10 +1,11 @@
 /** Shared workbench destination and environment-only creation surface. @module */
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import type { PropsRenderFactories, InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { Dashboard, type DashboardActions } from './Dashboard.tsx'
+import type { DashboardSessionInput } from './DashboardSession.tsx'
 import { AnalysisCreation } from './AnalysisCreation.tsx'
 import { MiningCreation, type MiningCreationActions } from './MiningCreation.tsx'
 import type { DirectoryHooks } from './directory.ts'
@@ -30,8 +31,14 @@ export function AnalysisHome(props: DashboardActions & MiningCreationActions & I
   const [path, setPath] = useState('')
   const [error, setError] = useState('')
   const [adding, setAdding] = useState(false)
+  const renderSettings = useCallback((input: DashboardSessionInput) =>
+    props.renderSlot('security.workbench.session', input), [props.renderSlot])
+  const openCreatedChat = useCallback((id: SessionId) => {
+    props.selectDestination('')
+    props.openChat(id)
+  }, [props.selectDestination, props.openChat])
   if (destination.kind !== 'create') return <Dashboard {...props}
-    renderSettings={input => props.renderSlot('security.workbench.session', input)}
+    renderSettings={renderSettings}
     destination={destination.kind === 'project' ? destination : undefined} />
   const workspaceId = destination.workspaceId ?? selected ?? workspaces[0]?.workspaceId
   return <section className={css.root}>
@@ -39,10 +46,9 @@ export function AnalysisHome(props: DashboardActions & MiningCreationActions & I
       <button onClick={() => { props.selectDestination('') }}>{props.t('dashboardBack')}</button>
       {workspaceId ? (destination.mode === 'mining'
         ? <MiningCreation key={`mining:${workspaceId}`} {...props} workspaceId={workspaceId}
-          openChat={(id) => { props.selectDestination(''); props.openChat(id) }} />
-        : <AnalysisCreation key={workspaceId} {...props} workspaceId={workspaceId} openChat={(id) => {
-          props.selectDestination(''); props.openChat(id)
-        }} />) : <section className={css.creation}>
+          openChat={openCreatedChat} />
+        : <AnalysisCreation key={workspaceId} {...props} workspaceId={workspaceId}
+          openChat={openCreatedChat} />) : <section className={css.creation}>
         <h2>{props.t('newAnalysis')}</h2><p>{props.t('dashboardNoWorkspace')}</p>
         <label>{props.t('dashboardWorkspacePath')}<input value={path} onChange={(event) => { setPath(event.target.value) }} /></label>
         {error && <p role="alert">{error}</p>}

@@ -1,5 +1,5 @@
 /** Environment-only setup with an idempotent native conversation creation receipt. @module */
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ComponentProps } from 'react'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -11,10 +11,10 @@ import css from './Dashboard.module.css'
 
 /** Authenticated workspace creation actions; no method submits a model message. */
 export interface AnalysisCreationActions {
-  configurationForWorkspace(id: WorkspaceId): Promise<WorkbenchConfiguration>
-  configureAnalysisWorkspace(id: WorkspaceId, input: string): Promise<WorkbenchConfiguration>
-  startAnalysis(id: WorkspaceId, input: string): Promise<{ sessionId: SessionId; projectId: string }>
-  openChat(id: SessionId): void
+  configurationForWorkspace(this: void, id: WorkspaceId): Promise<WorkbenchConfiguration>
+  configureAnalysisWorkspace(this: void, id: WorkspaceId, input: string): Promise<WorkbenchConfiguration>
+  startAnalysis(this: void, id: WorkspaceId, input: string): Promise<{ sessionId: SessionId; projectId: string }>
+  openChat(this: void, id: SessionId): void
 }
 
 /** Resolve existing defaults and enter chat directly, showing setup only when required.
@@ -28,14 +28,14 @@ export function AnalysisCreation(props: AnalysisCreationActions & PropsLocale<ty
   const attempt = useRef({ operationId: randomUUID(), sessionId: randomUUID(), title: t('newAnalysisName') })
   const generation = useRef(0)
   const request = useRef<string | undefined>(undefined)
-  const create = async (config: WorkbenchConfiguration, current: number) => {
+  const create = useCallback(async (config: WorkbenchConfiguration, current: number) => {
     const workspace = config.workspace
     if (!workspace?.environmentIds.length || workspace.maxAttempts === undefined) return
     request.current ??= JSON.stringify({ ...attempt.current, environmentIds: workspace.environmentIds })
     const result = await props.startAnalysis(workspaceId, request.current)
     if (generation.current === current) props.openChat(result.sessionId)
-  }
-  const run = async (action: () => Promise<WorkbenchConfiguration>) => {
+  }, [props.startAnalysis, props.openChat, workspaceId])
+  const run = useCallback(async (action: () => Promise<WorkbenchConfiguration>) => {
     const current = generation.current
     setBusy(true); setError('')
     try {
@@ -45,7 +45,10 @@ export function AnalysisCreation(props: AnalysisCreationActions & PropsLocale<ty
       await create(config, current)
     } catch (error) { if (current === generation.current) setError(error instanceof Error ? error.message : String(error)) }
     finally { if (current === generation.current) setBusy(false) }
-  }
+  }, [create])
+  const save = useCallback<ComponentProps<typeof WorkspaceResources>['save']>(input =>
+    run(() => props.configureAnalysisWorkspace(workspaceId, JSON.stringify(input))),
+  [run, props.configureAnalysisWorkspace, workspaceId])
   useEffect(() => {
     generation.current++
     void run(() => props.configurationForWorkspace(workspaceId))
@@ -59,7 +62,7 @@ export function AnalysisCreation(props: AnalysisCreationActions & PropsLocale<ty
     {configuration?.workspace && (!configuration.workspace.environmentIds.length || configuration.workspace.maxAttempts === undefined)
       && <WorkspaceResources environmentOnly t={t} workspace={configuration.workspace} environments={configuration.environments}
         taskContextMaxBytes={configuration.taskContextMaxBytes} disabled={busy}
-        save={input => run(() => props.configureAnalysisWorkspace(workspaceId, JSON.stringify(input)))} />}
+        save={save} />}
     {busy && <span role="status">{t('dashboardLoading')}</span>}
   </section>
 }

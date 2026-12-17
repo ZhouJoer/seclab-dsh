@@ -7,7 +7,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import type { CommandDefinitionId } from '@deepseek-ai/dsh-commands'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { ReasoningEffortId, createUserMessage, lastAssistantStreamChunk } from '@deepseek-ai/dsh-llm'
-import type { TokenUsage } from '@deepseek-ai/dsh-llm'
+import type { GenerateOptions, TokenUsage } from '@deepseek-ai/dsh-llm'
 import { SessionId, type Session } from '@deepseek-ai/dsh-session'
 import type { SessionEvent } from '@deepseek-ai/dsh-session/types'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
@@ -206,7 +206,7 @@ export class Helper extends TypertRemoteService {
                 text: NO_TOOLS_SYSTEM_ROLE, interpolate: false },
             ] }
           }, { prepend: true })
-          childCtx.on('llm/stream', (request, next) => {
+          childCtx.on('llm/stream', (request: GenerateOptions<string>, next) => {
             if (request.purpose === undefined && request.sessionId === agent.id && this.ctx.agents.currentInitiator() === agent) {
               let roleActive = false
               for (const message of request.messages) {

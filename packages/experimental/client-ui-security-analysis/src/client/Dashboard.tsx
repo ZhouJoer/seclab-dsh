@@ -1,15 +1,15 @@
 /** Task-centered security analysis workspace with read-only historical browsing. @module */
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type { InjectFace, PropsRenderFactories, PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type { DeviceDirectory, WorkbenchView, WorkbenchConfiguration } from '@deepseek-ai/dsh-experimental-security-analysis/client'
+import type { DeviceDirectory, ModuleSelection, TaskContext, WorkbenchView, WorkbenchConfiguration } from '@deepseek-ai/dsh-experimental-security-analysis/client'
 import { CaptureControls } from './CaptureControls.tsx'
 import { IconRefreshOutlineRegular, MarkdownText } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { ProjectManagement } from './ProjectManagement.tsx'
+import { ProjectManagement, type ProjectAction, type ProjectUpdate } from './ProjectManagement.tsx'
 import type { ToolPreferenceActions } from './ToolPreferences.tsx'
 import { RestartTask } from './RestartTask.tsx'
 import { ProjectModules, ProjectUnseal } from './ModuleSelection.tsx'
@@ -33,7 +33,7 @@ import { HttpWorkbench, type HttpActions } from './HttpWorkbench.tsx'
 import { HttpHistory } from './HttpHistory.tsx'
 import type { DirectoryHooks } from './directory.ts'
 import type { DashboardSessionInput } from './DashboardSession.tsx'
-import type { ReactNode } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
 
 type Project = Extract<WorkbenchView['records'][number], { kind: 'engagement' }>['value']
 type Tab = 'graphTitle' | 'overview' | 'activityEntry' | 'assets' | 'findings' | 'evidence' | 'reports' | 'laboratories' | 'improvements' | 'httpTitle'
@@ -41,25 +41,25 @@ type Tab = 'graphTitle' | 'overview' | 'activityEntry' | 'assets' | 'findings' |
 export interface DashboardActions extends ProjectActions, ActivityActions, ImprovementActions, HttpActions, ToolPreferenceActions {
   beginAnalysis(): void
   beginMining(this: void): void
-  openChat(id: SessionId): void
-  selectDestination(projectId: string): void
-  generateReport(sessionId: SessionId, revision: number): Promise<WorkbenchView>
+  openChat(this: void, id: SessionId): void
+  selectDestination(this: void, projectId: string): void
+  generateReport(this: void, sessionId: SessionId, revision: number): Promise<WorkbenchView>
   /** Omission displays the task overview; supplying a destination opens that exact task. */
   destination?: { projectId: string; sessionId?: SessionId } | undefined
   refreshDirectory(this: void): void
-  observe(id: SessionId, input: string): Promise<WorkbenchView>
+  observe(this: void, id: SessionId, input: string): Promise<WorkbenchView>
   projectArtifact(projectId: string, hash: string): Promise<string>
-  findSession(projectId: string): Promise<SessionId | undefined>
-  createSession(workspaceId: WorkspaceId): Promise<SessionId>
-  retainSession(id: SessionId): SessionReference
-  associateSession(id: SessionId, projectId: string): Promise<void>
+  findSession(this: void, projectId: string): Promise<SessionId | undefined>
+  createSession(this: void, workspaceId: WorkspaceId): Promise<SessionId>
+  retainSession(this: void, id: SessionId): SessionReference
+  associateSession(this: void, id: SessionId, projectId: string): Promise<void>
   stopProject(id: SessionId): Promise<void>
-  resumeProject(id: SessionId): Promise<void>
+  resumeProject(this: void, id: SessionId): Promise<void>
   createWorkspace(path: string): Promise<WorkspaceId>
-  configureWorkspace(sessionId: SessionId, input: string): Promise<WorkbenchConfiguration>
-  restartTask(sessionId: SessionId, paths: Record<string, string | null>):
+  configureWorkspace(this: void, sessionId: SessionId, input: string): Promise<WorkbenchConfiguration>
+  restartTask(this: void, sessionId: SessionId, paths: Record<string, string | null>):
   Promise<{ sessionId: SessionId; projectId: string; objective: string }>
-  openRestartDraft(sessionId: SessionId, objective: string): Promise<void>
+  openRestartDraft(this: void, sessionId: SessionId, objective: string): Promise<void>
 }
 type Props = InjectFace<{ hooks: DirectoryHooks }> & PropsRenderFactories & DashboardActions & PropsLocale<typeof NS>
   & Pick<PropsRuntime<'main'>, 'useWorkspaces' | 'useResource'>
@@ -67,6 +67,28 @@ type Props = InjectFace<{ hooks: DirectoryHooks }> & PropsRenderFactories & Dash
   & { renderSettings(input: DashboardSessionInput): ReactNode
     /** The native conversation beside this sidebar; omitted by the standalone workbench. */
     sidebarSessionId?: SessionId }
+
+function TaskDeletion({ project, index, removeFromList, ...props }: PropsLocale<typeof NS> & {
+  project: Project
+  index: number
+  disabled: boolean
+  removeFromList(this: void, project: Project, index: number): Promise<boolean>
+}) {
+  const remove = useCallback(() => removeFromList(project, index), [removeFromList, project, index])
+  return <ProjectDeletion {...props} title={project.title} permanent={!!project.archived} remove={remove} />
+}
+
+type CaptureProps = ComponentProps<typeof CaptureControls>
+type AnalyzeAsset = (assetId: string, ...args: Parameters<CaptureProps['analyze']>) => Promise<void>
+
+function AssetCapture({ assetId, analyzeAsset, ...props }: Omit<CaptureProps, 'analyze'> & {
+  assetId: string
+  analyzeAsset: AnalyzeAsset
+}) {
+  const analyze = useCallback<CaptureProps['analyze']>((...args) => analyzeAsset(assetId, ...args), [assetId, analyzeAsset])
+  return <CaptureControls {...props} analyze={analyze} />
+}
+
 /** Render project facts and explicit analysis actions.
  * @param props - project reads, retained Session lifecycle and framework slots.
  * @returns responsive security dashboard. */
@@ -126,9 +148,10 @@ export function Dashboard(props: Props) {
   const project = view.records.find(item => item.kind === 'engagement')?.value
   const besideAssociatedChat = props.sidebarSessionId !== undefined && directory.some(item =>
     item.project.id === selected && item.sessions.some(binding => binding.sessionId === props.sidebarSessionId))
-  const activity = useProjectActivity({ ...props, project: selected, changed: (next) => {
+  const updateView = useCallback((next: WorkbenchView) => {
     setView(previous => next.revision >= previous.revision ? next : previous)
-  } })
+  }, [])
+  const activity = useProjectActivity({ ...props, project: selected, changed: updateView })
   const findings = view.records.filter(item => item.kind === 'finding')
   const evidence = view.records.filter(item => item.kind === 'evidence')
   const workspaceTarget = view.records.find(item => item.kind === 'asset' && 'kind' in item.value && item.value.kind === 'workspace')
@@ -146,7 +169,7 @@ export function Dashboard(props: Props) {
   const chosenEvidence = evidence.find(item => item.value.id === evidenceId)?.value
   const selectedReport = reportId || reports.at(-1)?.value.id || ''
   const recommendationsAvailable = Boolean(reports.find(item => item.value.id === selectedReport)?.value.recommendationsMarkdown)
-  const perform = async (action: () => Promise<void>) => {
+  const perform = useCallback(async (action: () => Promise<void>) => {
     const current = generation.current
     setBusy(true); setError('')
     try { await action(); return current === generation.current } catch (error) {
@@ -156,17 +179,17 @@ export function Dashboard(props: Props) {
       return false
     }
     finally { if (current === generation.current) setBusy(false) }
-  }
-  const refresh = async () => {
+  }, [])
+  const refresh = useCallback(async () => {
     const current = generation.current
     const request = ++refreshGeneration.current
     if (!selected) return
     const next = await props.project(selected)
     if (current === generation.current && request === refreshGeneration.current) {
-      setView(previous => next.revision >= previous.revision ? next : previous)
+      updateView(next)
       setLoading(false); setReadEpoch(value => value + 1)
     }
-  }
+  }, [selected, props.project, updateView])
   useEffect(() => {
     if (selected) { setLoading(true); void perform(refresh) }
     return () => { generation.current++; readGeneration.current++ }
@@ -213,7 +236,7 @@ export function Dashboard(props: Props) {
       .finally(() => { if (current === readGeneration.current) setReading(false) })
     return () => { readGeneration.current++ }
   }, [selected, tab, evidenceId, selectedReport, format, recommendationsAvailable, view.revision, readEpoch])
-  const navigate = (id = '') => {
+  const navigate = useCallback((id = '') => {
     generation.current++; readGeneration.current++
     setSelected(id); setView({ revision: 0, records: [] }); setTab('overview'); setGraphOpened(false)
     setSessionId(undefined); setReference(undefined); setAdvanced(false)
@@ -222,13 +245,13 @@ export function Dashboard(props: Props) {
     setRestartOpen(false)
     setEvidenceId(''); setEvidenceQuery(''); setReportId(''); setError(''); setBusy(false); setStopping(false)
     setRemoving(undefined)
-  }
+  }, [])
   useEffect(() => {
     const target = props.destination?.projectId ?? ''
     if (target !== selected) navigate(target)
     if (props.destination?.sessionId) setSessionId(props.destination.sessionId)
   }, [props.destination])
-  const manageDeletion = async (item: Project, revision?: number) => {
+  const manageDeletion = useCallback(async (item: Project, revision?: number) => {
     let request = item.archived ? purgeRequests.current.get(item.id) : undefined
     if (!request) {
       const expectedRevision = revision ?? (await props.project(item.id)).revision
@@ -243,8 +266,8 @@ export function Dashboard(props: Props) {
       if (error instanceof Error && error.message.includes('Security state changed')) purgeRequests.current.delete(item.id)
       throw error
     }
-  }
-  const removeFromList = (item: Project, index: number) => {
+  }, [props.project, props.manageProject])
+  const removeFromList = useCallback((item: Project, index: number) => {
     const current = generation.current
     setRemoving({ row: item, index, exiting: false })
     return perform(async () => {
@@ -255,7 +278,7 @@ export function Dashboard(props: Props) {
       if (!success && current === generation.current && !purgeRequests.current.has(item.id)) setRemoving(undefined)
       return success
     })
-  }
+  }, [perform, manageDeletion])
   const finishRemoval = (item: Project) => {
     setRemoving(undefined); setDeletedProject(item.archived ? undefined : item)
     setPurgedTitle(item.archived ? item.title : ''); listHeading.current?.focus()
@@ -270,7 +293,7 @@ export function Dashboard(props: Props) {
     setDeletedProject(undefined)
     props.notifyImprovement(t('restoreProjectDone')); listHeading.current?.focus()
   })
-  const connect = async (create: boolean, resume = false, showAdvanced = false, showReviews = false,
+  const connect = useCallback(async (create: boolean, resume = false, showAdvanced = false, showReviews = false,
     checkId?: string, showAssistant = true) => {
     const current = generation.current
     let id = sessionId ?? await props.findSession(selected)
@@ -288,7 +311,112 @@ export function Dashboard(props: Props) {
     if (!showAdvanced && showAssistant && !resume) props.openChat(id)
     setFocusCheckId(checkId); setMissingSession(false)
     await refresh()
-  }
+  }, [sessionId, selected, selectedWorkspace, props.findSession, props.createSession, props.associateSession,
+    props.resumeProject, props.openChat, refresh])
+  const openPlans = useCallback(() => { void perform(() => connect(false, false, true, true)) }, [perform, connect])
+  const openCheck = useCallback((id: string) => {
+    void perform(() => connect(false, false, true, false, id))
+  }, [perform, connect])
+  const connectHttp = useCallback(() => {
+    void perform(() => connect(false, false, false, false, undefined, false))
+  }, [perform, connect])
+  const openEvidence = useCallback((id: string) => { setEvidenceId(id); setTab('evidence') }, [])
+  const openFinding = useCallback(() => { setTab('findings') }, [])
+  const closeRestart = useCallback(() => { setRestartOpen(false); restartTrigger.current?.focus() }, [])
+  const restart = useCallback<ComponentProps<typeof RestartTask>['restart']>(async (paths) => {
+    if (!sessionId) return
+    const current = generation.current
+    setBusy(true)
+    try {
+      const next = await props.restartTask(sessionId, paths)
+      if (current !== generation.current) return
+      navigate(next.projectId); setSessionId(next.sessionId)
+      await props.openRestartDraft(next.sessionId, next.objective)
+      props.notifyImprovement(t('restartTaskReady'))
+    } finally { if (current === generation.current) setBusy(false) }
+  }, [sessionId, props.restartTask, navigate, props.openRestartDraft, props.notifyImprovement, t])
+
+  const updateProject = useCallback(async (action: ProjectUpdate) => {
+    const current = generation.current
+    await props.manageProject(selected, JSON.stringify({ operationId: randomUUID(), expectedRevision: view.revision, action }))
+    if (current === generation.current) await refresh()
+  }, [props.manageProject, selected, view.revision, refresh])
+  const saveUnsealed = useCallback((unsealed: boolean) => updateProject({ kind: 'unseal', unsealed }), [updateProject])
+  const saveModules = useCallback((selection: ModuleSelection) => updateProject({ kind: 'modules', selection }), [updateProject])
+  const saveTaskContext = useCallback((taskContext: TaskContext | null) =>
+    perform(() => updateProject({ kind: 'task-context', taskContext })), [perform, updateProject])
+  const prepareTaskContext = useCallback(() => {
+    if (busy) return
+    void perform(async () => {
+      const current = generation.current
+      const id = sessionId ?? await props.findSession(selected)
+      if (current !== generation.current) return
+      if (!id) { setMissingSession(true); return }
+      const retained = props.retainSession(id)
+      try {
+        await retained.ready
+        const config = await props.configuration(id)
+        if (current === generation.current) setContextSettings({ session: id, config })
+      } finally { retained.release() }
+    })
+  }, [busy, perform, sessionId, props.findSession, selected, props.retainSession, props.configuration])
+  const saveDefaults = useMemo(() => {
+    if (!contextSettings || contextWorkspace?.maxAttempts === undefined) return undefined
+    return (taskContext: TaskContext | null) => perform(async () => {
+      const current = generation.current
+      const settings = contextWorkspace
+      const retained = props.retainSession(contextSettings.session)
+      try {
+        await retained.ready
+        const config = await props.configureWorkspace(contextSettings.session, JSON.stringify({
+          expectedRevision: settings.revision, environmentIds: settings.environmentIds,
+          maxAttempts: settings.maxAttempts, taskContext }))
+        if (current === generation.current) setContextSettings({ session: contextSettings.session, config })
+      } finally { retained.release() }
+    })
+  }, [contextSettings, contextWorkspace, perform, props.retainSession, props.configureWorkspace])
+  const manage = useCallback((action: ProjectAction) => perform(async () => {
+    if (!project) return
+    const current = generation.current
+    if (action.kind === 'purge') await manageDeletion(project, view.revision)
+    else await props.manageProject(selected,
+      JSON.stringify({ operationId: randomUUID(), expectedRevision: view.revision, action }))
+    if (current !== generation.current) return
+    if (action.kind === 'archive' || action.kind === 'purge') {
+      setDeletedProject(action.kind === 'archive' ? project : undefined); setPurgedTitle(action.kind === 'purge' ? project.title : '')
+      props.selectDestination(''); navigate()
+    }
+    else await refresh()
+  }), [perform, project, manageDeletion, view.revision, props.manageProject, selected, props.selectDestination, navigate, refresh])
+
+  const retryReport = useCallback(() => {
+    if (sessionId) void perform(async () => {
+      const current = generation.current
+      const next = await props.generateReport(sessionId, view.revision)
+      if (current === generation.current) { setView(next); setTab('reports') }
+    })
+  }, [sessionId, perform, props.generateReport, view.revision])
+  const runLaboratory = useCallback(async (action: string, id: string) => {
+    await perform(async () => {
+      const current = generation.current
+      const next = await props.laboratory(selected, action, id)
+      if (current === generation.current) setView(next)
+    })
+  }, [perform, props.laboratory, selected])
+  const projectEnvironments = useMemo(() => captureEnvironments.filter(environment =>
+    project?.environmentIds.includes(environment.id)), [captureEnvironments, project?.environmentIds])
+  const analyzeAsset = useCallback<AnalyzeAsset>(async (assetId, operation, protocol, environmentId) => {
+    await perform(async () => {
+      const current = generation.current
+      const id = sessionId ?? await props.findSession(selected)
+      if (current !== generation.current) return
+      if (!id) { setMissingSession(true); return }
+      const next = await props.observe(id, JSON.stringify({ provider: 'packet-capture', operation,
+        assetId, environmentId, parameters: { protocol }, impact: 'observe' }))
+      if (current === generation.current) { updateView(next); openEvidence('') }
+    })
+  }, [perform, sessionId, props.findSession, selected, props.observe, updateView, openEvidence])
+
   const visible = projects.filter(item => Boolean(item.archived) === (section === 'removed'))
     .filter(item => (item.title + ' ' + item.objective).toLocaleLowerCase().includes(query.toLocaleLowerCase()))
     .filter(item => status === 'all' || directory.find(entry => entry.project.id === item.id)?.state === status)
@@ -306,12 +434,7 @@ export function Dashboard(props: Props) {
       <header className={css.topbar}><h1>{t('dashboardTitle')}</h1>
         <div className={css.actions}><button disabled={busy} onClick={() => { props.refreshDirectory(); void perform(refresh) }}>{t('refresh')}</button><button className={css.primary} onClick={() => { props.beginAnalysis() }}>{t('newAnalysis')}</button><button onClick={() => { props.beginMining() }}>{t('newMiningTask')}</button>
           {project && <ProjectUnseal key={`unseal:${project.id}`} t={t} value={project.unsealed}
-            disabled={busy || !!project.archived} save={async (unsealed) => {
-              const current = generation.current
-              await props.manageProject(selected, JSON.stringify({ operationId: randomUUID(), expectedRevision: view.revision,
-                action: { kind: 'unseal', unsealed } }))
-              if (current === generation.current) await refresh()
-            }} />}
+            disabled={busy || !!project.archived} save={saveUnsealed} />}
         </div>
       </header>
       {!selected && <nav className={css.navigation} aria-label={t('dashboardNavigation')}>{(['tasks', 'removed', 'toolbox', 'improvements'] as const).map(key => <button key={key} aria-current={section === key ? 'page' : undefined} onClick={() => { navigate(); setSection(key) }}>{t(key === 'tasks' ? 'dashboardTasks' : key === 'removed' ? 'removedProjects' : key === 'improvements' ? 'evoTitle' : 'toolbox')}</button>)}</nav>}
@@ -332,8 +455,7 @@ export function Dashboard(props: Props) {
               <div className={css.taskClip}><div className={css.taskCard} data-archived={!!item.archived}>
                 <button className={css.taskRow} disabled={deleting === item.id} onClick={() => { navigate(item.id); props.selectDestination(item.id) }}><span className={css.taskIcon} aria-hidden="true">◇</span><span className={css.taskText}><strong>{item.title}</strong><span>{item.objective}</span></span><span className={item.stopped ? css.stopped : css.badge}>{directoryError ? t('taskDirectoryUnavailable') : t(states[directory.find(entry => entry.project.id === item.id)?.state ?? (item.stopped ? 'stopped' : 'idle')])}{!!directory.find(entry => entry.project.id === item.id)?.pendingPlanIds.length && <> · {t('taskApproval')}</>}</span><span aria-hidden="true">→</span></button>
                 {item.archived && <button disabled={busy || !!deleting} onClick={() => void restoreProject(item)}>{t('restoreProject')}</button>}
-                <ProjectDeletion t={t} title={item.title} disabled={busy || !!deleting} permanent={!!item.archived}
-                  remove={() => removeFromList(item, index)} />
+                <TaskDeletion t={t} project={item} index={index} disabled={busy || !!deleting} removeFromList={removeFromList} />
               </div></div>
             </article>)}</div>}
         </section>
@@ -360,123 +482,52 @@ export function Dashboard(props: Props) {
                 if (!id) throw new Error(t('dashboardMissingSession'))
                 setSessionId(id); setRestartOpen(true)
               }) }}><IconRefreshOutlineRegular size={16} />{t('restartTask')}</button>
-            <button disabled={busy} onClick={() => void perform(() => connect(false, false, true, true))}>{t('planApprovals')}</button></>}
+            <button disabled={busy} onClick={openPlans}>{t('planApprovals')}</button></>}
           </div>
           {!project.archived && restartOpen && sessionId && <RestartTask key={project.id} t={t} view={view}
             disabled={busy || stopping} sessionId={sessionId}
             toolPreferences={props.toolPreferences} toolPreferenceOptions={props.toolPreferenceOptions}
-            close={() => { setRestartOpen(false); restartTrigger.current?.focus() }}
-            restart={async (paths) => {
-              const current = generation.current
-              setBusy(true)
-              try {
-                const next = await props.restartTask(sessionId, paths)
-                if (current !== generation.current) return
-                navigate(next.projectId); setSessionId(next.sessionId)
-                await props.openRestartDraft(next.sessionId, next.objective)
-                props.notifyImprovement(t('restartTaskReady'))
-              } finally { if (current === generation.current) setBusy(false) }
-            }} />}
+            close={closeRestart} restart={restart} />}
           <details><summary>{t('analysisSettings')}</summary>
             <button disabled={busy || !!project.archived} onClick={() => void perform(() => connect(false, false, true))}>{t('environments')}</button>
             <ProjectModules key={`modules:${project.id}:${JSON.stringify(project.moduleSelection)}`} t={t} value={project.moduleSelection}
-              disabled={busy || !!project.archived} save={async (selection) => {
-                const current = generation.current
-                await props.manageProject(selected, JSON.stringify({ operationId: randomUUID(), expectedRevision: view.revision,
-                  action: { kind: 'modules', selection } }))
-                if (current === generation.current) await refresh()
-              }} />
+              disabled={busy || !!project.archived} save={saveModules} />
             <ProjectTaskContext key={`context:${project.id}:${JSON.stringify(project.taskContext)}`} t={t}
               value={project.taskContext} maxBytes={contextSettings?.config.taskContextMaxBytes}
               workspace={contextSettings?.config.workspace ?? undefined} disabled={busy || !!project.archived} loading={busy}
-              prepare={() => { if (!busy) void perform(async () => {
-                const current = generation.current
-                const id = sessionId ?? await props.findSession(selected)
-                if (current !== generation.current) return
-                if (!id) { setMissingSession(true); return }
-                const retained = props.retainSession(id)
-                try {
-                  await retained.ready
-                  const config = await props.configuration(id)
-                  if (current === generation.current) setContextSettings({ session: id, config })
-                } finally { retained.release() }
-              }) }}
-              saveDefaults={!contextSettings || contextWorkspace?.maxAttempts === undefined ? undefined
-                : taskContext => perform(async () => {
-                  const current = generation.current
-                  const settings = contextWorkspace
-                  const retained = props.retainSession(contextSettings.session)
-                  try {
-                    await retained.ready
-                    const config = await props.configureWorkspace(contextSettings.session, JSON.stringify({
-                      expectedRevision: settings.revision, environmentIds: settings.environmentIds,
-                      maxAttempts: settings.maxAttempts, taskContext }))
-                    if (current === generation.current) setContextSettings({ session: contextSettings.session, config })
-                  } finally { retained.release() }
-                })}
-              save={taskContext => perform(async () => {
-                const current = generation.current
-                await props.manageProject(selected, JSON.stringify({ operationId: randomUUID(),
-                  expectedRevision: view.revision, action: { kind: 'task-context', taskContext } }))
-                if (current === generation.current) await refresh()
-              })} />
+              prepare={prepareTaskContext} saveDefaults={saveDefaults} save={saveTaskContext} />
           </details>
           {!project.archived && pendingPlans.length > 0 && <div className={css.notice}>
             <p role="status">{t('pendingPlanHint')} ({pendingPlans.length})</p>
-            <button disabled={busy} onClick={() => void perform(() => connect(false, false, true, true))}>{t('planApprovals')}</button>
+            <button disabled={busy} onClick={openPlans}>{t('planApprovals')}</button>
           </div>}
           {project.stopped && !project.archived && <div className={css.notice}><p>{t('dashboardStoppedHint')}</p><button disabled={busy} onClick={() => void perform(() => connect(true, true))}>{t('resume')}</button></div>}
           {missingSession && <div className={css.notice}><p>{t('dashboardMissingSession')}</p>{workspacePicker}<button className={css.primary} disabled={busy || !selectedWorkspace} onClick={() => void perform(() => connect(true, project.stopped))}>{t('dashboardContinue')}</button></div>}
           <TaskReportStatus completion={project.completion} t={t}
             disabled={busy || !sessionId || project.stopped || !!project.archived}
-            retry={() => { if (sessionId) void perform(async () => {
-              const current = generation.current
-              const next = await props.generateReport(sessionId, view.revision)
-              if (current === generation.current) { setView(next); setTab('reports') }
-            }) }} />
+            retry={retryReport} />
           <nav className={css.detailTabs} aria-label={t('dashboardDetailNavigation')}>{(['overview', 'assets', 'findings', 'evidence', 'reports'] as const).map(key => <button key={key} aria-pressed={tab === key} onClick={() => { setTab(key); setEvidenceId('') }}>{t(key === 'overview' ? 'dashboardOverview' : key === 'assets' ? 'dashboardMaterials' : key)}</button>)}</nav><details><summary>{t('analysisMore')}</summary><div className={css.actions}>{(['graphTitle', 'activityEntry', 'httpTitle', 'laboratories', 'improvements'] as const).map(key => <button key={key} onClick={() => { if (key === 'graphTitle') setGraphOpened(true); setTab(key) }}>{t(key === 'improvements' ? 'evoTitle' : key)}</button>)}</div></details>
-          {tab === 'httpTitle' && <HttpWorkbench key={project.id} {...props} project={selected} session={sessionId} view={view} disabled={project.stopped || !!project.archived} connect={() => void perform(() => connect(false, false, false, false, undefined, false))} changed={setView} />}
-          {tab === 'laboratories' && <ProjectLaboratories t={t} view={view} busy={busy} run={async (action, id) => { await perform(async () => { const current = generation.current; const next = await props.laboratory(selected, action, id); if (current === generation.current) setView(next) }) }} />}
+          {tab === 'httpTitle' && <HttpWorkbench key={project.id} {...props} project={selected} session={sessionId} view={view}
+            disabled={project.stopped || !!project.archived} connect={connectHttp} changed={setView} />}
+          {tab === 'laboratories' && <ProjectLaboratories t={t} view={view} busy={busy} run={runLaboratory} />}
           <div hidden={tab !== 'graphTitle'}>{graphOpened && <><button onClick={() => { setTab('overview'); requestAnimationFrame(() => root.current?.querySelector<HTMLElement>('#security-check-coverage')?.focus()) }}>{t('coverageTitle')}</button><InvestigationGraph key={project.id} {...props} httpRead={props} view={view} activity={activity} project={project.id}
-            openPlans={() => { void perform(() => connect(false, false, true, true)) }} /></>}</div>
+            openPlans={openPlans} /></>}</div>
           {tab === 'activityEntry' && <ActivityTimeline key={project.id} {...props} activity={activity} project={project.id} view={view}
-            openEvidence={(id) => { setEvidenceId(id); setTab('evidence') }} openFinding={() =>{  setTab('findings') }} openPlans={() => void perform(() => connect(false, false, true, true))}
-          />}
+            openEvidence={openEvidence} openFinding={openFinding} openPlans={openPlans} />}
           {tab === 'improvements' && <Improvements key={project.id} {...props} projectId={project.id} disabled={project.stopped || !!project.archived} />}
           {workspaceRoot && (tab === 'overview' || tab === 'assets') && <section className={css.workspaceSource}><h3>{t('workspaceMaterials')}</h3><span>{workspaceRoot}</span><p>{t('workspaceBrowseHint')}</p>{!project.archived && <button disabled={busy} onClick={() => void perform(() => connect(false))}>{t('workspaceOpenChat')}</button>}</section>}
           {tab === 'overview' && !project.objective && <p className={css.empty}>{t('analysisEmptyHint')}</p>}
           {tab === 'overview' && <>
             {(!!project.objective || findings.length > 0 || evidence.length > 0) && <><div className={css.stats}>{([['confirmedFindings', findings.filter(item => item.value.status === 'confirmed').length], ['pendingFindings', findings.filter(item => ['suspected', 'inconclusive'].includes(item.value.status)).length], ['evidence', evidence.length], ['blockedChecks', blocked.length]] as const).map(([label, count]) => <article key={label}><span>{t(label)}</span><strong>{count}</strong></article>)}</div>
-              <div className={css.overviewGrid}><section className={css.panel}><h3>{t('findings')}</h3>{findings.length ? findings.slice(0, 5).map(item => <button className={css.summaryRow} key={item.value.id} onClick={() =>{  setTab('findings') }}><strong>{item.value.title}</strong><span className={css.badge}>{t(item.value.status)}</span></button>) : <p className={css.muted}>{t('dashboardNoFindings')}</p>}</section><CoveragePanel t={t} evidence={evidence} coverage={activity.coverage} revision={view.revision} disabled={busy || !!project.archived}
-                openCheck={(id) => { void perform(() => connect(false, false, true, false, id)) }}
-                openEvidence={(id) => { setTab('evidence'); setEvidenceId(id) }} /></div></>}
+              <div className={css.overviewGrid}><section className={css.panel}><h3>{t('findings')}</h3>{findings.length ? findings.slice(0, 5).map(item => <button className={css.summaryRow} key={item.value.id} onClick={openFinding}><strong>{item.value.title}</strong><span className={css.badge}>{t(item.value.status)}</span></button>) : <p className={css.muted}>{t('dashboardNoFindings')}</p>}</section><CoveragePanel t={t} evidence={evidence} coverage={activity.coverage} revision={view.revision} disabled={busy || !!project.archived}
+                openCheck={openCheck} openEvidence={openEvidence} /></div></>}
             <div className={css.panel}><ProjectManagement key={project.id + project.title} t={t} title={project.title}
-              archived={project.archived} disabled={busy} manage={action => perform(async () => {
-                const current = generation.current
-                if (action.kind === 'purge') await manageDeletion(project, view.revision)
-                else await props.manageProject(selected,
-                  JSON.stringify({ operationId: randomUUID(), expectedRevision: view.revision, action }))
-                if (current !== generation.current) return
-                if (action.kind === 'archive' || action.kind === 'purge') {
-                  setDeletedProject(action.kind === 'archive' ? project : undefined); setPurgedTitle(action.kind === 'purge' ? project.title : '')
-                  props.selectDestination(''); navigate()
-                }
-                else await refresh()
-              })} /></div>
+              archived={project.archived} disabled={busy} manage={manage} /></div>
           </>}
           {tab === 'assets' && <section className={css.panel}>{materialAssets.length ? materialAssets.map(item => <article className={css.record} key={project.workspaceMaterials?.assetId === item.value.id ? 'workspace-materials' : item.value.id}>
             {'artifact' in item.value ? <MaterialBrowser sourceRoot={project.workspaceMaterials?.assetId === item.value.id ? project.workspaceMaterials.root : undefined} renderFactorySlot={props.renderFactorySlot} sessionId={sessionId} t={t} useResource={props.useResource} project={project.id} asset={item.value.id} label={item.value.label} directory={'kind' in item.value} /> : <><h3>{item.value.label}</h3><span className={css.muted}>{item.value.kind}</span></>}
-            {!('kind' in item.value) && <CaptureControls t={t} disabled={busy || project.stopped || Boolean(project.archived)}
-              environments={captureEnvironments.filter(environment => project.environmentIds.includes(environment.id))}
-              analyze={async (operation, protocol, environmentId) => { await perform(async () => {
-                const current = generation.current
-                const id = sessionId ?? await props.findSession(selected)
-                if (current !== generation.current) return
-                if (!id) { setMissingSession(true); return }
-                const next = await props.observe(id, JSON.stringify({ provider: 'packet-capture', operation,
-                  assetId: item.value.id, environmentId, parameters: { protocol }, impact: 'observe' }))
-                if (current === generation.current) { setView(previous => next.revision >= previous.revision ? next : previous); setTab('evidence'); setEvidenceId('') }
-              }) }} />}
+            {!('kind' in item.value) && <AssetCapture t={t} disabled={busy || project.stopped || Boolean(project.archived)}
+              environments={projectEnvironments} assetId={item.value.id} analyzeAsset={analyzeAsset} />}
           </article>) : !workspaceRoot && <p className={css.empty}>{t('dashboardNoMaterials')}</p>}</section>}
           {tab === 'findings' && <section className={css.panel}>{findings.length ? findings.map(item => <article className={css.record} key={item.value.id}><span className={css.badge}>{t(item.value.status)}</span><h3>{item.value.title}</h3><p>{item.value.explanation}</p><details><summary>{t('advancedDetails')}</summary><p>{item.value.conditions}</p><p>{item.value.review}</p><div className={css.actions}>{item.value.evidenceIds.map(id => <button key={id} onClick={() => { setTab('evidence'); setEvidenceId(id) }}>{evidence.find(entry => entry.value.id === id)?.value.title ?? t('unavailableReference')}</button>)}</div></details></article>) : <p className={css.empty}>{t('dashboardNoFindings')}</p>}</section>}
           {tab === 'evidence' && <section className={css.panel}>{chosenEvidence ? <>

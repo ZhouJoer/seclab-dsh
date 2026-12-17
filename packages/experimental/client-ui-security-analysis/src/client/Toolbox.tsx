@@ -1,11 +1,11 @@
 /** Environment-specific installation directory, independent of project selection. @module */
-import { useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { SegmentedTabs } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { AnalysisScript } from '@deepseek-ai/dsh-experimental-security-analysis/client'
 import { ScriptLibrary } from './ScriptLibrary.tsx'
 import { DevicePanel, type DeviceActions } from './DevicePanel.tsx'
 import { MiningPanel } from './MiningPanel.tsx'
-import type { ToolboxDirectory, ToolboxConfiguration, ToolCatalogSnapshot } from '@deepseek-ai/dsh-experimental-security-analysis/client'
+import type { ToolboxDirectory, ToolboxConfiguration, ToolboxConfigurationResult, ToolCatalogSnapshot } from '@deepseek-ai/dsh-experimental-security-analysis/client'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { ToolSettings, type ToolConfigurationActions } from './ToolSettings.tsx'
 import { ToolPacks, type ToolPackActions } from './ToolPacks.tsx'
@@ -62,6 +62,21 @@ function ToolInstallations(props: ToolboxActions & { notifyImprovement?: (text: 
   const [operation, setOperation] = useState('')
   const [state, setState] = useState('all')
   const generation = useRef(0)
+  const refresh = useCallback(() => { setRevision(value => value + 1) }, [])
+  const closeSettings = useCallback(() => { setEditing(undefined) }, [])
+  const applyConfiguration = useCallback((result: ToolboxConfigurationResult) => {
+    setConfiguration(result.configuration)
+    refresh()
+    const tool = result.tool
+    if (!tool) {
+      closeSettings()
+      refresh()
+      return
+    }
+    setDirectory(value => value && ({ ...value, inventory: { ...value.inventory, checkedAt: Date.now(),
+      tools: [...value.inventory.tools.filter(item => item.id !== tool.id).map(item => item.dependency === tool.id
+        ? { ...item, status: 'not-checked' as const, command: '', location: '', version: '', detail: '' } : item), tool] } }))
+  }, [closeSettings, refresh])
   useEffect(() => {
     let current = true
     generation.current++
@@ -179,7 +194,7 @@ function ToolInstallations(props: ToolboxActions & { notifyImprovement?: (text: 
       {busy && <p role="status">{checking ? <>{t('toolInspecting')} <code>{checking}</code></> : t('toolDirectoryBusy')}</p>}
       {error && <div role="alert"><p>{t(error.messageKey)}</p>
         <details><summary>{t('installationErrorDetails')}</summary><pre>{error.detail}</pre></details></div>}
-      <button disabled={busy || editing !== undefined} onClick={() => { setRevision(value => value + 1) }}>
+      <button disabled={busy || editing !== undefined} onClick={refresh}>
         {t(error?.messageKey === 'toolDirectoryFailed' ? 'toolDirectoryRetry' : 'refresh')}
       </button>
       {toolboxEnvironment && inventory && selected?.actions?.filter(action => action === 'start' || action === 'stop')
@@ -205,10 +220,10 @@ function ToolInstallations(props: ToolboxActions & { notifyImprovement?: (text: 
       <dl className={css.planFacts}>{[...capabilities].filter(([name]) => !matchingTools || name === operation)
         .flatMap(([name, ids]) => [<dt key={'op-' + name}>{name}</dt>, <dd key={'tools-' + name}>{ids.join(' · ')}</dd>])}</dl>
     </details>}
-    {catalog && <ToolPacks {...props} catalog={catalog} changed={() => { setRevision(value => value + 1) }} />}
+    {catalog && <ToolPacks {...props} catalog={catalog} changed={refresh} />}
     {props.installationActions && inventory && directory && <ToolInstallationManager actions={props.installationActions}
       environmentId={inventory.environmentId} environments={directory.environments} t={t}
-      onChanged={() => { setRevision(value => value + 1) }}
+      onChanged={refresh}
       {...props.notifyImprovement ? { notify: props.notifyImprovement } : {}} />}
     <label className={css.field}>{t('toolPurposeSearch')}<input value={query} onChange={(event) => { setQuery(event.target.value) }} /></label>
     <label className={css.field}>{t('toolStateFilter')}<select value={state} onChange={(event) => { setState(event.target.value) }}>
@@ -229,17 +244,7 @@ function ToolInstallations(props: ToolboxActions & { notifyImprovement?: (text: 
       detected={inventory.tools.find(tool => tool.id === editing)}
       picker={props.installationActions}
       configureTool={configureTool} toolboxFiles={toolboxFiles} notify={props.notifyImprovement} t={t}
-      onClose={() => { setEditing(undefined) }}
-      onResult={(result) => {
-        setConfiguration(result.configuration)
-        setRevision(value => value + 1)
-        if (result.tool) {
-          const tool = result.tool
-          setDirectory(value => value && ({ ...value, inventory: { ...value.inventory, checkedAt: Date.now(),
-            tools: [...value.inventory.tools.filter(item => item.id !== tool.id).map(item => item.dependency === tool.id
-              ? { ...item, status: 'not-checked' as const, command: '', location: '', version: '', detail: '' } : item), tool] } }))
-        } else { setEditing(undefined); setRevision(value => value + 1) }
-      }} />}
+      onClose={closeSettings} onResult={applyConfiguration} />}
     {inventory && <>
       {!visible.length && <p>{t('toolNoMatches')}</p>}
       {Object.entries(categories).filter(([category]) => visible.some(({ tool }) => tool.category === category))

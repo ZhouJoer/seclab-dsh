@@ -100,7 +100,7 @@ it.skipIf(!process.env.DSH_GHIDRA_HEADLESS_DIR || !process.env.DSH_GHIDRA_HEADLE
       ['disassemble', '0x180001001', 'The containing instruction begins at 0x180001000'],
       ['decompile', '0x180000080', 'No defined function contains this address'],
       ['disassemble', '0x180000080', 'No defined instruction contains this address'],
-    ]) {
+    ] as const) {
       const request = operationSchema.parse({ provider: 'tool-adapter', operation: 'ghidra-headless.' + operation,
         environmentId: context.environment.id, assetId: 'pe', impact: 'observe', parameters: { address } })
       const rejected = await provider.run(provider.resolve(request, context), context)
