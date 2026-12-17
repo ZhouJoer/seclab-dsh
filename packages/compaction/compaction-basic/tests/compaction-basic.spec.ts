@@ -220,7 +220,7 @@ async function toolConversation(ctx: Context): Promise<Session> {
 }
 
 /** One closed routed tool step followed by an open turn for rewrite events. */
-async function oversizedToolResult(ctx: Context, chars = 3_000, withCompactablePrompt = false): Promise<Session> {
+async function oversizedToolResult(ctx: Context, chars = 3_000, withCompactablePrompt = false, usage?: TokenUsage): Promise<Session> {
   const session = await createDetachedSession(ctx, { id: brandString<SessionId>(`oversized-tool-${chars}`) })
   const callId = brandString<ToolCallId>('oversized')
   session.append('turn/start', { turn: 1 })
@@ -239,6 +239,7 @@ async function oversizedToolResult(ctx: Context, chars = 3_000, withCompactableP
     stream: [],
     turn: 1,
     step: 1,
+    ...usage === undefined ? {} : { usage },
     message: createMessage({
       role: 'assistant',
       content: [{ type: 'tool-call', id: callId, name: 'bash', arguments: '{}' }],
@@ -970,6 +971,25 @@ describe('pressure measurement and retention', () => {
 describe('optional model-free tool-result pruning', () => {
 
   const pruneConfig = { thresholdChars: 100, headChars: 20, tailChars: 10 }
+
+  it.each([
+    { cached: 7_000, floor: 1_000, ratio: 1, defer: true },
+    { cached: 1_000, floor: 1_000, ratio: 1, defer: false },
+    { cached: 7_000, floor: 1_000, ratio: 0.74, defer: false },
+    { cached: 7_000, floor: 2_500, ratio: 1, defer: false },
+  ])('bounds cache-aware automatic pressure by the routed reserves and window ratio: %j', async ({ cached, floor, ratio, defer }) => {
+    const ctx = createContext(10_000)
+    const prune = new ToolResultPruner(ctx, pruneConfig)
+    const compact = service({ headroomTokens: 2_500, cachedHeadroomTokens: floor, auto: false,
+      thresholdRatio: ratio, retainTokens: 100 }, ctx)
+    const session = await oversizedToolResult(ctx, 3_000, false, {
+      inputTokens: 7_200 - cached, cacheReadTokens: cached, outputTokens: 0, totalTokens: 7_200,
+    })
+    const spy = vi.spyOn(prune, 'pruneSession')
+    await compactIfNeeded(compact, session)
+    expect(spy).toHaveBeenCalledTimes(defer ? 0 : 1)
+    expect(session.surface.replaceGeneration === 0).toBe(defer)
+  })
 
   it('does not prune a below-pressure session opportunistically', async () => {
     const ctx = createContext(10_000)

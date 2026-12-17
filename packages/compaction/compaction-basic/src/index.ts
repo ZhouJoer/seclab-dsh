@@ -149,6 +149,7 @@ export class BasicCompactionEngine extends CompactionEngine {
     maxOverflowRetries: maxOverflowRetriesSchema,
     modelPolicies: z.array(modelPolicy),
     auto: z.boolean(),
+    cachedHeadroomTokens: z.number().step(1).min(1),
   })
 
   /** Resolved and validated compaction configuration. */
@@ -364,12 +365,19 @@ export class BasicCompactionEngine extends CompactionEngine {
         + 'configure contextWindow on that adapter model',
       )
     }
-    const spec = resolveCompactSpec(
-      policy,
-      info.context.contextWindow,
-      reservedCompletionTokens(header, info.defaultMaxTokens),
-    )
+    const outputReserve = reservedCompletionTokens(header, info.defaultMaxTokens)
+    const spec = resolveCompactSpec(policy, info.context.contextWindow, outputReserve)
     if (measurement.totalTokens < spec.thresholdTokens) return null
+
+    // An early replacement can invalidate the entire cached suffix. Keep both the
+    // configured window fraction and the full routed output reservation binding.
+    const cachedHeadroom = this.config.cachedHeadroomTokens
+    const cached = measurement.baseline.kind === 'usage' ? measurement.baseline.usage.cacheReadTokens ?? 0 : 0
+    if (!requireBelowThreshold && prune && cachedHeadroom !== undefined && cachedHeadroom < policy.headroomTokens
+      && cached > measurement.totalTokens - cached) {
+      const warm = resolveCompactSpec({ ...policy, headroomTokens: cachedHeadroom }, info.context.contextWindow, outputReserve)
+      if (measurement.totalTokens < warm.thresholdTokens) return null
+    }
 
     // Once pressure qualifies, land the model-free pass before choosing a
     // summary range, then remeasure through the singleton replay fold.

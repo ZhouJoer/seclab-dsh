@@ -40,6 +40,7 @@ const BASIC_COMPACT_CONFIG_KEYS: ReadonlySet<string> = new Set([
   ...POLICY_CONFIG_KEYS,
   'modelPolicies',
   'auto',
+  'cachedHeadroomTokens',
 ])
 
 /** Complete exact-target override key set. */
@@ -72,6 +73,8 @@ export function resolveConfig(config: BasicCompactionConfig = {}): ResolvedConfi
     throw new Error('BasicCompactionConfig: auto must be a boolean')
   }
 
+  if (config.cachedHeadroomTokens !== undefined)
+    assertPositiveInteger('BasicCompactionConfig.cachedHeadroomTokens', config.cachedHeadroomTokens)
   const headroomTokens = config.headroomTokens ?? 65_536
   const maxTokens = config.maxTokens ?? headroomTokens
   assertPositiveInteger('BasicCompactionConfig.maxTokens (explicit or from headroomTokens)', maxTokens)
@@ -106,6 +109,7 @@ export function resolveConfig(config: BasicCompactionConfig = {}): ResolvedConfi
     maxOverflowRetries: config.maxOverflowRetries ?? 1,
     modelPolicies,
     auto: config.auto ?? true,
+    ...config.cachedHeadroomTokens === undefined ? {} : { cachedHeadroomTokens: config.cachedHeadroomTokens },
   })
 }
 
