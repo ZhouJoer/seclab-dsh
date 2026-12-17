@@ -29,7 +29,7 @@ const METHODS: readonly SkillDefinition[] = [
 
 Use these methods as guidance for the current question, not a mandatory checklist. Work within the current task scope, available resources, and execution permissions. A skill or delegated assignment grants no additional authority. Stop affected work when the scope is narrowed.
 
-Choose methods from the available material and the unresolved question: security-web for source, captured requests or a permitted running application; security-native for PE, ELF, shared libraries and WebAssembly; security-firmware for firmware images and extracted filesystems; security-android for APK, DEX, JAR or an explicitly selected adb environment; security-iot-offline for captures, logs and protocol documents; security-kali for an authorized penetration-testing engagement through a selected Kali environment; security-cve-mining for rediscovering a memory-safety weakness in imported source with sanitizer builds. Combine methods when a data flow crosses components. A role defines responsibility and permissions, not a required sequence of methods. Do not force every task through reconnaissance, analysis, design and runtime validation.
+Choose methods from the available material and the unresolved question: security-web for source, captured requests or a permitted running application; security-native for PE, ELF, shared libraries and WebAssembly; security-firmware for firmware images and extracted filesystems; security-android for APK, DEX, JAR or an explicitly selected adb environment; security-iot-offline for captures, logs and protocol documents; security-kali for an authorized penetration-testing engagement through a selected Kali environment; security-cve-mining for discovering or rediscovering a weakness in a registered source tree of any language stack through audit, builds and reproducer runs. Combine methods when a data flow crosses components. A role defines responsibility and permissions, not a required sequence of methods. Do not force every task through reconnaissance, analysis, design and runtime validation.
 
 For a workspace target, investigate the selected local files directly with native glob, grep and read. A source directory without Git metadata is still usable input. Start with the relevant entry points and trace their data flows; a second checkout, download or whole-repository hash comparison is not a prerequisite. Compare other source versions only when the user includes them in the task, respecting any restrictions on external research.
 
@@ -130,7 +130,7 @@ Offline material does not authorize discovering, connecting to, replaying traffi
   ),
   method(
     'security-cve-mining',
-    'Vulnerability rediscovery in C/C++ source: systematic static audit first, then sanitizer builds and differential reproducers in the mining environment; bounded fuzzing only as a supplement.',
+    'Use for discovering or rediscovering a weakness in a registered source tree of any language stack: characterize the target, audit systematically, then reproduce and validate through approved mining plans; bounded fuzzing only as a supplement.',
     '',
   ),
 ]
@@ -176,7 +176,7 @@ const RESOURCE_BY_METHOD: Record<string, string> = {
 const ROUTING_BY_METHOD: Record<string, string> = {
   'security-investigation': 'Native workspace investigation can start immediately without selecting specialist modules. When a specialist capability is needed, read security_capabilities for the available module IDs and current moduleSelection, then security_help action modules for its command fields. Skill names are not module IDs. In auto mode, select only modules needed for that capability. Manual mode is operator-owned. Delegated agents ask the coordinator for missing modules.\n\n',
   'security-kali': 'Before any active probing of the target, open the scenario playbook selected from this skill\'s decision table; the playbook owns phase order, tool choices and stop conditions, and its category guides name the registered tools for each job. Environment and target identity checks may precede it.\n\n',
-  'security-cve-mining': 'The playbook below owns phase order, deliverables and stop conditions for this mining task; run its Phase 1 environment and buildability check before substantial reading.\n\n',
+  'security-cve-mining': 'The playbook below owns phase order, deliverables and stop conditions for this mining task; run its Phase 1 characterization before substantial reading, then read the stack note it selects. Record the task\'s decisions in the process documents it defines under analysisDirectory/process/ instead of carrying them in the conversation.\n\n',
 }
 
 /**

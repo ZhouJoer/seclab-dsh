@@ -173,7 +173,10 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig,
     const project = projectFor(agent)
     if (!project) return
     const recall = recallFor?.(agent, project.projectId)
-    if (recall) return measurementReminder(recall, recall.recap === null ? '' : project.read('restore'))
+    if (!recall) return
+    const reminder = project.processDocuments()
+    const notes = recall.recap === null ? '' : project.read('restore')
+    return measurementReminder(recall, reminder ? reminder + (notes ? ' ' + notes : '') : notes)
   }
   function closingNotes(agent: Agent, state: TurnBudget, mode: 'closing' | 'delivery' = 'delivery'): string {
     const review = resultReviews(state).map(text => '\n' + text).join('')
@@ -352,13 +355,16 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig,
       const restoring = !!project && recallFor?.(agent, project.projectId)?.recap != null
       if (turn > 1 && step === 1 && project && !restoring) {
         const notes = project.read('resume')
-        if (notes) {
-          const handoff = createUserMessage({
+        const reminder = project.processDocuments()
+        const handoff = notes
+          ? (reminder ? reminder + ' ' : '') + 'Saved project data from earlier work. Apply recorded corrections to the current objective. Reuse existing observations unless the input changed or evidence conflicts. '
+            + notes
+          : reminder
+        if (handoff) {
+          return { ...decision, messages: [...decision.messages, createUserMessage({
             source: { kind: 'plugin:security-analysis-budget' },
-            content: [{ type: 'text', text: 'Saved project data from earlier work. Apply recorded corrections to the current objective. Reuse existing observations unless the input changed or evidence conflicts. '
-              + notes }],
-          })
-          return { ...decision, messages: [...decision.messages, handoff] }
+            content: [{ type: 'text', text: handoff }],
+          })] }
         }
       }
       const review = turns.get(agent.id)

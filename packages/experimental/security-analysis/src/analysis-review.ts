@@ -1,6 +1,7 @@
 /** Project reviews for one coordinator turn. The budget owns turn boundaries and tool limits. @module */
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { investigationProgress, type InvestigationProgress } from './investigation-progress.ts'
+import { MINING_PROCESS_REMINDER } from './mining-process.ts'
 import { inventoryWarning, ResearchNotebook } from './research-notebook.ts'
 import type { SecurityController } from './workbench/controller.ts'
 import type { EngagementId } from './workbench/model.ts'
@@ -82,6 +83,14 @@ export class ProjectReview {
     const changed = activity !== this.closingActivity
     this.closingActivity = activity
     return notes + (changed ? activity : '')
+  }
+
+  /** Read the process-document reminder for a mining task's continuation or recovery.
+   * @returns Reminder text, empty when the selected task does not include the mining module.
+   */
+  processDocuments(): string {
+    const project = this.controller.view(this.id).records.find(row => row.kind === 'engagement')?.value
+    return project?.moduleSelection?.modules.includes('mining') ? MINING_PROCESS_REMINDER : ''
   }
 
   /** Combine one batch's source and progress notices without repeating restored notes.

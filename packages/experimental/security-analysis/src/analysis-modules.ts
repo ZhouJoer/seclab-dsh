@@ -45,7 +45,7 @@ export const analysisModules: readonly AnalysisModule[] = [
   { id: 'pentest', description: 'Authorized penetration testing through operator-managed Kali environments: network, Web/API, password and wireless scenarios.',
     entrySkill: 'security-kali',
     skills: ['security-kali', 'security-web'], tools: [], scripts: [] },
-  { id: 'mining', description: 'Vulnerability rediscovery in C/C++ source: systematic static audit, sanitizer builds and differential reproducers in the mining environment.',
+  { id: 'mining', description: 'Vulnerability discovery and rediscovery in a registered source tree of any language stack: characterize the target and its environment, audit systematically, then reproduce and validate in the mining environment.',
     entrySkill: 'security-cve-mining',
     skills: ['security-cve-mining'], tools: ['plan-mining'], scripts: [] },
 ]

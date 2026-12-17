@@ -1227,7 +1227,7 @@ else throw new Error('Unexpected Docker operation: ' + op)
       .filter(block => block.type === 'text').map(block => block.text).join('\n')
     expect(text(0)).toContain('<skill_content name="security-investigation">')
     expect(text(0)).toContain('<skill_content name="security-cve-mining">')
-    expect(text(0)).toContain('Validate differentially')
+    expect(text(0)).toContain('Reproduce and validate')
     const loaded = agent.session.snapshotEvents().flatMap(event => event.type === 'user/message'
       && event.data.source.kind === 'security-method' ? [event.data.source.name] : [])
     expect(loaded).toEqual(['security-investigation', 'security-cve-mining'])
@@ -1248,12 +1248,54 @@ else throw new Error('Unexpected Docker operation: ' + op)
     await send({ kind: 'template', assetId: asset.value.id })
     const checks = controller.view(agent.id).records.filter(item => item.kind === 'check')
     expect(checks.map(item => item.kind === 'check' ? [item.value.phase, item.value.title] : [])).toEqual([
-      ['recon', 'Inventory the source and the mining environment'],
+      ['recon', 'Characterize the source and the mining environment'],
       ['surface', 'Map the attack surface and rank the audit queue'],
       ['assessment', 'Audit the queue and triage candidates'],
-      ['validation', 'Reproduce and validate differentially'],
+      ['validation', 'Reproduce and validate'],
     ])
-    expect(JSON.stringify(checks)).toContain('diffcheck.py differential observation')
+    expect(checks.map(item => item.kind === 'check' ? item.value.criterion : '')).toEqual([
+      'Record identity, stack and build system, the selected analyzers and runtime checks with their availability, and the mining environment probe result with its blocker in process/environment.md',
+      'Rank entry points, untrusted inputs and sensitive operations into an audit queue with exposure and complexity reasons, and the weakness classes considered per entry, in process/queue.md',
+      'Record each surviving candidate with its violated invariant, exact function and lines, reachable input path and conditions, and excluded candidates with reasons, in process/triage.md',
+      'Through approved mining plans, record the selected validation strategy and why, each source variant\'s build and runs, and the observations that distinguish the claim in process/validation.md, then the suspected finding with its review request',
+    ])
+  })
+
+  it('delivers the mining process-document reminder on a later turn without saved notes', async () => {
+    const { agent, controller } = await load(false, 0, { skills: true })
+    const send = operator(controller, agent)
+    await send({ kind: 'create', title: 'Mining task', objective: 'Conduct an authorized vulnerability mining of the task source.',
+      environmentIds: ['local'], maxAttempts: 3, moduleSelection: { mode: 'manual', modules: ['mining'], reason: '' } })
+    agent.followup(webPrompt('Begin the mining task.'))
+    await agent.whenIdle()
+    expect(budgetNotices(agent)).toEqual([])
+    agent.followup(webPrompt('Continue the audit.'))
+    await agent.whenIdle()
+    const reminders = budgetNotices(agent).filter(text => text.includes('analysisDirectory/process/'))
+    expect(reminders).toHaveLength(1)
+    expect(budgetNotices(agent).join(' ')).not.toContain('Saved project data from earlier work')
+  })
+
+  it('restores the mining process-document reminder with the notebook after compaction', async () => {
+    const { ctx, agent, controller, model } = await load(false, 0, { skills: true, analysisReviewSteps: 50, analysisRecallEntries: 0 })
+    await operator(controller, agent)({ kind: 'create', title: 'Mining task', objective: 'Conduct an authorized vulnerability mining of the task source.',
+      environmentIds: ['local'], maxAttempts: 3, moduleSelection: { mode: 'manual', modules: ['mining'], reason: '' } })
+    const note = { callId: 'native-1', quote: 'Parser entry located', scope: 'Source inventory', unknown: 'Reachable inputs' }
+    model.nativeCalls = [readingTool(agent, 'Parser entry located\nQueue size 82 bytes'), { name: 'security_checkpoint', args: {
+      phase: 'recon', title: 'Queue', reason: 'Surface mapping', summary: 'The parser entry is located.', next: 'Rank the queue',
+      observations: [note], findingIds: [], evidenceIds: [],
+    } }]
+    ctx.on('agent/pre-step', ({ step }, next) => {
+      if (step === 3) compactReadings(agent, agent.session.snapshotEvents().find(event => event.type === 'assistant/message')!.seq)
+      return next()
+    })
+    agent.followup(webPrompt('Begin the mining task.'))
+    await agent.whenIdle()
+    const notices = budgetNotices(agent).filter(text => text.includes('Review original observations'))
+    expect(notices).toHaveLength(1)
+    expect(notices[0]).toContain('analysisDirectory/process/')
+    expect(notices[0]).toContain('Research notebook.')
+    expect(notices[0]).toContain(note.quote)
   })
 
   it('reuses an explicit skill and restores method instructions after their retained message is compacted', async () => {

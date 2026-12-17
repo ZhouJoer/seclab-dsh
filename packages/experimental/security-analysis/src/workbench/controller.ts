@@ -1291,23 +1291,23 @@ export class SecurityController {
             const stages: readonly (readonly [phase: string, title: string, criterion: string])[] = mining ? [
               [
                 'recon',
-                'Inventory the source and the mining environment',
-                'Record identity, build system, external entry points and the mining environment probe result with its blocker',
+                'Characterize the source and the mining environment',
+                'Record identity, stack and build system, the selected analyzers and runtime checks with their availability, and the mining environment probe result with its blocker in process/environment.md',
               ],
               [
                 'surface',
                 'Map the attack surface and rank the audit queue',
-                'Cite dispatch tables, parsers and shared length-handling primitives as a ranked queue with exposure and complexity reasons',
+                'Rank entry points, untrusted inputs and sensitive operations into an audit queue with exposure and complexity reasons, and the weakness classes considered per entry, in process/queue.md',
               ],
               [
                 'assessment',
                 'Audit the queue and triage candidates',
-                'Record each surviving candidate with its violated invariant, exact function and lines, reachable input path and conditions; record excluded candidates with reasons',
+                'Record each surviving candidate with its violated invariant, exact function and lines, reachable input path and conditions, and excluded candidates with reasons, in process/triage.md',
               ],
               [
                 'validation',
-                'Reproduce and validate differentially',
-                'Through approved mining plans, record the sanitizer build pair, the reproducer runs on both buildTags and the diffcheck.py differential observation, then the suspected finding with its review request',
+                'Reproduce and validate',
+                'Through approved mining plans, record the selected validation strategy and why, each source variant\'s build and runs, and the observations that distinguish the claim in process/validation.md, then the suspected finding with its review request',
               ],
             ] : [
               [
