@@ -1,10 +1,11 @@
 /** Fixed debugger programs reject command injection and preserve failed observations. @module */
 import { Context } from '@deepseek-ai/cordis'
-import { mkdtemp, readdir, rm } from 'node:fs/promises'
+import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, vi, onTestFinished } from 'vitest'
 import { DebuggerProvider, debuggerInvocation } from '../src/debugger-provider.ts'
+import { peMachine } from '../src/pe-machine.ts'
 import { ArtifactStore } from '../src/workbench/artifacts.ts'
 import { fileAssetSchema, operationSchema } from '../src/workbench/model.ts'
 import { runProcess } from '../src/workbench/process.ts'
@@ -26,6 +27,44 @@ async function fixture(maxOutputBytes = 65536) {
     impact: 'observe', parameters: { engine: 'gdb', breakpoint: 'entry', memory: [{ address: '0x1000', length: 4 }] } })
   return { root, context, artifact, request, provider: new DebuggerProvider(new Context(), { graceMs: 100 }) }
 }
+function image(machine: number) {
+  const bytes = Buffer.alloc(128)
+  bytes.write('MZ')
+  bytes.writeUInt32LE(80, 60)
+  bytes.write('PE', 80)
+  bytes.writeUInt16LE(machine, 84)
+  return bytes
+}
+
+it('reads bounded machine headers and leaves incomplete, unknown and unresolved images unchecked', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-pe-test-'))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const path = join(root, 'inert')
+  for (const [machine, name] of [[0x14c, 'x86'], [0x8664, 'x64'], [0xaa64, 'arm64'], [0, undefined]] as const) {
+    await writeFile(path, image(machine))
+    expect(await peMachine(path)).toBe(name)
+  }
+  await writeFile(path, image(0x14c).subarray(0, 85))
+  expect(await peMachine(path)).toBeUndefined()
+  expect(await peMachine('bare-command')).toBeUndefined()
+})
+
+it.runIf(process.platform === 'win32')('rejects mismatched debugger and target machines before a launch', async () => {
+  const { root, context, provider, request } = await fixture()
+  const command = join(root, 'fixture.exe')
+  await writeFile(command, image(0x14c))
+  const artifact = await context.artifacts.put(image(0x8664), 'application/octet-stream')
+  const local = { ...context, asset: fileAssetSchema.parse({ ...context.asset, format: 'pe', artifact }),
+    environment: { id: 'local', kind: 'local' as const, label: 'Local', cwd: root,
+      tools: [{ id: 'cdb', command, versionArgs: ['-version'], source: 'test' }] } }
+  vi.mocked(runProcess).mockResolvedValueOnce({ stdout: 'version', stderr: '', exitCode: 0, signal: null,
+    timedOut: false, cancelled: false, truncated: false })
+  await expect(provider.run({ ...request, environmentId: 'local', parameters: { engine: 'cdb', breakpoint: 'entry', memory: [] } }, local))
+    .rejects.toThrow('CDB is x86, the target is x64')
+  expect(runProcess).toHaveBeenCalledTimes(1)
+  expect(await readdir(join(root, 'runs'))).toEqual([])
+})
+
 it('uses synchronous MI commands and rejects command-language values before launch', () => {
   const input = { engine: 'gdb', breakpoint: '0x401005', memory: [{ address: '$rax', length: 4 }] }
   expect(debuggerInvocation(input, '/sample').input).toContain('4-gdb-set detach-on-fork off\n5-gdb-set schedule-multiple on\n6-break-insert "*0x401005"\n7-exec-run')

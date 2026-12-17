@@ -8,6 +8,7 @@ import { fileAsset } from './workbench/assessment.ts'
 import { installation, runProcess, requireProcessSuccess } from './workbench/process.ts'
 import type { AnalysisContext, AnalysisProvider, AnalysisResult } from './workbench/providers.ts'
 import { operationSchema, type AnalysisOperation } from './workbench/model.ts'
+import { peMachine } from './pe-machine.ts'
 import { adapterProcessFailure } from './tool-adapter-results.ts'
 
 /** Debugger process teardown policy. */
@@ -74,6 +75,12 @@ export class DebuggerProvider implements AnalysisProvider {
     if (version.truncated) throw new Error('Debugger version inspection was truncated')
     const path = await context.artifacts.materialize(fileAsset(context.asset).artifact)
     try {
+      if (spec.engine === 'cdb' && !tool.prefixArgs?.length) {
+        const debuggerMachine = await peMachine(tool.command)
+        const targetMachine = await peMachine(path)
+        if (debuggerMachine && targetMachine && debuggerMachine !== targetMachine)
+          throw new Error('Debugger architecture mismatch. CDB is ' + debuggerMachine + ', the target is ' + targetMachine + '. The target was not started.')
+      }
       if (spec.engine === 'gdb') await chmod(path, 0o700)
       const command = debuggerInvocation(spec, path)
       const result = await runProcess(this.ctx, context.environment, spec.engine, command.args, limits, command.input)

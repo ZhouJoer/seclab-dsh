@@ -42,7 +42,10 @@ export function toolHealth(row: ToolboxTool, definition: ToolDefinition): Toolbo
     status: row.status === 'available' ? 'passed' : row.status === 'not-checked' ? 'unknown' : 'failed',
     code: row.reason ?? (row.status === 'available' ? 'detected' : 'unchecked'), detail: row.detail }]
   const requirement = definition.compatibility
-  if (row.id === 'ghidra-headless') {
+  if (row.id === 'cdb') {
+    checks.push({ kind: 'compatibility', status: 'unknown', code: row.architecture ? 'target-architecture-unchecked' : 'architecture-unknown',
+      detail: row.architecture ? 'CDB: ' + row.architecture + '. Target architecture has not been matched.' : 'CDB architecture was not established.' })
+  } else if (row.id === 'ghidra-headless') {
     checks.push({ kind: 'compatibility', status: row.status === 'available' ? 'passed' : 'unknown',
       code: row.status === 'available' ? 'compatible-jdk' : 'jdk-compatibility-unverified', detail: row.version || row.detail })
   } else if (row.status === 'available' && requirement) {

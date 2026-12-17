@@ -195,6 +195,7 @@ export function compactToolInventory(inventory: ToolboxInventory): object {
     tools: inventory.tools.map(tool => ({
       id: tool.id, status: tool.status, ...(tool.dependency === undefined ? {} : { dependency: tool.dependency }),
       version: firstLine(tool.version),
+      ...tool.architecture ? { architecture: tool.architecture } : {},
       ...(tool.status === 'available' ? {} : { detail: firstLine(tool.detail) }),
     })),
   }

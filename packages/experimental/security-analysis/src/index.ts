@@ -674,6 +674,16 @@ export default class SecurityWorkbench extends TypertRemoteService {
           const environment = config.environments.find(env => env.id === args.environmentId)
           assert(environment, 'Project environment must be configured')
           this.toolConfiguration.refresh()
+          const scope = {
+            moduleEnabled: moduleAllowsOperation('debugger', 'run', controller.moduleSelection(exec.agent.id)),
+            requiresValidationPlan: true, targetChecked: false,
+            detail: 'Runtime readiness covers the environment only. Unlisted tools are unverified. Installation checks do not establish architecture compatibility, execution approval or a successful target observation.',
+          }
+          const renderInventory = (inventory: ToolboxInventory, rendered: object) => {
+            const result = { ...rendered, dynamicAnalysis: scope }
+            return json(Buffer.byteLength(JSON.stringify(result)) <= config.modelResultBytes
+              ? result : { ...compactToolInventory(inventory), dynamicAnalysis: scope })
+          }
           if (args.cached) {
             if (args.devices) throw new Error('Device inspection requires a fresh observation')
             const inventory = this.toolboxDirectory(environment.id).inventory
@@ -684,7 +694,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
             }
             const rendered = modelToolInventory(inventory, { native: args.native ?? false,
               externalContainer: environment.externalContainer !== undefined })
-            return json(Buffer.byteLength(JSON.stringify(rendered)) <= config.modelResultBytes ? rendered : compactToolInventory(inventory))
+            return renderInventory(inventory, rendered)
           }
           const manager = controller.environments.get('local').manager
           if (args.devices) return json(await controller.manageEnvironment(environment.id, signal => manager.devices(environment,
@@ -708,8 +718,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
               AbortSignal.any([exec.signal, this.shutdown.signal]), loopbackTargets)
             if (checks.length) Object.assign(rendered, { targetChecks: checks })
           }
-          if (Buffer.byteLength(JSON.stringify(rendered)) <= config.modelResultBytes) return json(rendered)
-          return json(compactToolInventory(inventory))
+          return renderInventory(inventory, rendered)
         },
       }),
     )

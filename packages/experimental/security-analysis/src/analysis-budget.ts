@@ -46,6 +46,7 @@ interface TurnBudget {
   shellFailures?: { count: number; recovery: string; notified: boolean }
   differingRows?: [number, number]
   partialResult?: 'pending' | 'notified'
+  sampledResult?: 'pending' | 'notified'
   counterevidence?: boolean
   missedEdit?: { path: string; count: number }
   rejected?: { fingerprint: string; count: number }
@@ -77,10 +78,12 @@ function investigationProgress(view: WorkbenchView) {
   const cited = new Map(checks.filter(check => check.status === 'completed')
     .flatMap(check => check.evidenceIds.map(id => [id, check.id] as const)))
   const sources = new Map<string, string>()
+  const inventories = new Set<string>()
   for (const row of view.records) {
     if (row.kind !== 'evidence' || row.value.incomplete || row.value.failure) continue
     const { sessionId, callId } = row.value.source
     sources.set(row.value.id, JSON.stringify([sessionId, callId]))
+    if (row.value.observationKind === 'inventory') inventories.add(row.value.id)
   }
   const complete = new Set(sources.keys())
   const supported = new Set([...cited.keys()].filter(id => complete.has(id)))
@@ -102,7 +105,9 @@ function investigationProgress(view: WorkbenchView) {
   const judgments = view.records.flatMap(item => item.kind === 'judgment' ? [item.value] : [])
   const compared = new Set(judgments.flatMap(row => row.status === 'active' && row.comparison
     ? [...row.evidenceIds, ...row.observations.map(note => JSON.stringify([note.sessionId, note.resultSeq]))] : []))
-  return { current, checklist: requirements.length > 0, history: view.observationHistory, supported, recorded, complete,
+  const inventoryOnly = !!current?.evidenceIds.length && !current.observations?.length
+    && current.evidenceIds.every(id => inventories.has(id))
+  return { current, inventoryOnly, checklist: requirements.length > 0, history: view.observationHistory, supported, recorded, complete,
     judgments, compared, linked,
     resolvedExample: evidenceId ? { checkId: cited.get(evidenceId), evidenceId } : undefined,
     openCheckId: requirements.length
@@ -115,12 +120,16 @@ function investigationProgress(view: WorkbenchView) {
 
 type InvestigationProgress = ReturnType<typeof investigationProgress>
 
+const inventoryWarning = 'The checkpoint cites only inventory results. They support the reported metadata. Keep behavior, absence and coverage claims unresolved until a relevant observation supports them. Review existing results before collecting more.'
+
 /** Distinct records can quote the same result. Report the limit once per request without requiring a new save. */
-function sourceNotice(review: TurnBudget, { current, linked, checklist }: InvestigationProgress): string | undefined {
+function sourceNotice(review: TurnBudget, { current, linked, checklist, inventoryOnly }: InvestigationProgress): string | undefined {
   if (!current || checklist || current.checkId || current.findings.length || !current.summary.trim()) return
   let notice: string | undefined
   if (!linked.size) {
     notice = 'The saved summary has no linked usable source. Keep it provisional. On the next normal save cite existing evidenceIds or a short literal result in observations with callId, scope and unknown. Do not rerun tools just to cite them.'
+  } else if (inventoryOnly) {
+    notice = inventoryWarning
   } else if (linked.size === 1 && current.evidenceIds.length + (current.observations?.length ?? 0) > 1) {
     notice = 'These citations trace to one tool call. Several excerpts do not independently confirm a claim. Limit it to the observed case. Before generalizing, look for a contrasting case or a separate source in existing results.'
   }
@@ -179,6 +188,7 @@ function savedNotes(progress: InvestigationProgress, excerptsOnly = false): stri
   }
   const evidenceIds = current?.evidenceIds.filter(id => progress.complete.has(id)).slice(0, checkpointObservationLimit)
   const sources = {
+    ...progress.inventoryOnly ? { evidenceScope: 'inventory', limitation: inventoryWarning } : {},
     quotedObservations: active.length ? active : undefined, archived: archived.length ? archived : undefined,
     linkedEvidenceIds: evidenceIds?.length ? evidenceIds : undefined, historyTruncated: history?.omitted || undefined,
   }
@@ -195,7 +205,8 @@ function savedNotes(progress: InvestigationProgress, excerptsOnly = false): stri
     + (retired.length ? 'Do not rely on contradicted, stale, withdrawn or superseded claims. Reassess dependent conclusions before reuse. ' : '')
     + JSON.stringify({ checkpointId: current?.id, checkpointUpdatedAt: current?.updatedAt,
       checkpoint: current && !outdated ? { summary: current.summary, reason: current.reason, next: current.next } : undefined,
-      checkpointNeedsReview: outdated || (active.length < (current?.observations?.length ?? 0)) || undefined,
+      checkpointNeedsReview: outdated || progress.inventoryOnly || limited
+        || active.length < (current?.observations?.length ?? 0) || undefined,
       judgments: judgments.length ? judgmentSummary(progress) : undefined,
       ...sources })
 }
@@ -233,11 +244,22 @@ function resultReviews(state: TurnBudget): string[] {
     notices.push('A recorded check contradicts a premise. Withdraw dependent conclusions before proceeding. Keep independent results. If an earlier claim was saved, cite the conflict and set replaces on the revised judgment or correction on the new checkpoint.')
     delete state.counterevidence
   }
+  if (state.sampledResult === 'pending') {
+    notices.push('The command selected a limited output window. A successful exit confirms only that the command ran. Compare the items actually shown with the claimed scope. Check saved output before treating an unseen item as absent.')
+    state.sampledResult = 'notified'
+  }
   if (state.partialResult === 'pending') {
     notices.push('The result is incomplete. Limit claims to what was observed. Missing items cannot rule out alternatives or establish exhaustive coverage.')
     state.partialResult = 'notified'
   }
   return notices
+}
+
+/** Recognize terminal line selectors even when the transport delivered their entire output. */
+function selectsWindow(args: unknown): boolean {
+  if (!args || typeof args !== 'object' || !('command' in args) || typeof args.command !== 'string') return false
+  const end = args.command.slice(args.command.lastIndexOf('|') + 1).trim()
+  return /^(?:(?:select-object|select)\s+-(?:first|last|skip|index)\s+\d+|(?:head|tail)(?:\s+-(?:n\s*)?\d+)?)\s*;?$/iu.test(end)
 }
 
 function shellRecovery(shell: z.infer<typeof foregroundShell>) {
@@ -400,6 +422,7 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig, roleOf
         else {
           delete state.shellFailures
           const { stdout } = shell.data
+          if (stdout && !stdout.truncated && selectsWindow(exec.arguments)) state.sampledResult ??= 'pending'
           if (stdout?.truncated) state.partialResult ??= 'pending'
           else if (stdout && !state.differingRows) {
             const rows = differingRows(stdout.text)

@@ -31,6 +31,8 @@ export interface ToolboxTool {
   installation?: { command: string; prefixArgs: string[] }
   version: string
   location: string
+  /** PE machine of a measured local debugger. Absence leaves the architecture unknown. */
+  architecture?: 'x86' | 'x64' | 'arm64'
   /** Measured Python environment reported by the interpreter identity probe. */
   python?: { prefix: string; basePrefix: string; virtualEnvironment: boolean; pipAvailable: boolean }
   /** Multiple verified installations require an explicit operator choice. */

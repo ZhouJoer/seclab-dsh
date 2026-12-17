@@ -5,6 +5,7 @@ import type { SecurityEnvironment, ToolInstallation } from './workbench/provider
 import { runProcess, requireProcessSuccess, toolInvocation, toolLocation, installation } from './workbench/process.ts'
 import type { ToolboxInventory, ToolboxTool } from './toolbox-types.ts'
 
+import { peMachine } from './pe-machine.ts'
 import { builtinToolPack } from './builtin-tools.ts'
 import { orderTools, type ToolDefinition } from './tool-definitions.ts'
 import { resolveCatalog } from './tool-catalog.ts'
@@ -158,8 +159,13 @@ export async function inspectToolbox(ctx: Context, environment: SecurityEnvironm
           lastError = error
         }
       }
-      if (verified.size === 1) Object.assign(row, [...verified.values()][0])
-      else if (verified.size > 1) {
+      if (verified.size === 1) {
+        Object.assign(row, [...verified.values()][0])
+        if (entry.id === 'cdb' && environment.kind === 'local' && !configured?.prefixArgs?.length) {
+          const architecture = await peMachine(row.command)
+          if (architecture) row.architecture = architecture
+        }
+      } else if (verified.size > 1) {
         row.status = 'not-checked'; row.command = ''; row.location = ''; row.version = ''
         row.reason = 'multiple-installations'
         row.candidates = [...verified.values()].map(item => item.command)

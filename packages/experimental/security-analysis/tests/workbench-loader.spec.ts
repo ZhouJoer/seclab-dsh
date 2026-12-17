@@ -2244,6 +2244,7 @@ else if (args.includes('--output')) {
     expect(capabilities.isError, JSON.stringify(capabilities)).toBe(false)
     const environment = await execute(ctx, agent, 'security_environment', { environmentId: 'local', toolId: 'radare2', native: true })
     expect(environment.isError, JSON.stringify(environment)).toBe(false)
+    expect(JSON.stringify(environment)).toContain('"targetChecked":false')
     expect(JSON.stringify(environment)).toContain(JSON.stringify(process.execPath).slice(1, -1))
     const shell = process.platform === 'win32' ? 'pwsh' : 'bash'
     const auxiliary = await execute(ctx, agent, shell, { command: 'echo auxiliary-calculation', description: 'Check auxiliary native execution' })
@@ -2338,6 +2339,7 @@ else if (args.includes('--output')) {
     expect(JSON.stringify(scripts.value)).toContain('pe.map')
     const cached = await execute(ctx, agent, 'security_environment', { environmentId: 'local', cached: true, toolIds: ['radare2'] })
     expect(cached.isError).toBe(false)
+    expect(JSON.stringify(cached.value)).toContain('"requiresValidationPlan":true')
     expect(JSON.stringify(cached.value)).toContain('not-checked')
     const project = controller.binding(agent.id)!.engagementId
     const revision = controller.view(agent.id).revision
@@ -3666,6 +3668,24 @@ it.each([0, 2])('allows exact comparisons only and respects measurement retentio
   }
 })
 
+it('distinguishes a successful sampled command from complete coverage', async () => {
+  const { agent, controller, model } = await load(false, 0, { analysisReviewSteps: 12 })
+  await operator(controller, agent)({ kind: 'create', title: 'Measurements', objective: 'Compare rows', environmentIds: ['local'], maxAttempts: 1 })
+  agent.ctx.tools.register(defineTool({
+    name: 'bash', description: 'Return rows.', parameters: { command: { type: 'string', required: true } },
+    output: { schema: { type: 'object', additionalProperties: true, properties: {} },
+      render: () => [{ type: 'text', text: 'row' }] },
+    execute: async () => ({ kind: 'foreground', exitCode: 0, signal: null, aborted: false, timedOut: false,
+      stdout: { text: 'row', truncated: false } }),
+  }))
+  model.nativeCalls = ['echo "head -n 1"', 'list | head -n 1', 'list | tail -1'].map(command => ({ name: 'bash', args: { command } }))
+  agent.followup(webPrompt('Compare the rows.'))
+  await agent.whenIdle()
+  expect(JSON.stringify(model.requests[1]?.messages)).not.toContain('limited output window')
+  expect(JSON.stringify(model.requests[2]?.messages)).toContain('limited output window')
+  expect(budgetNotices(agent).filter(text => text.includes('limited output window'))).toHaveLength(1)
+})
+
 it.each([false, true])('reviews differing measurements before further work, including wrap-up %s', async (closing) => {
   const { agent, controller, model } = await load(false, 0, { analysisReviewSteps: 12, analysisTurnTokens: 1000 })
   await operator(controller, agent)({ kind: 'create', title: 'Measurements', objective: 'Compare readings', environmentIds: ['local'], maxAttempts: 1 })
@@ -4427,6 +4447,30 @@ it('requests a research checkpoint after unreported native analysis without assi
   expect(JSON.stringify(model.requests[1]!.messages)).toContain('Research progress has unsaved observations')
   expect(JSON.stringify(model.requests[1]!.messages)).toContain('invocation counts do not establish a new phase')
   expect(controller.view(agent.id).records.filter(record => record.kind === 'checkpoint').map(record => record.value.phase)).toEqual(['recon'])
+})
+
+it('keeps inventory-only checkpoint claims provisional across a user continuation', async () => {
+  const { ctx, agent, controller, model } = await load(false, 0, { analysisReviewSteps: 50 })
+  const send = operator(controller, agent)
+  await send({ kind: 'create', title: 'File identity', objective: 'Check coverage', environmentIds: ['local'], maxAttempts: 1 })
+  const path = join(roots[roots.length - 1]!, 'notes.txt')
+  await writeFile(path, 'example')
+  await send({ kind: 'import', path, label: 'Notes' })
+  const asset = controller.view(agent.id).records.find(item => item.kind === 'asset')!
+  const result = await execute(ctx, agent, 'security_static', { provider: 'binary', operation: 'identity',
+    assetId: asset.value.id, environmentId: 'local', parameters: '{}' })
+  expect(result.isError).not.toBe(true)
+  const source = controller.view(agent.id).records.find(item => item.kind === 'evidence')!
+  model.nativeCalls[0] = { name: 'security_checkpoint', args: { phase: 'recon', title: 'File summary',
+    reason: 'Review coverage', summary: 'All rows were checked.', next: 'Compare rows.', evidenceIds: [source.value.id], findingIds: [] } }
+  agent.followup(webPrompt('Save progress.'))
+  await agent.whenIdle()
+  expect(budgetNotices(agent).some(text => text.includes('only inventory results'))).toBe(true)
+  agent.followup(webPrompt('Continue.'))
+  await agent.whenIdle()
+  const handoff = budgetNotices(agent).findLast(text => text.includes('Saved project data from earlier work'))
+  expect(handoff).toContain('"evidenceScope":"inventory"')
+  expect(handoff).toContain('"checkpointNeedsReview":true')
 })
 
 it('reviews missing links and repeated excerpts once each while keeping the next check available', async () => {
