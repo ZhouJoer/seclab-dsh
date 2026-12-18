@@ -93,6 +93,7 @@ import { toolsForRole, canObserve, delegationPrompt, resolveTask, taskKinds } fr
 import { ArtifactStore, isPacketCapture, recordArtifacts } from './workbench/artifacts.ts'
 import { openSecurityJournal, type SecurityJournal } from './workbench/journal.ts'
 import { requirementProgress } from './workbench/requirements.ts'
+import { investigationProgress } from './investigation-progress.ts'
 import { SecurityController, commandSchema, type SecurityCommand } from './workbench/controller.ts'
 import { removeLegacySearchIndex, searchRecords } from './workbench/search.ts'
 import type { SecurityEnvironment } from './workbench/providers.ts'
@@ -1462,7 +1463,8 @@ export default class SecurityWorkbench extends TypertRemoteService {
         const project = view.records.find(row => row.kind === 'engagement')?.value
         if (!project) return ''
         const sources = this.taskSources?.(agent, project)
-        const rows = requirementProgress(view)
+        const progress = project.requirements && investigationProgress(view)
+        const rows = progress?.requirements ?? []
         const history = sources?.priorWork?.length
           ? 'Prior work was read. Disclose reuse and distinguish replication from independent discovery. ' : ''
         if (!rows.length) {
@@ -1476,8 +1478,11 @@ export default class SecurityWorkbench extends TypertRemoteService {
             + 'Fill in every item. Choose recon, surface, assessment or validation. dependsOn holds prerequisite keys only. '
             + JSON.stringify({ example: command, assets, requestedItems: items })
         }
+        const review = progress?.reviewItems
+        if (review?.length) return history + 'Review these completed items against their original sources before submission or delivery. '
+          + 'Use security_command reopen to correct an item. ' + JSON.stringify(review.map(({ key, checkId }) => ({ key, checkId })))
         if (project.completion) return history + 'The outcome is saved. Use the committed receipt for delivery.'
-        if (rows.every(row => !row.required || row.state === 'passed'))
+        if (progress?.readyToSubmit)
           return history + 'Required items passed. Submit security_complete once. For each result fill title and result, keeping '
             + 'requirement and both empty arrays to reuse accepted evidence. Do not recreate checks. '
             + JSON.stringify(rows.filter(row => row.required).map(row => ({ requirement: row.key, toolCallIds: [], evidenceIds: [] })))

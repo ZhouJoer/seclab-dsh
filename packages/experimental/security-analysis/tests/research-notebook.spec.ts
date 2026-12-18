@@ -127,6 +127,74 @@ function direction(checkId: string, summary: string, next: string) {
   } })
 }
 
+it('restores native evidence only within the accepted item and keeps the original source partial', () => {
+  const accepted = checklist('edition')
+  const saved = recordSchema.parse({ kind: 'engagement', value: { ...accepted.value, completion: {
+    results: [{ requirement: 'edition', title: 'Edition', result: 'First printing', evidenceIds: ['copy'] }],
+    limitations: 'One copy', status: 'saved', detail: 'Saved', updatedAt: 2,
+  } } })
+  const records = [
+    saved, evidence('copy', { provider: 'session-tool', incomplete: true }),
+    check('edition', { status: 'completed', coverage: 'Cover only', evidenceIds: ['copy'], rationale: 'Imprint checked' }),
+    direction('edition', 'Imprint checked', ''), judgment('other', { evidenceIds: ['copy'] }),
+  ]
+  const progress = investigationProgress({ revision: 2, records })
+  const notes = new ResearchNotebook()
+  const text = notes.read(progress, 'restore')
+  expect(text).toContain('"priority":"result-saved"')
+  expect(text.match(/"scopedEvidenceIds":\["copy"\]/gu)).toHaveLength(1)
+  expect(text).toContain('"checkId":"edition","result":"First printing"')
+  expect(text).toContain('"coverage":"Cover only"')
+  expect(text).toContain('"completeEvidenceCount":0')
+  expect(text).not.toMatch(/needsReview|checkpointNeedsReview|incompleteEvidence|"evidenceIds"/u)
+  expect(progress.recorded.has('copy')).toBe(true)
+  expect(notes.read(progress)).toBe('')
+  const withdrawn = investigationProgress({ revision: 3, records: [...records, judgment('old', {
+    status: 'withdrawn', checkpoint: { id: 'saved-edition', updatedAt: 1 },
+  })] })
+  const update = notes.read(withdrawn)
+  expect(withdrawn.readyToSubmit).toBe(false)
+  expect(withdrawn.reviewItems.map(item => item.key)).toEqual(['edition'])
+  expect(update).toContain('"priority":"review"')
+  expect(update).not.toMatch(/First printing|Imprint checked/u)
+})
+
+it('keeps scope with a saved result when its check is omitted and rejects a substituted source', () => {
+  const accepted = checklist('first')
+  const restore = (source: string) => {
+    const saved = recordSchema.parse({ kind: 'engagement', value: { ...accepted.value, completion: {
+      results: [{ requirement: 'first', title: 'Page', result: 'Printed', evidenceIds: [source] }],
+      limitations: '', status: 'saved', detail: 'Saved', updatedAt: 2,
+    } } })
+    const records = [saved, evidence('copy', { provider: 'session-tool', incomplete: true }),
+      evidence('other', { provider: 'session-tool', incomplete: true }), evidence('full'),
+      check('first', { status: 'completed', evidenceIds: ['copy'], coverage: 'First page' }),
+      ...['a', 'b', 'c', 'd'].map(id => check(id, { status: 'completed', evidenceIds: ['full'] }))]
+    return new ResearchNotebook().read(investigationProgress({ revision: 2, records }), 'restore')
+  }
+  expect(restore('copy')).toContain('"scopedEvidenceIds":["copy"],"coverage":"First page","result":"Printed"')
+  const other = restore('other')
+  expect(other).toContain('"reviewEvidenceIds":["other"],"needsReview":true')
+  expect(other).not.toContain('"result":"Printed"')
+})
+
+it('does not transfer a coverage statement to another check, source, or failed observation', () => {
+  const completed = { status: 'completed', evidenceIds: ['copy'], coverage: 'Cover only' }
+  const records = [
+    checklist('edition', 'no-scope', 'failed', 'missing', 'foreign'),
+    evidence('copy', { provider: 'session-tool', incomplete: true }),
+    evidence('error', { provider: 'session-tool', incomplete: true, failure: 'Failed' }),
+    evidence('other', { provider: 'session-tool', incomplete: true, assetId: 'different' }),
+    check('edition', completed), check('unregistered', completed), check('no-scope', { ...completed, coverage: undefined }),
+    check('failed', { ...completed, evidenceIds: ['error'] }), check('missing', { ...completed, evidenceIds: ['missing'] }),
+    check('foreign', { ...completed, evidenceIds: ['other'] }),
+  ]
+  const progress = investigationProgress({ revision: 1, records })
+  expect([...progress.needsReview]).toEqual(['unregistered', 'no-scope', 'failed', 'missing', 'foreign'])
+  expect(progress.readyToSubmit).toBe(false)
+  expect(progress.classifyEvidence(['copy']).reviewIds).toEqual(['copy'])
+})
+
 it('resumes the current direction when two checklist items are in progress', () => {
   const working = (id: string) => check(id, { progress: { summary: id, next: 'Compare ' + id, blocked: false } })
   const progress = investigationProgress({ revision: 2, records: [

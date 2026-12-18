@@ -4476,7 +4476,9 @@ it.each([
   { method: 'combined', advisor: 'proactive', local: true },
   { method: 'model', advisor: 'normal', local: false },
 ])('requires one item update and reuses native results with review $method and Advisor $advisor', async ({ method, advisor, local }) => {
-  const { ctx, agent, controller, model } = await load(false, 0, { native: true, advisor: true, analysisProgressCalls: 1 })
+  const { ctx, agent, controller, model } = await load(false, 0, {
+    native: true, advisor: true, analysisProgressCalls: 1, analysisReviewSteps: 1,
+  })
   if (method) {
     ctx.effect(() => ctx.helper.registerReviewer(() => true))
     if (method !== 'local') await ctx.commands.execute(agent, '/review-method ' + method, [], new AbortController().signal)
@@ -4508,6 +4510,10 @@ it.each([
   const saved = controller.projects()[0]!.completion
   expect(saved?.results.map(row => row.evidenceIds.length)).toEqual([1, 1])
   expect(JSON.stringify(model.requests[6]?.messages)).toContain('Submit security_complete once')
+  const notes = budgetNotices(agent).filter(text => text.includes('Research notebook')).join(' ')
+  expect(notes).toContain('"scopedEvidenceIds":')
+  expect(notes).toContain('"priority":"submit"')
+  expect(notes).not.toMatch(/"needsReview":true|"checkpointNeedsReview":true/u)
   expect(saved?.limitations).toContain('Fixture only.')
   expect(saved?.limitations.includes('最终结果未自动复核')).toBe(local)
   expect(JSON.stringify(results[6]).includes('最终结果未自动复核')).toBe(local)

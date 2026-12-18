@@ -25,8 +25,9 @@ function openCriterion(requirements: ReturnType<typeof requirementProgress>, che
   return { focus, openState: undefined }
 }
 
-function evidenceIndex(view: WorkbenchView) {
+function evidenceIndex(view: WorkbenchView, accepted: ReadonlyMap<string, CheckStep>) {
   const sources = new Map<string, string>()
+  const partial = new Map<string, Evidence>()
   const inventories = new Set<string>()
   const failures: Evidence[] = []
   for (const row of view.records) {
@@ -36,19 +37,30 @@ function evidenceIndex(view: WorkbenchView) {
       failures.push(evidence)
       continue
     }
-    if (evidence.incomplete) continue
+    if (evidence.incomplete) {
+      if (evidence.provider === 'session-tool') partial.set(evidence.id, evidence)
+      continue
+    }
     const { sessionId, callId } = evidence.source
     sources.set(evidence.id, JSON.stringify([sessionId, callId]))
     if (evidence.observationKind === 'inventory') inventories.add(evidence.id)
   }
-  function classifyEvidence(ids: readonly string[]) {
+  const scoped = new Map<string, CheckStep>()
+  for (const check of accepted.values()) if (check.coverage?.trim()) scoped.set(check.id, check)
+  function classifyEvidence(ids: readonly string[], checkId?: string) {
+    const check = checkId && scoped.get(checkId)
     const usable: string[] = []
+    const scopedIds: string[] = []
     const reviewIds: string[] = []
     for (const id of ids) {
+      const source = partial.get(id)
       if (sources.has(id)) usable.push(id)
+      else if (check && source && source.engagementId === check.engagementId && source.assetId === check.assetId
+        && check.evidenceIds.includes(id)) scopedIds.push(id)
       else reviewIds.push(id)
     }
-    return { usable, reviewIds, inventoryOnly: usable.length > 0 && usable.every(id => inventories.has(id)) }
+    return { usable, scopedIds, reviewIds,
+      inventoryOnly: !scopedIds.length && usable.length > 0 && usable.every(id => inventories.has(id)) }
   }
   return { sources, inventories, failures, classifyEvidence }
 }
@@ -96,30 +108,35 @@ export function investigationProgress(view: WorkbenchView): InvestigationProgres
   const checks = view.records.filter(item => item.kind === 'check').map(item => item.value)
   const byId = new Map<string, CheckStep>(checks.map(check => [check.id, check]))
   const { current, latest, judgments, retired, invalid, compared } = checkpointReview(view, project?.id, byId)
-  const evidence = evidenceIndex(view)
-  const recorded = new Set<string>()
   const needsReview = new Set<CheckStep['id']>()
+  for (const [id, saved] of latest) if (invalid.has(checkpointVersion(saved)) && byId.has(id)) needsReview.add(id)
+  const requirements = requirementProgress(view)
+  const accepted = new Map<string, CheckStep>()
+  for (const item of requirements) {
+    const check = byId.get(item.checkId)
+    if (item.state === 'passed' && check && check.engagementId === project?.id && !needsReview.has(check.id))
+      accepted.set(item.key, check)
+  }
+  const evidence = evidenceIndex(view, accepted)
+  const recorded = new Set<string>()
   for (const check of checks) {
-    const saved = latest.get(check.id)
-    if (saved && invalid.has(checkpointVersion(saved))) {
+    if (check.status !== 'completed' || needsReview.has(check.id)) continue
+    const { reviewIds, inventoryOnly } = evidence.classifyEvidence(check.evidenceIds, check.id)
+    if (!check.evidenceIds.length || reviewIds.length || inventoryOnly) {
       needsReview.add(check.id)
       continue
     }
-    if (check.status !== 'completed') continue
-    const { usable, reviewIds, inventoryOnly } = evidence.classifyEvidence(check.evidenceIds)
-    if (!usable.length || reviewIds.length || inventoryOnly) {
-      needsReview.add(check.id)
-      continue
-    }
-    for (const id of usable) recorded.add(id)
+    for (const id of check.evidenceIds) recorded.add(id)
   }
   for (const row of view.records) {
     if (row.kind === 'finding' || row.kind === 'plan'
       || (row.kind === 'delegation' && row.value.disposition?.decision === 'accepted')) recorded.add(row.value.id)
   }
-  const requirements = requirementProgress(view)
   const { focus, openState } = openCriterion(requirements, byId, current)
-  for (const item of requirements) if (item.state === 'passed' && !needsReview.has(item.checkId)) recorded.add(item.checkId)
+  for (const check of accepted.values()) if (!needsReview.has(check.id)) recorded.add(check.id)
+  const reviewItems = requirements.filter(item => item.required && item.state === 'passed' && needsReview.has(item.checkId))
+  const readyToSubmit = !reviewItems.length && requirements.length > 0
+    && requirements.every(item => !item.required || item.state === 'passed')
 
   const outdated = current && (invalid.has(checkpointVersion(current)) || (current.checkId && needsReview.has(current.checkId)))
   const linked = new Set<string>()
@@ -135,8 +152,9 @@ export function investigationProgress(view: WorkbenchView): InvestigationProgres
   const inventoryOnly = !!current?.evidenceIds.length && !current.observations?.length
     && current.evidenceIds.every(id => evidence.inventories.has(id))
   return { projectId: project?.id, objective: project?.objective || project?.title, savedOutcome: project?.completion,
-    history: view.observationHistory, checklist: requirements.length > 0, checks, focus, openCheckId: focus?.id, openState,
-    current, latest, outdated, judgments, retired, compared, needsReview, linked, recorded, inventoryOnly, ...evidence }
+    history: view.observationHistory, checklist: requirements.length > 0, requirements, reviewItems, readyToSubmit,
+    checks, focus, openCheckId: focus?.id, openState,
+    current, latest, outdated, judgments, retired, compared, accepted, needsReview, linked, recorded, inventoryOnly, ...evidence }
 }
 
 /** Committed sources and progress visible to one coordinator. */
@@ -147,7 +165,11 @@ export type InvestigationProgress = ReturnType<typeof evidenceIndex> & ReturnTyp
     savedOutcome: Engagement['completion']
     history: WorkbenchView['observationHistory']
     checklist: boolean
+    requirements: ReturnType<typeof requirementProgress>
+    reviewItems: ReturnType<typeof requirementProgress>
+    readyToSubmit: boolean
     checks: CheckStep[]
+    accepted: ReadonlyMap<string, CheckStep>
     openCheckId: CheckStep['id'] | undefined
     outdated: boolean | undefined
     needsReview: Set<CheckStep['id']>
