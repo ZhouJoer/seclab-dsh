@@ -239,8 +239,14 @@ export interface SignoffMiningFindingRequest {
 /** Human-review report containing only findings that passed both reviews. */
 export interface MiningReport {
   readonly project: MiningProject
-  readonly findings: readonly MiningFinding[]
+  readonly snapshot?: MiningSnapshot
+  readonly findings: readonly MiningConfirmedFinding[]
   readonly omittedFindings: number
+}
+
+/** Finding accepted by both the independent machine reviewer and authenticated human reviewer. */
+export type MiningConfirmedFinding = MiningFinding & {
+  readonly disposition: Extract<MiningFindingDisposition, { kind: 'confirmed' }>
 }
 
 /** Evidence-complete Python command-injection candidate produced without executing project code. */
@@ -305,6 +311,7 @@ export interface MiningProject {
   readonly source: MiningSource
   readonly mode: 'full'
   readonly checks: readonly MiningCheck[]
+  readonly snapshotId?: MiningSnapshotId
   readonly revision: number
   readonly state: MiningProjectState
   readonly createdAt: number

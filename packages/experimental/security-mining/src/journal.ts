@@ -13,7 +13,8 @@ import {
 } from './domain.ts'
 import {
   MINING_CHECKS,
-  type CreateMiningProjectRequest, type MiningActiveProjectState, type MiningFinding, type MiningFindingId,
+  type CreateMiningProjectRequest, type MiningActiveProjectState, type MiningConfirmedFinding,
+  type MiningFinding, type MiningFindingId,
   type MiningOperationId, type MiningProject, type MiningProjectId,
   type MiningProjectTransition, type MiningReport, type MiningSnapshot, type MiningSnapshotId,
   type ProposeMiningFindingRequest,
@@ -124,8 +125,20 @@ export class MiningProjectJournal {
           `Mining project '${request.projectId}' is at revision ${stored.revision}, not ${request.expectedRevision}.`,
         )
       }
+      let snapshotId = stored.snapshotId
+      if (request.transition.kind === 'source-ready') {
+        const snapshot = this.snapshotsTable().get(request.transition.snapshotId)
+        if (snapshot === undefined) {
+          throw new MiningError('MINING_SNAPSHOT_NOT_FOUND', `Mining snapshot '${request.transition.snapshotId}' does not exist.`)
+        }
+        if (!sameSource(stored.source, snapshot.source)) {
+          throw new MiningError('MINING_SOURCE_INVALID', 'The selected snapshot was captured from a different project source.')
+        }
+        snapshotId = snapshot.id
+      }
       const next = publicProject({
         ...stored,
+        ...snapshotId === undefined ? {} : { snapshotId },
         revision: stored.revision + 1,
         state: nextState(stored, request.transition, now),
         updatedAt: now,
@@ -261,8 +274,17 @@ export class MiningProjectJournal {
       throw new MiningError('MINING_PROJECT_NOT_FOUND', `Mining project '${projectId}' does not exist.`)
     }
     const all = this.findings(projectId)
-    const findings = all.filter(finding => finding.disposition.kind === 'confirmed')
-    return { project, findings, omittedFindings: all.length - findings.length }
+    const findings = all.filter(isConfirmedFinding)
+    const snapshot = project.snapshotId === undefined ? undefined : this.snapshot(project.snapshotId)
+    if (project.snapshotId !== undefined && snapshot === undefined) {
+      throw new MiningError('MINING_SNAPSHOT_NOT_FOUND', `Mining snapshot '${project.snapshotId}' does not exist.`)
+    }
+    return {
+      project,
+      ...snapshot === undefined ? {} : { snapshot },
+      findings,
+      omittedFindings: all.length - findings.length,
+    }
   }
 
   /**
@@ -373,6 +395,7 @@ function publicProject(project: MiningProject): MiningProject {
     source: { ...project.source },
     mode: project.mode,
     checks: [...project.checks],
+    ...project.snapshotId === undefined ? {} : { snapshotId: project.snapshotId },
     revision: project.revision,
     state: cloneProjectState(project.state),
     createdAt: project.createdAt,
@@ -598,6 +621,16 @@ function findingNotReviewable(finding: StoredMiningFinding): never {
 
 function isActive(state: MiningProject['state']): state is MiningActiveProjectState {
   return state.kind === 'acquiring' || state.kind === 'reviewing' || state.kind === 'validating'
+}
+
+function isConfirmedFinding(finding: MiningFinding): finding is MiningConfirmedFinding {
+  return finding.disposition.kind === 'confirmed'
+}
+
+function sameSource(left: MiningProject['source'], right: MiningProject['source']): boolean {
+  if (left.kind !== right.kind) return false
+  if (left.kind === 'local-directory') return right.kind === 'local-directory' && left.path === right.path
+  return right.kind === 'git' && left.url === right.url && left.revision === right.revision
 }
 
 function invalid(project: StoredMiningProject, transition: MiningProjectTransition): never {

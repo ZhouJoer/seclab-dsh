@@ -44,11 +44,11 @@ kind: "package-reference"
 
 `inspectCcppMemorySafety` 在把每个 manifest 文件复制到一次性分析树时校验其内容，不经 shell 运行 cppcheck，并在受管进程退出后删除该分析树。它只把 error 等级的 `deallocuse` 警告保留为释放后使用线索，并把确定的数组、缓冲区、容器、负索引与对象索引 checker id 保留为越界线索。可能性或 style 警告不会进入这个仅含重大问题的队列。缺失 include、语法失败、预处理失败和分析器配置限制单独返回到 `coverageDiagnostics`。Cppcheck 输出只是线索，不是报告级证据：`proposeFinding` 仍要求动态确认或完整静态证明，因此每条保留线索都必须由 ASan 复现或完整人工证明验证。
 
-调用方为每次创建或状态转换提供稳定的 `operationId`。状态转换还要提供 `expectedRevision`；过期 revision 以 `MINING_STALE_REVISION` 失败，把一个 operation id 用于不同输入则以 `MINING_OPERATION_REUSED` 失败。成功的重试会返回首次调用产生的项目快照，即使后续操作已推进当前项目。
+调用方为每次创建或状态转换提供稳定的 `operationId`。状态转换还要提供 `expectedRevision`；过期 revision 以 `MINING_STALE_REVISION` 失败，把一个 operation id 用于不同输入则以 `MINING_OPERATION_REUSED` 失败。`source-ready` 只接受从项目所选来源捕获的已持久化快照，并把快照 id 绑定到项目的所有后续状态。成功的重试会返回首次调用产生的项目快照，即使后续操作已推进当前项目。
 
 生命周期为 `draft` → `acquiring` → `reviewing` → `validating` → `awaiting-machine-review` → `awaiting-signoff` → `completed`。失败与取消是显式终态。重启恢复把活跃工作改为 `interrupted`；只有显式 `resume` 转换才恢复此前的活跃状态。完成态记录独立机器复核 id，以及调用访问层提供的已认证人工评审人 id。
 
-`proposeFinding` 仅在项目处于验证阶段时接纳 `high` 或 `critical` 的释放后使用、越界、命令注入和远程拒绝服务问题。其证据必须是带产物引用的可复现动态确认，或包含入口点、危险操作、有序轨迹、必要前置条件及已排除替代解释的静态证明。`reviewFinding` 拒绝由证据生产运行自审。`signoffFinding` 记录已认证人工决定，`report` 派生出仅含两个复核阶段均接受的问题的视图；未复核和已拒绝问题只计入 `omittedFindings`。
+`proposeFinding` 仅在项目处于验证阶段时接纳 `high` 或 `critical` 的释放后使用、越界、命令注入和远程拒绝服务问题。其证据必须是带产物引用的可复现动态确认，或包含入口点、危险操作、有序轨迹、必要前置条件及已排除替代解释的静态证明。`reviewFinding` 拒绝由证据生产运行自审。`signoffFinding` 记录已认证人工决定，`report` 派生出包含已绑定快照且仅含两个复核阶段均接受问题的视图；未复核和已拒绝问题只计入 `omittedFindings`。`renderReport` 为人工评审生成稳定 Markdown，其中包含源码身份、快照覆盖缺口、证据细节、独立机器复核理由和已认证人工理由。
 
 -----
 
@@ -70,6 +70,7 @@ kind: "package-reference"
 | [`src/snapshot.ts`](src/snapshot.ts) | 有界本地复制与惰性 HTTPS Git checkout |
 | [`src/python-command-injection.ts`](src/python-command-injection.ts) | 有界调用并验证随包提供的 Python AST 分析器 |
 | [`src/cppcheck.ts`](src/cppcheck.ts) | 经校验的一次性源码副本与选定 C/C++ 内存安全线索 |
+| [`src/report.ts`](src/report.ts) | 仅含已确认问题的人工评审 Markdown 投影 |
 | [`resources/python-command-injection.py`](resources/python-command-injection.py) | 保守的外部输入到 shell 数据流分析 |
 
 </details>
@@ -98,6 +99,7 @@ kind: "package-reference"
 - **证据完整性是结构性的。** 服务要求每个证明字段并强制使用独立运行身份，但无法确定提交的事实或身份是否真实。沙箱验证器、复核 worker 和已认证 Remote 调用方必须提供这些事实。
 - **该服务未进入默认 profile 或 bundle。** 运维人员必须显式把它与存储基础设施组合，目前没有 Web 界面消费它。
 - **操作回执随项目保留。** 当前 journal 不压缩旧的幂等记录，因此含有大量状态转换的项目会保留这些结果快照。
+- **在快照绑定功能之前创建的项目仍可读取。** 其报告会标记快照不可用，不会虚构源码覆盖情况。旧版 `security-analysis` 报告路径保持独立且不变。
 - **本地捕获不是文件系统原子操作。** 每个已复制文件在捕获后不可变，但并发源码编辑可能产生由不同时刻内容组成的 manifest；每个本地快照都会记录这个覆盖缺口。
 - **不会跟随 submodule、LFS object 与符号链接。** 快照保留 Git LFS pointer 文本，并为人工评审记录这些遗漏。限制也会产生缺口，不会静默截断。
 

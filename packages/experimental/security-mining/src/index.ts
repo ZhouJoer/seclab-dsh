@@ -11,6 +11,7 @@ import { CppcheckInspector } from './cppcheck.ts'
 import { MiningError } from './error.ts'
 import { MiningProjectJournal } from './journal.ts'
 import { PythonCommandInjectionInspector } from './python-command-injection.ts'
+import { renderMiningReport } from './report.ts'
 import { MiningSnapshotter } from './snapshot.ts'
 import type {
   CaptureMiningSnapshotRequest, CreateMiningProjectRequest, InspectCcppMemorySafetyRequest,
@@ -22,12 +23,14 @@ import type {
 } from './types.ts'
 
 export { MiningError }
+export { renderMiningReport }
 export type { MiningErrorCode } from './error.ts'
 export { MINING_CHECKS } from './types.ts'
 export type {
   CaptureMiningSnapshotRequest, CreateMiningProjectRequest, MiningActiveProjectState, MiningCheck,
   InspectCcppMemorySafetyRequest, InspectPythonCommandInjectionRequest, MiningCcppCoverageDiagnostic,
-  MiningCcppMemorySafetyInspection, MiningCcppMemorySafetyLead, MiningCoverageGap, MiningCoverageGapKind, MiningFailurePhase,
+  MiningCcppMemorySafetyInspection, MiningCcppMemorySafetyLead, MiningConfirmedFinding,
+  MiningCoverageGap, MiningCoverageGapKind, MiningFailurePhase,
   MiningDynamicEvidence, MiningFinding, MiningFindingDisposition, MiningFindingEvidence, MiningFindingId,
   MiningFindingKind, MiningHumanReviewerId, MiningMachineReviewId, MiningMachineRunId, MiningOperationId,
   MiningProject, MiningProjectId, MiningProjectState, MiningProjectTransition, MiningProofStep, MiningReport,
@@ -189,6 +192,15 @@ export class SecurityMining extends Service {
    */
   report(projectId: MiningProjectId): MiningReport {
     return this.journal.report(projectId)
+  }
+
+  /**
+   * Render the current confirmed-only project report for a human security reviewer.
+   * @param projectId - Owning project.
+   * @returns stable Markdown containing snapshot coverage, evidence, and both review decisions.
+   */
+  renderReport(projectId: MiningProjectId): string {
+    return renderMiningReport(this.journal.report(projectId))
   }
 
   /**

@@ -79,6 +79,7 @@ const miningProjectObjectSchema = z.object({
   source: sourceSchema,
   mode: z.literal('full'),
   checks: z.array(checkSchema).readonly(),
+  snapshotId: z.string().transform(brandString<MiningSnapshotId>).exactOptional(),
   revision: z.number().int().nonnegative(),
   state: stateSchema,
   createdAt: z.number(),

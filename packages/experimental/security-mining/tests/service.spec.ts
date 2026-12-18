@@ -79,14 +79,15 @@ async function harness(
 
 /** Create a project and advance it to the phase that accepts evidence-complete findings. */
 async function validatingProject(ctx: Context, suffix: string) {
+  const captured = await capturedSource(ctx, suffix)
   let project = await ctx.securityMining.createProject({
     operationId: operationId(`create-${suffix}`),
     title: `Validation ${suffix}`,
-    source: { kind: 'git', url: 'https://example.test/repo.git', revision: suffix },
+    source: captured.source,
   })
   for (const transition of [
     { kind: 'start-acquisition' } as const,
-    { kind: 'source-ready', snapshotId: snapshotId(`snapshot-${suffix}`) } as const,
+    { kind: 'source-ready', snapshotId: captured.snapshot.id } as const,
     { kind: 'review-complete' } as const,
   ]) {
     project = await ctx.securityMining.transitionProject({
@@ -97,6 +98,16 @@ async function validatingProject(ctx: Context, suffix: string) {
     })
   }
   return project
+}
+
+/** Capture a small local source tree for lifecycle tests that require a durable snapshot binding. */
+async function capturedSource(ctx: Context, suffix: string) {
+  const directory = await mkdtemp(join(tmpdir(), `dsh-security-mining-project-${suffix}-`))
+  roots.push(directory)
+  await writeFile(join(directory, 'audit.c'), 'int audit_fixture(void) { return 0; }\n')
+  const source = { kind: 'local-directory', path: directory } as const
+  const snapshot = await ctx.securityMining.captureSnapshot({ source })
+  return { source, snapshot }
 }
 
 /** Run one Git command when preparing a local-source fixture. */
@@ -154,10 +165,11 @@ describe('SecurityMining project journal', () => {
 
   it('guards revisions, transitions, and concurrent writers', async () => {
     const { ctx } = await harness()
+    const captured = await capturedSource(ctx, 'state')
     const created = await ctx.securityMining.createProject({
       operationId: operationId('create-state'),
       title: 'State machine',
-      source: { kind: 'git', url: 'https://example.test/repo.git', revision: 'release-1' },
+      source: captured.source,
     })
     const acquiring = await ctx.securityMining.transitionProject({
       operationId: operationId('start'),
@@ -170,7 +182,7 @@ describe('SecurityMining project journal', () => {
         operationId: operationId('source-ready'),
         projectId: created.id,
         expectedRevision: acquiring.revision,
-        transition: { kind: 'source-ready', snapshotId: snapshotId('snapshot-1') },
+        transition: { kind: 'source-ready', snapshotId: captured.snapshot.id },
       }),
       ctx.securityMining.transitionProject({
         operationId: operationId('cancel-race'),
@@ -194,12 +206,50 @@ describe('SecurityMining project journal', () => {
     })).rejects.toMatchObject({ name: 'MiningError', code: 'MINING_INVALID_TRANSITION' })
   })
 
+  it('binds source-ready only to an existing snapshot of the selected source', async () => {
+    const { ctx } = await harness()
+    const selected = await capturedSource(ctx, 'selected-source')
+    const other = await capturedSource(ctx, 'other-source')
+    const created = await ctx.securityMining.createProject({
+      operationId: operationId('create-snapshot-binding'),
+      title: 'Snapshot binding',
+      source: selected.source,
+    })
+    const acquiring = await ctx.securityMining.transitionProject({
+      operationId: operationId('start-snapshot-binding'),
+      projectId: created.id,
+      expectedRevision: created.revision,
+      transition: { kind: 'start-acquisition' },
+    })
+
+    await expect(ctx.securityMining.transitionProject({
+      operationId: operationId('missing-snapshot-binding'),
+      projectId: created.id,
+      expectedRevision: acquiring.revision,
+      transition: { kind: 'source-ready', snapshotId: snapshotId('missing-binding') },
+    })).rejects.toMatchObject({ name: 'MiningError', code: 'MINING_SNAPSHOT_NOT_FOUND' })
+    await expect(ctx.securityMining.transitionProject({
+      operationId: operationId('wrong-source-binding'),
+      projectId: created.id,
+      expectedRevision: acquiring.revision,
+      transition: { kind: 'source-ready', snapshotId: other.snapshot.id },
+    })).rejects.toMatchObject({ name: 'MiningError', code: 'MINING_SOURCE_INVALID' })
+
+    await expect(ctx.securityMining.transitionProject({
+      operationId: operationId('valid-snapshot-binding'),
+      projectId: created.id,
+      expectedRevision: acquiring.revision,
+      transition: { kind: 'source-ready', snapshotId: selected.snapshot.id },
+    })).resolves.toMatchObject({ snapshotId: selected.snapshot.id, state: { kind: 'reviewing' } })
+  })
+
   it('returns the original mutation result when an operation is retried after later changes', async () => {
     const { ctx } = await harness()
+    const captured = await capturedSource(ctx, 'replay')
     const created = await ctx.securityMining.createProject({
       operationId: operationId('create-replay'),
       title: 'Replay',
-      source: { kind: 'local-directory', path: 'D:\\source' },
+      source: captured.source,
     })
     const startRequest = {
       operationId: operationId('start-replay'),
@@ -212,7 +262,7 @@ describe('SecurityMining project journal', () => {
       operationId: operationId('ready-replay'),
       projectId: created.id,
       expectedRevision: started.revision,
-      transition: { kind: 'source-ready', snapshotId: snapshotId('snapshot-replay') },
+      transition: { kind: 'source-ready', snapshotId: captured.snapshot.id },
     })
 
     expect(await ctx.securityMining.transitionProject(startRequest)).toEqual(started)
@@ -252,14 +302,15 @@ describe('SecurityMining project journal', () => {
 
   it('requires machine lifecycle completion before a report can be signed off', async () => {
     const { ctx } = await harness()
+    const captured = await capturedSource(ctx, 'complete')
     let project = await ctx.securityMining.createProject({
       operationId: operationId('create-complete'),
       title: 'Complete path',
-      source: { kind: 'git', url: 'https://example.test/repo.git', revision: 'v1.0.0' },
+      source: captured.source,
     })
     const transitions = [
       { operationId: operationId('complete-1'), transition: { kind: 'start-acquisition' } as const },
-      { operationId: operationId('complete-2'), transition: { kind: 'source-ready', snapshotId: snapshotId('snapshot-complete') } as const },
+      { operationId: operationId('complete-2'), transition: { kind: 'source-ready', snapshotId: captured.snapshot.id } as const },
       { operationId: operationId('complete-3'), transition: { kind: 'review-complete' } as const },
       { operationId: operationId('complete-4'), transition: { kind: 'validation-complete', reportId: reportId('report-complete') } as const },
       {
@@ -284,6 +335,7 @@ describe('SecurityMining project journal', () => {
       machineReviewId: 'machine-review-complete',
       signedBy: 'reviewer-alice',
     })
+    expect(project.snapshotId).toBe(captured.snapshot.id)
   })
 
   it('admits only evidence-complete candidates and keeps them out of the report before both reviews', async () => {
@@ -354,10 +406,23 @@ describe('SecurityMining project journal', () => {
       rationale: 'impact and reproduction are suitable for the main report',
     })
     expect(confirmed.disposition.kind).toBe('confirmed')
-    expect(ctx.securityMining.report(project.id)).toMatchObject({
+    const report = ctx.securityMining.report(project.id)
+    expect(report).toMatchObject({
+      snapshot: { id: project.snapshotId },
       findings: [{ id: finding.id, kind: 'command-injection' }],
       omittedFindings: 0,
     })
+    const markdown = ctx.securityMining.renderReport(project.id)
+    for (const fragment of [
+      '# Security review: Validation dynamic',
+      `- Snapshot: ${project.snapshotId}`,
+      '## Snapshot coverage',
+      '### [CRITICAL] Unquoted command argument',
+      '- Evidence: dynamic confirmation',
+      '- Evidence producer: validation-run',
+      '- Independent machine reviewer: review-run',
+      '- Human reviewer: reviewer-bob',
+    ]) expect(markdown).toContain(fragment)
     await ctx.fiber.dispose()
     contexts.splice(contexts.indexOf(ctx), 1)
     const restarted = await harness(pool)

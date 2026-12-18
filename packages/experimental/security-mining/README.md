@@ -44,11 +44,11 @@ The row waits for `ctx.storageDomain` and `ctx.subprocess`. The composition that
 
 `inspectCcppMemorySafety` verifies every manifest file while copying it into a disposable analysis tree, runs cppcheck without a shell, and removes that tree after the managed process exits. It retains only error-severity `deallocuse` warnings as use-after-free leads and exact array, buffer, container, negative-index, and object-index checker ids as out-of-bounds leads. Possible or style warnings do not enter this major-only queue. Missing includes, syntax failures, preprocessor failures, and analyzer configuration limits are returned separately in `coverageDiagnostics`. Cppcheck output is a lead, not report-grade evidence: `proposeFinding` still requires a dynamic confirmation or a complete static proof, so an ASan reproduction or a complete manual proof must validate each retained lead.
 
-Callers provide a stable `operationId` for every create or transition. A transition also provides `expectedRevision`; a stale revision fails with `MINING_STALE_REVISION`, while reusing an operation id for different input fails with `MINING_OPERATION_REUSED`. Successful retries return the project snapshot produced by the first call, even when later operations have advanced the current project.
+Callers provide a stable `operationId` for every create or transition. A transition also provides `expectedRevision`; a stale revision fails with `MINING_STALE_REVISION`, while reusing an operation id for different input fails with `MINING_OPERATION_REUSED`. `source-ready` accepts only a persisted snapshot captured from the project's selected source and binds its id to the project for every later state. Successful retries return the project snapshot produced by the first call, even when later operations have advanced the current project.
 
 The lifecycle is `draft` → `acquiring` → `reviewing` → `validating` → `awaiting-machine-review` → `awaiting-signoff` → `completed`. Failure and cancellation are explicit terminal states. Restart recovery changes active work to `interrupted`; only an explicit `resume` transition restores its previous active state. Completion records an independent machine-review id and the authenticated human reviewer id supplied by the calling access layer.
 
-`proposeFinding` admits only `high` or `critical` use-after-free, out-of-bounds, command-injection, and remote denial-of-service findings while the project is validating. Its evidence is either a reproducible dynamic confirmation with artifact references, or a static proof with entry point, dangerous operation, ordered trace, required preconditions, and eliminated alternatives. `reviewFinding` rejects a reviewer run that produced the evidence. `signoffFinding` records the authenticated human decision, and `report` derives a view containing only findings accepted at both review stages; unreviewed and rejected findings contribute only to `omittedFindings`.
+`proposeFinding` admits only `high` or `critical` use-after-free, out-of-bounds, command-injection, and remote denial-of-service findings while the project is validating. Its evidence is either a reproducible dynamic confirmation with artifact references, or a static proof with entry point, dangerous operation, ordered trace, required preconditions, and eliminated alternatives. `reviewFinding` rejects a reviewer run that produced the evidence. `signoffFinding` records the authenticated human decision, and `report` derives a view containing the bound snapshot plus only findings accepted at both review stages; unreviewed and rejected findings contribute only to `omittedFindings`. `renderReport` produces stable Markdown for a human reviewer with source identity, snapshot coverage gaps, evidence details, the independent machine rationale, and the authenticated human rationale.
 
 -----
 
@@ -70,6 +70,7 @@ The service is the only writer of the `security_mining_v2` storage domain. Its j
 | [`src/snapshot.ts`](src/snapshot.ts) | Bounded local copying and inert HTTPS Git checkout |
 | [`src/python-command-injection.ts`](src/python-command-injection.ts) | Bounded invocation and validation of the packaged Python AST inspector |
 | [`src/cppcheck.ts`](src/cppcheck.ts) | Verified disposable source copies and selected C/C++ memory-safety leads |
+| [`src/report.ts`](src/report.ts) | Confirmed-only human-review Markdown projection |
 | [`resources/python-command-injection.py`](resources/python-command-injection.py) | Conservative source-to-shell data-flow analysis |
 
 </details>
@@ -98,6 +99,7 @@ These limits describe the current package rather than promised background work.
 - **Evidence completeness is structural.** The service requires every proof field and enforces independent run identities, but it cannot establish that submitted facts or identities are truthful. Sandboxed validators, review workers, and authenticated Remote callers must supply them.
 - **The service is not in a default profile or bundle.** Operators must compose it explicitly with storage infrastructure, and no Web interface currently consumes it.
 - **Operation receipts are retained with each project.** The current journal does not compact old idempotency records, so projects with many transitions retain those result snapshots.
+- **Projects created before snapshot binding remain readable.** Their reports mark the snapshot unavailable instead of inventing source coverage. The legacy `security-analysis` report path remains separate and unchanged.
 - **Local capture is not filesystem-atomic.** Each copied file is immutable after capture, but concurrent source edits can produce a manifest assembled across different instants; every local snapshot records this coverage gap.
 - **Submodules, LFS objects, and symbolic links are not followed.** The snapshot retains Git LFS pointer text and records these omissions for human review. Limits also produce gaps rather than silent truncation.
 
