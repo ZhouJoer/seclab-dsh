@@ -22,6 +22,7 @@ type BudgetConfig = Pick<WorkbenchConfig, 'analysisTurnTokens' | 'analysisCountC
 interface AnalysisBudget {
   installRecall: () => Promise<void>
   phase: (agent: Agent) => AnalysisPhase
+  stalledReviews: (agent: Agent) => number
   prepareDelivery: (agent: Agent, message: UserMessage) => boolean
 }
 interface TurnBudget {
@@ -485,6 +486,11 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig,
     phase(agent: Agent): AnalysisPhase {
       const state = closingState(agent)
       return state?.saved || state?.finalizing ? 'finalizing' : state ? 'closing' : 'exploring'
+    },
+    stalledReviews(agent: Agent): number {
+      const project = turns.get(agent.id)?.project
+      if (!project || project.projectId !== getController()?.binding(agent.id)?.engagementId) return 0
+      return project.stalledReviews
     },
     prepareDelivery(agent: Agent, message: UserMessage): boolean {
       const state = closingState(agent)

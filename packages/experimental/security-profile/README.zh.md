@@ -24,9 +24,15 @@ kind: "package-bundle"
 <a id="use-this-package"></a>
 ## 使用
 
+安全 Web 配置默认关闭 [Advisor](../../subagent/helper/README.zh.md)。启用 `/advisor proactive` 后，探索阶段每条用户请求最多可向已配置的 API 服务商或 Codex 后端自动咨询一次。会话日志记录问题和结果。即使任务复核选择本地模式，也可能消耗服务商额度。自动和手动咨询共用准入检查、间隔、超时和预算。本次请求已有手动咨询，或自动尝试失败，均不再自动发起。使用 `/advisor normal` 只保留手动求助，使用 `/advisor off` 关闭 Advisor。这两个命令都不会改变任务复核方式。
+
+当前请求中主模型累计输出达到 `advisorMinOutputTokens`（32,768）后，才会考虑自动求助。输入、缓存读取、摘要和复核均不计入。`security-review` 插件检查上次咨询后最近 `advisorWindowSteps`（8）个有观察结果的步骤。含最新一步在内，至少 `advisorStallSteps`（3）步只能包含已完成且结果可用的检查，其中至少两种检查要产生不同结果。计入的检查必须重复先前的输入和结果，除非已记录的未完成目标连续 `advisorStallReviews`（2）次[定期复查](../security-analysis/README.zh.md)都没有进展。命令失败、读文件或只重复同一项检查都不足以触发咨询。
+
+顾问会收到已保存的目标、最近一次公开陈述（如有）和每种检查的一条结果摘录，每项限 `advisorExcerptChars`（512）个字符。目标缺失或请求超过 `maxRequestBytes` 时跳过咨询。建议仍需核实。退出积极模式或发送新请求会取消正在进行的咨询。一次咨询可能包含多步只读模型调用。
+
 Bundle 在 profile、home 和显式 CLI 补丁之前提供工作台默认值。源码启动器初始化 profile 后启动标准 `dsh`，不会替换已保存的工作台配置。`environmentConfigurationPath` 选择启动目录下的 `.dsh/security-environments.json`。工具箱安装信息使用 `.dsh/security-tools.json`；该文件不存在而 Harness home 已有 `security/tools.json` 时，默认继续使用旧文件。显式 `toolConfiguration.path` 始终选择指定文件。预设设置 `tool-jobs.waitMode: activity` 和 `maxWaitTimeoutMs: 60000`；普通 profile 保持等待任务完成。合入上游后查看[分叉兼容清单](../../../scripts/security-compatibility.json)并运行 `pnpm run check:security-compatibility`，它报告两个提交标识并检查构建产物导入、Loader 行为和 Session 记录回放。分析测试要求 PATH 中存在 Python。
 
-此 profile 将 `llm-deepseek` 适配器的默认请求输出上限设为 65,536 个 token。模型和单次请求显式指定的上限优先。自动压缩按请求实际采用的上限计算阈值。摘要有独立的输出上限，默认沿用最近一次回复所用的模型，也可在 [compaction-basic](../../compaction/compaction-basic/README.zh.md) 单独配置。安全预设将 `cachedHeadroomTokens` 设为 16,384，推迟对缓存命中占比较高的输入进行自动改写。手动咨询超时后，可在子会话历史中复核中间观察。
+此 profile 将 `llm-deepseek` 的默认请求输出上限设为 65,536 个 token。如果本地补丁为设置 `models` 替换了适配器的 `config`，请在 `models` 同级保留 `maxTokens: 65536` 以沿用此默认值。可在本机运行 `dsh --profile security --dump-config` 检查合并结果。显式设置的模型和单次请求上限优先。自动压缩会预留实际生效的输出上限。安全预设将 `cachedHeadroomTokens` 设为 16,384，推迟对缓存命中占比较高的输入进行改写。改写前缀后，下次请求仍可能需要重建缓存。摘要有独立的输出上限，默认沿用最近一次回复所用的模型，也可在 [compaction-basic](../../compaction/compaction-basic/README.zh.md) 单独配置。手动咨询超时后，可在子会话历史中复核中间观察。
 
 此 bundle 随安装提供，默认关闭，需要显式选择。在专用 profile 中按顺序组合 `@deepseek-ai/dsh-base`、应用 bundle、`@deepseek-ai/dsh-experimental-security-profile`。Web 还需在最后加入 `@deepseek-ai/dsh-experimental-security-web-profile`。使用 `dsh --profile <name>` 启动。Web 对话会使用已配置的 `local` 环境自动初始化任务，包括启动目录以外的工作区。精确的 `taskIntake.workspaces` 映射和已保存的工作区选择优先于此默认值。详见[安全分析](../security-analysis/README.zh.md)。
 
@@ -44,7 +50,7 @@ Bundle 在 profile、home 和显式 CLI 补丁之前提供工作台默认值。�
 
 [安全 Web profile](../security-web-profile/README.zh.md) 以 `security-review` 为 ID 加载 `./review` 插件。它为任意工作区使用安全预设的顶层会话注册 `premise_check` 和任务复核。模型复核使用当前任务的服务商和模型，在独立的无工具会话中运行。如需指定其他路由，在 profile 补丁中同时设置 `security-review.config.provider` 和 `security-review.config.model`。自动实验复核的 `automaticExperimentMaxTokens` 默认允许输出 32,768 个 token，包含推理。未指定 `automaticExperimentReasoningEffort` 时，优先使用模型支持的交付档位（`recoveryReasoningEffort`，默认 `high`）。不支持时回退到模型声明的默认档位或唯一支持的档位。两者都没有时沿用服务商默认设置，跳过隐式补交。显式空字符串也选择服务商默认档位。模型支持交付档位时，输出触顶或正文为空的实验复核可按原格式补交一次，禁用工具，`recoveryMaxTokens` 默认允许输出 16,384 个 token。准入时为两次请求预留预算。其他复核未指定推理档位时使用服务商默认值，补交须显式开启。`recoveryEnabled` 设为 false 可关闭所有复核补交，设为 true 则要求模型支持交付档位。
 
-模型复核模式下，公开答复中出现排除性判断时，可在下一次模型请求前独立复核其适用范围。每次用户请求最多一次，比较先前的公开陈述和最多八条更早的结果摘录，共用复核预算并保留交接额度。只有能核对结果引用和原文、提出其他解释并给出区分方法的质疑才会传给主模型。若仅行首标签冒号后的空格数不同，整行能唯一匹配时会恢复原文。主模型仍须核验解释。可按工作语言配置 `exclusionReviewSignals`，设为空数组可关闭此项检查。`exclusionReviewPairs` 和 `exclusionReviewChars` 分别限制结果数量和每条摘录的字符数。
+模型复核模式下，公开答复中出现排除性判断时，可在下一次模型请求前独立复核其适用范围。每次用户请求最多一次，比较先前的公开陈述和最多八条更早的结果摘录，共用复核预算并保留交接额度。单个 JSON 对象可放在 Markdown 代码围栏中，围栏后不能附加说明。只有能核对结果引用和原文、提出其他解释并给出区分方法的质疑才会传给主模型。若仅行首标签冒号后的空格数不同，整行能唯一匹配时会恢复原文。主模型仍须核验解释。可按工作语言配置 `exclusionReviewSignals`，设为空数组可关闭此项检查。`exclusionReviewPairs` 和 `exclusionReviewChars` 分别限制结果数量和每条摘录的字符数。
 
 Host patch 挂载领域服务和专用 provider。bundle 向 `agent-preset-registry` 注册声明式安全 preset，Web patch 将其设为默认值。安全 preset 包含原生文件读取、写入、编辑和搜索，Windows 上的 PowerShell 或 POSIX 上的 Bash，以及 jobs、goal、todo、安全方法、网页检索和 compaction。协调者与采集角色可在继承的 DSH 权限下运行工作区脚本；研究和复核角色保持仅访问证据的权限。委派先组合父级 preset，再应用子角色过滤。默认 profile 和 agent-loop 保持不变。不发布 invariant companion，因为此包拥有可撤销的组合注册，业务状态由领域服务持有。
 

@@ -1716,11 +1716,12 @@ describe('headless recorded-session snapshots', () => {
             if (scenario.name === 'research-interpretation') {
               const events = parseSessionLog(actualLogs[0]!.content)
               expect(events.filter(event => event.type === 'helper/policy')).toMatchObject([
-                { data: { mode: 'normal', reviewMethod: 'local' } }, { data: { mode: 'normal', reviewMethod: 'combined' } },
+                { data: { mode: 'proactive', reviewMethod: 'local' } }, { data: { mode: 'proactive', reviewMethod: 'combined' } },
               ])
               const results = events.flatMap(event => event.type === 'tool/result' ? [event.data.message] : [])
               expect(results.map(result => [result.toolCallId, result.isError])).toEqual([
                 ['source', false], ['measure', false], ['dependent', true], ['check-full', false], ['count-rows', false],
+                ['retry-1', false], ['retry-2', false], ['retry-3', false],
               ])
               expect(JSON.stringify(results[2])).toContain('check-required')
               expect(JSON.stringify(results[2])).not.toContain('dependent exclusion must remain paused')
@@ -1734,7 +1735,15 @@ describe('headless recorded-session snapshots', () => {
                 }))))
               expect(events.slice(counted + 1).some(event => event.type === 'assistant/message')).toBe(true)
               const review = events.filter(event => event.type === 'helper/auto-start')
-              expect(review).toHaveLength(1)
+              expect(review).toHaveLength(2)
+              expect(review[1]?.data.reasoningEffort).toBe('low')
+              const repeated = review[1]?.data.question.context
+              if (typeof repeated !== 'string') throw new Error('Missing Advisor observations')
+              expect(JSON.parse(repeated).observations).toHaveLength(2)
+              expect(repeated).not.toContain('workdir')
+              const advice = events.filter(event => event.type === 'user/message' && event.data.source.kind === 'helper-automatic')
+              expect(advice).toHaveLength(1)
+              expect(JSON.stringify(advice[0])).toContain('The row count alone cannot establish parity.')
               expect(JSON.stringify(review[0])).toContain('The sampled rows point towards retaining only even entries')
               expect(JSON.stringify(review[0])).toContain('print([2,4,6])')
               const reviewContext = review[0]?.data.question.context
@@ -1742,8 +1751,10 @@ describe('headless recorded-session snapshots', () => {
               expect(JSON.parse(reviewContext)).toMatchObject({
                 producer: { invocation: { interpreterOptions: ['-X', 'utf8'] } },
               })
-              expect(events.filter(event => event.type === 'helper/auto-end')).toMatchObject([{ data: { status: 'completed' } }])
-              expect(actualLogs).toHaveLength(2)
+              expect(events.filter(event => event.type === 'helper/auto-end')).toMatchObject([
+                { data: { status: 'completed' } }, { data: { status: 'completed' } },
+              ])
+              expect(actualLogs).toHaveLength(3)
               const childHeaders = parseSessionLog(actualLogs[1]!.content).filter(event => event.type === 'request/header')
               expect(childHeaders).toHaveLength(1)
               expect(childHeaders.every(event => event.data.header.tools === undefined)).toBe(true)

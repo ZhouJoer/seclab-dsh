@@ -334,7 +334,7 @@ Cookie、Bearer、Basic 和表单/JSON 登录身份保存在 Host credentials �
 
 角色工具筛选处理继承的工具，包括全局工具和预设工具。`advisor` 等会话专属工具保留在所属作用域中；执行守卫对每次工具调用检查角色能力集，包括这些会话专属工具。
 
-仅限 Host 的 `securityWorkbench.getAnalysisPhase(agent)` 同步读取当前权限，返回 `exploring`、`closing` 或 `finalizing`，即时反映实际累计用量及保存成功状态。计量只保存在当前进程中；重载插件或释放 Agent 会清空计量，不从 Session 日志重建。
+仅限 Host 的 `securityWorkbench.getAnalysisPhase(agent)` 根据已累计的用量和保存成功状态同步读取当前阶段，返回 `exploring`、`closing` 或 `finalizing`。`getStalledReviewCount(agent)` 从首次复查建立基准后，统计待验收项或未完成检查点连续多少次定期复查没有进展。取得新进展、保存记录、新增比较、复查时有后台工作或正在恢复上下文都会重置计数。两项状态都只保存在当前进程中，重载插件或释放 Agent 时清空。
 
 Host 集成通过 `securityWorkbench.saveAnalysisCheckpoint` 保存进展，并传入所属的已记录工具调用 ID 和调用者信号。它执行协调者命令校验并返回已提交回执；既不授予操作者权限，也不宣告任务完成。
 

@@ -43,6 +43,7 @@ class AnalysisPhaseFixture extends Service {
   constructor(ctx: Context) { super(ctx, 'securityWorkbench') }
   view() { return { records: this.sourceRecords } }
   getAnalysisPhase() { return this.phase }
+  getStalledReviewCount() { return 0 }
   async saveAnalysisCheckpoint(_agent: Agent, checkpoint: Checkpoint, _callId: string, signal: AbortSignal) {
     signal.throwIfAborted()
     if (!this.persist) throw new Error('Missing fixture persistence owner')

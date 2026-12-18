@@ -15,7 +15,10 @@ const commands = new Map([
 class FixtureWorkbench extends Service {
   constructor(ctx) { super(ctx, 'securityWorkbench') }
   getAnalysisPhase() { return 'exploring' }
-  async view() { return { revision: 0, records: [] } }
+  getStalledReviewCount() { return 0 }
+  async view() { return { revision: 0, records: [
+    { kind: 'engagement', value: { objective: 'Determine whether every row in the dataset is even.' } },
+  ] } }
 }
 
 /** Register deterministic inputs; no command is passed to an operating-system shell. */

@@ -47,6 +47,8 @@ class AnalysisPhaseFixture extends Service {
   objective = 'Count odd and even values in the complete supplied dataset.'
   constructor(ctx: Context) { super(ctx, 'securityWorkbench') }
   getAnalysisPhase() { return this.phase }
+  stalledReviews = 0
+  getStalledReviewCount() { return this.stalledReviews }
   prepareAnalysisDelivery(_agent: Agent, message: UserMessage) {
     if (this.phase === 'exploring' || this.deliveryGrants.length) return false
     this.deliveryGrants.push(message)
@@ -1301,17 +1303,20 @@ describe('exclusion review across observations', () => {
     expect(checkQuote('Sample 3:          missing data', 'Sample 3: missing data', 24).status).toBe('unreviewed')
   })
 
-  it.each(['grounded', 'invented', 'abstain'] as const)('checks a proposed exclusion against pre-claim results: %s', async (mode) => {
+  it.each(['grounded', 'fenced', 'invented', 'abstain', 'extra'] as const)('checks a proposed exclusion against pre-claim results: %s', async (mode) => {
+    const supported = mode === 'grounded' || mode === 'fenced'
     let f: Fixture
     f = await setup([...baseSteps(),
       toolCallResponse('next-branch', 'read_data', {}, 'An odd value is impossible. I will focus on even values.'),
       () => {
         const source = executedResult(f, 'raw')
-        return textResponse(JSON.stringify(mode === 'abstain' ? { decision: 'abstain' } : {
-          decision: 'challenge', ref: 'r' + source.seq, quote: mode === 'grounded' ? 'excludedRows=unknown' : 'excludedRows=4',
+        const answer = JSON.stringify(mode === 'abstain' ? { decision: 'abstain' } : {
+          decision: 'challenge', ref: 'r' + source.seq, quote: mode === 'invented' ? 'excludedRows=4' : 'excludedRows=unknown',
           gap: 'The sample does not cover the omitted rows.', alternative: 'An omitted row could be odd.',
           test: 'Compare excluded rows with the sampled population.',
-        }))
+        })
+        if (mode === 'grounded' || mode === 'abstain') return textResponse(answer)
+        return textResponse('```json\n' + answer + '\n```' + (mode === 'extra' ? '\nAnother decision.' : ''))
       },
       toolCallResponse('test-scope', 'read_data', { attempt: 2 }, 'Can we rule out an odd row?'),
       textResponse('Only the three rows have been checked.')],
@@ -1326,8 +1331,8 @@ describe('exclusion review across observations', () => {
     expect(question).not.toContain('r' + executedResult(f, 'next-branch').seq + '\\"')
     const notices = f.agent.session.snapshotEvents().filter(event => event.type === 'user/message'
       && event.data.source.kind === 'helper-checkpoint' && event.data.source.summary === 'Contrary evidence for an exclusion')
-    expect(notices).toHaveLength(mode === 'grounded' ? 1 : 0)
-    if (mode === 'grounded') {
+    expect(notices).toHaveLength(supported ? 1 : 0)
+    if (supported) {
       expect(JSON.stringify(notices)).toContain('An omitted row could be odd.')
       const parent = f.adapter.requests.filter(item => item.model === 'main')
       expect(JSON.stringify(parent.at(-2)?.messages)).toContain('Compare excluded rows')
@@ -1342,6 +1347,152 @@ describe('exclusion review across observations', () => {
     }, mode === 'disabled' || mode === 'budget' ? 'model' : mode, 'security')
     f.start(); await f.agent.whenIdle()
     expect(calls(f)).toEqual([])
+  })
+})
+
+describe('proactive Advisor on stalled steps', () => {
+  const repeat = (id: string, attempt?: number) => toolCallResponse(id, 'evaluate', attempt === undefined ? {} : { attempt })
+  const cycle = (id = '') => [repeat(id + 'second', 1), repeat(id + 'again-1'), repeat(id + 'again-2', 1), repeat(id + 'again-3')]
+  const stalled = () => [...baseSteps(), ...cycle()]
+  async function fixture(script: Parameters<typeof setup>[0], overrides: Record<string, unknown> = {},
+    method: Parameters<typeof setup>[2] = 'model', preset?: 'security') {
+    const f = await setup(script, { advisorMinOutputTokens: 1, ...overrides }, method, preset)
+    f.hooks.onCheck = (attempt) => { f.hooks.evaluation = attempt ? 'EXECUTED_CHECK: 5 total rows' : 'EXECUTED_CHECK: 3 sampled rows' }
+    return f
+  }
+  const advice = 'Check whether the sample covers every batch.'
+  const notices = (f: Fixture) => f.agent.session.snapshotEvents()
+    .filter(e => e.type === 'user/message' && e.data.source.kind === 'helper-automatic')
+
+  it('rejects a stall threshold larger than the observation window at load', async () => {
+    await expect(ProfileReview.apply(new Context(), ProfileReview.Config({ advisorWindowSteps: 2, advisorStallSteps: 3 })))
+      .rejects.toThrow('advisorStallSteps must not exceed advisorWindowSteps')
+  })
+
+  it('does not count cached input or a rebuilt prompt toward the output threshold', async () => {
+    const steps = stalled().map(step => step.map(chunk => chunk.type === 'usage'
+      ? { ...chunk, usage: { inputTokens: 90000, cacheReadTokens: 200000, outputTokens: 5 } } : chunk))
+    const f = await fixture([...steps, textResponse('Continue.')], { advisorMinOutputTokens: 31 })
+    f.analysisPhase.stalledReviews = 2
+    f.start(); await f.agent.whenIdle()
+    expect(stopReasons(f)).toEqual(['completed'])
+    expect(calls(f)).toHaveLength(0)
+  })
+
+  it('counts neither duplicate calls in the same batch nor retries batched with a new result as a stalled step', async () => {
+    const steps = [...baseSteps(), repeat('second', 1), toolBatch([
+      { id: 'first-retry', name: 'evaluate', arguments: {} },
+      { id: 'second-retry', name: 'evaluate', arguments: { attempt: 1 } },
+    ]), repeat('repeat', 1), toolBatch([
+      { id: 'third-retry', name: 'evaluate', arguments: {} },
+      { id: 'fresh', name: 'evaluate', arguments: { attempt: 2 } },
+    ])]
+    const f = await fixture([...steps, textResponse('Continue.')])
+    f.start(); await f.agent.whenIdle()
+    expect(stopReasons(f)).toEqual(['completed'])
+    expect(calls(f)).toHaveLength(0)
+  })
+
+  it('consults the saved Advisor once without public commentary and restores that decision from logged starts', async () => {
+    const f = await fixture([...stalled(), textResponse(advice), ...cycle('after-'), repeat('again-4', 1), textResponse('I will check.')],
+      {}, 'local', 'security')
+    f.start(); await f.agent.whenIdle()
+    expect(stopReasons(f)).toEqual(['completed'])
+    expect(calls(f)).toMatchObject([{ model: 'manual-large', reasoningEffort: 'max', status: 'completed' }])
+    const child = f.adapter.requests.find(request => request.model === 'manual-large')
+    expect(JSON.stringify(child?.messages)).toContain('EXECUTED_CHECK')
+    expect(JSON.stringify(child?.messages)).toContain(f.analysisPhase.objective)
+    expect(JSON.stringify(child?.messages)).not.toContain('USER_TASK_CANARY')
+    expect(f.adapter.requests.some(request => request.model === 'main' && JSON.stringify(request.messages).includes(advice))).toBe(true)
+    expect(notices(f)).toHaveLength(1)
+    const events = f.agent.session.snapshotEvents()
+    const definition = Review.projection(ProfileReview.Config({ checkTools: ['evaluate'] }))
+    const cut = events.findIndex(e => e.type === 'helper/auto-start') + 1
+    const prefix = events.slice(0, cut).reduce((s, e) => definition.apply(s, e), definition.init())
+    expect(prefix).toMatchObject({ advisorStarted: true, calls: 1, premiseReviews: 0, advisorOutputTokens: 30 })
+    const restored = definition.stateSchema.parse(JSON.parse(JSON.stringify(prefix)))
+    const full = events.reduce((s, e) => definition.apply(s, e), definition.init())
+    expect(events.slice(cut).reduce((s, e) => definition.apply(s, e), restored)).toEqual(full)
+    expect(full.advisorStarted).toBe(true)
+  })
+
+  it('shares the quota and resets for a new user request', async () => {
+    const round = (id: string) => [toolCallResponse(id + '-raw', 'read_data', {}), repeat(id + '-check'), ...cycle(id),
+      textResponse(advice), textResponse('A check is still needed.')]
+    const f = await fixture([...round('a'), ...round('b')], { maxPerTurn: 1, advisorMinOutputTokens: 30 })
+    f.start(); await f.agent.whenIdle()
+    f.start(); await f.agent.whenIdle()
+    expect(stopReasons(f)).toEqual(['completed', 'completed'])
+    expect(calls(f).map(call => call.model)).toEqual(['manual-large', 'manual-large'])
+    expect(notices(f)).toHaveLength(2)
+  })
+
+  it.each([0, 1, 2])('checks %i consecutive stalled reviews before escalating different successful attempts', async (reviews) => {
+    const expected = reviews === 2
+    const f = await fixture([...baseSteps(), repeat('second', 1), repeat('third', 2),
+      ...expected ? [textResponse(advice)] : [], textResponse('Continue independently.')])
+    f.analysisPhase.stalledReviews = reviews
+    f.start(); await f.agent.whenIdle()
+    expect(stopReasons(f)).toEqual(['completed'])
+    expect(calls(f)).toHaveLength(Number(expected))
+    expect(notices(f)).toHaveLength(Number(expected))
+  })
+
+  it.each(['normal', 'off', 'closing', 'fresh', 'no-source', 'no-objective', 'failed', 'one-check', 'same-output',
+    'oversize', 'truncated', 'budget', 'window', 'manual', 'disabled-during-read'])(
+    'skips automatic spending for %s', async (mode) => {
+      const steps = mode === 'no-source' ? [repeat('check')] : baseSteps()
+      if (mode === 'manual') steps.push(toolCallResponse('manual', 'advisor', { reason: 'Stuck', question: 'What is missing?' }), textResponse(advice))
+      if (mode === 'fresh' || mode === 'one-check')
+        steps.push(...[1, 2, 3, 4].map(i => repeat('test-' + i, mode === 'fresh' ? i : undefined)))
+      else steps.push(...cycle())
+      const f = await fixture([...steps, textResponse('Continue independently.')], {
+        ...mode === 'oversize' ? { maxRequestBytes: 2000 } : {},
+        ...mode === 'budget' ? { maxTokensPerTurn: 10 } : {}, ...mode === 'window' ? { advisorWindowSteps: 3 } : {},
+      })
+      if (mode === 'normal' || mode === 'off') f.agent.session.append('helper/policy', { enabled: mode === 'normal', mode: 'normal' })
+      if (mode === 'closing') f.analysisPhase.phase = 'closing'
+      if (mode === 'no-objective') f.analysisPhase.objective = ' '
+      if (mode === 'oversize') f.analysisPhase.objective = '界'.repeat(512)
+      if (mode === 'disabled-during-read') f.analysisPhase.beforeView = async () => {
+        f.agent.session.append('helper/policy', { enabled: false, mode: 'normal' })
+      }
+      if (['one-check', 'same-output', 'failed', 'truncated'].includes(mode)) f.analysisPhase.stalledReviews = 2
+      if (mode === 'same-output') f.hooks.onCheck = () => {}
+      if (mode === 'failed' || mode === 'truncated') {
+        const evaluate = f.hooks.onCheck
+        f.hooks.onCheck = (attempt) => {
+          evaluate(attempt)
+          if (attempt) f.hooks.execution = mode === 'failed' ? { exitCode: 1 } : { stderr: { text: '', truncated: true } }
+        }
+      }
+      f.start(); await f.agent.whenIdle()
+      expect(stopReasons(f)).toEqual(['completed'])
+      expect(calls(f)).toHaveLength(mode === 'manual' ? 1 : 0)
+      expect(notices(f)).toHaveLength(0)
+    })
+
+  it('delivers a single failure notice and continues after an empty Advisor reply', async () => {
+    const f = await fixture([...stalled(), textResponse(' '), repeat('still-stuck'), textResponse('Keep the limitation.')])
+    f.start(); await f.agent.whenIdle()
+    expect(stopReasons(f)).toEqual(['completed'])
+    expect(calls(f)).toMatchObject([{ status: 'error' }])
+    expect(notices(f)).toHaveLength(1)
+    expect(JSON.stringify(notices(f))).toContain('No usable Advisor response')
+  })
+
+  it.each(['mode', 'steering', 'cancel', 'dispose'])('discards automatic advice after %s', async (mode) => {
+    const f = await fixture([...stalled(), 'hang-slow', textResponse('Continue.'), textResponse('Follow the new request.')])
+    const started = reviewStarted(f)
+    f.start(); await started
+    if (mode === 'mode') f.agent.session.append('helper/policy', { enabled: true, mode: 'normal' })
+    if (mode === 'steering') f.agent.steer(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Stop checking.' }] }))
+    if (mode === 'cancel') f.agent.cancel({ kind: 'user' })
+    if (mode === 'dispose') await projectionFor(f).entry.fiber!.dispose()
+    await f.agent.whenIdle()
+    expect(calls(f)).toMatchObject([{ status: 'aborted' }])
+    expect(notices(f)).toHaveLength(0)
+    expect(f.ctx.agents.list()).toHaveLength(1)
   })
 })
 

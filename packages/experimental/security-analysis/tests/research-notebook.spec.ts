@@ -313,6 +313,35 @@ it('keeps pending review ahead of delivery when the affected result falls outsid
   expect(text).not.toContain('earlier')
 })
 
+it('counts only scheduled idle reviews of a recorded pending objective and clears the count on a save', () => {
+  const records = [project]
+  const review = new ProjectReview(brandString<EngagementId>('catalogue'), SessionId('reader'), {
+    view: () => ({ revision: records.length, records }),
+  })
+  const batch = { scheduled: true, busy: false, restoring: false }
+  review.afterBatch(batch)
+  review.afterBatch(batch)
+  expect(review.stalledReviews).toBe(0)
+  records.push(recordSchema.parse({ kind: 'checkpoint', value: {
+    id: 'imprint', title: 'Imprint', engagementId: 'catalogue', phase: 'assessment', reason: 'Read a page',
+    summary: 'Tentative date', next: 'Check the cover', evidenceIds: [], findings: [], createdAt: 1, updatedAt: 1,
+  } }))
+  review.changed('checkpoint')
+  review.afterBatch(batch)
+  review.afterBatch({ ...batch, scheduled: false })
+  review.afterBatch(batch)
+  expect(review.stalledReviews).toBe(2)
+  review.afterBatch({ ...batch, busy: true })
+  expect(review.stalledReviews).toBe(0)
+  review.afterBatch(batch)
+  review.afterBatch({ ...batch, restoring: true })
+  expect(review.stalledReviews).toBe(0)
+  review.afterBatch(batch)
+  expect(review.stalledReviews).toBe(1)
+  review.changed('update')
+  expect(review.stalledReviews).toBe(0)
+})
+
 it('keeps a checkpoint citation warning when the same batch also changes the notebook', () => {
   const checkpoint = recordSchema.parse({ kind: 'checkpoint', value: {
     id: 'imprint', title: 'Imprint', engagementId: 'catalogue', phase: 'assessment', reason: 'Read a page',

@@ -3673,6 +3673,25 @@ it.each(['measurements', 'notes only', 'notes on retry'])('restores the quoted s
   }
 })
 
+it('reports consecutive idle reviews to the coordinator and starts a new request at zero', async () => {
+  const { ctx, agent, controller, model } = await load(false, 0, { skills: true, analysisReviewSteps: 1, analysisRecallEntries: 0 })
+  await operator(controller, agent)({ kind: 'create', title: 'Printed index', objective: 'Count pages', environmentIds: ['local'], maxAttempts: 1 })
+  const inspect = { name: 'security_scope', args: {} }
+  model.nativeCalls = [readingTool(agent, 'Page 1'), { name: 'security_checkpoint', args: {
+    phase: 'recon', title: 'Index', reason: 'Read the index', summary: 'First page only', next: 'Check the last page',
+    observations: [{ callId: 'native-1', quote: 'Page 1', scope: 'Index', unknown: 'Total pages' }], evidenceIds: [], findingIds: [],
+  } }, inspect, inspect]
+  const counts: number[] = []
+  model.beforeResponse = async () => { counts.push(ctx.securityWorkbench.getStalledReviewCount(agent)) }
+  agent.followup(webPrompt('Count the pages.'))
+  await agent.whenIdle()
+  expect(agent.session.snapshotEvents().filter(event => event.type === 'tool/result' && event.data.message.isError)).toEqual([])
+  expect(counts).toEqual([0, 0, 0, 1, 2])
+  agent.followup(webPrompt('Stop counting and summarize.'))
+  await agent.whenIdle()
+  expect(counts.at(-1)).toBe(0)
+})
+
 it('keeps routine saves silent and restores only the latest scope on compaction', async () => {
   const { ctx, agent, controller, model } = await load(false, 0, { skills: true, analysisReviewSteps: 1, analysisRecallEntries: 0 })
   await operator(controller, agent)({ kind: 'create', title: 'Printed index', objective: 'Count pages', environmentIds: ['local'], maxAttempts: 1 })

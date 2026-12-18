@@ -1530,6 +1530,11 @@ export default class SecurityWorkbench extends TypertRemoteService {
    * resets it before tool assembly.
    */
   getAnalysisPhase(agent: Agent): AnalysisPhase { return this.analysisBudget.phase(agent) }
+  /** Read the coordinator's current run of scheduled reviews without recorded progress.
+   * @param agent Live Session owner.
+   * @returns Zero without a pending objective or after progress, background work at review time or a reload.
+   */
+  getStalledReviewCount(agent: Agent): number { return this.analysisBudget.stalledReviews(agent) }
   /** Reserve one text-only delivery continuation for a closed analysis without resetting its research budget.
    * @param agent - Live Session owner whose current user request needs a corrected delivery.
    * @param message - Plugin-authored notice passed unchanged to followup after this method succeeds.

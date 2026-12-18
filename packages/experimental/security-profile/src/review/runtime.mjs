@@ -20,6 +20,7 @@ import { reportFileConflict } from './report-file.mjs'
 import { reportAcceptance } from './report-status.mjs'
 import { AUTOMATIC_EXPERIMENT_REASON, automaticExperimentPacket, automaticExperimentOwnership, automaticExperimentReviewFromSession, automaticExperimentConcernFromSession, automaticExperimentCheckFromSession } from './automatic-experiment.mjs'
 import { EXCLUSION_REASON, EXCLUSION_QUESTION, exclusionPacket, parseExclusionReview } from './exclusion.mjs'
+import { STALL_REASON, stalledEvidence, stalledQuestion } from './proactive-advisor.mjs'
 import { INTERPRETATION_REASON, interpretationPacket, interpretationOwnership, interpretationReviewFromSession, interpretationConcernFromSession, interpretationCheckFromSession } from './experiment-interpretation.mjs'
 
 export const inject = ['agents', 'llm', 'tools', 'systemPrompt', 'helper', 'sessionProjections', 'securityWorkbench']
@@ -40,6 +41,8 @@ export const reviewOptions = {
   recoveryEnabled: Schema.boolean(), recoveryReasoningEffort: Schema.string().default('high'),
   recoveryMaxTokens: Schema.number().default(16384), minConsultationIntervalMs: Schema.number().default(60000),
   maxPerTurn: Schema.number().default(4), maxPremiseReviewsPerTurn: Schema.number().default(2), maxTokensPerTurn: Schema.number().default(400000),
+  advisorWindowSteps: Schema.number().default(8), advisorStallSteps: Schema.number().default(3), advisorStallReviews: Schema.number().default(2),
+  advisorExcerptChars: Schema.number().default(512), advisorMinOutputTokens: Schema.number().default(32768),
   overheadReserveTokens: Schema.number().default(4096), maxEvidencePairs: Schema.number().default(16),
   sourceReferenceMaxBytes: Schema.number().default(512),
   maxArgumentChars: Schema.number().default(2500), maxResultChars: Schema.number().default(6000),
@@ -75,6 +78,8 @@ const configSchema = z.object({
   reasoningEffort: z.string(), maxTokens: positive, recoveryEnabled: z.boolean().optional(), recoveryReasoningEffort: z.string(),
   recoveryMaxTokens: positive, minConsultationIntervalMs: z.number().int().nonnegative(),
   maxPerTurn: positive, maxPremiseReviewsPerTurn: positive, maxTokensPerTurn: positive, overheadReserveTokens: positive,
+  advisorWindowSteps: positive, advisorStallSteps: positive.min(2), advisorStallReviews: positive.min(2),
+  advisorExcerptChars: positive.min(100), advisorMinOutputTokens: positive,
   maxEvidencePairs: positive, maxArgumentChars: positive.min(100), maxResultChars: positive.min(100),
   sourceReferenceMaxBytes: positive.min(128), combinedAutomaticReviews: z.number().int().nonnegative(),
   maxRequestBytes: positive.min(2000), timeoutMs: positive.max(2147483647),
@@ -93,7 +98,8 @@ const configSchema = z.object({
   automaticExperimentSourceTools: z.array(z.string().min(1)).min(1), automaticExperimentSourceOperations: z.array(z.string().min(1)).min(1),
   adoptionTools: z.array(z.string().min(1)),
   checkTools: z.array(z.string().min(1)).min(1), excludedTools: z.array(z.string()),
-}).strict().refine(config => Boolean(config.provider) === Boolean(config.model),
+}).strict().refine(config => config.advisorStallSteps <= config.advisorWindowSteps,
+  'advisorStallSteps must not exceed advisorWindowSteps.').refine(config => Boolean(config.provider) === Boolean(config.model),
   'Set both provider and model for review or leave both empty to use the task model.')
 const hash = value => createHash('sha256').update(value).digest('hex')
 const text = content => content.filter(block => block.type === 'text').map(block => block.text).join('\n')
@@ -137,15 +143,16 @@ export function executionFacts(value) {
   return { status: issues.length ? 'unavailable' : 'completed', issues, exitCode: result.exitCode, signal: result.signal,
     timedOut: result.timedOut, aborted: result.aborted, stdoutTruncated: result.stdout.truncated, stderrTruncated: result.stderr.truncated }
 }
-const pairSchema = z.object({ callId: z.string(), callSeq: z.number(), name: z.string(), arguments: fieldSchema,
+const pairSchema = z.object({ callId: z.string(), callSeq: z.number(), step: z.string(), name: z.string(), arguments: fieldSchema,
   resultSeq: z.number().optional(), result: fieldSchema.optional(), isError: z.boolean().optional(), nonTextBlocks: z.number().optional(),
   contentSha256: z.string().optional(), execution: executionSchema.optional(),
   pendingReceipt: z.object({ contentSha256: z.string(), execution: executionSchema }).optional() })
 const stateSchema = z.object({ turn: z.number(), budgetTurn: z.number(), sinceSeq: z.number(), evidence: z.array(pairSchema),
+  advisorStarted: z.boolean(), advisorOutputTokens: z.number(), statement: z.string(),
   calls: z.number(), premiseReviews: z.number(), automaticReviews: z.number(), spentTokens: z.number(), unknownUsage: z.number(), reservations: z.record(z.string(), z.number()),
   lastConsultationSeq: z.number(), lastConsultationAt: z.number(), usedChecks: z.array(z.string()) })
 const initial = () => ({ turn: 0, budgetTurn: 0, sinceSeq: -1, evidence: [], calls: 0, premiseReviews: 0, automaticReviews: 0, spentTokens: 0, unknownUsage: 0,
-  reservations: {}, lastConsultationSeq: -1, lastConsultationAt: 0, usedChecks: [] })
+  advisorStarted: false, advisorOutputTokens: 0, statement: '', reservations: {}, lastConsultationSeq: -1, lastConsultationAt: 0, usedChecks: [] })
 const consultationId = event => event.data.consultationId ?? event.data.callId
 const premiseReasons = [REASON, ADOPTION_REASON, AUTOMATIC_EXPERIMENT_REASON, INTERPRETATION_REASON, EXCLUSION_REASON]
 const selectedCheckSchema = z.object({ pairs: z.array(z.object({ toolName: z.string(), rawArgumentsText: z.string(),
@@ -165,7 +172,7 @@ const selectedChecks = (event, config) => {
 /** Replay execution facts, all Helper consultations, and conservative admission costs. */
 export function projection(config) {
   const excluded = new Set([...defaultExcluded, ...config.excludedTools])
-  return { key: KEY, stateVersion: 7, stateSchema, init: initial, apply(state, event) {
+  return { key: KEY, stateVersion: 8, stateSchema, init: initial, apply(state, event) {
     const receipt = readReceipt(event)
     if (receipt) {
       const { contentSha256, execution } = receipt
@@ -179,13 +186,20 @@ export function projection(config) {
       case 'turn/start': return { ...state, turn: event.data.turn }
       case 'user/message': {
         if (event.data.source.kind === 'user') return { ...state, sinceSeq: event.seq, evidence: [], usedChecks: [], budgetTurn: state.turn,
+          advisorStarted: false, advisorOutputTokens: 0, statement: '',
           ...state.turn === state.budgetTurn ? {} : { calls: 0, premiseReviews: 0, automaticReviews: 0, spentTokens: 0, unknownUsage: 0, reservations: {} } }
         return state
+      }
+      case 'assistant/message': {
+        if (event.data.interrupted || state.advisorStarted) return state
+        const statement = text(event.data.message.content).trim()
+        return { ...state, advisorOutputTokens: state.advisorOutputTokens + (event.data.usage?.outputTokens ?? 0),
+          statement: statement ? Buffer.from(statement.slice(0, config.advisorExcerptChars)).toString() : state.statement }
       }
       case 'tool/call': {
         const { name: tool, callId, arguments: args } = event.data
         if (excluded.has(tool)) return state
-        return { ...state, evidence: [...state.evidence, { callId, callSeq: event.seq, name: tool,
+        return { ...state, evidence: [...state.evidence, { callId, callSeq: event.seq, step: event.data.turn + '/' + event.data.step, name: tool,
           arguments: field(args, config.maxArgumentChars) }].slice(-config.maxEvidencePairs) }
       }
       case 'tool/result': {
@@ -208,6 +222,7 @@ export function projection(config) {
         const automatic = premise && [INTERPRETATION_REASON, AUTOMATIC_EXPERIMENT_REASON]
           .some(prefix => event.data.question.reason.startsWith(prefix))
         return { ...state, calls: state.calls + 1, lastConsultationSeq: event.seq, lastConsultationAt: event.data.startedAt,
+          advisorStarted: state.advisorStarted || event.type === 'helper/start' || event.data.question.reason === STALL_REASON,
           premiseReviews: state.premiseReviews + Number(premise),
           automaticReviews: state.automaticReviews + Number(automatic),
           usedChecks: [...new Set([...state.usedChecks, ...state.evidence.filter(pair => pair.result !== undefined
@@ -344,18 +359,18 @@ export async function installReview(ctx, input, matches) {
     return reportFileConflict(exec, reportAcceptance(exec.agent.session))
   })
   const available = agent => localAvailable(agent) && ctx.securityWorkbench.getAnalysisPhase(agent) === 'exploring'
-  const manualAdmission = exec => {
-    if (!available(exec.agent)) return 'The task is closing, cancelled, or superseded by user input. Do not start a consultation.'
-    const state = progress.stateOf(exec.agent.session)
+  const advisorAdmission = (agent, args) => {
+    if (!available(agent)) return 'The task is closing, cancelled, or superseded by user input. Do not start a consultation.'
+    const state = progress.stateOf(agent.session)
     if (!state) throw new Error('premise-check requires its session projection')
-    const usable = durableEvidence(exec.agent.session, state, config).filter(pair => issues(pair).length === 0)
+    const usable = durableEvidence(agent.session, state, config).filter(pair => issues(pair).length === 0)
     if (!usable.some(pair => !config.checkTools.includes(pair.name))) return 'Read original evidence and execute a discriminating check before consulting. Use premise_check inspect to obtain references.'
     const checks = usable.filter(pair => config.checkTools.includes(pair.name) && pair.execution?.status === 'completed')
     if (!checks.some(pair => pair.resultSeq > state.lastConsultationSeq && !state.usedChecks.includes(fingerprint(pair))))
       return 'No new completed check is available since the previous consultation. Use premise_check and repair failed, background, truncated or unconfirmed executions first.'
     if (Date.now() - state.lastConsultationAt < config.minConsultationIntervalMs) return 'The shared manual/automatic consultation interval has not elapsed. Continue local verification.'
-    if (busy(exec.agent)) return 'Another consultation is still running. Wait for its recorded result.'
-    if (exceedsBudget(state, reservation(JSON.stringify(exec.arguments), config), reserveHandoff(exec.agent)))
+    if (busy(agent)) return 'Another consultation is still running. Wait for its recorded result.'
+    if (exceedsBudget(state, reservation(JSON.stringify(args), config), reserveHandoff(agent)))
       return 'The consultation count or conservative token budget is exhausted for this user request. Keep the unresolved premise explicit.'
   }
   ctx.on('tools/execute', async (exec, next) => {
@@ -450,11 +465,50 @@ export async function installReview(ctx, input, matches) {
     try { return await completion.promise }
     finally { clearTimeout(timer); active.delete(agent.id) }
   }
-  ctx.on('agent/pre-step', async ({ agent, step, signal }, next) => {
+  const proactive = agent => {
+    const policy = ctx.helper.state(agent)
+    return policy.enabled && policy.mode === 'proactive'
+  }
+  const consultOnStall = async (agent, signal, question) => {
+    const consultationId = randomUUID()
+    let content
+    let summary
+    try {
+      const advice = await runAdvisor(agent, signal, scoped =>
+        ctx.helper.consultAutomatically(question, agent, scoped, consultationId))
+      summary = 'Automatic Advisor consultation'
+      content = 'The Advisor reviewed repeated attempts. Treat this as unverified advice. Check the proposed explanation independently.\n'
+        + field(advice, config.maxResultChars).text
+    } catch (error) {
+      signal.throwIfAborted()
+      if (!(error instanceof AutomaticConsultationFailure)
+        && !(error instanceof HarnessError && error.code === 'PREMISE_CHECK_CANCELLED')) throw error
+      summary = 'Automatic Advisor consultation failed'
+      content = 'No usable Advisor response was delivered. Continue with existing evidence and keep unresolved assumptions explicit.'
+    }
+    if (!available(agent) || !proactive(agent) || signal.aborted) return
+    return createUserMessage({ source: { kind: 'helper-automatic', consultationId, form: 'notice', summary },
+      content: [{ type: 'text', text: content }] })
+  }
+  ctx.on('agent/pre-step', async ({ agent, turn, step, signal }, next) => {
     const decision = await next()
-    if (step === 1 || decision.kind === 'reject' || signal.aborted || !available(agent) || reviewMethod(agent) !== 'model'
+    if (step === 1 || decision.kind === 'reject' || signal.aborted || !available(agent)
       || decision.messages.some(message => message.source.kind === 'user')) return decision
-    const packet = exclusionPacket(agent.session, progress.stateOf(agent.session), config)
+    const state = progress.stateOf(agent.session)
+    const stall = proactive(agent) && state.evidence.at(-1)?.step === turn + '/' + (step - 1)
+      && stalledEvidence(state, config, ctx.securityWorkbench.getStalledReviewCount(agent))
+    if (stall) {
+      const view = await ctx.securityWorkbench.view(agent)
+      if (signal.aborted || !proactive(agent) || !available(agent) || state.sinceSeq !== progress.stateOf(agent.session).sinceSeq)
+        return decision
+      const question = stalledQuestion(stall, view, config)
+      if (question && !advisorAdmission(agent, question)) {
+        const advice = await consultOnStall(agent, signal, question)
+        return advice ? { ...decision, messages: [...decision.messages, advice] } : decision
+      }
+    }
+    if (reviewMethod(agent) !== 'model') return decision
+    const packet = exclusionPacket(agent.session, state, config)
     if (!packet) return decision
     const verdict = await independentReview(packet, EXCLUSION_QUESTION, parseExclusionReview, agent, signal)
     if (verdict.status !== 'challenged' || signal.aborted || !available(agent) || reviewMethod(agent) !== 'model'
@@ -667,25 +721,32 @@ export async function installReview(ctx, input, matches) {
   ctx.on('tools/pre-execute', async (exec, next) => {
     const decision = await next()
     if (exec.name !== 'advisor' || !exec.agent || !eligible(exec.agent) || decision.kind === 'deny' || decision.kind === 'cancel') return decision
-    const reason = manualAdmission(exec)
+    const reason = advisorAdmission(exec.agent, exec.arguments)
     return reason ? { kind: 'deny', reason: 'Advisor prerequisite: ' + reason } : decision
   }, { prepend: true })
   ctx.on('tools/execute', async (exec, next) => {
     if (exec.name !== 'advisor' || !exec.agent || !eligible(exec.agent)) return next()
     const agent = exec.agent
-    const reason = manualAdmission(exec)
+    const reason = advisorAdmission(agent, exec.arguments)
     if (reason) throw new HarnessError('Advisor prerequisite: ' + reason, 'PREMISE_CHECK_REQUIRED')
+    const original = exec.signal
+    try {
+      return await runAdvisor(agent, original, signal => {
+        exec.signal = signal
+        return next()
+      })
+    } finally { exec.signal = original }
+  }, { prepend: true })
+  async function runAdvisor(agent, signal, dispatch) {
     const controller = new AbortController()
-    const originalSignal = exec.signal
-    const combined = AbortSignal.any([originalSignal, lifetime.signal, controller.signal])
+    const combined = AbortSignal.any([signal, lifetime.signal, controller.signal])
     const completion = Promise.withResolvers()
     const operation = { agent, controller, promise: completion.promise, advisorMode: ctx.helper.state(agent).mode }
     const timeout = new HarnessError('Advisor timed out before delivering a final answer. Any intermediate observations remain unverified in the child history.', 'PREMISE_CHECK_CANCELLED')
     const timer = setTimeout(() => controller.abort(timeout), config.timeoutMs)
     active.set(agent.id, operation)
-    exec.signal = combined
     try {
-      const result = await next()
+      const result = await dispatch(combined)
       if (combined.aborted || !available(agent))
         throw new HarnessError('Advisor consultation was cancelled or superseded. Discard late advice.', 'PREMISE_CHECK_CANCELLED')
       return result
@@ -693,12 +754,11 @@ export async function installReview(ctx, input, matches) {
       if (combined.reason === timeout) throw timeout
       throw error
     } finally {
-      exec.signal = originalSignal
       clearTimeout(timer)
       active.delete(agent.id)
       completion.resolve()
     }
-  }, { prepend: true })
+  }
   ctx.on('tools/post-execute', async (exec, result, next) => {
     const decision = await next()
     if (!exec.agent || !eligible(exec.agent) || exec.parent !== undefined || decision.kind !== 'accept') return decision

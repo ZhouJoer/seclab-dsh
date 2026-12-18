@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.3.0-rc.2/proactive-advisor/guide.md
+/:
+  en: 6138aa09b49f94a4
+  zh: f99ff0bddc08789c
+/automatic-consultations-in-proactive-mode:
+  en: b8706e9cb0b6076a
+  zh: 99e916c832ac1d01
+/automatic-consultations-in-proactive-mode/change:
+  en: d77ffca756f25dca
+  zh: 51c3ffd047097230
+/automatic-consultations-in-proactive-mode/migration:
+  en: 806008e37d2909ee
+  zh: 0d06dc84fa39b2fd

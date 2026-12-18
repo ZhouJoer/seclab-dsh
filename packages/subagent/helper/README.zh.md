@@ -34,7 +34,7 @@ Codex 咨询通过 `subagent-codex/tool` 在父会话保存工具开始与完成
 
 注册任务复核插件后，符合条件的会话可以通过 `/review-method local|model|combined` 选择复核方式。新会话和没有选择记录的旧会话默认使用本地校验。独立模型复核关键前提和最终结论，组合方式由模型复核关键前提、本地校验最终结果。两者在 Advisor 关闭时也可能消耗模型额度。切换 Advisor 不改变复核方式。复核插件单独提供 API 路由和证据。`consultForReview` 禁用工具，要求当前任务有可用的复核插件且用户选择了包含模型的方式。
 
-API 咨询每次分析请求使用 `apiMaxTokens`（默认 32,768）。`apiRecoveryEnabled` 默认为 false；启用后，一次交付请求使用 `apiRecoveryReasoningEffort`（默认 `low`）与 `apiRecoveryMaxTokens`（默认 8,192）。两个档位都必须受到所选模型支持；不支持的恢复配置会在推理前失败。Codex 咨询不使用这些 API 设置。手动发起的只读 API 咨询受 `apiReadSteps`（12 步）和 `apiReadTimeMs`（900,000 毫秒）限制。在首次达到任一限制的步骤结束后，顾问失去工具访问权，下一步收到写入日志的提示，要求交付发现、矛盾和未决问题。进行中的请求仍由调用方控制超时。
+API 咨询每次分析请求使用 `apiMaxTokens`（默认 32,768）。`apiRecoveryEnabled` 默认为 false；启用后，一次交付请求使用 `apiRecoveryReasoningEffort`（默认 `low`）与 `apiRecoveryMaxTokens`（默认 8,192）。两个档位都必须受到所选模型支持；不支持的恢复配置会在推理前失败。Codex 咨询不使用这些 API 设置。使用已保存 API 设置的手动和自动只读咨询均受 `apiReadSteps`（12 步）和 `apiReadTimeMs`（900,000 毫秒）限制。在首次达到任一限制的步骤结束后，顾问失去工具访问权，下一步收到写入日志的提示，要求交付发现、矛盾和未决问题。进行中的请求仍由调用方控制超时。
 
 每次调用记录后端、所选／实际模型、档位、终态、耗时和已报告的 token 数。缺失用量保持缺失。Codex 累计通知替换此前总量，缓存输入从 DSH 未缓存输入计数中扣除。API 调用链接到完整子会话。统计来自完整投影，不依赖聊天分页；分支继承的调用不计入，恢复时未结束的调用标记为中断。
 

@@ -343,15 +343,22 @@ describe('Helper consultations', () => {
     expect(ctx.helper.state(parent).calls[0]?.status).toBe('error')
   })
 
-  it('finishes manual consultations from recorded evidence when the read allowance ends', async () => {
+  it.each(['manual', 'automatic'])('finishes %s consultations when the saved API read allowance ends', async (mode) => {
     const { ctx, parent, adapter, invoke } = await setup([
       toolCallResponse('read-one', 'read', {}), textResponse('The observation conflicts with the earlier assumption.'),
     ], true, 'high', 'api', 1)
     ctx.tools.register(defineContentToolFixture({ name: 'read', description: 'Read evidence', parameters: {},
       execute: async () => [{ type: 'text', text: 'observed evidence' }] }))
-    const result = await invoke()
-    expect(result.isError).not.toBe(true)
-    expect(result.content).toEqual([{ type: 'text', text: 'The observation conflicts with the earlier assumption.' }])
+    if (mode === 'automatic') {
+      await ctx.commands.execute(parent, '/advisor proactive', [], new AbortController().signal)
+      const advice = await ctx.helper.consultAutomatically({ reason: 'Repeated attempts', question: 'What is missing?' },
+        parent, new AbortController().signal, brandString<ConsultationId>('read-allowance'))
+      expect(advice).toBe('The observation conflicts with the earlier assumption.')
+    } else {
+      const result = await invoke()
+      expect(result.isError).not.toBe(true)
+      expect(result.content).toEqual([{ type: 'text', text: 'The observation conflicts with the earlier assumption.' }])
+    }
     expect(adapter.requests[0]?.tools?.map(tool => tool.name)).toContain('read')
     expect(adapter.requests[1]?.tools ?? []).toEqual([])
     expect(JSON.stringify(adapter.requests[1]?.messages)).toContain('observed evidence')

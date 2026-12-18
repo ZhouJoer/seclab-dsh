@@ -29,7 +29,7 @@
       name: '@deepseek-ai/dsh-helper'
       config:
         enabled: true
-        mode: normal
+        mode: proactive
         backend: api
         provider: deepseek-official
         model: deepseek-v4-flash
@@ -45,6 +45,7 @@
         recoveryEnabled: false
         maxPerTurn: 2
         minConsultationIntervalMs: 0
+        advisorMinOutputTokens: 400
         handoffReviewEnabled: false
         completionReviewEnabled: false
         adoptionReviewEnabled: false

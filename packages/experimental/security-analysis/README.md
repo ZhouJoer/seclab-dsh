@@ -334,7 +334,7 @@ Task and conversation archival is coordinated by `workspace-archive.ts`. Task st
 
 Role masks select inherited tools, including global tools and preset tools. Session-local tools such as `advisor` remain registered in their owning scope; the execution guard applies the role capability set to every tool call, including those local tools.
 
-The Host-only `securityWorkbench.getAnalysisPhase(agent)` reads the current permission synchronously as `exploring`, `closing` or `finalizing`, including accrued usage and a successful save. Accounting is process-local; reloading the plugin or disposing the Agent clears it rather than reconstructing it from Session logs.
+The Host-only `securityWorkbench.getAnalysisPhase(agent)` uses accrued usage and successful saves to report the current phase as `exploring`, `closing` or `finalizing`. `getStalledReviewCount(agent)` counts consecutive scheduled reviews without progress on a pending criterion or checkpoint after an initial baseline. New progress, a save, a comparison, background work at review time or a review during restoration resets the count. These values are process-local. Reloading the plugin or disposing the Agent clears them.
 
 Host integrations save progress through `securityWorkbench.saveAnalysisCheckpoint` with the owning logged tool call ID and caller signal. It applies coordinator command validation and returns a committed receipt; it grants neither operator privileges nor task completion.
 

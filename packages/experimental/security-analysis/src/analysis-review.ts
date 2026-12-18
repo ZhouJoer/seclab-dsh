@@ -37,16 +37,21 @@ export class ProjectReview {
   private readonly recorded = new Set<string>()
   private readonly compared = new Set<string>()
   private lastHint?: string
+  private stalled = 0
   private pending?: 'checkpoint' | 'update'
   private lastActivity?: string
 
   constructor(readonly projectId: EngagementId, private readonly id: SessionId,
     private readonly controller: Pick<SecurityController, 'view' | 'activity'>) {}
 
+  /** Consecutive scheduled reviews without progress on an unfinished, recorded objective. */
+  get stalledReviews(): number { return this.stalled }
+
   /** Schedule at most one review for the batch, retaining a checkpoint's citation check.
    * @param kind A saved checkpoint or another recorded notebook change.
    */
   changed(kind: 'checkpoint' | 'update'): void {
+    this.stalled = 0
     if (kind === 'checkpoint') this.pending = kind
     else if (this.notebook.published) this.pending ??= kind
   }
@@ -107,6 +112,8 @@ export class ProjectReview {
       const comparison = recordNew(this.compared, current.compared)
       const advanced = recordNew(this.recorded, current.recorded)
       const stalled = !initial && !busy && !advanced
+      const pending = (current.openCheckId || current.current) && !current.readyToSubmit && !current.savedOutcome
+      this.stalled = stalled && !comparison && !restoring && pending ? this.stalled + 1 : 0
       const hint = reviewHint(current, !initial && comparison, stalled)
       if (!notices.length && hint && hint !== this.lastHint) notices.push(hint)
       this.lastHint = hint

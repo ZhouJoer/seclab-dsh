@@ -532,7 +532,7 @@ installOutputRecovery(agent: Agent, options: OutputRecoveryOptions): OutputRecov
 
 /**
  * Consult an adviser from a Host plugin in an enabled proactive session.
- * Omitted options use saved settings and read-only tools. Complete API options select
+ * Omitted options use saved settings and read-only tools, including the saved API read allowance. Complete API options select
  * a fresh child for this call without changing saved settings or session policy.
  * Tool-free calls append their advisory role to the inherited system policy.
  * A complete prompt or override that removes this role fails before inference.

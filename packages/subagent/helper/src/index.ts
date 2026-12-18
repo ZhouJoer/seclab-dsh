@@ -422,7 +422,7 @@ export class Helper extends TypertRemoteService {
 
   /**
    * Consult an adviser from a Host plugin in an enabled proactive session.
-   * Omitted options use saved settings and read-only tools. Complete API options select
+   * Omitted options use saved settings and read-only tools, including the saved API read allowance. Complete API options select
    * a fresh child for this call without changing saved settings or session policy.
    * Tool-free calls append their advisory role to the inherited system policy.
    * A complete prompt or override that removes this role fails before inference.
@@ -515,7 +515,7 @@ export class Helper extends TypertRemoteService {
       const allow = selected.toolAccess === 'none' ? []
         : [...READ_TOOLS].filter(name => agent.ctx.tools.get(name, agent) !== undefined)
       if (childId !== undefined) this.consultations.set(childId, { metrics, allow,
-        ...!automatic && selected.toolAccess === 'read-only' ? {
+        ...apiOptions === undefined ? {
           readLimit: { steps: this.config.apiReadSteps.get(), deadline: record.startedAt + this.config.apiReadTimeMs.get() },
         } : {},
         defaultEffort: effort === '', toolAccess: selected.toolAccess, recovery: selected.recovery, signal })

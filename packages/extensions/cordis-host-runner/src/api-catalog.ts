@@ -2784,7 +2784,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'consultAutomatically(args: ConsultationQuestion, agent: Agent, signal: AbortSignal, consultationId: ConsultationId, apiOptions?: ApiConsultationOptions): Promise<string>',
-        description: 'Consult an adviser from a Host plugin in an enabled proactive session. Omitted options use saved settings and read-only tools. Complete API options select a fresh child for this call without changing saved settings or session policy. Tool-free calls append their advisory role to the inherited system policy. A complete prompt or override that removes this role fails before inference. Explicit recovery permits one tool-free delivery turn after known incomplete output. Its input, output and elapsed time count toward the same consultation; caller deadlines cover both turns. Failures reject after child cleanup; unknown outcomes are not retried.',
+        description: 'Consult an adviser from a Host plugin in an enabled proactive session. Omitted options use saved settings and read-only tools, including the saved API read allowance. Complete API options select a fresh child for this call without changing saved settings or session policy. Tool-free calls append their advisory role to the inherited system policy. A complete prompt or override that removes this role fails before inference. Explicit recovery permits one tool-free delivery turn after known incomplete output. Its input, output and elapsed time count toward the same consultation; caller deadlines cover both turns. Failures reject after child cleanup; unknown outcomes are not retried.',
         parameters: [{ name: 'args', description: 'Self-contained question and evidence.' }, { name: 'agent', description: 'Top-level owner of the consultation and its log.' }, { name: 'signal', description: 'Cancellation owned by the caller, including plugin disposal.' }, { name: 'consultationId', description: 'Unique identity, allocated before invoking this operation.' }, { name: 'apiOptions', description: 'Optional complete API route, output budget, tool access and delivery policy.' }],
         returns: 'Final advice after the child has been released and the result logged.',
       },
@@ -4508,6 +4508,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Read the current in-memory analysis allowance without advancing it; reload does not reconstruct accounting.',
         parameters: [{ name: 'agent', description: 'Session owner whose live accounting and task binding are inspected.' }],
         returns: 'Exploring, closing once accrued usage reaches the allowance, or finalizing after saving or ending a budget-limited turn. Internal wake-ups retain the closed phase; human input claimed for a new turn resets it before tool assembly.',
+      },
+      {
+        signature: 'getStalledReviewCount(agent: Agent): number',
+        description: 'Read the coordinator\'s current run of scheduled reviews without recorded progress.',
+        parameters: [{ name: 'agent', description: 'Live Session owner.' }],
+        returns: 'Zero without a pending objective or after progress, background work at review time or a reload.',
       },
       {
         signature: 'prepareAnalysisDelivery(agent: Agent, message: UserMessage): boolean',
