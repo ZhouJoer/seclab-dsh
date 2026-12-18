@@ -4733,6 +4733,39 @@ export interface RuntimeProcessEvents {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-sdk-jsonrpc-server -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-security-mining -->
+<a id="deepseek-aidsh-security-mining"></a>
+
+## `@deepseek-ai/dsh-security-mining`
+
+- `inject`: `storageDomain` · `subprocess`
+- `source`: [`packages/experimental/security-mining/src/index.ts`](../packages/experimental/security-mining/src/index.ts)
+
+```ts config-catalog
+/** Storage, Git allowlist and resource limits for source snapshot capture. */
+export interface Config {
+  /** Absolute directory that owns content-addressed source snapshots. */
+  readonly snapshotRoot: string
+  /** Exact HTTPS hostnames from which Git revisions may be fetched. */
+  readonly allowedGitHosts: string[]
+  /** Most regular files copied into one snapshot. */
+  readonly maxFiles: number
+  /** Most bytes copied across all files of one snapshot. */
+  readonly maxTotalBytes: number
+  /** Most bytes copied from one regular file. */
+  readonly maxFileBytes: number
+  /** Git executable in the subprocess provider's execution world. */
+  readonly gitCommand: string
+  /** Deadline in milliseconds for each Git command. */
+  readonly gitTimeoutMs: number
+  /** Most retained bytes from each Git output stream. */
+  readonly processOutputBytes: number
+  /** Subprocess termination and pipe-drain grace period in milliseconds. */
+  readonly processGraceMs: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-security-mining -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-session-auto-resume -->
 <a id="deepseek-aidsh-session-auto-resume"></a>
 

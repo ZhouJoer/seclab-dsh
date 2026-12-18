@@ -1,5 +1,5 @@
 ---
-description: "创建可从重启恢复、生命周期变更受保护且范围固定为重大漏洞的源码安全审查项目。"
+description: "捕获不可变源码快照，并创建可从重启恢复、由证据准入的重大安全审查项目。"
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-为本地源码目录或 Git URL 与 revision 创建持久化全量审查项目，以及经过证据准入的重大安全问题。每次变更都使用幂等键，项目状态转换还使用预期 revision。Host 重启会把活跃工作标记为已中断，直到调用方恢复它。主报告只包含由动态确认或完整静态证明支持、经独立机器运行接受并由已认证人工身份签核的问题。
+从本地目录或允许的 HTTPS Git URL 与 revision 捕获有界、内容寻址的源码快照。在这些快照上创建持久化全量审查项目，以及经过证据准入的重大安全问题。每次变更都使用幂等键，项目状态转换还使用预期 revision。主报告只包含由动态确认或完整静态证明支持、经独立机器运行接受并由已认证人工身份签核的问题。
 
 ## 目录
 
@@ -30,9 +30,15 @@ kind: "package-reference"
 
 ```yaml
 - name: '@deepseek-ai/dsh-security-mining'
+  config:
+    snapshotRoot: /var/lib/dsh/mining-snapshots
+    allowedGitHosts:
+      - github.com
 ```
 
-该行等待 `ctx.storageDomain`。挂载它的组合还必须配置 storage hub、键值后端和 `@deepseek-ai/dsh-storage-domain`。
+该行等待 `ctx.storageDomain` 与 `ctx.subprocess`。挂载它的组合还必须配置 storage hub、键值后端、`@deepseek-ai/dsh-storage-domain` 和 subprocess provider。`snapshotRoot` 必填且必须为绝对路径。`allowedGitHosts` 默认为空，因此只有运维人员逐个列出允许的 HTTPS hostname 后才启用远程捕获。生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-security-mining)负责记录全部资源与 Git 命令限制。
+
+`captureSnapshot` 复制普通文件且不跟随符号链接。它排除 Git 管理数据，并记录不可变 manifest，其中包含每个已复制文件的哈希以及每个覆盖缺口。本地目录可以不是 Git 仓库，也可以是脏工作区；manifest 会把逐文件复制标记为非原子，并在可用时记录 Git commit 与脏状态。远程捕获会禁用提示、hook、非 HTTPS transport、重定向、submodule 递归和 Git LFS smudge。Git submodule、LFS pointer、符号链接、特殊文件、不可读条目，以及因已配置数量或字节限制而排除的文件都会保留为显式覆盖缺口。
 
 调用方为每次创建或状态转换提供稳定的 `operationId`。状态转换还要提供 `expectedRevision`；过期 revision 以 `MINING_STALE_REVISION` 失败，把一个 operation id 用于不同输入则以 `MINING_OPERATION_REUSED` 失败。成功的重试会返回首次调用产生的项目快照，即使后续操作已推进当前项目。
 
@@ -54,9 +60,10 @@ kind: "package-reference"
 |---|---|
 | [`src/index.ts`](src/index.ts) | `ctx.securityMining` 服务与生命周期 |
 | [`src/types.ts`](src/types.ts) | 项目状态、源码、检查项与请求 |
-| [`src/journal.ts`](src/journal.ts) | 串行变更、幂等、revision 检查与重启恢复 |
+| [`src/journal.ts`](src/journal.ts) | 串行变更、幂等、revision 检查、重启恢复与快照 manifest |
 | [`src/domain.ts`](src/domain.ts) | 带版本的持久化记录 schema |
 | [`src/error.ts`](src/error.ts) | 稳定失败码 |
+| [`src/snapshot.ts`](src/snapshot.ts) | 有界本地复制与惰性 HTTPS Git checkout |
 
 </details>
 
@@ -77,11 +84,12 @@ kind: "package-reference"
 
 这些限制描述当前包，而不是承诺的后台工作。
 
-- **本包尚不检查源码。** 此处尚未实现源码采集、不可变快照 manifest、C/C++ 分析、Python 命令注入执行、机器复核执行、认证和签核 UI；可信调用方通过受保护的服务方法提交其结果。
+- **本包捕获源码，但尚不分析源码。** 此处尚未实现 C/C++ 分析、Python 命令注入执行、机器复核执行、认证和签核 UI；可信调用方通过受保护的服务方法提交其结果。
 - **证据完整性是结构性的。** 服务要求每个证明字段并强制使用独立运行身份，但无法确定提交的事实或身份是否真实。沙箱验证器、复核 worker 和已认证 Remote 调用方必须提供这些事实。
 - **该服务未进入默认 profile 或 bundle。** 运维人员必须显式把它与存储基础设施组合，目前没有 Web 界面消费它。
 - **操作回执随项目保留。** 当前 journal 不压缩旧的幂等记录，因此含有大量状态转换的项目会保留这些结果快照。
-- **本地路径与 Git 位置仅是声明。** 服务当前不会证明本地目录存在、解析 Git revision、检查脏工作区，也不会识别 submodule 与 Git LFS 覆盖缺口。
+- **本地捕获不是文件系统原子操作。** 每个已复制文件在捕获后不可变，但并发源码编辑可能产生由不同时刻内容组成的 manifest；每个本地快照都会记录这个覆盖缺口。
+- **不会跟随 submodule、LFS object 与符号链接。** 快照保留 Git LFS pointer 文本，并为人工评审记录这些遗漏。限制也会产生缺口，不会静默截断。
 
 <a id="dev-note"></a>
 ### 开发备注

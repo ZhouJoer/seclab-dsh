@@ -11,6 +11,58 @@ export type MiningOperationId = Branded<'MiningOperationId'>
 /** Opaque identifier of an immutable acquired source snapshot. */
 export type MiningSnapshotId = Branded<'MiningSnapshotId'>
 
+/** One immutable file copied into a source snapshot. */
+export interface MiningSnapshotFile {
+  readonly path: string
+  readonly bytes: number
+  readonly sha256: string
+  readonly executable: boolean
+}
+
+/** Reason part of the selected source was not included in a snapshot. */
+export type MiningCoverageGapKind =
+  | 'git-submodule'
+  | 'git-lfs-pointer'
+  | 'symbolic-link'
+  | 'special-file'
+  | 'file-too-large'
+  | 'file-count-limit'
+  | 'total-size-limit'
+  | 'unreadable-entry'
+  | 'vcs-metadata'
+  | 'non-atomic-local-copy'
+
+/** Explicitly recorded source-snapshot coverage gap. */
+export interface MiningCoverageGap {
+  readonly kind: MiningCoverageGapKind
+  readonly path?: string
+  readonly detail: string
+}
+
+/** Git facts observed for a source snapshot. */
+export interface MiningSnapshotGitState {
+  readonly commit: string
+  readonly dirty: boolean
+}
+
+/** Immutable copied source tree and its complete coverage manifest. */
+export interface MiningSnapshot {
+  readonly id: MiningSnapshotId
+  readonly source: MiningSource
+  readonly directory: string
+  readonly files: readonly MiningSnapshotFile[]
+  readonly coverageGaps: readonly MiningCoverageGap[]
+  readonly totalBytes: number
+  readonly git?: MiningSnapshotGitState
+  readonly createdAt: number
+}
+
+/** Request to copy one declared source into immutable snapshot storage. */
+export interface CaptureMiningSnapshotRequest {
+  readonly source: MiningSource
+  readonly signal?: AbortSignal
+}
+
 /** Opaque identifier of a review report awaiting or carrying signoff. */
 export type MiningReportId = Branded<'MiningReportId'>
 

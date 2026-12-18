@@ -4,10 +4,14 @@
  */
 
 import { Service, type Context } from '@deepseek-ai/cordis'
+import Schema from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-storage-domain'
+import type {} from '@deepseek-ai/dsh-subprocess'
 import { MiningProjectJournal } from './journal.ts'
+import { MiningSnapshotter } from './snapshot.ts'
 import type {
-  CreateMiningProjectRequest, MiningFinding, MiningProject, MiningProjectId, MiningReport,
+  CaptureMiningSnapshotRequest, CreateMiningProjectRequest, MiningFinding, MiningProject, MiningProjectId,
+  MiningReport, MiningSnapshot, MiningSnapshotId,
   ProposeMiningFindingRequest, ReviewMiningFindingRequest, SignoffMiningFindingRequest,
   TransitionMiningProjectRequest,
 } from './types.ts'
@@ -16,14 +20,38 @@ export { MiningError } from './error.ts'
 export type { MiningErrorCode } from './error.ts'
 export { MINING_CHECKS } from './types.ts'
 export type {
-  CreateMiningProjectRequest, MiningActiveProjectState, MiningCheck, MiningFailurePhase,
+  CaptureMiningSnapshotRequest, CreateMiningProjectRequest, MiningActiveProjectState, MiningCheck,
+  MiningCoverageGap, MiningCoverageGapKind, MiningFailurePhase,
   MiningDynamicEvidence, MiningFinding, MiningFindingDisposition, MiningFindingEvidence, MiningFindingId,
   MiningFindingKind, MiningHumanReviewerId, MiningMachineReviewId, MiningMachineRunId, MiningOperationId,
   MiningProject, MiningProjectId, MiningProjectState, MiningProjectTransition, MiningProofStep, MiningReport,
-  MiningReportId, MiningSnapshotId, MiningSource, MiningSourceLocation, MiningStaticEvidence,
+  MiningReportId, MiningSnapshot, MiningSnapshotFile, MiningSnapshotGitState, MiningSnapshotId, MiningSource,
+  MiningSourceLocation, MiningStaticEvidence,
   ProposeMiningFindingRequest, ReviewMiningFindingRequest, SignoffMiningFindingRequest,
   TransitionMiningProjectRequest,
 } from './types.ts'
+
+/** Storage, Git allowlist and resource limits for source snapshot capture. */
+export interface Config {
+  /** Absolute directory that owns content-addressed source snapshots. */
+  readonly snapshotRoot: string
+  /** Exact HTTPS hostnames from which Git revisions may be fetched. */
+  readonly allowedGitHosts: string[]
+  /** Most regular files copied into one snapshot. */
+  readonly maxFiles: number
+  /** Most bytes copied across all files of one snapshot. */
+  readonly maxTotalBytes: number
+  /** Most bytes copied from one regular file. */
+  readonly maxFileBytes: number
+  /** Git executable in the subprocess provider's execution world. */
+  readonly gitCommand: string
+  /** Deadline in milliseconds for each Git command. */
+  readonly gitTimeoutMs: number
+  /** Most retained bytes from each Git output stream. */
+  readonly processOutputBytes: number
+  /** Subprocess termination and pipe-drain grace period in milliseconds. */
+  readonly processGraceMs: number
+}
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -34,14 +62,31 @@ declare module '@deepseek-ai/cordis' {
 
 /** Cordis service for durable mining project state and guarded mutations. */
 export class SecurityMining extends Service {
-  static inject = ['storageDomain']
+  static inject = ['storageDomain', 'subprocess']
+  static Config: Schema<Config> = Schema.object({
+    snapshotRoot: Schema.string().required().description('Absolute directory for immutable mining source snapshots.'),
+    allowedGitHosts: Schema.array(Schema.string()).default([])
+      .description('HTTPS Git hostnames allowed for remote source capture.'),
+    maxFiles: Schema.natural().min(1).default(100_000).description('Maximum regular files copied into one snapshot.'),
+    maxTotalBytes: Schema.natural().min(1).default(2_147_483_648).description('Maximum total bytes copied into one snapshot.'),
+    maxFileBytes: Schema.natural().min(1).default(67_108_864).description('Maximum bytes copied from one source file.'),
+    gitCommand: Schema.string().default('git').description('Git executable in the subprocess execution world.'),
+    gitTimeoutMs: Schema.natural().min(1).default(120_000).description('Deadline for each Git command in milliseconds.'),
+    processOutputBytes: Schema.natural().min(1).default(1_048_576).description('Maximum captured bytes per Git output stream.'),
+    processGraceMs: Schema.natural().min(1).default(2_000).description('Subprocess termination grace period in milliseconds.'),
+  })
 
   private readonly journal: MiningProjectJournal
+  private readonly snapshotter: MiningSnapshotter
 
-  /** @param ctx - Host context carrying the storage-domain facility. */
-  constructor(ctx: Context) {
+  /**
+   * @param ctx - Host context carrying storage and subprocess facilities.
+   * @param config - Snapshot storage, Git allowlist and resource limits.
+   */
+  constructor(ctx: Context, config: Config) {
     super(ctx, 'securityMining')
     this.journal = new MiningProjectJournal(ctx)
+    this.snapshotter = new MiningSnapshotter(ctx, config)
   }
 
   protected async *[Service.init](): AsyncGenerator<() => Promise<void>, void> {
@@ -111,6 +156,25 @@ export class SecurityMining extends Service {
    */
   report(projectId: MiningProjectId): MiningReport {
     return this.journal.report(projectId)
+  }
+
+  /**
+   * Copy one selected local directory or allowed HTTPS Git revision into immutable storage.
+   * @param request - Source declaration and optional cancellation signal.
+   * @returns persisted content-addressed snapshot manifest.
+   */
+  async captureSnapshot(request: CaptureMiningSnapshotRequest): Promise<MiningSnapshot> {
+    const snapshot = await this.snapshotter.capture(request.source, request.signal)
+    return this.journal.saveSnapshot(snapshot)
+  }
+
+  /**
+   * Read one captured source snapshot.
+   * @param id - Content-addressed snapshot id.
+   * @returns the persisted manifest, or `undefined` when absent.
+   */
+  snapshot(id: MiningSnapshotId): MiningSnapshot | undefined {
+    return this.journal.snapshot(id)
   }
 
   /**

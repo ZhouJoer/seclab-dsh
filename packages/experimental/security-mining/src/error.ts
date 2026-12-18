@@ -12,6 +12,10 @@ export type MiningErrorCode =
   | 'MINING_FINDING_NOT_FOUND'
   | 'MINING_FINDING_NOT_REVIEWABLE'
   | 'MINING_REVIEW_NOT_INDEPENDENT'
+  | 'MINING_SOURCE_INVALID'
+  | 'MINING_SOURCE_LIMIT_EXCEEDED'
+  | 'MINING_GIT_COMMAND_FAILED'
+  | 'MINING_SNAPSHOT_ROOT_OVERLAP'
   | 'MINING_NOT_READY'
 
 /** Error with a stable code suitable for callers and persisted operation reports. */

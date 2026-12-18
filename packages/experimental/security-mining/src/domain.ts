@@ -6,7 +6,8 @@ import { z } from 'zod'
 import type {
   MiningActiveProjectState, MiningCheck, MiningFinding, MiningFindingDisposition, MiningFindingEvidence,
   MiningFindingId, MiningHumanReviewerId, MiningMachineReviewId, MiningMachineRunId, MiningOperationId,
-  MiningProject, MiningProjectId, MiningProjectState, MiningReportId, MiningSnapshotId, MiningSourceLocation,
+  MiningProject, MiningProjectId, MiningProjectState, MiningReportId, MiningSnapshot, MiningSnapshotId,
+  MiningSourceLocation,
 } from './types.ts'
 
 const sourceSchema = z.discriminatedUnion('kind', [
@@ -198,6 +199,29 @@ const storedFindingSchema: z.ZodType<StoredMiningFinding> = findingObjectSchema.
   }).strict()).readonly(),
 }).strict()
 
+const snapshotSchema: z.ZodType<MiningSnapshot> = z.object({
+  id: z.string().transform(brandString<MiningSnapshotId>),
+  source: sourceSchema,
+  directory: z.string(),
+  files: z.array(z.object({
+    path: z.string(),
+    bytes: z.number().int().nonnegative(),
+    sha256: z.string(),
+    executable: z.boolean(),
+  }).strict()).readonly(),
+  coverageGaps: z.array(z.object({
+    kind: z.enum([
+      'git-submodule', 'git-lfs-pointer', 'symbolic-link', 'special-file', 'file-too-large',
+      'file-count-limit', 'total-size-limit', 'unreadable-entry', 'vcs-metadata', 'non-atomic-local-copy',
+    ]),
+    path: z.string().exactOptional(),
+    detail: z.string(),
+  }).strict()).readonly(),
+  totalBytes: z.number().int().nonnegative(),
+  git: z.object({ commit: z.string(), dirty: z.boolean() }).strict().exactOptional(),
+  createdAt: z.number(),
+}).strict()
+
 /** Version-one mining-v2 journal. This domain is independent of the legacy security workbench. */
 export const miningDomain = defineDomain({
   name: 'security_mining_v2',
@@ -205,5 +229,6 @@ export const miningDomain = defineDomain({
   tables: {
     projects: domainTable<MiningProjectId, StoredMiningProject>(storedProjectSchema),
     findings: domainTable<MiningFindingId, StoredMiningFinding>(storedFindingSchema),
+    snapshots: domainTable<MiningSnapshotId, MiningSnapshot>(snapshotSchema),
   },
 })

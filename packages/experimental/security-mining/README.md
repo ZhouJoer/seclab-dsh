@@ -1,5 +1,5 @@
 ---
-description: "Create restart-safe source security review projects with guarded lifecycle changes and fixed major-vulnerability scope."
+description: "Capture immutable source snapshots and create restart-safe, evidence-gated major security review projects."
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Create durable full-review projects and evidence-gated major security findings for local source directories or a Git URL and revision. Every mutation uses an idempotency key, and project transitions also use an expected revision. A Host restart marks active work as interrupted until a caller resumes it. Main reports contain only findings backed by dynamic confirmation or a complete static proof, accepted by an independent machine run, and signed off by an authenticated human identity.
+Capture bounded, content-addressed source snapshots from local directories or an allowed HTTPS Git URL and revision. Create durable full-review projects and evidence-gated major security findings over those snapshots. Every mutation uses an idempotency key, and project transitions also use an expected revision. Main reports contain only findings backed by dynamic confirmation or a complete static proof, accepted by an independent machine run, and signed off by an authenticated human identity.
 
 ## Table of Contents
 
@@ -30,9 +30,15 @@ Mount the service after a routed `storageDomain` facility, then create and advan
 
 ```yaml
 - name: '@deepseek-ai/dsh-security-mining'
+  config:
+    snapshotRoot: /var/lib/dsh/mining-snapshots
+    allowedGitHosts:
+      - github.com
 ```
 
-The row waits for `ctx.storageDomain`. The composition that mounts it must also configure the storage hub, a key-value backend, and `@deepseek-ai/dsh-storage-domain`.
+The row waits for `ctx.storageDomain` and `ctx.subprocess`. The composition that mounts it must also configure the storage hub, a key-value backend, `@deepseek-ai/dsh-storage-domain`, and a subprocess provider. `snapshotRoot` is required and absolute. `allowedGitHosts` defaults to empty, so remote capture stays disabled until an operator names each accepted HTTPS hostname. The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-security-mining) owns all resource and Git command limits.
+
+`captureSnapshot` copies regular files without following symbolic links. It excludes Git administrative data and records an immutable manifest containing every copied file hash plus every coverage gap. Local directories may be non-Git or dirty; the manifest marks their file-by-file copy as non-atomic and records the Git commit and dirty state when available. Remote capture disables prompts, hooks, non-HTTPS transports, redirects, submodule recursion, and Git LFS smudging. Git submodules, LFS pointers, symbolic links, special files, unreadable entries, and files excluded by configured count or byte limits stay explicit coverage gaps.
 
 Callers provide a stable `operationId` for every create or transition. A transition also provides `expectedRevision`; a stale revision fails with `MINING_STALE_REVISION`, while reusing an operation id for different input fails with `MINING_OPERATION_REUSED`. Successful retries return the project snapshot produced by the first call, even when later operations have advanced the current project.
 
@@ -54,9 +60,10 @@ The service is the only writer of the `security_mining_v2` storage domain. Its j
 |---|---|
 | [`src/index.ts`](src/index.ts) | `ctx.securityMining` service and lifecycle |
 | [`src/types.ts`](src/types.ts) | Project states, sources, checks, and requests |
-| [`src/journal.ts`](src/journal.ts) | Serialized mutations, idempotency, revision checks, and restart recovery |
+| [`src/journal.ts`](src/journal.ts) | Serialized mutations, idempotency, revision checks, restart recovery, and snapshot manifests |
 | [`src/domain.ts`](src/domain.ts) | Versioned durable record schemas |
 | [`src/error.ts`](src/error.ts) | Stable failure codes |
+| [`src/snapshot.ts`](src/snapshot.ts) | Bounded local copying and inert HTTPS Git checkout |
 
 </details>
 
@@ -77,11 +84,12 @@ The service is the only writer of the `security_mining_v2` storage domain. Its j
 
 These limits describe the current package rather than promised background work.
 
-- **This package does not inspect source yet.** Source acquisition, immutable snapshot manifests, C/C++ analysis, Python command-injection execution, machine review execution, authentication, and signoff UI are not implemented here; trusted callers submit their results through the guarded service methods.
+- **This package captures source but does not analyze it yet.** C/C++ analysis, Python command-injection execution, machine review execution, authentication, and signoff UI are not implemented here; trusted callers submit their results through the guarded service methods.
 - **Evidence completeness is structural.** The service requires every proof field and enforces independent run identities, but it cannot establish that submitted facts or identities are truthful. Sandboxed validators, review workers, and authenticated Remote callers must supply them.
 - **The service is not in a default profile or bundle.** Operators must compose it explicitly with storage infrastructure, and no Web interface currently consumes it.
 - **Operation receipts are retained with each project.** The current journal does not compact old idempotency records, so projects with many transitions retain those result snapshots.
-- **Local paths and Git locations are declarations only.** The service does not currently prove that a local directory exists, resolve a Git revision, inspect dirty state, or identify submodule and Git LFS coverage gaps.
+- **Local capture is not filesystem-atomic.** Each copied file is immutable after capture, but concurrent source edits can produce a manifest assembled across different instants; every local snapshot records this coverage gap.
+- **Submodules, LFS objects, and symbolic links are not followed.** The snapshot retains Git LFS pointer text and records these omissions for human review. Limits also produce gaps rather than silent truncation.
 
 <a id="dev-note"></a>
 ### Dev Note

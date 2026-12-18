@@ -1,8 +1,12 @@
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import Storage from '@deepseek-ai/dsh-storage'
 import { DomainFacility } from '@deepseek-ai/dsh-storage-domain'
+import LocalSubprocess from '@deepseek-ai/dsh-subprocess-local'
 import SecurityMining, {
   MINING_CHECKS,
   type MiningHumanReviewerId,
@@ -16,9 +20,11 @@ import SecurityMining, {
 import { MemoryMediaPool, MemoryStorageBackend } from '../../../storage/storage-domain/tests/helpers/memory-backend.ts'
 
 const contexts: Context[] = []
+const roots: string[] = []
 
 afterEach(async () => {
   await Promise.all(contexts.splice(0).map(ctx => ctx.fiber.dispose()))
+  await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })))
 })
 
 const operationId = (value: string): MiningOperationId => brandString<MiningOperationId>(value)
@@ -29,17 +35,33 @@ const reviewerId = (value: string): MiningHumanReviewerId => brandString<MiningH
 const machineRunId = (value: string): MiningMachineRunId => brandString<MiningMachineRunId>(value)
 
 /** Mount the real service over an in-memory storage backend. */
-async function harness(pool = new MemoryMediaPool()): Promise<{ ctx: Context; pool: MemoryMediaPool }> {
+async function harness(
+  pool = new MemoryMediaPool(),
+  options: { snapshotRoot?: string; maxFiles?: number; maxTotalBytes?: number; maxFileBytes?: number } = {},
+): Promise<{ ctx: Context; pool: MemoryMediaPool; snapshotRoot: string }> {
   const ctx = new Context()
   contexts.push(ctx)
+  const snapshotRoot = options.snapshotRoot ?? await mkdtemp(join(tmpdir(), 'dsh-security-mining-snapshots-'))
+  if (options.snapshotRoot === undefined) roots.push(snapshotRoot)
   await ctx.plugin(Storage)
+  await ctx.plugin(LocalSubprocess)
   ctx.storage.backend.register('memory', new MemoryStorageBackend(pool))
   const facility = new DomainFacility(ctx, { backend: 'memory', routes: {} })
   ctx.storage.mount('domain', facility)
   ctx.provide('storageDomain', facility)
-  const fiber = ctx.plugin(SecurityMining)
+  const fiber = ctx.plugin(SecurityMining, {
+    snapshotRoot,
+    allowedGitHosts: ['github.com'],
+    maxFiles: options.maxFiles ?? 100,
+    maxTotalBytes: options.maxTotalBytes ?? 1_000_000,
+    maxFileBytes: options.maxFileBytes ?? 100_000,
+    gitCommand: 'git',
+    gitTimeoutMs: 10_000,
+    processOutputBytes: 100_000,
+    processGraceMs: 1_000,
+  })
   await fiber.await()
-  return { ctx, pool }
+  return { ctx, pool, snapshotRoot }
 }
 
 /** Create a project and advance it to the phase that accepts evidence-complete findings. */
@@ -62,6 +84,25 @@ async function validatingProject(ctx: Context, suffix: string) {
     })
   }
   return project
+}
+
+/** Run one Git command when preparing a local-source fixture. */
+async function git(ctx: Context, cwd: string, args: readonly string[]): Promise<string> {
+  const executable = await ctx.subprocess.resolveExecutable('git')
+  const env = Object.fromEntries(
+    Object.keys(process.env).filter(name => name.toUpperCase().startsWith('GIT_')).map(name => [name, undefined]),
+  )
+  const handle = ctx.subprocess.spawn({
+    argv: [executable, ...args],
+    cwd,
+    stdio: { stdin: 'ignore', stdout: { maxBytes: 100_000 }, stderr: { maxBytes: 100_000 } },
+    graceMs: 1_000,
+    env,
+  })
+  const outcome = await handle.done
+  await handle.waitForExit()
+  if (outcome.exitCode !== 0) throw new Error(handle.collected.stderr?.readFrom(0).text ?? 'git fixture failed')
+  return handle.collected.stdout?.readFrom(0).text.trim() ?? ''
 }
 
 describe('SecurityMining project journal', () => {
@@ -358,5 +399,76 @@ describe('SecurityMining project journal', () => {
   it('returns undefined for an unknown project without manufacturing state', async () => {
     const { ctx } = await harness()
     expect(ctx.securityMining.project(brandString<MiningProjectId>('missing'))).toBeUndefined()
+  })
+
+  it('captures a non-Git local directory immutably and persists its coverage manifest', async () => {
+    const source = await mkdtemp(join(tmpdir(), 'dsh-security-mining-source-'))
+    roots.push(source)
+    await mkdir(join(source, '.git'))
+    await writeFile(join(source, 'main.c'), 'int main(void) { return 0; }\n')
+    await writeFile(join(source, 'asset.bin'), 'version https://git-lfs.github.com/spec/v1\noid sha256:abc\nsize 3\n')
+    const run = await harness()
+
+    const snapshot = await run.ctx.securityMining.captureSnapshot({ source: { kind: 'local-directory', path: source } })
+    expect(snapshot.files.map(file => file.path)).toEqual(['asset.bin', 'main.c'])
+    expect(snapshot.coverageGaps).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: 'non-atomic-local-copy' }),
+      expect.objectContaining({ kind: 'vcs-metadata', path: '.git' }),
+      expect.objectContaining({ kind: 'git-lfs-pointer', path: 'asset.bin' }),
+    ]))
+    await writeFile(join(source, 'main.c'), 'changed\n')
+    expect(await readFile(join(snapshot.directory, 'content', 'main.c'), 'utf8')).toBe('int main(void) { return 0; }\n')
+
+    await run.ctx.fiber.dispose()
+    contexts.splice(contexts.indexOf(run.ctx), 1)
+    const restarted = await harness(run.pool, { snapshotRoot: run.snapshotRoot })
+    expect(restarted.ctx.securityMining.snapshot(snapshot.id)).toMatchObject({ id: snapshot.id, totalBytes: snapshot.totalBytes })
+  })
+
+  it('records resource-limit gaps instead of claiming full source coverage', async () => {
+    const source = await mkdtemp(join(tmpdir(), 'dsh-security-mining-limited-'))
+    roots.push(source)
+    await writeFile(join(source, 'a.c'), 'a')
+    await writeFile(join(source, 'b.c'), 'bb')
+    const { ctx } = await harness(new MemoryMediaPool(), { maxFiles: 1 })
+
+    const snapshot = await ctx.securityMining.captureSnapshot({ source: { kind: 'local-directory', path: source } })
+    expect(snapshot.files).toHaveLength(1)
+    expect(snapshot.coverageGaps).toContainEqual(expect.objectContaining({ kind: 'file-count-limit', path: 'b.c' }))
+  })
+
+  it('captures a dirty local Git worktree and records its fixed commit', async () => {
+    const source = await mkdtemp(join(tmpdir(), 'dsh-security-mining-dirty-'))
+    roots.push(source)
+    const { ctx } = await harness()
+    await git(ctx, source, ['init'])
+    await git(ctx, source, ['config', 'user.email', 'fixture@example.test'])
+    await git(ctx, source, ['config', 'user.name', 'Fixture'])
+    await writeFile(join(source, 'main.c'), 'int value = 1;\n')
+    await git(ctx, source, ['add', 'main.c'])
+    await git(ctx, source, ['commit', '-m', 'fixture'])
+    const commit = await git(ctx, source, ['rev-parse', 'HEAD'])
+    await writeFile(join(source, 'main.c'), 'int value = 2;\n')
+
+    const snapshot = await ctx.securityMining.captureSnapshot({ source: { kind: 'local-directory', path: source } })
+    expect(snapshot.git).toEqual({ commit, dirty: true })
+    expect(await readFile(join(snapshot.directory, 'content', 'main.c'), 'utf8')).toBe('int value = 2;\n')
+  })
+
+  it('rejects a snapshot root nested inside the selected local source', async () => {
+    const source = await mkdtemp(join(tmpdir(), 'dsh-security-mining-overlap-'))
+    roots.push(source)
+    const nestedRoot = join(source, 'snapshots')
+    const { ctx } = await harness(new MemoryMediaPool(), { snapshotRoot: nestedRoot })
+    await expect(ctx.securityMining.captureSnapshot({
+      source: { kind: 'local-directory', path: source },
+    })).rejects.toMatchObject({ name: 'MiningError', code: 'MINING_SNAPSHOT_ROOT_OVERLAP' })
+  })
+
+  it('rejects remote Git sources outside the explicit HTTPS host allowlist before starting Git', async () => {
+    const { ctx } = await harness()
+    await expect(ctx.securityMining.captureSnapshot({
+      source: { kind: 'git', url: 'https://git.example.test/project/repo.git', revision: 'v1.0.0' },
+    })).rejects.toMatchObject({ name: 'MiningError', code: 'MINING_SOURCE_INVALID' })
   })
 })

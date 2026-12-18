@@ -15,7 +15,8 @@ import {
   MINING_CHECKS,
   type CreateMiningProjectRequest, type MiningActiveProjectState, type MiningFinding, type MiningFindingId,
   type MiningOperationId, type MiningProject, type MiningProjectId,
-  type MiningProjectTransition, type MiningReport, type ProposeMiningFindingRequest,
+  type MiningProjectTransition, type MiningReport, type MiningSnapshot, type MiningSnapshotId,
+  type ProposeMiningFindingRequest,
   type ReviewMiningFindingRequest, type SignoffMiningFindingRequest, type TransitionMiningProjectRequest,
 } from './types.ts'
 
@@ -265,6 +266,31 @@ export class MiningProjectJournal {
   }
 
   /**
+   * Retain one immutable source snapshot by its content identity.
+   * @param snapshot - Copied files and coverage manifest.
+   * @returns the existing equivalent snapshot or the newly stored snapshot.
+   */
+  saveSnapshot(snapshot: MiningSnapshot): Promise<MiningSnapshot> {
+    return this.enqueue(async () => {
+      const snapshots = this.snapshotsTable()
+      const existing = snapshots.get(snapshot.id)
+      if (existing !== undefined) return publicSnapshot(existing)
+      await snapshots.put(snapshot.id, snapshot)
+      return publicSnapshot(snapshot)
+    })
+  }
+
+  /**
+   * Read one immutable source snapshot manifest.
+   * @param id - Snapshot identity.
+   * @returns the manifest, or `undefined` when absent.
+   */
+  snapshot(id: MiningSnapshotId): MiningSnapshot | undefined {
+    const snapshot = this.snapshotsTable().get(id)
+    return snapshot === undefined ? undefined : publicSnapshot(snapshot)
+  }
+
+  /**
    * Read one current project snapshot.
    * @param id - Project identifier.
    * @returns the project, or `undefined` when it is absent.
@@ -302,6 +328,11 @@ export class MiningProjectJournal {
   private findingsTable(): KvTable<MiningFindingId, StoredMiningFinding> {
     if (this.domain === undefined) throw new MiningError('MINING_NOT_READY', 'The security mining journal is not open.')
     return this.domain.table('findings')
+  }
+
+  private snapshotsTable(): KvTable<MiningSnapshotId, MiningSnapshot> {
+    if (this.domain === undefined) throw new MiningError('MINING_NOT_READY', 'The security mining journal is not open.')
+    return this.domain.table('snapshots')
   }
 
   private mutateFinding(
@@ -367,6 +398,16 @@ function publicFinding(finding: MiningFinding): MiningFinding {
     disposition: cloneDisposition(finding.disposition),
     createdAt: finding.createdAt,
     updatedAt: finding.updatedAt,
+  }
+}
+
+function publicSnapshot(snapshot: MiningSnapshot): MiningSnapshot {
+  return {
+    ...snapshot,
+    source: { ...snapshot.source },
+    files: snapshot.files.map(file => ({ ...file })),
+    coverageGaps: snapshot.coverageGaps.map(gap => ({ ...gap })),
+    ...snapshot.git === undefined ? {} : { git: { ...snapshot.git } },
   }
 }
 

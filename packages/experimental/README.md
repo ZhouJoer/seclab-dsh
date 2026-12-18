@@ -91,7 +91,7 @@ Promotion requires a named product role, documented public behavior and limitati
 | [`browser-use-runtime`](browser-use-runtime/README.md) | Session-owned browser resources shared by experimental providers | — |
 | [`inspector`](inspector/README.md) | Cross-realm CDP hub for Host debugging, Client Runtime inspection, network capture, and Cordis trees | `ctx.inspector` |
 | [`security-analysis`](security-analysis/README.md) | Reverse checks, evidence, plan approval and provider interfaces | `ctx.securityWorkbench` |
-| [`security-mining`](security-mining/README.md) | Restart-safe project control for major source security reviews | `ctx.securityMining` |
+| [`security-mining`](security-mining/README.md) | Immutable source snapshots and restart-safe major security review control | `ctx.securityMining` |
 | [`security-profile`](security-profile/README.md) | Optional Host composition with guarded security tools | — |
 | [`research-runtime`](research-runtime/README.md) | Shows child agents, tool statistics and terminals in the bottom panel | — |
 | [`research-security`](research-security/README.md) | Opens read-only materials and evidence in the research panel | — |
