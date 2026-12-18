@@ -287,7 +287,7 @@ Source: [`packages/api/workspace-controller/src/directory-picker.ts`](../../pack
 File operations never activate an Agent or change immutable evidence.
 
 ```ts cordis-catalog
-/** Resolve current directory without activating a historical Agent.
+/** Resolve the directory and file policy at one Session cursor without activating a historical Agent.
  * @param sessionId - authenticated Session resource.
  * @param signal - operation lifetime.
  * @returns canonical directory and the Session's standing file policy. */

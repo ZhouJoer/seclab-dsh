@@ -4219,7 +4219,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     methods: [
       {
         signature: 'async scope(sessionId: SessionId, signal: AbortSignal): Promise<ResearchScope>',
-        description: 'Resolve current directory without activating a historical Agent.',
+        description: 'Resolve the directory and file policy at one Session cursor without activating a historical Agent.',
         parameters: [{ name: 'sessionId', description: 'authenticated Session resource.' }, { name: 'signal', description: 'operation lifetime.' }],
         returns: 'canonical directory and the Session\'s standing file policy.',
       },
