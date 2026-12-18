@@ -1,0 +1,27 @@
+/** Structured failures raised by the security mining project service. */
+
+import { HarnessError } from '@deepseek-ai/dsh-error'
+
+/** Stable security-mining failure classes. */
+export type MiningErrorCode =
+  | 'MINING_PROJECT_NOT_FOUND'
+  | 'MINING_STALE_REVISION'
+  | 'MINING_OPERATION_REUSED'
+  | 'MINING_INVALID_TRANSITION'
+  | 'MINING_EVIDENCE_INCOMPLETE'
+  | 'MINING_FINDING_NOT_FOUND'
+  | 'MINING_FINDING_NOT_REVIEWABLE'
+  | 'MINING_REVIEW_NOT_INDEPENDENT'
+  | 'MINING_NOT_READY'
+
+/** Error with a stable code suitable for callers and persisted operation reports. */
+export class MiningError extends HarnessError {
+  /**
+   * @param code - Stable failure class.
+   * @param message - Localized caller-facing detail.
+   * @param options - Optional chained cause.
+   */
+  constructor(code: MiningErrorCode, message: string, options?: ErrorOptions) {
+    super(message, code, options)
+  }
+}
