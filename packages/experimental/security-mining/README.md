@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Capture bounded, content-addressed source snapshots from local directories or an allowed HTTPS Git URL and revision. Create durable full-review projects and evidence-gated major security findings over those snapshots. Every mutation uses an idempotency key, and project transitions also use an expected revision. Main reports contain only findings backed by dynamic confirmation or a complete static proof, accepted by an independent machine run, and signed off by an authenticated human identity.
+Capture bounded, content-addressed source snapshots from local directories or an allowed HTTPS Git URL and revision. Inspect Python shell-command flows and collect selected C/C++ memory-safety leads without executing project code. Create durable full-review projects and evidence-gated major security findings over those snapshots. Every mutation uses an idempotency key, and project transitions also use an expected revision. Main reports contain only findings backed by dynamic confirmation or a complete static proof, accepted by an independent machine run, and signed off by an authenticated human identity.
 
 ## Table of Contents
 
@@ -36,11 +36,13 @@ Mount the service after a routed `storageDomain` facility, then create and advan
       - github.com
 ```
 
-The row waits for `ctx.storageDomain` and `ctx.subprocess`. The composition that mounts it must also configure the storage hub, a key-value backend, `@deepseek-ai/dsh-storage-domain`, and a subprocess provider. `snapshotRoot` is required and absolute. `allowedGitHosts` defaults to empty, so remote capture stays disabled until an operator names each accepted HTTPS hostname. The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-security-mining) owns all resource, Git command, and analyzer limits.
+The row waits for `ctx.storageDomain` and `ctx.subprocess`. The composition that mounts it must also configure the storage hub, a key-value backend, `@deepseek-ai/dsh-storage-domain`, and a subprocess provider. `snapshotRoot` is required and absolute. `allowedGitHosts` defaults to empty, so remote capture stays disabled until an operator names each accepted HTTPS hostname. Python and cppcheck must be available in the subprocess execution world, or their executable fields must name installed replacements. The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-security-mining) owns all resource, Git command, and analyzer limits.
 
 `captureSnapshot` copies regular files without following symbolic links. It excludes Git administrative data and records an immutable manifest containing every copied file hash plus every coverage gap. Local directories may be non-Git or dirty; the manifest marks their file-by-file copy as non-atomic and records the Git commit and dirty state when available. Remote capture disables prompts, hooks, non-HTTPS transports, redirects, submodule recursion, and Git LFS smudging. Git submodules, LFS pointers, symbolic links, special files, unreadable entries, and files excluded by configured count or byte limits stay explicit coverage gaps.
 
 `inspectPythonCommandInjection` runs the packaged Python AST inspector in isolated interpreter mode over a captured snapshot. It never imports project modules or invokes project commands. Before parsing, it compares the complete on-disk file set, byte lengths, and SHA-256 values with the durable manifest; missing, added, replaced, or linked content fails the inspection. The first implementation emits a static-proof candidate only for a straight-line data flow from `input()`, selected request containers, `sys.argv`, or `os.environ` into `os.system` or a supported `subprocess` API with literal `shell=True`. A `shlex.quote` transformation suppresses the path. The inspector stops a block at branches, loops, exception handling, context managers, or pattern matching rather than infer through a guard it has not modeled. Syntax and decoding failures appear in `skippedFiles`; callers must treat them and snapshot coverage gaps as incomplete coverage.
+
+`inspectCcppMemorySafety` verifies every manifest file while copying it into a disposable analysis tree, runs cppcheck without a shell, and removes that tree after the managed process exits. It retains only error-severity `deallocuse` warnings as use-after-free leads and exact array, buffer, container, negative-index, and object-index checker ids as out-of-bounds leads. Possible or style warnings do not enter this major-only queue. Missing includes, syntax failures, preprocessor failures, and analyzer configuration limits are returned separately in `coverageDiagnostics`. Cppcheck output is a lead, not report-grade evidence: `proposeFinding` still requires a dynamic confirmation or a complete static proof, so an ASan reproduction or a complete manual proof must validate each retained lead.
 
 Callers provide a stable `operationId` for every create or transition. A transition also provides `expectedRevision`; a stale revision fails with `MINING_STALE_REVISION`, while reusing an operation id for different input fails with `MINING_OPERATION_REUSED`. Successful retries return the project snapshot produced by the first call, even when later operations have advanced the current project.
 
@@ -67,6 +69,7 @@ The service is the only writer of the `security_mining_v2` storage domain. Its j
 | [`src/error.ts`](src/error.ts) | Stable failure codes |
 | [`src/snapshot.ts`](src/snapshot.ts) | Bounded local copying and inert HTTPS Git checkout |
 | [`src/python-command-injection.ts`](src/python-command-injection.ts) | Bounded invocation and validation of the packaged Python AST inspector |
+| [`src/cppcheck.ts`](src/cppcheck.ts) | Verified disposable source copies and selected C/C++ memory-safety leads |
 | [`resources/python-command-injection.py`](resources/python-command-injection.py) | Conservative source-to-shell data-flow analysis |
 
 </details>
@@ -88,7 +91,9 @@ The service is the only writer of the `security_mining_v2` storage domain. Its j
 
 These limits describe the current package rather than promised background work.
 
-- **C/C++ inspection is not implemented yet.** The current executable analysis covers only the conservative Python command-injection path. Machine review execution, authentication, and signoff UI remain external; trusted callers submit those decisions through the guarded service methods.
+- **C/C++ analyzer warnings are leads, not findings.** Cppcheck does not establish exploitability or complete path feasibility. Each retained UAF or out-of-bounds warning needs dynamic confirmation or a complete static proof before submission, and projects with missing includes or parser diagnostics remain explicitly incomplete.
+- **C/C++ build configuration remains operator-owned.** Raw tree analysis is the default. Operators may provide safe `cppcheckArguments`, including a project file inside the verified copy, when the source needs compile definitions or include paths; managed XML and exit-code options cannot be overridden.
+- **Machine review and human authentication remain external.** Machine review execution, authentication, and signoff UI are not implemented here; trusted callers submit those decisions through the guarded service methods.
 - **Python inspection intentionally has a narrow proof language.** It does not infer aliases, interprocedural calls, framework-specific sources, or flows across unmodeled control statements. These paths remain absent from candidates rather than becoming lower-confidence report entries.
 - **Evidence completeness is structural.** The service requires every proof field and enforces independent run identities, but it cannot establish that submitted facts or identities are truthful. Sandboxed validators, review workers, and authenticated Remote callers must supply them.
 - **The service is not in a default profile or bundle.** Operators must compose it explicitly with storage infrastructure, and no Web interface currently consumes it.

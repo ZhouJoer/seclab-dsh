@@ -91,7 +91,7 @@ kind: "package-group"
 | [`browser-use-runtime`](browser-use-runtime/README.zh.md) | 实验性提供方共享的 Session 浏览器资源 | — |
 | [`inspector`](inspector/README.zh.md) | 用于 Host 调试、Client Runtime 检查、网络采集与 Cordis 树的跨 realm CDP hub | `ctx.inspector` |
 | [`security-analysis`](security-analysis/README.zh.md) | 逆向检查、证据、计划授权及 provider 接口 | `ctx.securityWorkbench` |
-| [`security-mining`](security-mining/README.zh.md) | 不可变源码快照与可从重启恢复的重大安全审查控制 | `ctx.securityMining` |
+| [`security-mining`](security-mining/README.zh.md) | 不可变源码检查与可从重启恢复的重大安全审查控制 | `ctx.securityMining` |
 | [`security-profile`](security-profile/README.zh.md) | 包含安全工具执行约束的可选 Host 组合 | — |
 | [`research-runtime`](research-runtime/README.zh.md) | 在底部面板显示子代理、工具统计和终端 | — |
 | [`research-security`](research-security/README.zh.md) | 在研究面板中打开只读材料和证据 | — |

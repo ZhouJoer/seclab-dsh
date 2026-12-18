@@ -257,12 +257,44 @@ export interface MiningPythonCommandInjectionCandidate {
 export interface MiningPythonCommandInjectionInspection {
   readonly candidates: readonly MiningPythonCommandInjectionCandidate[]
   readonly skippedFiles: readonly { readonly path: string; readonly reason: string }[]
+  readonly snapshotCoverageGaps: readonly MiningCoverageGap[]
 }
 
 /** Request to inspect one captured snapshot for statically complete Python command injection. */
 export interface InspectPythonCommandInjectionRequest {
   readonly snapshotId: MiningSnapshotId
   readonly producerRunId: MiningMachineRunId
+  readonly signal?: AbortSignal
+}
+
+/** C/C++ memory-safety warning retained as a validation lead, never as report evidence. */
+export interface MiningCcppMemorySafetyLead {
+  readonly kind: 'use-after-free' | 'out-of-bounds'
+  readonly severity: 'high'
+  readonly checker: 'cppcheck'
+  readonly checkerId: string
+  readonly message: string
+  readonly locations: readonly MiningSourceLocation[]
+  readonly validationRequired: 'dynamic-confirmation-or-complete-static-proof'
+}
+
+/** Cppcheck diagnostic that prevents a claim of complete C/C++ source coverage. */
+export interface MiningCcppCoverageDiagnostic {
+  readonly checkerId: string
+  readonly message: string
+  readonly location?: MiningSourceLocation
+}
+
+/** C/C++ inspection output separated into major leads and analyzer coverage diagnostics. */
+export interface MiningCcppMemorySafetyInspection {
+  readonly leads: readonly MiningCcppMemorySafetyLead[]
+  readonly coverageDiagnostics: readonly MiningCcppCoverageDiagnostic[]
+  readonly snapshotCoverageGaps: readonly MiningCoverageGap[]
+}
+
+/** Request to inspect a captured snapshot for C/C++ memory-safety leads. */
+export interface InspectCcppMemorySafetyRequest {
+  readonly snapshotId: MiningSnapshotId
   readonly signal?: AbortSignal
 }
 

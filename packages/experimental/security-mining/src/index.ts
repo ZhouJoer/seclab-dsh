@@ -7,13 +7,15 @@ import { Service, type Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-storage-domain'
 import type {} from '@deepseek-ai/dsh-subprocess'
+import { CppcheckInspector } from './cppcheck.ts'
 import { MiningError } from './error.ts'
 import { MiningProjectJournal } from './journal.ts'
 import { PythonCommandInjectionInspector } from './python-command-injection.ts'
 import { MiningSnapshotter } from './snapshot.ts'
 import type {
-  CaptureMiningSnapshotRequest, CreateMiningProjectRequest, InspectPythonCommandInjectionRequest,
-  MiningFinding, MiningProject, MiningProjectId, MiningPythonCommandInjectionInspection,
+  CaptureMiningSnapshotRequest, CreateMiningProjectRequest, InspectCcppMemorySafetyRequest,
+  InspectPythonCommandInjectionRequest, MiningCcppMemorySafetyInspection, MiningFinding,
+  MiningProject, MiningProjectId, MiningPythonCommandInjectionInspection,
   MiningReport, MiningSnapshot, MiningSnapshotId,
   ProposeMiningFindingRequest, ReviewMiningFindingRequest, SignoffMiningFindingRequest,
   TransitionMiningProjectRequest,
@@ -24,14 +26,14 @@ export type { MiningErrorCode } from './error.ts'
 export { MINING_CHECKS } from './types.ts'
 export type {
   CaptureMiningSnapshotRequest, CreateMiningProjectRequest, MiningActiveProjectState, MiningCheck,
-  MiningCoverageGap, MiningCoverageGapKind, MiningFailurePhase,
+  InspectCcppMemorySafetyRequest, InspectPythonCommandInjectionRequest, MiningCcppCoverageDiagnostic,
+  MiningCcppMemorySafetyInspection, MiningCcppMemorySafetyLead, MiningCoverageGap, MiningCoverageGapKind, MiningFailurePhase,
   MiningDynamicEvidence, MiningFinding, MiningFindingDisposition, MiningFindingEvidence, MiningFindingId,
   MiningFindingKind, MiningHumanReviewerId, MiningMachineReviewId, MiningMachineRunId, MiningOperationId,
   MiningProject, MiningProjectId, MiningProjectState, MiningProjectTransition, MiningProofStep, MiningReport,
   MiningPythonCommandInjectionCandidate, MiningPythonCommandInjectionInspection, MiningReportId,
   MiningSnapshot, MiningSnapshotFile, MiningSnapshotGitState, MiningSnapshotId, MiningSource,
   MiningSourceLocation, MiningStaticEvidence,
-  InspectPythonCommandInjectionRequest,
   ProposeMiningFindingRequest, ReviewMiningFindingRequest, SignoffMiningFindingRequest,
   TransitionMiningProjectRequest,
 } from './types.ts'
@@ -56,6 +58,14 @@ export interface Config {
   readonly pythonCommand: string
   /** Deadline in milliseconds for one Python command-injection inspection. */
   readonly analyzerTimeoutMs: number
+  /** Cppcheck executable in the subprocess provider's execution world. */
+  readonly cppcheckCommand: string
+  /** Arguments consumed by a configured cppcheck launcher before cppcheck options. */
+  readonly cppcheckLauncherArguments: string[]
+  /** Operator-supplied arguments inserted before managed cppcheck output options. */
+  readonly cppcheckArguments: string[]
+  /** Deadline in milliseconds for one C/C++ memory-safety inspection. */
+  readonly cppcheckTimeoutMs: number
   /** Most retained bytes from each child-process output stream. */
   readonly processOutputBytes: number
   /** Subprocess termination and pipe-drain grace period in milliseconds. */
@@ -84,6 +94,13 @@ export class SecurityMining extends Service {
     pythonCommand: Schema.string().default('python').description('Python executable used to run the packaged AST inspector.'),
     analyzerTimeoutMs: Schema.natural().min(1).default(120_000)
       .description('Deadline for one Python command-injection inspection in milliseconds.'),
+    cppcheckCommand: Schema.string().default('cppcheck').description('Cppcheck executable in the subprocess execution world.'),
+    cppcheckLauncherArguments: Schema.array(Schema.string()).default([])
+      .description('Arguments consumed by a configured cppcheck launcher before cppcheck options.'),
+    cppcheckArguments: Schema.array(Schema.string()).default([])
+      .description('Arguments inserted before managed cppcheck XML output options.'),
+    cppcheckTimeoutMs: Schema.natural().min(1).default(300_000)
+      .description('Deadline for one C/C++ memory-safety inspection in milliseconds.'),
     processOutputBytes: Schema.natural().min(1).default(1_048_576).description('Maximum captured bytes per child-process output stream.'),
     processGraceMs: Schema.natural().min(1).default(2_000).description('Subprocess termination grace period in milliseconds.'),
   })
@@ -91,6 +108,7 @@ export class SecurityMining extends Service {
   private readonly journal: MiningProjectJournal
   private readonly snapshotter: MiningSnapshotter
   private readonly pythonCommandInjection: PythonCommandInjectionInspector
+  private readonly cppcheck: CppcheckInspector
 
   /**
    * @param ctx - Host context carrying storage and subprocess facilities.
@@ -101,6 +119,7 @@ export class SecurityMining extends Service {
     this.journal = new MiningProjectJournal(ctx)
     this.snapshotter = new MiningSnapshotter(ctx, config)
     this.pythonCommandInjection = new PythonCommandInjectionInspector(ctx, config)
+    this.cppcheck = new CppcheckInspector(ctx, config)
   }
 
   protected async *[Service.init](): AsyncGenerator<() => Promise<void>, void> {
@@ -204,6 +223,19 @@ export class SecurityMining extends Service {
       throw new MiningError('MINING_SNAPSHOT_NOT_FOUND', `Mining snapshot ${request.snapshotId} does not exist.`)
     }
     return await this.pythonCommandInjection.inspect(snapshot, request.producerRunId, request.signal)
+  }
+
+  /**
+   * Inspect one immutable snapshot for cppcheck UAF and out-of-bounds validation leads.
+   * @param request - Snapshot and optional cancellation.
+   * @returns major leads that still require report-grade evidence, plus coverage diagnostics.
+   */
+  async inspectCcppMemorySafety(request: InspectCcppMemorySafetyRequest): Promise<MiningCcppMemorySafetyInspection> {
+    const snapshot = this.journal.snapshot(request.snapshotId)
+    if (snapshot === undefined) {
+      throw new MiningError('MINING_SNAPSHOT_NOT_FOUND', `Mining snapshot ${request.snapshotId} does not exist.`)
+    }
+    return await this.cppcheck.inspect(snapshot, request.signal)
   }
 
   /**

@@ -129,6 +129,9 @@ export class PythonCommandInjectionInspector {
     const { outcome } = settled
     const stdout = handle.collected.stdout?.readFrom(0)
     const stderr = handle.collected.stderr?.readFrom(0)
+    if (outcome.exitCode === 2 && stderr?.text.startsWith('snapshot integrity verification failed:')) {
+      throw new MiningError('MINING_SNAPSHOT_INTEGRITY_FAILED', stderr.text.trim())
+    }
     if (outcome.exitCode !== 0 || stdout?.lossy || stderr?.lossy) {
       throw new MiningError(
         'MINING_ANALYZER_FAILED',
@@ -178,6 +181,7 @@ export class PythonCommandInjectionInspector {
         },
       })),
       skippedFiles: output.skipped,
+      snapshotCoverageGaps: snapshot.coverageGaps,
     }
   }
 }

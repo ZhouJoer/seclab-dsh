@@ -4762,6 +4762,14 @@ export interface Config {
   readonly pythonCommand: string
   /** Deadline in milliseconds for one Python command-injection inspection. */
   readonly analyzerTimeoutMs: number
+  /** Cppcheck executable in the subprocess provider's execution world. */
+  readonly cppcheckCommand: string
+  /** Arguments consumed by a configured cppcheck launcher before cppcheck options. */
+  readonly cppcheckLauncherArguments: string[]
+  /** Operator-supplied arguments inserted before managed cppcheck output options. */
+  readonly cppcheckArguments: string[]
+  /** Deadline in milliseconds for one C/C++ memory-safety inspection. */
+  readonly cppcheckTimeoutMs: number
   /** Most retained bytes from each child-process output stream. */
   readonly processOutputBytes: number
   /** Subprocess termination and pipe-drain grace period in milliseconds. */

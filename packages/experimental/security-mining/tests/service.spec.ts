@@ -1,5 +1,6 @@
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
+import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
@@ -37,7 +38,13 @@ const machineRunId = (value: string): MiningMachineRunId => brandString<MiningMa
 /** Mount the real service over an in-memory storage backend. */
 async function harness(
   pool = new MemoryMediaPool(),
-  options: { snapshotRoot?: string; maxFiles?: number; maxTotalBytes?: number; maxFileBytes?: number } = {},
+  options: {
+    snapshotRoot?: string
+    maxFiles?: number
+    maxTotalBytes?: number
+    maxFileBytes?: number
+    cppcheckArguments?: string[]
+  } = {},
 ): Promise<{ ctx: Context; pool: MemoryMediaPool; snapshotRoot: string }> {
   const ctx = new Context()
   contexts.push(ctx)
@@ -59,6 +66,10 @@ async function harness(
     gitTimeoutMs: 10_000,
     pythonCommand: 'python',
     analyzerTimeoutMs: 10_000,
+    cppcheckCommand: 'python',
+    cppcheckLauncherArguments: [fileURLToPath(new URL('./fixtures/fake-cppcheck.py', import.meta.url))],
+    cppcheckArguments: options.cppcheckArguments ?? [],
+    cppcheckTimeoutMs: 10_000,
     processOutputBytes: 100_000,
     processGraceMs: 1_000,
   })
@@ -547,7 +558,69 @@ describe('SecurityMining project journal', () => {
     await expect(ctx.securityMining.inspectPythonCommandInjection({
       snapshotId: snapshot.id,
       producerRunId: machineRunId('python-tampered-analysis'),
-    })).rejects.toMatchObject({ name: 'MiningError', code: 'MINING_ANALYZER_FAILED' })
+    })).rejects.toMatchObject({ name: 'MiningError', code: 'MINING_SNAPSHOT_INTEGRITY_FAILED' })
+  })
+
+  it('keeps selected cppcheck UAF and out-of-bounds warnings as validation-only leads', async () => {
+    const source = await mkdtemp(join(tmpdir(), 'dsh-security-mining-cppcheck-'))
+    roots.push(source)
+    await writeFile(join(source, 'uaf.c'), 'void example(void) {}\n')
+    await writeFile(join(source, 'bounds.c'), 'void example(void) {}\n')
+    const { ctx } = await harness()
+    const snapshot = await ctx.securityMining.captureSnapshot({ source: { kind: 'local-directory', path: source } })
+
+    const inspection = await ctx.securityMining.inspectCcppMemorySafety({ snapshotId: snapshot.id })
+
+    expect(inspection.leads).toEqual([
+      expect.objectContaining({
+        kind: 'use-after-free',
+        severity: 'high',
+        checker: 'cppcheck',
+        checkerId: 'deallocuse',
+        locations: [
+          { path: 'uaf.c', line: 8, column: 3 },
+          { path: 'uaf.c', line: 7, column: 3 },
+        ],
+        validationRequired: 'dynamic-confirmation-or-complete-static-proof',
+      }),
+      expect.objectContaining({
+        kind: 'out-of-bounds',
+        checkerId: 'arrayIndexOutOfBounds',
+        locations: [{ path: 'bounds.c', line: 4, column: 10 }],
+      }),
+    ])
+    expect(inspection.coverageDiagnostics).toEqual([
+      expect.objectContaining({ checkerId: 'missingInclude', location: { path: 'uaf.c', line: 1, column: 1 } }),
+    ])
+    expect(inspection.snapshotCoverageGaps).toContainEqual(expect.objectContaining({ kind: 'non-atomic-local-copy' }))
+  })
+
+  it('rejects tampered snapshots before starting C/C++ analysis', async () => {
+    const source = await mkdtemp(join(tmpdir(), 'dsh-security-mining-cppcheck-tampered-'))
+    roots.push(source)
+    await writeFile(join(source, 'uaf.c'), 'void example(void) {}\n')
+    const { ctx } = await harness()
+    const snapshot = await ctx.securityMining.captureSnapshot({ source: { kind: 'local-directory', path: source } })
+    await writeFile(join(snapshot.directory, 'content', 'uaf.c'), 'void replaced(void) {}\n')
+
+    await expect(ctx.securityMining.inspectCcppMemorySafety({ snapshotId: snapshot.id }))
+      .rejects.toMatchObject({ name: 'MiningError', code: 'MINING_SNAPSHOT_INTEGRITY_FAILED' })
+  })
+
+  it('rejects cppcheck arguments that replace managed evidence output', async () => {
+    await expect(harness(new MemoryMediaPool(), { cppcheckArguments: ['--output-format=sarif'] }))
+      .rejects.toMatchObject({ name: 'MiningError', code: 'MINING_CONFIG_INVALID' })
+  })
+
+  it('rejects a cppcheck project file outside the verified source copy', async () => {
+    const source = await mkdtemp(join(tmpdir(), 'dsh-security-mining-cppcheck-project-'))
+    roots.push(source)
+    await writeFile(join(source, 'main.c'), 'int main(void) { return 0; }\n')
+    const { ctx } = await harness(new MemoryMediaPool(), { cppcheckArguments: ['--project=../outside.json'] })
+    const snapshot = await ctx.securityMining.captureSnapshot({ source: { kind: 'local-directory', path: source } })
+
+    await expect(ctx.securityMining.inspectCcppMemorySafety({ snapshotId: snapshot.id }))
+      .rejects.toMatchObject({ name: 'MiningError', code: 'MINING_CONFIG_INVALID' })
   })
 
   it('captures a dirty local Git worktree and records its fixed commit', async () => {
