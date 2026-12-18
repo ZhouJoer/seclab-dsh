@@ -243,6 +243,29 @@ export interface MiningReport {
   readonly omittedFindings: number
 }
 
+/** Evidence-complete Python command-injection candidate produced without executing project code. */
+export interface MiningPythonCommandInjectionCandidate {
+  readonly kind: 'command-injection'
+  readonly severity: 'critical'
+  readonly title: string
+  readonly summary: string
+  readonly locations: readonly MiningSourceLocation[]
+  readonly evidence: MiningStaticEvidence
+}
+
+/** Python inspection output plus files the AST parser could not examine. */
+export interface MiningPythonCommandInjectionInspection {
+  readonly candidates: readonly MiningPythonCommandInjectionCandidate[]
+  readonly skippedFiles: readonly { readonly path: string; readonly reason: string }[]
+}
+
+/** Request to inspect one captured snapshot for statically complete Python command injection. */
+export interface InspectPythonCommandInjectionRequest {
+  readonly snapshotId: MiningSnapshotId
+  readonly producerRunId: MiningMachineRunId
+  readonly signal?: AbortSignal
+}
+
 /** Current durable view of one source security review project. */
 export interface MiningProject {
   readonly id: MiningProjectId

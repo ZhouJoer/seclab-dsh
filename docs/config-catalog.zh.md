@@ -4760,7 +4760,11 @@ export interface Config {
   readonly gitCommand: string
   /** Deadline in milliseconds for each Git command. */
   readonly gitTimeoutMs: number
-  /** Most retained bytes from each Git output stream. */
+  /** Python executable in the subprocess provider's execution world. */
+  readonly pythonCommand: string
+  /** Deadline in milliseconds for one Python command-injection inspection. */
+  readonly analyzerTimeoutMs: number
+  /** Most retained bytes from each child-process output stream. */
   readonly processOutputBytes: number
   /** Subprocess termination and pipe-drain grace period in milliseconds. */
   readonly processGraceMs: number

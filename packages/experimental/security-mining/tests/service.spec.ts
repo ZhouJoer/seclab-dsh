@@ -57,6 +57,8 @@ async function harness(
     maxFileBytes: options.maxFileBytes ?? 100_000,
     gitCommand: 'git',
     gitTimeoutMs: 10_000,
+    pythonCommand: 'python',
+    analyzerTimeoutMs: 10_000,
     processOutputBytes: 100_000,
     processGraceMs: 1_000,
   })
@@ -435,6 +437,117 @@ describe('SecurityMining project journal', () => {
     const snapshot = await ctx.securityMining.captureSnapshot({ source: { kind: 'local-directory', path: source } })
     expect(snapshot.files).toHaveLength(1)
     expect(snapshot.coverageGaps).toContainEqual(expect.objectContaining({ kind: 'file-count-limit', path: 'b.c' }))
+  })
+
+  it('produces a complete static trace for a direct Python source-to-shell flow', async () => {
+    const source = await mkdtemp(join(tmpdir(), 'dsh-security-mining-python-'))
+    roots.push(source)
+    await writeFile(join(source, 'server.py'), [
+      'import os',
+      'name = input()',
+      'command = f"echo {name}"',
+      'os.system(command)',
+      '',
+    ].join('\n'))
+    const { ctx } = await harness()
+    const snapshot = await ctx.securityMining.captureSnapshot({ source: { kind: 'local-directory', path: source } })
+
+    const inspection = await ctx.securityMining.inspectPythonCommandInjection({
+      snapshotId: snapshot.id,
+      producerRunId: machineRunId('python-static-analysis'),
+    })
+
+    expect(inspection.skippedFiles).toEqual([])
+    expect(inspection.candidates).toHaveLength(1)
+    expect(inspection.candidates[0]).toMatchObject({
+      kind: 'command-injection',
+      severity: 'critical',
+      locations: [{ path: 'server.py', line: 2 }, { path: 'server.py', line: 4 }],
+      evidence: {
+        kind: 'complete-static-proof',
+        producerRunId: 'python-static-analysis',
+        entryPoint: { path: 'server.py', line: 2 },
+        dangerousOperation: { path: 'server.py', line: 4 },
+      },
+    })
+    expect(inspection.candidates[0]?.evidence.trace.map(step => step.fact)).toEqual([
+      'external input enters the command value',
+      'tainted value is assigned to name',
+      'tainted input is interpolated into a command string',
+      'tainted value is assigned to command',
+      'tainted command reaches a shell-executing API',
+    ])
+  })
+
+  it('does not report quoted input or paths whose control flow it cannot establish', async () => {
+    const source = await mkdtemp(join(tmpdir(), 'dsh-security-mining-python-safe-'))
+    roots.push(source)
+    await writeFile(join(source, 'quoted.py'), [
+      'import shlex',
+      'import subprocess',
+      'name = input()',
+      'command = "echo " + shlex.quote(name)',
+      'subprocess.run(command, shell=True)',
+      '',
+    ].join('\n'))
+    await writeFile(join(source, 'guarded.py'), [
+      'import os',
+      'name = input()',
+      'if name.isalnum():',
+      '    command = "echo " + name',
+      'os.system(command)',
+      '',
+    ].join('\n'))
+    await writeFile(join(source, 'argument-list.py'), [
+      'import subprocess',
+      'name = input()',
+      'subprocess.run(["echo", name], shell=True)',
+      '',
+    ].join('\n'))
+    const { ctx } = await harness()
+    const snapshot = await ctx.securityMining.captureSnapshot({ source: { kind: 'local-directory', path: source } })
+
+    const inspection = await ctx.securityMining.inspectPythonCommandInjection({
+      snapshotId: snapshot.id,
+      producerRunId: machineRunId('python-conservative-analysis'),
+    })
+
+    expect(inspection.candidates).toEqual([])
+    expect(inspection.skippedFiles).toEqual([])
+  })
+
+  it('records Python parser gaps and rejects unknown snapshots', async () => {
+    const source = await mkdtemp(join(tmpdir(), 'dsh-security-mining-python-invalid-'))
+    roots.push(source)
+    await writeFile(join(source, 'invalid.py'), 'def broken(:\n')
+    const { ctx } = await harness()
+    const snapshot = await ctx.securityMining.captureSnapshot({ source: { kind: 'local-directory', path: source } })
+
+    await expect(ctx.securityMining.inspectPythonCommandInjection({
+      snapshotId: snapshotId('missing'),
+      producerRunId: machineRunId('missing-snapshot-analysis'),
+    })).rejects.toMatchObject({ name: 'MiningError', code: 'MINING_SNAPSHOT_NOT_FOUND' })
+    await expect(ctx.securityMining.inspectPythonCommandInjection({
+      snapshotId: snapshot.id,
+      producerRunId: machineRunId('python-parser-gap-analysis'),
+    })).resolves.toMatchObject({
+      candidates: [],
+      skippedFiles: [{ path: 'invalid.py', reason: 'SyntaxError' }],
+    })
+  })
+
+  it('rejects snapshot content that no longer matches the durable manifest', async () => {
+    const source = await mkdtemp(join(tmpdir(), 'dsh-security-mining-python-tampered-'))
+    roots.push(source)
+    await writeFile(join(source, 'server.py'), 'import os\nos.system(input())\n')
+    const { ctx } = await harness()
+    const snapshot = await ctx.securityMining.captureSnapshot({ source: { kind: 'local-directory', path: source } })
+    await writeFile(join(snapshot.directory, 'content', 'server.py'), 'print("replaced")\n')
+
+    await expect(ctx.securityMining.inspectPythonCommandInjection({
+      snapshotId: snapshot.id,
+      producerRunId: machineRunId('python-tampered-analysis'),
+    })).rejects.toMatchObject({ name: 'MiningError', code: 'MINING_ANALYZER_FAILED' })
   })
 
   it('captures a dirty local Git worktree and records its fixed commit', async () => {

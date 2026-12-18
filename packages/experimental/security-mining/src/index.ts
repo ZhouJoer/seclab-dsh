@@ -7,16 +7,19 @@ import { Service, type Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-storage-domain'
 import type {} from '@deepseek-ai/dsh-subprocess'
+import { MiningError } from './error.ts'
 import { MiningProjectJournal } from './journal.ts'
+import { PythonCommandInjectionInspector } from './python-command-injection.ts'
 import { MiningSnapshotter } from './snapshot.ts'
 import type {
-  CaptureMiningSnapshotRequest, CreateMiningProjectRequest, MiningFinding, MiningProject, MiningProjectId,
+  CaptureMiningSnapshotRequest, CreateMiningProjectRequest, InspectPythonCommandInjectionRequest,
+  MiningFinding, MiningProject, MiningProjectId, MiningPythonCommandInjectionInspection,
   MiningReport, MiningSnapshot, MiningSnapshotId,
   ProposeMiningFindingRequest, ReviewMiningFindingRequest, SignoffMiningFindingRequest,
   TransitionMiningProjectRequest,
 } from './types.ts'
 
-export { MiningError } from './error.ts'
+export { MiningError }
 export type { MiningErrorCode } from './error.ts'
 export { MINING_CHECKS } from './types.ts'
 export type {
@@ -25,8 +28,10 @@ export type {
   MiningDynamicEvidence, MiningFinding, MiningFindingDisposition, MiningFindingEvidence, MiningFindingId,
   MiningFindingKind, MiningHumanReviewerId, MiningMachineReviewId, MiningMachineRunId, MiningOperationId,
   MiningProject, MiningProjectId, MiningProjectState, MiningProjectTransition, MiningProofStep, MiningReport,
-  MiningReportId, MiningSnapshot, MiningSnapshotFile, MiningSnapshotGitState, MiningSnapshotId, MiningSource,
+  MiningPythonCommandInjectionCandidate, MiningPythonCommandInjectionInspection, MiningReportId,
+  MiningSnapshot, MiningSnapshotFile, MiningSnapshotGitState, MiningSnapshotId, MiningSource,
   MiningSourceLocation, MiningStaticEvidence,
+  InspectPythonCommandInjectionRequest,
   ProposeMiningFindingRequest, ReviewMiningFindingRequest, SignoffMiningFindingRequest,
   TransitionMiningProjectRequest,
 } from './types.ts'
@@ -47,7 +52,11 @@ export interface Config {
   readonly gitCommand: string
   /** Deadline in milliseconds for each Git command. */
   readonly gitTimeoutMs: number
-  /** Most retained bytes from each Git output stream. */
+  /** Python executable in the subprocess provider's execution world. */
+  readonly pythonCommand: string
+  /** Deadline in milliseconds for one Python command-injection inspection. */
+  readonly analyzerTimeoutMs: number
+  /** Most retained bytes from each child-process output stream. */
   readonly processOutputBytes: number
   /** Subprocess termination and pipe-drain grace period in milliseconds. */
   readonly processGraceMs: number
@@ -72,12 +81,16 @@ export class SecurityMining extends Service {
     maxFileBytes: Schema.natural().min(1).default(67_108_864).description('Maximum bytes copied from one source file.'),
     gitCommand: Schema.string().default('git').description('Git executable in the subprocess execution world.'),
     gitTimeoutMs: Schema.natural().min(1).default(120_000).description('Deadline for each Git command in milliseconds.'),
-    processOutputBytes: Schema.natural().min(1).default(1_048_576).description('Maximum captured bytes per Git output stream.'),
+    pythonCommand: Schema.string().default('python').description('Python executable used to run the packaged AST inspector.'),
+    analyzerTimeoutMs: Schema.natural().min(1).default(120_000)
+      .description('Deadline for one Python command-injection inspection in milliseconds.'),
+    processOutputBytes: Schema.natural().min(1).default(1_048_576).description('Maximum captured bytes per child-process output stream.'),
     processGraceMs: Schema.natural().min(1).default(2_000).description('Subprocess termination grace period in milliseconds.'),
   })
 
   private readonly journal: MiningProjectJournal
   private readonly snapshotter: MiningSnapshotter
+  private readonly pythonCommandInjection: PythonCommandInjectionInspector
 
   /**
    * @param ctx - Host context carrying storage and subprocess facilities.
@@ -87,6 +100,7 @@ export class SecurityMining extends Service {
     super(ctx, 'securityMining')
     this.journal = new MiningProjectJournal(ctx)
     this.snapshotter = new MiningSnapshotter(ctx, config)
+    this.pythonCommandInjection = new PythonCommandInjectionInspector(ctx, config)
   }
 
   protected async *[Service.init](): AsyncGenerator<() => Promise<void>, void> {
@@ -175,6 +189,21 @@ export class SecurityMining extends Service {
    */
   snapshot(id: MiningSnapshotId): MiningSnapshot | undefined {
     return this.journal.snapshot(id)
+  }
+
+  /**
+   * Inspect one immutable snapshot for evidence-complete Python shell command injection.
+   * @param request - Snapshot, evidence producer and optional cancellation.
+   * @returns conservative static-proof candidates and parser coverage gaps.
+   */
+  async inspectPythonCommandInjection(
+    request: InspectPythonCommandInjectionRequest,
+  ): Promise<MiningPythonCommandInjectionInspection> {
+    const snapshot = this.journal.snapshot(request.snapshotId)
+    if (snapshot === undefined) {
+      throw new MiningError('MINING_SNAPSHOT_NOT_FOUND', `Mining snapshot ${request.snapshotId} does not exist.`)
+    }
+    return await this.pythonCommandInjection.inspect(snapshot, request.producerRunId, request.signal)
   }
 
   /**

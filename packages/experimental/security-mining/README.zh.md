@@ -36,9 +36,11 @@ kind: "package-reference"
       - github.com
 ```
 
-该行等待 `ctx.storageDomain` 与 `ctx.subprocess`。挂载它的组合还必须配置 storage hub、键值后端、`@deepseek-ai/dsh-storage-domain` 和 subprocess provider。`snapshotRoot` 必填且必须为绝对路径。`allowedGitHosts` 默认为空，因此只有运维人员逐个列出允许的 HTTPS hostname 后才启用远程捕获。生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-security-mining)负责记录全部资源与 Git 命令限制。
+该行等待 `ctx.storageDomain` 与 `ctx.subprocess`。挂载它的组合还必须配置 storage hub、键值后端、`@deepseek-ai/dsh-storage-domain` 和 subprocess provider。`snapshotRoot` 必填且必须为绝对路径。`allowedGitHosts` 默认为空，因此只有运维人员逐个列出允许的 HTTPS hostname 后才启用远程捕获。生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-security-mining)负责记录全部资源、Git 命令与分析器限制。
 
 `captureSnapshot` 复制普通文件且不跟随符号链接。它排除 Git 管理数据，并记录不可变 manifest，其中包含每个已复制文件的哈希以及每个覆盖缺口。本地目录可以不是 Git 仓库，也可以是脏工作区；manifest 会把逐文件复制标记为非原子，并在可用时记录 Git commit 与脏状态。远程捕获会禁用提示、hook、非 HTTPS transport、重定向、submodule 递归和 Git LFS smudge。Git submodule、LFS pointer、符号链接、特殊文件、不可读条目，以及因已配置数量或字节限制而排除的文件都会保留为显式覆盖缺口。
+
+`inspectPythonCommandInjection` 使用隔离解释器模式，在已捕获快照上运行随包提供的 Python AST 分析器。它不会导入项目模块，也不会调用项目命令。解析前，它会把磁盘上的完整文件集合、字节数和 SHA-256 与持久化 manifest 对比；内容缺失、新增、替换或变成链接时检查失败。首版实现仅在直线数据流从 `input()`、选定 request 容器、`sys.argv` 或 `os.environ` 进入 `os.system`，或进入字面量 `shell=True` 的受支持 `subprocess` API 时产生静态证明候选。路径包含 `shlex.quote` 转换时不会产生候选。分析器在分支、循环、异常处理、上下文管理器或模式匹配处停止当前代码块，不会推断尚未建模的 guard。语法与解码失败会进入 `skippedFiles`；调用方必须把这些条目和快照覆盖缺口视为未完整覆盖。
 
 调用方为每次创建或状态转换提供稳定的 `operationId`。状态转换还要提供 `expectedRevision`；过期 revision 以 `MINING_STALE_REVISION` 失败，把一个 operation id 用于不同输入则以 `MINING_OPERATION_REUSED` 失败。成功的重试会返回首次调用产生的项目快照，即使后续操作已推进当前项目。
 
@@ -64,6 +66,8 @@ kind: "package-reference"
 | [`src/domain.ts`](src/domain.ts) | 带版本的持久化记录 schema |
 | [`src/error.ts`](src/error.ts) | 稳定失败码 |
 | [`src/snapshot.ts`](src/snapshot.ts) | 有界本地复制与惰性 HTTPS Git checkout |
+| [`src/python-command-injection.ts`](src/python-command-injection.ts) | 有界调用并验证随包提供的 Python AST 分析器 |
+| [`resources/python-command-injection.py`](resources/python-command-injection.py) | 保守的外部输入到 shell 数据流分析 |
 
 </details>
 
@@ -84,7 +88,8 @@ kind: "package-reference"
 
 这些限制描述当前包，而不是承诺的后台工作。
 
-- **本包捕获源码，但尚不分析源码。** 此处尚未实现 C/C++ 分析、Python 命令注入执行、机器复核执行、认证和签核 UI；可信调用方通过受保护的服务方法提交其结果。
+- **尚未实现 C/C++ 检查。** 当前可执行分析仅覆盖保守的 Python 命令注入路径。机器复核运行、认证与签核 UI 仍由外部能力负责；可信调用方通过受保护的服务方法提交这些决定。
+- **Python 检查刻意采用狭窄的证明语言。** 它不推断别名、跨过程调用、框架特有输入源或穿过未建模控制语句的数据流。这些路径不会降级为低置信度报告项，而是保持为无候选状态。
 - **证据完整性是结构性的。** 服务要求每个证明字段并强制使用独立运行身份，但无法确定提交的事实或身份是否真实。沙箱验证器、复核 worker 和已认证 Remote 调用方必须提供这些事实。
 - **该服务未进入默认 profile 或 bundle。** 运维人员必须显式把它与存储基础设施组合，目前没有 Web 界面消费它。
 - **操作回执随项目保留。** 当前 journal 不压缩旧的幂等记录，因此含有大量状态转换的项目会保留这些结果快照。

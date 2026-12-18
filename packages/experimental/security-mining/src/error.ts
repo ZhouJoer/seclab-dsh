@@ -16,6 +16,8 @@ export type MiningErrorCode =
   | 'MINING_SOURCE_LIMIT_EXCEEDED'
   | 'MINING_GIT_COMMAND_FAILED'
   | 'MINING_SNAPSHOT_ROOT_OVERLAP'
+  | 'MINING_SNAPSHOT_NOT_FOUND'
+  | 'MINING_ANALYZER_FAILED'
   | 'MINING_NOT_READY'
 
 /** Error with a stable code suitable for callers and persisted operation reports. */
