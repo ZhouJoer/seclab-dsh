@@ -245,7 +245,7 @@ export interface WorkbenchConfig {
   analysisReviewFailures: number
   /** Maximum saved-evidence and persistence steps before a final budget summary. */
   analysisWrapUpSteps: number
-  /** Unreported analysis invocations allowed before another collection requires saving progress. */
+  /** Unreported calls before scope declaration or a checklist update is due. Declared single objectives have no periodic save. */
   analysisProgressCalls: number
   /** Maximum target findings in the main report body. */
   reportMaxFindings: number
@@ -1568,19 +1568,22 @@ export default class SecurityWorkbench extends TypertRemoteService {
     if (!project.requirements && !project.completion && this.taskSources?.(agent, project).objectiveSource
       && view.records.some(row => row.kind === 'asset'))
       return 'Before further collection, use security_command requirements with the original keys in the requested items. Declare actual dependencies.'
+    if (!project.requirements && view.records.some(row => row.kind === 'checkpoint' && row.value.singleObjective)) return ''
+    if (project.requirements && step && this.collectingSteps.get(step) === project.id) return ''
     const linked = project.requirements && requirementProgress(view).some(row => row.required && row.state !== 'passed')
-    const declared = project.requirements || view.records.some(row => row.kind === 'checkpoint' && row.value.singleObjective)
-    if (declared && step && this.collectingSteps.get(step) === project.id) return ''
-    const last = declared && view.records.findLast(row => row.kind === 'checkpoint' && (!linked || row.value.checkId))
+    const last = project.requirements && view.records.findLast(row => row.kind === 'checkpoint' && (!linked || row.value.checkId))
     const progress = this.activity.progress(project.id, agent.id, last && last.kind === 'checkpoint' ? last.value : undefined)
     if (progress.pending < this.config.analysisProgressCalls) {
-      if (declared && step) this.collectingSteps.set(step, project.id)
+      if (project.requirements && step) this.collectingSteps.set(step, project.id)
       return ''
     }
-    return 'Research progress has unsaved observations. Before more collection, '
-      + (linked ? 'use security_progress on the item you worked on. Cite verified results now. If stalled, name the unresolved assumption and switch to an independent item or a distinguishing check.'
-        : declared ? 'save one short checkpoint for the current question or submit the verified result.'
-          : 'for a single deliverable save security_checkpoint with singleObjective true. For multiple deliverables register requirements and record the item you worked on with security_progress. You may submit a verified result directly.')
+    let action = 'submit the verified results or save any correction.'
+    if (!project.requirements) {
+      action = 'for a single deliverable save security_checkpoint with singleObjective true. For multiple deliverables register requirements and record the item you worked on with security_progress. You may submit a verified result directly.'
+    } else if (linked) {
+      action = 'use security_progress on the item you worked on. Cite verified results now. If stalled, name the unresolved assumption and switch to an independent item or a distinguishing check.'
+    }
+    return 'Research progress has unsaved observations. Before more collection, ' + action
       + ' Update the same item while the question holds. Record what changed, its source, remaining uncertainty and the next check or unblock condition. Correct earlier claims explicitly. Repetition cannot rule out alternatives, and invocation counts do not establish a new phase.'
   }
 

@@ -2141,7 +2141,7 @@ export interface WorkbenchConfig {
   analysisReviewFailures: number
   /** Maximum saved-evidence and persistence steps before a final budget summary. */
   analysisWrapUpSteps: number
-  /** Unreported analysis invocations allowed before another collection requires saving progress. */
+  /** Unreported calls before scope declaration or a checklist update is due. Declared single objectives have no periodic save. */
   analysisProgressCalls: number
   /** Maximum target findings in the main report body. */
   reportMaxFindings: number

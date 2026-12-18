@@ -9,18 +9,11 @@ import type { EngagementId } from './workbench/model.ts'
 /** Distinct records can quote the same result. Report the limit once per request without requiring a new save. */
 function sourceNotice({ current, linked, checklist, inventoryOnly }: InvestigationProgress): string | undefined {
   if (!current || checklist || current.checkId || current.findings.length || !current.summary.trim()) return
-  let notice: string | undefined
-  if (!linked.size) {
-    notice = 'The saved summary has no linked usable source. Keep it provisional. On the next normal save cite existing evidenceIds or a short literal result in observations with callId, scope and unknown. Do not rerun tools just to cite them.'
-  } else if (inventoryOnly) {
-    notice = inventoryWarning
-  } else if (linked.size === 1 && current.evidenceIds.length + (current.observations?.length ?? 0) > 1) {
-    notice = 'These citations trace to one tool call. Several excerpts do not independently confirm a claim. Limit it to the observed case. Before generalizing, look for a contrasting case or a separate source in existing results.'
+  if (!linked.size) return 'The saved summary has no linked usable source. Keep it provisional. On the next normal save cite existing evidenceIds or a short literal result in observations with callId, scope and unknown. Do not rerun tools just to cite them.'
+  if (inventoryOnly) return inventoryWarning
+  if (linked.size === 1 && current.evidenceIds.length + (current.observations?.length ?? 0) > 1) {
+    return 'These citations trace to one tool call. Several excerpts do not independently confirm a claim. Limit it to the observed case. Before generalizing, look for a contrasting case or a separate source in existing results.'
   }
-  if (!notice && linked.size && !current.observations?.length) {
-    notice = 'The saved evidence links have no literal observation. On the next normal save, preserve a key result with its exact spelling, units, scope and remaining uncertainty. Reuse existing results without repeating the work.'
-  }
-  return notice
 }
 
 function reviewHint(current: InvestigationProgress, comparison: boolean, stalled: boolean) {
@@ -45,7 +38,7 @@ export class ProjectReview {
   private readonly compared = new Set<string>()
   private lastHint?: string
   private pending?: 'checkpoint' | 'update'
-  private closingActivity?: string
+  private lastActivity?: string
 
   constructor(readonly projectId: EngagementId, private readonly id: SessionId,
     private readonly controller: Pick<SecurityController, 'view' | 'activity'>) {}
@@ -58,10 +51,6 @@ export class ProjectReview {
     else if (this.notebook.published) this.pending ??= kind
   }
 
-  private progress() {
-    return investigationProgress(this.controller.view(this.id))
-  }
-
   private laterCalls({ current }: InvestigationProgress) {
     if (!current) return ''
     const activity = this.controller.activity?.progress(current.engagementId, this.id, current)
@@ -70,27 +59,32 @@ export class ProjectReview {
       + JSON.stringify({ checkpointId: current.id, laterSessionCalls: activity.pending, latestStart: activity.latest })
   }
 
-  /** Read a standalone notebook on continuation, compaction or entry into wrap-up.
+  /** Routine checkpoint saves already have a receipt in the conversation. */
+  private assessment(current: InvestigationProgress) {
+    if (!current.checks.length && !current.judgments.length && !current.savedOutcome) return ''
+    return this.notebook.read(current)
+  }
+
+  /** Restore a notebook on continuation or compaction. During wrap-up, report changes and later calls once.
    * @param mode The event that caused the reading.
    * @returns Current notes and any later Session activity.
    */
-  read(mode: 'resume' | 'restore' | 'closing' | 'delivery'): string {
-    const current = this.progress()
-    const reading = mode === 'closing' ? 'full' : 'update'
-    const notes = this.notebook.read(current, mode === 'restore' ? 'restore' : reading)
-    if (mode === 'resume' || mode === 'restore') return notes && notes + this.laterCalls(current)
+  read(mode: 'resume' | 'restore' | 'closing'): string {
+    const view = this.controller.view(this.id)
+    const current = investigationProgress(view)
+    const reading = mode === 'restore' ? 'restore' : 'update'
+    const notes = mode === 'closing' ? this.assessment(current) : this.notebook.read(current, reading)
     const activity = this.laterCalls(current)
-    const changed = activity !== this.closingActivity
-    this.closingActivity = activity
-    return notes + (changed ? activity : '')
-  }
-
-  /** Read the process-document reminder for a mining task's continuation or recovery.
-   * @returns Reminder text, empty when the selected task does not include the mining module.
-   */
-  processDocuments(): string {
-    const project = this.controller.view(this.id).records.find(row => row.kind === 'engagement')?.value
-    return project?.moduleSelection?.modules.includes('mining') ? MINING_PROCESS_REMINDER : ''
+    const include = mode === 'restore' || activity !== this.lastActivity
+    this.lastActivity = activity
+    const text = notes + (include ? activity : '')
+    if (mode === 'closing') return text
+    const project = view.records.find(row => row.kind === 'engagement')?.value
+    const reminder = project?.moduleSelection?.modules.includes('mining') ? MINING_PROCESS_REMINDER : ''
+    const intro = mode === 'resume' && notes
+      ? 'Saved project data from earlier work. Apply recorded corrections to the current objective. Reuse existing observations unless the input changed or evidence conflicts. '
+      : ''
+    return [reminder, intro + text].filter(Boolean).join(' ')
   }
 
   /** Combine one batch's source and progress notices without repeating restored notes.
@@ -100,7 +94,7 @@ export class ProjectReview {
   afterBatch(batch: { scheduled: boolean; busy: boolean; restoring: boolean }): string[] {
     const { scheduled, busy, restoring } = batch
     if (!scheduled && !this.pending) return []
-    const current = this.progress()
+    const current = investigationProgress(this.controller.view(this.id))
     const notices: string[] = []
     const source = this.pending === 'checkpoint' && sourceNotice(current)
     delete this.pending
@@ -108,7 +102,6 @@ export class ProjectReview {
       this.notices.add(source)
       notices.push(source)
     }
-    let include = this.notebook.published
     if (scheduled) {
       const initial = this.lastHint === undefined
       const comparison = recordNew(this.compared, current.compared)
@@ -117,12 +110,10 @@ export class ProjectReview {
       const hint = reviewHint(current, !initial && comparison, stalled)
       if (!notices.length && hint && hint !== this.lastHint) notices.push(hint)
       this.lastHint = hint
-      include ||= !!(current.judgments.length || current.checklist
-        || (stalled && (current.linked.size || current.history?.observations.length || current.failures.length)))
     }
-    if (include && !restoring) {
-      const notes = this.notebook.read(current)
-      if (notes) notices.push(notes + this.laterCalls(current))
+    if (!restoring && (scheduled || this.notebook.published)) {
+      const notes = this.assessment(current)
+      if (notes) notices.push(notes)
     }
     return notices
   }

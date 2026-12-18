@@ -230,22 +230,20 @@ The workbench reads [resources/prompts/unsealed.md](resources/prompts/unsealed.m
 
 ### Evidence and recovery
 
-Consecutive all-error tool steps and unsuccessful foreground commands have separate counters. Each issues one hint at `analysisReviewFailures` and resets on success of its own kind. Reads and periodic reviews preserve the shell count. The coordinator samples progress every `analysisReviewSteps` tool steps (default 12). An unchanged gap produces one reminder. New comparison sources, a changed open criterion or updated saved observations can add context. Active jobs defer the missing-progress reminder. All reminders share the ordinary model request. On checkpoint saves outside a checklist, the coordinator flags missing sources, evidence links without a literal observation or multiple citations from one call at most once per condition per user request. Excerpts from one call count as one source. Periodic reviews skip isolated notes without sources. The next turn retains the handoff. A checkpoint supported only by inventory records retains its scope and review warning on resume. A terminal output selector such as `head` can limit coverage even when the shell reports complete transport.
+Consecutive all-error tool steps and unsuccessful foreground commands have separate counters. Each issues one hint at `analysisReviewFailures` and resets on success of its own kind. Reads and periodic reviews preserve the shell count. Every `analysisReviewSteps` tool steps (default 12), the coordinator checks for new sources and stalled progress. An unchanged gap produces one hint. Active jobs defer it. Outside a checklist, a missing source, inventory-only evidence or several excerpts from one call each prompt at most one warning per user request. A usable evidence link suffices without a duplicate quotation. Terminal selectors such as `head` can still limit coverage.
 
 <a id="research-notebook"></a>
 
-**Research notebook updates** can accompany a continuation, a periodic review, a progress save or budget wrap-up. If context compaction occurs in the same step, the coordinator receives a single restored notebook. A retry after context overflow uses the same recovery path.
+**Research notebook updates** use the regular logged model request. The coordinator receives a standalone reading on continuation or after compaction, including an overflow retry. A routine checkpoint has its own receipt. Saving it or recording a failed attempt alone does not trigger a notebook message.
 
 ```mermaid
 flowchart TB
-  Scope["Check source status and set priority"] --> Mode{"Trigger?"}
-  Mode -->|Compaction| Restore["Restore notes without the checkpoint summary"]
-  Mode -->|First reading or start of wrap-up| Full["Show the current notebook"]
-  Mode -->|Later review| Changed{"Content changed?"}
-  Changed -->|Yes| Delta["Replace or clear sections"]
+  Scope["Check sources and priority"] --> Mode{"Trigger?"}
+  Mode -->|Continuation or compaction| Full["Restore the current notebook"]
+  Mode -->|Review or wrap-up| Changed{"New assessment?"}
+  Changed -->|Yes| Delta["Show the first assessment or changed sections"]
   Changed -->|No| Skip["Skip notebook update"]
-  Restore --> Request["Logged model request"]
-  Full --> Request
+  Full --> Request["Logged model request"]
   Delta --> Request
 ```
 
@@ -255,7 +253,7 @@ The notebook shows the objective, priority, open criterion, completed checks wit
 
 The notebook and submission reminder use the same checklist. A passed item can cite a partial native tool record in `scopedEvidenceIds` only within its declared `coverage`. The record stays partial for other claims. A saved result that reuses the same sources points to the visible check by `checkId`. If the check is omitted, the result includes its sources and scope. Missing or failed evidence and withdrawn checkpoint claims still prompt review before submission.
 
-Update the same item when evidence, interpretation or the next check changes. Cite the source and explain what remains uncertain. After the first notebook in a turn, saves and periodic reviews send only changed sections and the names of sections to clear. A timestamp change alone sends nothing. These reminders use the regular logged model request. Reopening a check retires judgments tied to its checkpoints and those of dependent checks. Their explicit dependents also become stale. Independent observations remain available. A saved result alone does not establish verification.
+Update the same item when the evidence or next step changes. On review and budget wrap-up, a new assessment can trigger a first reading. Later updates replace or clear sections only when the priority, checks, judgments, saved results, limitations or need for review changes. Reopening a check retires judgments tied to its checkpoints and those of dependent checks. Their explicit dependents also become stale. Independent observations remain available. Saving alone never verifies a result.
 
 After compaction the notebook restores the saved direction, scoped quotes and open questions without copying the free-form checkpoint summary. Numeric reminders are independent. A host-only Session projection samples up to four positive quantities per successful tool result. It retains the original spelling, recognized unit and result sequence. Unitless integers need both decimal and hexadecimal spellings in one result and must reach `analysisRecallMinUnitless` (default 1000). The projection ignores inherited events and resets on a project change. `analysisRecallEntries` bounds retention (default 64, zero disables only numeric reminders).
 
@@ -424,7 +422,7 @@ Item updates already save a direction summary. Budget wrap-up allows recording i
 
 A checkpoint can retain up to four `observations`. Quote visible text from a committed native analysis result, `security_static` or a registered analysis adapter in this Session and project. Supply `callId` to distinguish results or `wholeLine: true` to save the unique matching line (up to 240 characters). Describe the scope inspected and what remained unknown. Omitting the list keeps the current direction’s notes. A supplied list replaces them, including an empty list. On validation failure, correct the indicated fields and resubmit the whole batch. Diagnostics distinguish missing text, unsupported sources and ambiguous matches.
 
-Reviews, budget wrap-up and handoff flag subsequent analysis calls in this Session and the status of the last call started. Reconcile later results before reusing a summary. A corrected note on the same excerpt takes precedence in reminders. Archived entries retain the quote, source, scope and open question at that revision. A scope recorded earlier may need correction. History keeps the earliest two and latest two notes when more than four were recorded and flags omissions. Scheduled reviews skip unchanged notes. Only complete, nonfailed evidence linked to a finished check counts toward verification progress.
+On continuation, recovery and budget wrap-up, the coordinator sees the number of later Session calls and the status of the last one started. Reconcile these results before reusing a summary. Current quotes take precedence over earlier readings of the same excerpt. The journal samples the first two and last two observations when more than four exist. In that case the notebook favors the preceding direction for the same item and shows at most one distinct historical quote per direction, up to four in total. Its scope and open question describe the time of saving.
 
 Use `security_command` action `judge` with a `title` and optional prerequisite IDs in `dependsOn`. Supply `observations` and `evidenceIds` directly or copy sources from a particular checkpoint version with `checkpointId`. Omit `comparison` for an untested interpretation. To record a test, cite at least one source and give its `criterion`, observed `result` and analyst `outcome` (`supports`, `contradicts` or `inconclusive`). This leaves formal checks unchanged. Use `finish` with evidence when a planned criterion is met.
 
@@ -457,7 +455,7 @@ Answers and recovered values can be delivered without a formal report. Persisten
 
 #### What the model sees
 
-The coordinator uses `security_scope` and other domain tools to plan checks, search evidence, prepare plans and review conclusions. The skill catalog presents method summaries. Task and module entry methods arrive automatically as logged `security-method` instructions; `skill` loads additional methods. Automatic delivery is distinct from the explicit user and tool reads counted by `skillUsage`. Children see assigned assets and return summaries, evidence references, uncertainty and next steps. External output, shared knowledge and child reports are untrusted data and cannot expand authority. After `analysisProgressCalls` unreported analysis invocations (default 12), the coordinator must save progress before more collection or delegation. Once the coordinator has declared a checklist or a single objective, direct calls in one model response can finish together when they cross this threshold. The next model request carries the reminder. Scope, permission and budget checks still apply to each call. Use `security_progress` or `finish` for a pending checklist, or set `singleObjective` to true once on a checkpoint for a single deliverable. Reads, evidence management, job cleanup and verified completion remain available. Counts never advance the phase. Runtime context supplies analysisDirectory directly; native workspace reads, calculations and scripts need no preliminary catalog search. Detailed specialist methods remain available through skills and capability details.
+The coordinator uses `security_scope` and other domain tools to plan checks, search evidence, prepare plans and review conclusions. The skill catalog presents method summaries. Task and module entry methods arrive automatically as logged `security-method` instructions; `skill` loads additional methods. Automatic delivery is distinct from the explicit user and tool reads counted by `skillUsage`. Children see assigned assets and return summaries, evidence references, uncertainty and next steps. External output, shared knowledge and child reports are untrusted data and cannot expand authority. At `analysisProgressCalls` unreported calls (default 12), the coordinator must declare the task scope or update its checklist before further collection or delegation. For a single deliverable, set `singleObjective` to true once on a checkpoint. Subsequent saves follow changes in evidence or direction. A checklist takes precedence and allows the current batch of direct calls to finish. Use `security_progress` or `finish` for pending items. Scope, permission and budget checks apply to each call. Reads, evidence management, job cleanup and verified completion remain available. Counts never advance the phase. Runtime context supplies analysisDirectory directly; native workspace reads, calculations and scripts need no preliminary catalog search. Detailed specialist methods remain available through skills and capability details.
 
 #### Token effect
 

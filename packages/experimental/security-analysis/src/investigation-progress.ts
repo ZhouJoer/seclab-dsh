@@ -73,8 +73,10 @@ function checkpointReview(view: WorkbenchView, projectId: string | undefined, ch
   const latest = new Map<CheckStep['id'], SecurityCheckpoint>()
   const reset = new Set<string>()
   let current: SecurityCheckpoint | undefined
+  let previous: SecurityCheckpoint | undefined
   for (const item of view.records) {
     if (item.kind !== 'checkpoint') continue
+    previous = current
     current = item.value
     if (!current.checkId) continue
     latest.set(current.checkId, current)
@@ -96,7 +98,11 @@ function checkpointReview(view: WorkbenchView, projectId: string | undefined, ch
     for (const id of row.evidenceIds) compared.add(id)
     for (const note of row.observations) compared.add(JSON.stringify([note.sessionId, note.resultSeq]))
   }
-  return { current, latest, judgments, retired, invalid, compared }
+  if (!view.observationHistory?.omitted || !previous || current?.previousCheckpointId !== previous.id
+    || current.checkId !== previous.checkId || previous.engagementId !== projectId || invalid.has(checkpointVersion(previous))) {
+    previous = undefined
+  }
+  return { current, previous, latest, judgments, retired, invalid, compared }
 }
 
 /** Read the saved direction, evidence and progress for one project.
@@ -107,7 +113,7 @@ export function investigationProgress(view: WorkbenchView): InvestigationProgres
   const project = view.records.find(item => item.kind === 'engagement')?.value
   const checks = view.records.filter(item => item.kind === 'check').map(item => item.value)
   const byId = new Map<string, CheckStep>(checks.map(check => [check.id, check]))
-  const { current, latest, judgments, retired, invalid, compared } = checkpointReview(view, project?.id, byId)
+  const { current, previous, latest, judgments, retired, invalid, compared } = checkpointReview(view, project?.id, byId)
   const needsReview = new Set<CheckStep['id']>()
   for (const [id, saved] of latest) if (invalid.has(checkpointVersion(saved)) && byId.has(id)) needsReview.add(id)
   const requirements = requirementProgress(view)
@@ -154,7 +160,7 @@ export function investigationProgress(view: WorkbenchView): InvestigationProgres
   return { projectId: project?.id, objective: project?.objective || project?.title, savedOutcome: project?.completion,
     history: view.observationHistory, checklist: requirements.length > 0, requirements, reviewItems, readyToSubmit,
     checks, focus, openCheckId: focus?.id, openState,
-    current, latest, outdated, judgments, retired, compared, accepted, needsReview, linked, recorded, inventoryOnly, ...evidence }
+    current, previous, latest, outdated, judgments, retired, compared, accepted, needsReview, linked, recorded, inventoryOnly, ...evidence }
 }
 
 /** Committed sources and progress visible to one coordinator. */

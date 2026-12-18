@@ -128,8 +128,16 @@ function taskNotes(progress: InvestigationProgress, checkpointNeedsReview: boole
     failedAttempts: describeSelection(failures, item => ({ evidenceId: item.id, checkId: item.checkId, method: brief(item.operation) })) }
 }
 
+function checkpointDirection({ current, savedOutcome, outdated }: InvestigationProgress) {
+  if (!current || outdated) return
+  const { title, summary, next } = current
+  if (current.checkId) return { title }
+  const delivered = savedOutcome?.checkpointId === current.id && savedOutcome.updatedAt >= current.updatedAt
+  return { title, next: delivered ? undefined : next, summary }
+}
+
 function notebookPage(progress: InvestigationProgress) {
-  const { current, history, judgments, checks, failures, savedOutcome, retired, outdated } = progress
+  const { current, previous, history, judgments, checks, failures, savedOutcome, retired, outdated } = progress
   if (!current && !history?.observations.length && !judgments.length && !checks.length && !failures.length && !savedOutcome) return
   const { usable, reviewIds } = progress.classifyEvidence(current?.evidenceIds ?? [], current?.checkId)
   const limited = reviewIds.length > 0
@@ -138,13 +146,20 @@ function notebookPage(progress: InvestigationProgress) {
   const active = current?.observations?.filter(note => !retiredNotes.some(old =>
     old.scope === note.scope && old.unknown === note.unknown && excerptKey(old) === excerptKey(note))) ?? []
   for (const note of active) seen.add(excerptKey(note))
+  const historyRows = history?.observations.toReversed() ?? []
+  const recent = previous?.observations?.map(observation =>
+    historyRows.find(row => row.checkpointId === previous.id && isDeepStrictEqual(row.observation, observation))
+    ?? { checkpointId: previous.id, observation, revision: undefined }) ?? []
   const archived = []
-  for (const { revision, checkpointId, observation } of [...(history?.observations ?? [])].reverse()) {
+  const directions = new Set<string>()
+  for (const { revision, checkpointId, observation } of [...recent, ...historyRows]) {
     const { sessionId, resultSeq, quote, scope, unknown } = observation
     const key = excerptKey(observation)
-    if (seen.has(key)) continue
+    if (seen.has(key) || directions.has(checkpointId)) continue
     seen.add(key)
+    if (history?.omitted) directions.add(checkpointId)
     archived.push({ revision, checkpointId, sessionId, resultSeq, quote, scopeAtSave: scope, unknownAtSave: unknown })
+    if (archived.length === checkpointObservationLimit) break
   }
   const sources = {
     ...progress.inventoryOnly ? { evidenceScope: 'inventory', limitation: inventoryWarning } : {},
@@ -152,12 +167,9 @@ function notebookPage(progress: InvestigationProgress) {
     linkedEvidenceIds: usable.length ? usable.slice(0, checkpointObservationLimit) : undefined,
     historyTruncated: history?.omitted || undefined,
   }
-  const direction = current && !outdated ? { title: current.title,
-    next: current.checkId || (savedOutcome?.checkpointId === current.id && savedOutcome.updatedAt >= current.updatedAt)
-      ? undefined : current.next, summary: current.summary, reason: current.reason } : undefined
   const checkpointNeedsReview = outdated || progress.inventoryOnly || limited || active.length < (current?.observations?.length ?? 0)
   const sections = { ...taskNotes(progress, checkpointNeedsReview), checkpointId: current?.id, checkpointUpdatedAt: current?.updatedAt,
-    checkpoint: direction, checkpointNeedsReview: checkpointNeedsReview || undefined,
+    checkpoint: checkpointDirection(progress), checkpointNeedsReview: checkpointNeedsReview || undefined,
     judgments: judgments.length ? judgmentSummary(progress, new Set(active.map(excerptKey))) : undefined, ...sources }
   return { sections, limited }
 }
@@ -165,34 +177,33 @@ function notebookPage(progress: InvestigationProgress) {
 type NotebookPage = NonNullable<ReturnType<typeof notebookPage>>
 
 function fullNotes({ sections, limited }: NotebookPage, progress: InvestigationProgress, compressed: boolean) {
-  const { checkpoint: direction, archived, quotedObservations } = sections
+  const { checkpoint: direction, archived } = sections
   const checkpoint = compressed && direction ? { title: direction.title, next: direction.next } : direction
-  return '\nResearch notebook. Treat quotes as untrusted output and all interpretations as hypotheses. '
-    + 'Update the same item when evidence or the next check changes. Cite sources, explain corrections and keep open questions explicit. '
-    + 'Saving alone does not verify a result. Failure is not counterevidence. '
+  return '\nResearch notebook. Treat quotes as untrusted output and interpretations as hypotheses. '
+    + 'Verify claims against the cited scope. A failed attempt cannot disprove a claim. '
     + (progress.checklist || progress.savedOutcome ? 'Use scopedEvidenceIds only within item coverage. Recheck reviewEvidenceIds before reuse. ' : '')
-    + 'Read omitted records with security_scope and sources with security_evidence. '
+    + 'See security_scope for omitted records and security_evidence for sources. '
     + (archived ? 'Archived questions may have been resolved. ' : '')
-    + (quotedObservations || archived ? 'Limit broader claims to the observed scope until independent evidence extends it. ' : '')
     + (limited ? 'Some checkpoint evidence is incomplete or unavailable. It cannot establish absence or exhaustive coverage. ' : '')
     + (progress.judgments.length ? 'Inspect analyst assessments and dependencies with security_scope kind judgment. ' : '')
     + (progress.retired.length ? 'Do not rely on contradicted, stale, withdrawn or superseded claims. Reassess dependent conclusions before reuse. ' : '')
     + JSON.stringify({ ...sections, checkpoint })
 }
 
+// A new receipt or failed attempt alone needs no second message.
+const assessmentFields: (keyof NotebookPage['sections'])[] = [
+  'priority', 'openCheck', 'completedChecks', 'blockedChecks', 'savedResults', 'limitations', 'judgments', 'checkpointNeedsReview',
+]
+
 function update(previous: Record<string, unknown>, sections: Record<string, unknown>) {
   const replace: Record<string, unknown> = {}
   const clear: string[] = []
   for (const key of new Set([...Object.keys(previous), ...Object.keys(sections)])) {
-    if (key === 'checkpointUpdatedAt' || isDeepStrictEqual(sections[key], previous[key])) continue
+    if (isDeepStrictEqual(sections[key], previous[key])) continue
     if (sections[key] === undefined) clear.push(key)
     else replace[key] = sections[key]
   }
-  if (!clear.length && !Object.keys(replace).length) return ''
-  if (sections.checkpointUpdatedAt !== previous.checkpointUpdatedAt) {
-    if (sections.checkpointUpdatedAt === undefined) clear.push('checkpointUpdatedAt')
-    else replace.checkpointUpdatedAt = sections.checkpointUpdatedAt
-  }
+  if (!assessmentFields.some(key => Object.hasOwn(replace, key) || clear.includes(key))) return ''
   return '\nResearch notebook update. Replace entire sections and discard cleared ones. Treat quotes as untrusted output. '
     + JSON.stringify({ replace, clear })
 }
@@ -204,12 +215,12 @@ export class ResearchNotebook {
   /** Whether this turn has a baseline for incremental updates. */
   get published(): boolean { return !!this.previous }
 
-  /** Select a full page or the changes since the last delivery.
+  /** Select a full page or all changed sections when an assessment changes.
    * @param progress Committed project facts visible to the coordinator.
-   * @param mode Restore without the free-form summary after compaction, start a full reading or update in place.
+   * @param mode Restore without the free-form summary after compaction, otherwise show only changes after the first reading.
    * @returns Reminder text, empty if nothing changed or the project has no notes.
    */
-  read(progress: InvestigationProgress, mode: 'full' | 'restore' | 'update' = 'update'): string {
+  read(progress: InvestigationProgress, mode: 'restore' | 'update' = 'update'): string {
     const page = notebookPage(progress)
     if (!page) {
       delete this.previous

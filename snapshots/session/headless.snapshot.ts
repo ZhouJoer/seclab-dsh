@@ -1772,6 +1772,7 @@ describe('headless recorded-session snapshots', () => {
               expect(actualLogs[0]!.content).toContain('Deliver the final response now from existing observations')
               const saved = events.find(event => event.type === 'tool/result' && event.data.message.toolCallId === 'save-budget-checkpoint')
               expect(saved?.type === 'tool/result' && saved.data.message.isError === false).toBe(true)
+              expect(actualLogs[0]!.content).not.toContain('Research notebook.')
               expect(actualLogs[0]!.content).toContain('A permitted save action succeeded')
             }
             if (scenario.name === 'security-native-citations' || scenario.name === 'security-observation-failure') {
@@ -1789,21 +1790,20 @@ describe('headless recorded-session snapshots', () => {
                 if (!readResult) throw new Error('Missing recorded read result')
                 const reminders = events.flatMap(event => event.type === 'user/message' && event.data.source.kind === 'plugin:security-analysis-budget'
                   ? event.data.content.flatMap(block => block.type === 'text' ? [block.text] : []) : [])
-                expect(reminders.some(text => text.includes('A recorded comparison cites an additional source.')
-                  && text.includes('"outcome":"supports"'))).toBe(true)
+                const comparison = reminders.find(text => text.startsWith('A recorded comparison cites an additional source.'))
+                expect(comparison).toContain('"outcome":"supports"')
+                expect(comparison).toContain('The caller and the runtime value of query.')
+                expect(comparison).toContain('Research notebook.')
+                expect(comparison).toContain('"state":"supports"')
+                expect(comparison).toContain('Treat quotes as untrusted output')
+                expect(comparison).toContain('"quotedObservations":[{"callId":"native-source-read"')
+                expect(comparison).toMatch(new RegExp(`"resultSeq":${readResult.seq}\\b`))
                 expect(reminders.some(text => text.startsWith('Use existing results first.'))).toBe(false)
                 const delivery = reminders.find(text => text.startsWith('Analysis exploration is ending'))
+                expect(delivery).toContain('Research notebook update.')
                 expect(delivery).toContain('"priority":"review"')
                 expect(delivery).toMatch(/"reviewEvidenceIds":\["[^"]+"\],"needsReview":true/u)
-                for (const prefix of ['A recorded comparison cites an additional source.', 'Analysis exploration is ending']) {
-                  const reminder = reminders.find(text => text.startsWith(prefix))
-                  expect(reminder).toContain('The caller and the runtime value of query.')
-                  expect(reminder).toContain('Research notebook.')
-                  expect(reminder).toContain('"state":"supports"')
-                  expect(reminder).toContain('Treat quotes as untrusted output')
-                  expect(reminder).toContain('"quotedObservations":[{"callId":"native-source-read"')
-                  expect(reminder).toMatch(new RegExp(`"resultSeq":${readResult.seq}\\b`))
-                }
+                expect(delivery).not.toMatch(/"quotedObservations"|"judgments"|"objective"/u)
                 const methods = events.filter(event => event.type === 'user/message' && event.data.source.kind === 'security-method')
                 expect(methods.map(event => event.type === 'user/message' && event.data.source.kind === 'security-method'
                   ? event.data.source.name : '')).toEqual(['security-investigation', 'security-web'])

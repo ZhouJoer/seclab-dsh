@@ -5,7 +5,7 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import { ProjectReview } from '../src/analysis-review.ts'
 import { investigationProgress } from '../src/investigation-progress.ts'
 import { ResearchNotebook } from '../src/research-notebook.ts'
-import { recordSchema, type EngagementId, type SecurityRecord } from '../src/workbench/model.ts'
+import { recordSchema, type EngagementId, type SecurityCheckpointId, type SecurityRecord } from '../src/workbench/model.ts'
 
 const project = recordSchema.parse({ kind: 'engagement', value: {
   id: 'catalogue', title: 'Catalogue', objective: 'Identify the edition', environmentIds: [], stopped: false, maxAttempts: 1,
@@ -332,9 +332,62 @@ it('keeps a checkpoint citation warning when the same batch also changes the not
   expect(notices[0]).toContain('no linked usable source')
   expect(notices[1]).toContain('Research notebook update.')
   expect(notices[1]).not.toContain('Tentative date')
+  records.push(evidence('miss', { failure: 'Missing cover' }))
   review.changed('checkpoint')
   expect(review.afterBatch(batch)).toEqual([])
+  expect(review.read('closing')).toBe('')
   expect(review.read('restore')).not.toContain('Tentative date')
-  expect(review.read('closing')).toContain('Tentative date')
-  expect(review.read('delivery')).toBe('')
+  expect(review.read('closing')).toBe('')
+})
+
+it('leaves linked evidence in the journal until recovery without requesting a duplicate excerpt', () => {
+  const checkpoint = recordSchema.parse({ kind: 'checkpoint', value: {
+    id: 'imprint', title: 'Imprint', singleObjective: true, engagementId: 'catalogue', phase: 'assessment',
+    reason: 'Read a page', summary: 'Tentative date', next: 'Compare copies', evidenceIds: ['copy'],
+    findings: [], createdAt: 1, updatedAt: 1,
+  } })
+  const records = [project, evidence('copy'), evidence('miss', { failure: 'Missing page' }), checkpoint]
+  const review = new ProjectReview(brandString<EngagementId>('catalogue'), SessionId('reader'), {
+    view: () => ({ revision: 1, records }),
+  })
+  review.changed('checkpoint')
+  const batch = { scheduled: true, busy: false, restoring: false }
+  expect(review.afterBatch(batch)).toEqual([])
+  expect(review.afterBatch(batch).join(' ')).not.toContain('Research notebook')
+  expect(review.read('closing')).toBe('')
+  const restored = review.read('restore')
+  expect(restored).toContain('"linkedEvidenceIds":["copy"]')
+  expect(restored).toContain('Compare copies')
+  expect(restored).not.toMatch(/Tentative date|Read a page/u)
+  expect(review.read('closing')).toBe('')
+})
+
+it('shows one distinct quote per earlier direction when the journal sample has a gap', () => {
+  const page = (resultSeq: number) => ({ sessionId: SessionId('reader'), callId: 'page-' + String(resultSeq),
+    resultSeq, quote: 'Page ' + String(resultSeq), scope: 'One copy', unknown: 'Other editions' })
+  const earlier = brandString<SecurityCheckpointId>('earlier')
+  const history = { omitted: true, observations: [1, 2, 8, 9].map(revision => ({
+    revision, checkpointId: earlier, observation: page(revision),
+  })) }
+  const prior = recordSchema.parse({ kind: 'checkpoint', value: {
+    id: 'pages', title: 'Pagination', engagementId: 'catalogue', phase: 'assessment', reason: 'Read index',
+    summary: 'Old estimate', next: 'Read cover', observations: [page(5), page(6), page(7), page(9)],
+    evidenceIds: [], findings: [], createdAt: 3, updatedAt: 4,
+  } })
+  const restore = (previousCheckpointId: string, extra: SecurityRecord[] = []) => {
+    const current = recordSchema.parse({ kind: 'checkpoint', value: {
+      id: 'cover', previousCheckpointId, title: 'Cover', engagementId: 'catalogue', phase: 'assessment',
+      reason: 'Check date', summary: 'New estimate', next: 'Compare copies', observations: [page(8), page(9)],
+      evidenceIds: [], findings: [], createdAt: 5, updatedAt: 6,
+    } })
+    const progress = investigationProgress({ revision: 9, records: [project, prior, current, ...extra], observationHistory: history })
+    return new ResearchNotebook().read(progress, 'restore')
+  }
+  const notes = restore('pages')
+  expect(notes.match(/"resultSeq":\d+/gu)).toEqual([8, 9, 5, 2].map(seq => '"resultSeq":' + String(seq)))
+  expect(notes).toContain('"historyTruncated":true')
+  expect(notes).not.toMatch(/New estimate|Old estimate|Read cover/u)
+  expect(restore('missing')).not.toContain('Page 5')
+  expect(restore('pages', [judgment('old', { checkpoint: { id: 'pages', updatedAt: 4 }, status: 'withdrawn' })]))
+    .not.toContain('Page 5')
 })

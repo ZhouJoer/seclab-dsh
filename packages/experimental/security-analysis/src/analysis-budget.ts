@@ -174,15 +174,14 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig,
     if (!project) return
     const recall = recallFor?.(agent, project.projectId)
     if (!recall) return
-    const reminder = project.processDocuments()
     const notes = recall.recap === null ? '' : project.read('restore')
-    return measurementReminder(recall, reminder ? reminder + (notes ? ' ' + notes : '') : notes)
+    return measurementReminder(recall, notes)
   }
-  function closingNotes(agent: Agent, state: TurnBudget, mode: 'closing' | 'delivery' = 'delivery'): string {
+  function closingNotes(agent: Agent, state: TurnBudget): string {
     const review = resultReviews(state).map(text => '\n' + text).join('')
     const project = projectFor(agent)
     if (!project || recallFor?.(agent, project.projectId)?.recap != null) return review
-    return review + project.read(mode)
+    return review + project.read('closing')
   }
   function stateFor(id: SessionId): TurnBudget {
     let state = turns.get(id)
@@ -354,12 +353,7 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig,
       const project = projectFor(agent)
       const restoring = !!project && recallFor?.(agent, project.projectId)?.recap != null
       if (turn > 1 && step === 1 && project && !restoring) {
-        const notes = project.read('resume')
-        const reminder = project.processDocuments()
-        const handoff = notes
-          ? (reminder ? reminder + ' ' : '') + 'Saved project data from earlier work. Apply recorded corrections to the current objective. Reuse existing observations unless the input changed or evidence conflicts. '
-            + notes
-          : reminder
+        const handoff = project.read('resume')
         if (handoff) {
           return { ...decision, messages: [...decision.messages, createUserMessage({
             source: { kind: 'plugin:security-analysis-budget' },
@@ -456,7 +450,7 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig,
           + 'Identify the unverified assumption or failed control and any conclusions that depend on it. Give the smallest next check and the outcome that would change direction. '
           + 'Explain that analysis can continue from these results in a follow-up; do not claim the investigation is complete. '
           + 'You have at most ' + String(config.analysisWrapUpSteps) + ' tool-bearing steps for security_scope, security_evidence or security_help reads, premise_check inspect/prepare/save, security_progress for existing results, security_checkpoint, security_complete, and security_command progress, finish, delegation-disposition, judge, withdraw-judgment or report actions. Record any correction before the final checkpoint. Premise preparation records existing evidence and uncertainty; it does not authorize experiments or consultations and does not save a checkpoint. A premise_check save succeeds only when its receipt says saved. Existing-job cleanup remains available after saving and does not consume these save steps: job_list once, job_output once per owned job, and job_kill for obsolete running jobs. If a job is still relevant and cannot finish within that read, report its id and pending status for handoff. If the objective is already verified, use security_complete to save results; otherwise save unfinished checklist items with security_progress, or use premise_check save or security_checkpoint when there is no checklist. Generate a report only on explicit user request; the Host supplies its revision and operation identity. For security_command, read the latest revision if needed and use a fresh operationId for changed input. A failed save is not a saved checkpoint. After saving a checkpoint, completion or report, or exhaustion of these steps, finish existing-job cleanup and give the final response without further exploration. Only complete a task when its objective is already verified. Tool definitions remain visible, but exploration calls are denied. If structured_output is available, return the assigned report with uncertainty and nextSteps.'
-          + closingNotes(agent, state, 'closing') }],
+          + closingNotes(agent, state) }],
       })],
     }
   })

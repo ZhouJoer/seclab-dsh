@@ -3673,7 +3673,7 @@ it.each(['measurements', 'notes only', 'notes on retry'])('restores the quoted s
   }
 })
 
-it('sends one notebook update for a revised scope and restores a standalone reading on the next compaction', async () => {
+it('keeps routine saves silent and restores only the latest scope on compaction', async () => {
   const { ctx, agent, controller, model } = await load(false, 0, { skills: true, analysisReviewSteps: 1, analysisRecallEntries: 0 })
   await operator(controller, agent)({ kind: 'create', title: 'Printed index', objective: 'Count pages', environmentIds: ['local'], maxAttempts: 1 })
   const save = (scope: string) => ({ name: 'security_checkpoint', args: {
@@ -3691,18 +3691,14 @@ it('sends one notebook update for a revised scope and restores a standalone read
   await agent.whenIdle()
   expect(agent.session.snapshotEvents().filter(event => event.type === 'tool/result' && event.data.message.isError)).toEqual([])
   const notes = budgetNotices(agent).filter(text => text.includes('Research notebook'))
-  expect(notes).toHaveLength(3)
-  expect(notes[0]).toContain('First copy')
-  expect(notes[1]).toContain('Research notebook update.')
-  expect(notes[1]).toContain('Revised copy')
-  expect(notes[1]).not.toMatch(/First copy|Count pages|Preliminary interpretation/u)
-  expect(notes[2]).toContain('Review original observations')
-  expect(notes[2]).toContain('Count pages')
-  expect(notes[2]).toContain('Reprint only')
-  expect(notes[2]).toContain('Check the last page')
-  expect(notes[2]).not.toMatch(/First copy|Revised copy|Preliminary interpretation/u)
+  expect(notes).toHaveLength(1)
+  expect(notes[0]).toContain('Review original observations')
+  expect(notes[0]).toContain('Count pages')
+  expect(notes[0]).toContain('Reprint only')
+  expect(notes[0]).toContain('Check the last page')
+  expect(notes[0]).not.toMatch(/First copy|Revised copy|Preliminary interpretation/u)
   expect(model.requests.at(-1)?.messages.some(message => message.content.some(block =>
-    block.type === 'text' && block.text === notes[2]))).toBe(true)
+    block.type === 'text' && block.text === notes[0]))).toBe(true)
 })
 
 it('keeps the revised observation and drops the superseded interpretation after compaction', async () => {
@@ -4435,21 +4431,27 @@ it('validates typed checkpoints and preserves direction identity across updates'
   expect(controller.view(agent.id).records.filter(record => record.kind === 'checkpoint')).toHaveLength(2)
 })
 
-it('finishes the declared batch before requiring progress and resumes after saving it', async () => {
+it('keeps a declared single objective independent of the progress interval across batches and turns', async () => {
   const { agent, controller, model } = await load(false, 0, { native: true, analysisProgressCalls: 1 })
   await operator(controller, agent)({ kind: 'create', title: 'Compare samples', objective: 'Inspect two labels',
     environmentIds: ['local'], maxAttempts: 1 })
   const save = { name: 'security_checkpoint', args: { phase: 'recon', title: 'Labels', singleObjective: true,
     reason: 'Compare the inputs', summary: 'Checked labels', next: 'Read next sample', evidenceIds: [], findingIds: [] } }
   const read = { name: process.platform === 'win32' ? 'pwsh' : 'bash', args: { command: 'echo sample', description: 'Read label' } }
-  model.nativeCalls = [save, read, read, save, read]
+  model.nativeCalls = [save, read, read, read]
   model.siblings.set(2, [read])
   agent.followup(webPrompt('Compare the two inputs.'))
   await agent.whenIdle()
+  model.nativeCalls[model.requests.length] = read
+  agent.followup(webPrompt('Continue comparing the labels.'))
+  await agent.whenIdle()
   const results = agent.session.snapshotEvents().filter(event => event.type === 'tool/result').map(event => event.data.message)
-  expect(results.map(row => row.isError), JSON.stringify(results)).toEqual([false, false, false, true, false, false])
-  expect(JSON.stringify(model.requests[2]?.messages)).toContain('Research progress has unsaved observations')
-  expect(JSON.stringify(results[3])).toContain('save one short checkpoint for the current question')
+  expect(results.map(row => row.isError), JSON.stringify(results)).toEqual([false, false, false, false, false, false])
+  expect(JSON.stringify(model.requests)).not.toContain('Research progress has unsaved observations')
+  expect(controller.view(agent.id).records.filter(row => row.kind === 'checkpoint')).toHaveLength(1)
+  const notes = budgetNotices(agent).filter(text => text.includes('Research notebook'))
+  expect(notes).toHaveLength(1)
+  expect(notes[0]).toContain('"laterSessionCalls":4')
 })
 
 it('requires a scope decision before extending research and remembers the single objective', async () => {
@@ -4468,6 +4470,27 @@ it('requires a scope decision before extending research and remembers the single
   expect(results.map(row => row.isError), JSON.stringify(results)).toEqual([false, false, true, false, false, false, false])
   expect(JSON.stringify(results[2])).toContain('singleObjective')
   expect(controller.view(agent.id).records.filter(row => row.kind === 'checkpoint').map(row => row.value.singleObjective)).toEqual([true])
+})
+
+it('applies the checklist interval after a single objective expands and lets the current batch finish', async () => {
+  const { agent, controller, model } = await load(false, 0, { native: true, analysisProgressCalls: 1 })
+  await controller.createWorkspaceTask(agent.id, 'expanded-scope', agent.session.header.cwd!,
+    { title: 'Compare books', environmentIds: ['local'] }, async () => ({ maxAttempts: 1 }))
+  const send = operator(controller, agent)
+  await send({ kind: 'checkpoint', singleObjective: true, phase: 'recon', title: 'Catalogue',
+    reason: 'Read one entry', summary: 'Date unknown', next: 'Check cover', evidenceIds: [], findingIds: [] })
+  const assetId = controller.view(agent.id).records.find(row => row.kind === 'asset')!.value.id
+  await send({ kind: 'requirements', items: ['date', 'title'].map(key => ({
+    key, title: key, phase: 'recon', assetId, criterion: 'Check ' + key,
+  })) })
+  const read = { name: process.platform === 'win32' ? 'pwsh' : 'bash', args: { command: 'echo sample', description: 'Read label' } }
+  model.nativeCalls = [read, read]
+  model.siblings.set(1, [read])
+  agent.followup(webPrompt('Check both entries.'))
+  await agent.whenIdle()
+  const results = agent.session.snapshotEvents().filter(event => event.type === 'tool/result').map(event => event.data.message)
+  expect(results.map(row => row.isError), JSON.stringify(results)).toEqual([false, false, true])
+  expect(JSON.stringify(results[2])).toContain('security_progress')
 })
 
 it.each([
@@ -4662,7 +4685,7 @@ it('restores a quoted result with its scope and uncertainty on the next user tur
   expect(typeof checkpoint?.observations?.[0]?.resultSeq).toBe('number')
   const notices = () => agent.session.snapshotEvents().filter(event => event.type === 'user/message'
     && event.data.source.kind === 'plugin:security-analysis-budget').map(event => JSON.stringify(event.data))
-  expect(notices().filter(text => text.includes(note.unknown))).toHaveLength(1)
+  expect(notices().filter(text => text.includes(note.unknown))).toHaveLength(0)
   agent.followup(webPrompt('Continue from the saved notes.'))
   await agent.whenIdle()
   const handoff = notices().findLast(text => text.includes('Saved project data from earlier work'))
@@ -4830,7 +4853,7 @@ it('flags work after a summary without quotes at wrap-up even below the reminder
     && event.data.source.kind === 'plugin:security-analysis-budget'
     ? event.data.content.flatMap(part => part.type === 'text' ? [part.text] : []) : [])
     .find(text => text.includes('Analysis exploration is ending'))
-  expect(closing).toContain('Count unknown')
+  expect(closing).not.toContain('Count unknown')
   expect(closing).toContain('"laterSessionCalls":1')
   expect(closing).toContain('"callId":"native-2"')
   expect(closing).not.toContain('quotedObservations')
@@ -4858,17 +4881,16 @@ it('retains scope and questions at the revision of each archived quote', async (
   expect(failed.map(event => event.data)).toEqual([])
   const checkpoints = controller.view(agent.id).records.filter(item => item.kind === 'checkpoint')
   expect(checkpoints.map(item => item.value.observations?.map(note => note.unknown))).toEqual([[second.unknown], []])
-  const closing = budgetNotices(agent).find(text => text.includes('Counted usage:'))
-  expect(closing).toContain('"scopeAtSave":"Index pages only"')
-  expect(closing).toContain(second.scope)
-  expect(closing).toContain('Limit broader claims to the observed scope')
-  expect(closing).toContain('unknownAtSave')
-  expect(closing).toContain(first.unknown)
-  expect(closing).toContain(second.unknown)
-  expect(closing).toContain('Index pages: 1–2')
+  expect(budgetNotices(agent).find(text => text.includes('Counted usage:'))).not.toContain('Research notebook')
   agent.followup(webPrompt('What limits were recorded?'))
   await agent.whenIdle()
-  expect(budgetNotices(agent).findLast(text => text.includes('Saved project data from earlier work'))).toContain(first.unknown)
+  const restored = budgetNotices(agent).findLast(text => text.includes('Saved project data from earlier work'))
+  expect(restored).toContain('"scopeAtSave":"Index pages only"')
+  expect(restored).toContain(second.scope)
+  expect(restored).toContain('unknownAtSave')
+  expect(restored).toContain(first.unknown)
+  expect(restored).toContain(second.unknown)
+  expect(restored).toContain('Index pages: 1–2')
 })
 
 async function delegationFixture(
