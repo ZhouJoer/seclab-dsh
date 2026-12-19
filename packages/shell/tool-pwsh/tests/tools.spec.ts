@@ -646,10 +646,15 @@ describe('sandbox escalation through ctx.approval', () => {
     const properties = schema.parameters.properties as Record<string, { enum?: string[]; description?: string }>
     expect(properties['sandbox_permissions']?.enum).toEqual(['workspace-write', 'danger-full-access'])
     expect(properties['sandbox_permissions']?.description).toContain('asks the user for approval')
+    expect(properties['justification']?.description).toContain('what is blocked')
+    expect(properties['justification']?.description).toContain('what it will change')
     expect(schema.description).toContain('ConstrainedLanguage')
     expect(schema.description).toContain('workspace-write stays in FullLanguage')
     expect(schema.description).toContain('In both confined modes, programs cannot open named pipes')
     expect(schema.description).toContain('fails with EPERM')
+    expect(schema.description).toContain('same HTTPS URL once with Node fetch in this sandbox')
+    expect(schema.description).toContain('without credentials and with certificate checks enabled')
+    expect(schema.description).toContain('denied writes to installer temp folders as file permission errors')
 
     for (const args of [
       { command: 'Write-Output ok', description: 'd', sandbox_permissions: 'workspace-write' },
@@ -664,6 +669,7 @@ describe('sandbox escalation through ctx.approval', () => {
     const { ctx } = await setup()
     const schema = ctx.tools.getAll().find(item => item.name === 'pwsh')!
     expect(schema.description).not.toContain('ConstrainedLanguage')
+    expect(schema.description).not.toContain('Node fetch')
     expect(schema.description).not.toContain('named pipes')
     expect(schema.description).not.toContain('sandbox_permissions')
     expect(schema.parameters.properties).not.toHaveProperty('sandbox_permissions')

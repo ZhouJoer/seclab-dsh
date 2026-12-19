@@ -161,11 +161,11 @@ function pwshDescription(windowsSandbox: boolean): string {
     + 'Do not assign to automatic variables such as `$HOME`; variable names are case-insensitive, so `$home` is the same read-only variable. '
     + 'Commands may run under a file sandbox; a blocked file operation is reported as `[sandbox: file access denied under <mode> mode]`, a policy denial: do not retry another way.'
   if (!windowsSandbox) return base
-  // The language-mode and named-pipe contracts below are Windows-restricted-token
+  // The confined shell guidance below covers Windows restricted-token
   // behavior, but the gate is 'any confining executor is mounted'
   // (escalation fields advertised). Every shipped composition pairing tool-pwsh
   // with a confining executor is win32-only, so the gate is equivalent. A POSIX
-  // pwsh-sandbox composition must gate both sentences on the platform instead
+  // pwsh-sandbox composition must gate this guidance on the platform instead
   // (tracked in the pwsh-tool-and-executor Agent Note).
   return base + ' Under the Windows sandbox, read-only pwsh runs in PowerShell ConstrainedLanguage mode, while '
     + 'workspace-write stays in FullLanguage unless host policy says otherwise. In read-only, prefer cmdlets and core types (`[string]`, `[datetime]`, `[regex]`, `[guid]`); '
@@ -176,7 +176,11 @@ function pwshDescription(windowsSandbox: boolean): string {
     + '`stdio: \'pipe\'`) fails with EPERM, while `stdio: \'inherit\'` and `stdio: \'ignore\'` spawns '
     + 'work and PowerShell\'s own pipelines are unaffected. That EPERM is the documented boundary: '
     + 'do not retry the command another way — escalate the exact command once or restructure it to '
-    + 'avoid capturing output.'
+    + 'avoid capturing output. '
+    + 'A Windows TLS or package index error alone does not establish a network outage. '
+    + 'For an allowed public package index, check the same HTTPS URL once with Node fetch in this sandbox, '
+    + 'without credentials and with certificate checks enabled. Verify the status and index contents. '
+    + 'Report denied writes to installer temp folders as file permission errors. Respect policy denials.'
 }
 
 /** Resolve a relative per-call override against the Session's current directory. */
@@ -457,8 +461,8 @@ export function apply(ctx: Context, config: Config = {}): void {
           },
           justification: {
             type: 'string' as const,
-            description: 'Required with sandbox_permissions: one sentence for the user explaining why this exact command needs the wider access. '
-              + 'Use the language of the user’s current request.',
+            description: 'Required with sandbox_permissions. In the language of the user’s current request, '
+              + 'explain in plain words what is blocked, why this exact command needs wider access and what it will change.',
           },
         } : {},
       },
