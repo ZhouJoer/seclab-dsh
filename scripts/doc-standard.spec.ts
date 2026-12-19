@@ -23,6 +23,8 @@ const PACKAGE_README_GLOBS = [
   'packages/*/*/README.md',
   'packages/*/*/README.zh.md',
 ] as const
+// doc-sync runs corpus gates concurrently; these scans use the lane budget on slower filesystems.
+const PACKAGE_README_TEST_TIMEOUT_MS = 30_000
 
 function packageReadmes(): string[] {
   return PACKAGE_README_GLOBS
@@ -131,12 +133,17 @@ function packageDir(file: string): string {
   return file.replaceAll('\\', '/').replace(/\/README\.zh\.md$/, '').replace(/\/README\.md$/, '')
 }
 
+const bundleDeclarations = new Map<string, boolean>()
+
 /** Whether the package manifest declares `dsh.bundle.patch`. */
 function declaresBundle(dir: string): boolean {
+  const cached = bundleDeclarations.get(dir)
+  if (cached !== undefined) return cached
   const manifest = resolve(root, dir, 'package.json')
-  if (!existsSync(manifest)) return false
-  const metadata = JSON.parse(readFileSync(manifest, 'utf8')) as { dsh?: { bundle?: { patch?: string } } }
-  return metadata.dsh?.bundle?.patch !== undefined
+  const declared = existsSync(manifest)
+    && (JSON.parse(readFileSync(manifest, 'utf8')) as { dsh?: { bundle?: { patch?: string } } }).dsh?.bundle?.patch !== undefined
+  bundleDeclarations.set(dir, declared)
+  return declared
 }
 
 /** The expected kind for one package README, from the facts the skill documents. */
@@ -363,7 +370,7 @@ describe('dsh-doc-writing skill consolidation', () => {
       const metadata = readFrontmatter(file)
       expect(packageReadmeMetadataErrors(file, metadata), file).toEqual([])
     }
-  })
+  }, PACKAGE_README_TEST_TIMEOUT_MS)
 
   it('maps persistence transition records to their dedicated document kind', () => {
     const files = globSync('docs/persistence-changes/*.md', { cwd: root })
@@ -413,7 +420,7 @@ describe('dsh-doc-writing skill consolidation', () => {
       const source = readFileSync(resolve(root, file), 'utf8')
       expect(packageReadmeStructureErrors(file, source), file).toEqual([])
     }
-  })
+  }, PACKAGE_README_TEST_TIMEOUT_MS)
 
   it('rejects redundant fields and a kind that does not match the README position', () => {
     expect(packageReadmeMetadataErrors('packages/example/README.md', {
