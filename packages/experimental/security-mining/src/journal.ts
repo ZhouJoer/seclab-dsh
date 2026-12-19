@@ -6,6 +6,7 @@ import type { Domain, KvTable } from '@deepseek-ai/dsh-storage-domain'
 import { MiningError } from './error.ts'
 import {
   miningDomain,
+  type StoredMiningAnalyzerRun,
   type MiningFindingOperationReceipt,
   type MiningOperationReceipt,
   type StoredMiningFinding,
@@ -13,7 +14,8 @@ import {
 } from './domain.ts'
 import {
   MINING_CHECKS,
-  type CreateMiningProjectRequest, type MiningActiveProjectState, type MiningConfirmedFinding,
+  type CreateMiningProjectRequest, type MiningActiveProjectState, type MiningAnalyzerId,
+  type MiningAnalyzerRun, type MiningAnalyzerRunId, type MiningAnalyzerRunState, type MiningConfirmedFinding,
   type MiningFinding, type MiningFindingId,
   type MiningOperationId, type MiningProject, type MiningProjectId,
   type MiningProjectTransition, type MiningReport, type MiningSnapshot, type MiningSnapshotId,
@@ -22,6 +24,13 @@ import {
 } from './types.ts'
 
 type MiningDomain = Domain<typeof miningDomain>
+type MiningAnalyzerTerminalState = Exclude<MiningAnalyzerRunState, { kind: 'running' }>
+
+/** Result of idempotently opening one analyzer run. */
+export interface MiningAnalyzerRunStart {
+  readonly run: MiningAnalyzerRun
+  readonly created: boolean
+}
 
 /** Storage dependency required by the journal. */
 export interface MiningJournalContext {
@@ -49,12 +58,12 @@ export class MiningProjectJournal {
   /**
    * Mark work that the previous process left active as interrupted.
    * @param interruptedAt - Timestamp recorded on recovered active projects.
-   * @returns the number of projects moved to `interrupted`.
+   * @returns counts of projects and analyzer runs moved to `interrupted`.
    */
-  recoverInterrupted(interruptedAt: number): Promise<number> {
+  recoverInterrupted(interruptedAt: number): Promise<{ projects: number; analyzerRuns: number }> {
     return this.enqueue(async () => {
       const projects = this.projectsTable()
-      let recovered = 0
+      let recoveredProjects = 0
       for (const [id, stored] of projects.entries()) {
         if (!isActive(stored.state)) continue
         const next = publicProject({
@@ -64,10 +73,108 @@ export class MiningProjectJournal {
           updatedAt: interruptedAt,
         })
         await projects.put(id, { ...next, operations: stored.operations })
-        recovered += 1
+        recoveredProjects += 1
       }
-      return recovered
+      const analyzerRuns = this.analyzerRunsTable()
+      let recoveredAnalyzerRuns = 0
+      for (const [id, stored] of analyzerRuns.entries()) {
+        if (stored.state.kind !== 'running') continue
+        await analyzerRuns.put(id, {
+          ...stored,
+          state: {
+            kind: 'interrupted',
+            startedAt: stored.state.startedAt,
+            interruptedAt,
+          },
+        })
+        recoveredAnalyzerRuns += 1
+      }
+      return { projects: recoveredProjects, analyzerRuns: recoveredAnalyzerRuns }
     })
+  }
+
+  /**
+   * Open one idempotent durable analyzer run.
+   * @param operationId - Caller-owned idempotency key.
+   * @param snapshotId - Immutable source snapshot.
+   * @param analyzerId - Registered analyzer identity.
+   * @param now - Timestamp owned by the service.
+   * @returns existing equivalent run or a newly created running record.
+   */
+  beginAnalyzerRun(
+    operationId: MiningOperationId,
+    snapshotId: MiningSnapshotId,
+    analyzerId: MiningAnalyzerId,
+    now: number,
+  ): Promise<MiningAnalyzerRunStart> {
+    return this.enqueue(async () => {
+      if (this.snapshotsTable().get(snapshotId) === undefined) {
+        throw new MiningError('MINING_SNAPSHOT_NOT_FOUND', `Mining snapshot '${snapshotId}' does not exist.`)
+      }
+      const id = analyzerRunIdFor(operationId)
+      const fingerprint = analyzerRunFingerprint(snapshotId, analyzerId)
+      const runs = this.analyzerRunsTable()
+      const existing = runs.get(id)
+      if (existing !== undefined) {
+        if (existing.fingerprint !== fingerprint) {
+          throw new MiningError('MINING_OPERATION_REUSED', `Mining operation '${operationId}' was already used for different input.`)
+        }
+        return { run: publicAnalyzerRun(existing), created: false }
+      }
+      const run: StoredMiningAnalyzerRun = {
+        id,
+        operationId,
+        fingerprint,
+        analyzerId,
+        snapshotId,
+        state: { kind: 'running', startedAt: now },
+      }
+      await runs.put(id, run)
+      return { run: publicAnalyzerRun(run), created: true }
+    })
+  }
+
+  /**
+   * Replace one running analyzer record with its durable terminal state.
+   * @param id - Analyzer run identity.
+   * @param state - Completed, failed, cancelled or interrupted state.
+   * @returns detached terminal run record.
+   */
+  finishAnalyzerRun(id: MiningAnalyzerRunId, state: MiningAnalyzerTerminalState): Promise<MiningAnalyzerRun> {
+    return this.enqueue(async () => {
+      const runs = this.analyzerRunsTable()
+      const stored = runs.get(id)
+      if (stored === undefined) {
+        throw new MiningError('MINING_ANALYZER_RUN_NOT_FOUND', `Mining analyzer run '${id}' does not exist.`)
+      }
+      if (stored.state.kind !== 'running') return publicAnalyzerRun(stored)
+      const next: StoredMiningAnalyzerRun = { ...stored, state }
+      await runs.put(id, next)
+      return publicAnalyzerRun(next)
+    })
+  }
+
+  /**
+   * Read one analyzer run.
+   * @param id - Durable analyzer run identity.
+   * @returns detached run record, or `undefined` when absent.
+   */
+  analyzerRun(id: MiningAnalyzerRunId): MiningAnalyzerRun | undefined {
+    const run = this.analyzerRunsTable().get(id)
+    return run === undefined ? undefined : publicAnalyzerRun(run)
+  }
+
+  /**
+   * List analyzer runs, optionally restricted to one snapshot.
+   * @param snapshotId - Optional immutable source identity.
+   * @returns detached records in start-time and identity order.
+   */
+  analyzerRuns(snapshotId?: MiningSnapshotId): MiningAnalyzerRun[] {
+    return [...this.analyzerRunsTable().entries()]
+      .map(([, run]) => run)
+      .filter(run => snapshotId === undefined || run.snapshotId === snapshotId)
+      .map(publicAnalyzerRun)
+      .sort((left, right) => left.state.startedAt - right.state.startedAt || left.id.localeCompare(right.id))
   }
 
   /**
@@ -357,6 +464,11 @@ export class MiningProjectJournal {
     return this.domain.table('snapshots')
   }
 
+  private analyzerRunsTable(): KvTable<MiningAnalyzerRunId, StoredMiningAnalyzerRun> {
+    if (this.domain === undefined) throw new MiningError('MINING_NOT_READY', 'The security mining journal is not open.')
+    return this.domain.table('analyzer_runs')
+  }
+
   private mutateFinding(
     findingId: MiningFindingId,
     operationId: MiningOperationId,
@@ -434,6 +546,36 @@ function publicSnapshot(snapshot: MiningSnapshot): MiningSnapshot {
   }
 }
 
+function publicAnalyzerRun(run: MiningAnalyzerRun): MiningAnalyzerRun {
+  return {
+    id: run.id,
+    analyzerId: run.analyzerId,
+    snapshotId: run.snapshotId,
+    state: cloneAnalyzerRunState(run.state),
+  }
+}
+
+function cloneAnalyzerRunState(state: MiningAnalyzerRunState): MiningAnalyzerRunState {
+  if (state.kind !== 'completed') return { ...state }
+  return {
+    ...state,
+    inspection: {
+      analyzer: state.inspection.analyzer,
+      analyzerVersion: state.inspection.analyzerVersion,
+      configurationDigest: state.inspection.configurationDigest,
+      leads: state.inspection.leads.map(lead => ({
+        ...lead,
+        locations: lead.locations.map(location => ({ ...location })),
+      })),
+      coverageDiagnostics: state.inspection.coverageDiagnostics.map(diagnostic => ({
+        ...diagnostic,
+        ...diagnostic.location === undefined ? {} : { location: { ...diagnostic.location } },
+      })),
+      snapshotCoverageGaps: state.inspection.snapshotCoverageGaps.map(gap => ({ ...gap })),
+    },
+  }
+}
+
 function cloneEvidence(evidence: MiningFinding['evidence']): MiningFinding['evidence'] {
   if (evidence.kind === 'dynamic-confirmation') {
     return {
@@ -472,6 +614,15 @@ function projectIdFor(operationId: MiningOperationId): MiningProjectId {
 function findingIdFor(operationId: MiningOperationId): MiningFindingId {
   const digest = createHash('sha256').update(operationId).digest('hex').slice(0, 24)
   return brandString<MiningFindingId>(`finding_${digest}`)
+}
+
+function analyzerRunIdFor(operationId: MiningOperationId): MiningAnalyzerRunId {
+  const digest = createHash('sha256').update(operationId).digest('hex').slice(0, 24)
+  return brandString<MiningAnalyzerRunId>(`analyzer_${digest}`)
+}
+
+function analyzerRunFingerprint(snapshotId: MiningSnapshotId, analyzerId: MiningAnalyzerId): string {
+  return JSON.stringify(['analyzer-run', snapshotId, analyzerId])
 }
 
 function createFingerprint(request: CreateMiningProjectRequest): string {

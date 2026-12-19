@@ -4,7 +4,8 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
 import { z } from 'zod'
 import type {
-  MiningActiveProjectState, MiningCheck, MiningFinding, MiningFindingDisposition, MiningFindingEvidence,
+  MiningActiveProjectState, MiningAnalyzerId, MiningAnalyzerRun, MiningAnalyzerRunId, MiningAnalyzerRunState,
+  MiningCheck, MiningCcppMemorySafetyInspection, MiningFinding, MiningFindingDisposition, MiningFindingEvidence,
   MiningFindingId, MiningHumanReviewerId, MiningMachineReviewId, MiningMachineRunId, MiningOperationId,
   MiningProject, MiningProjectId, MiningProjectState, MiningReportId, MiningSnapshot, MiningSnapshotId,
   MiningSourceLocation,
@@ -200,6 +201,15 @@ const storedFindingSchema: z.ZodType<StoredMiningFinding> = findingObjectSchema.
   }).strict()).readonly(),
 }).strict()
 
+const coverageGapSchema = z.object({
+  kind: z.enum([
+    'git-submodule', 'git-lfs-pointer', 'symbolic-link', 'special-file', 'file-too-large',
+    'file-count-limit', 'total-size-limit', 'unreadable-entry', 'vcs-metadata', 'non-atomic-local-copy',
+  ]),
+  path: z.string().exactOptional(),
+  detail: z.string(),
+}).strict()
+
 const snapshotSchema: z.ZodType<MiningSnapshot> = z.object({
   id: z.string().transform(brandString<MiningSnapshotId>),
   source: sourceSchema,
@@ -210,17 +220,69 @@ const snapshotSchema: z.ZodType<MiningSnapshot> = z.object({
     sha256: z.string(),
     executable: z.boolean(),
   }).strict()).readonly(),
-  coverageGaps: z.array(z.object({
-    kind: z.enum([
-      'git-submodule', 'git-lfs-pointer', 'symbolic-link', 'special-file', 'file-too-large',
-      'file-count-limit', 'total-size-limit', 'unreadable-entry', 'vcs-metadata', 'non-atomic-local-copy',
-    ]),
-    path: z.string().exactOptional(),
-    detail: z.string(),
-  }).strict()).readonly(),
+  coverageGaps: z.array(coverageGapSchema).readonly(),
   totalBytes: z.number().int().nonnegative(),
   git: z.object({ commit: z.string(), dirty: z.boolean() }).strict().exactOptional(),
   createdAt: z.number(),
+}).strict()
+
+const analyzerInspectionSchema: z.ZodType<MiningCcppMemorySafetyInspection> = z.object({
+  analyzer: z.string().transform(brandString<MiningAnalyzerId>),
+  analyzerVersion: z.string(),
+  configurationDigest: z.string().regex(/^[0-9a-f]{64}$/),
+  leads: z.array(z.object({
+    kind: z.enum(['use-after-free', 'out-of-bounds']),
+    severity: z.literal('high'),
+    checker: z.string().transform(brandString<MiningAnalyzerId>),
+    checkerId: z.string(),
+    message: z.string(),
+    locations: z.array(sourceLocationSchema).readonly(),
+    validationRequired: z.literal('dynamic-confirmation-or-complete-static-proof'),
+  }).strict()).readonly(),
+  coverageDiagnostics: z.array(z.object({
+    checker: z.string().transform(brandString<MiningAnalyzerId>),
+    checkerId: z.string(),
+    message: z.string(),
+    location: sourceLocationSchema.exactOptional(),
+  }).strict()).readonly(),
+  snapshotCoverageGaps: z.array(coverageGapSchema).readonly(),
+}).strict()
+
+const analyzerRunStateSchema: z.ZodType<MiningAnalyzerRunState> = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('running'), startedAt: z.number() }).strict(),
+  z.object({
+    kind: z.literal('completed'),
+    startedAt: z.number(),
+    completedAt: z.number(),
+    inspection: analyzerInspectionSchema,
+  }).strict(),
+  z.object({
+    kind: z.literal('failed'),
+    startedAt: z.number(),
+    failedAt: z.number(),
+    code: z.string(),
+    message: z.string(),
+  }).strict(),
+  z.object({ kind: z.literal('cancelled'), startedAt: z.number(), cancelledAt: z.number() }).strict(),
+  z.object({ kind: z.literal('interrupted'), startedAt: z.number(), interruptedAt: z.number() }).strict(),
+])
+
+const analyzerRunObjectSchema = z.object({
+  id: z.string().transform(brandString<MiningAnalyzerRunId>),
+  analyzerId: z.string().transform(brandString<MiningAnalyzerId>),
+  snapshotId: z.string().transform(brandString<MiningSnapshotId>),
+  state: analyzerRunStateSchema,
+}).strict()
+
+/** Internal persisted analyzer run plus its idempotency input. */
+export interface StoredMiningAnalyzerRun extends MiningAnalyzerRun {
+  readonly operationId: MiningOperationId
+  readonly fingerprint: string
+}
+
+const storedAnalyzerRunSchema: z.ZodType<StoredMiningAnalyzerRun> = analyzerRunObjectSchema.extend({
+  operationId: z.string().transform(brandString<MiningOperationId>),
+  fingerprint: z.string(),
 }).strict()
 
 /** Version-one mining-v2 journal. This domain is independent of the legacy security workbench. */
@@ -231,5 +293,6 @@ export const miningDomain = defineDomain({
     projects: domainTable<MiningProjectId, StoredMiningProject>(storedProjectSchema),
     findings: domainTable<MiningFindingId, StoredMiningFinding>(storedFindingSchema),
     snapshots: domainTable<MiningSnapshotId, MiningSnapshot>(snapshotSchema),
+    analyzer_runs: domainTable<MiningAnalyzerRunId, StoredMiningAnalyzerRun>(storedAnalyzerRunSchema),
   },
 })

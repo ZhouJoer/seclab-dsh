@@ -1,0 +1,19 @@
+# Bilingual-pair consistency record for 2026-12-19-security-mining-analyzer-ownership.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-19-security-mining-analyzer-ownership.md
+/agent-note-security-mining-owns-analyzer-execution-and-keeps-tool-output-as-leads:
+  en: af3cda9fc925efcd
+  zh: 1a5273b33dd90d2d
+/agent-note-security-mining-owns-analyzer-execution-and-keeps-tool-output-as-leads/problem:
+  en: 9a7e8f41f5e4c55e
+  zh: 99e954dc4918660c
+/agent-note-security-mining-owns-analyzer-execution-and-keeps-tool-output-as-leads/decision:
+  en: f6befda5911a5533
+  zh: 8816429d4c2178b7
+/agent-note-security-mining-owns-analyzer-execution-and-keeps-tool-output-as-leads/alternatives-considered:
+  en: 0da6f92cf015e3ac
+  zh: cac8b8bb82964d8b
+/agent-note-security-mining-owns-analyzer-execution-and-keeps-tool-output-as-leads/consequences:
+  en: de918adcdedd26eb
+  zh: 1913f23473e72441

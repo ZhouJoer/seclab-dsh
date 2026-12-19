@@ -1,35 +1,25 @@
-/** Bounded cppcheck lead collection over a verified disposable source copy. */
+/** Cppcheck adapter for selected C/C++ memory-safety validation leads. */
 
-import { createHash } from 'node:crypto'
-import { constants } from 'node:fs'
-import { mkdir, mkdtemp, open, realpath, rm, writeFile } from 'node:fs/promises'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import type { SubprocessHandle, SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
+import { resolve, relative, sep } from 'node:path'
+import { brandString } from '@deepseek-ai/dsh-brand'
 import { XMLParser } from 'fast-xml-parser'
 import { z } from 'zod'
+import { containsPath } from './analyzer.ts'
 import { MiningError } from './error.ts'
 import type {
-  MiningCcppCoverageDiagnostic, MiningCcppMemorySafetyInspection, MiningCcppMemorySafetyLead,
-  MiningSnapshot, MiningSourceLocation,
+  MiningAnalyzerAdapter, MiningAnalyzerContext, MiningAnalyzerCoverageDiagnostic, MiningAnalyzerId,
+  MiningAnalyzerLead, MiningAnalyzerOutput, MiningSourceLocation,
 } from './types.ts'
 
-/** Process configuration for C/C++ memory-safety lead collection. */
+/** Stable identity of the built-in cppcheck adapter. */
+export const CPPCHECK_ANALYZER_ID = brandString<MiningAnalyzerId>('cppcheck')
+
+/** Process configuration for cppcheck lead collection. */
 export interface CppcheckOptions {
   readonly cppcheckCommand: string
   readonly cppcheckLauncherArguments: readonly string[]
   readonly cppcheckArguments: readonly string[]
   readonly cppcheckTimeoutMs: number
-  readonly processOutputBytes: number
-  readonly processGraceMs: number
-}
-
-interface CppcheckContext {
-  readonly subprocess: SubprocessRuntime
-}
-
-interface VerifiedCopy {
-  readonly directory: string
-  dispose(): Promise<void>
 }
 
 const locationSchema = z.object({
@@ -45,7 +35,7 @@ const errorSchema = z.object({
   location: z.union([locationSchema, z.array(locationSchema)]).optional(),
 }).loose()
 
-const leadKinds = new Map<string, MiningCcppMemorySafetyLead['kind']>([
+const leadKinds = new Map<string, MiningAnalyzerLead['kind']>([
   ['deallocuse', 'use-after-free'],
   ['arrayIndexOutOfBounds', 'out-of-bounds'],
   ['bufferAccessOutOfBounds', 'out-of-bounds'],
@@ -65,12 +55,13 @@ const coverageIds = new Set([
 ])
 
 /** Runs cppcheck for major C/C++ leads without promoting warnings to report evidence. */
-export class CppcheckInspector {
-  /**
-   * @param ctx - Subprocess provider used to run cppcheck.
-   * @param options - Executable, prefix arguments, deadline and output limits.
-   */
-  constructor(private readonly ctx: CppcheckContext, private readonly options: CppcheckOptions) {
+export class CppcheckAnalyzer implements MiningAnalyzerAdapter {
+  readonly id = CPPCHECK_ANALYZER_ID
+  readonly title = 'Cppcheck'
+  readonly languages = ['c', 'cpp'] as const
+
+  /** @param options - Executable, prefix arguments and deadline. */
+  constructor(private readonly options: CppcheckOptions) {
     const conflict = options.cppcheckArguments.find(argument =>
       argument === '--xml' || argument.startsWith('--xml-version') || argument.startsWith('--output-format')
       || argument.startsWith('--output-file') || argument.startsWith('--error-exitcode'))
@@ -80,96 +71,55 @@ export class CppcheckInspector {
   }
 
   /**
-   * Inspect one immutable snapshot for selected UAF and out-of-bounds warnings.
-   * @param snapshot - Durable snapshot whose bytes are verified while copied.
-   * @param signal - Optional caller cancellation.
-   * @returns major validation leads and diagnostics that limit analyzer coverage.
+   * Inspect one verified source copy for selected UAF and out-of-bounds warnings.
+   * @param context - Core-owned source copy and bounded command executor.
+   * @returns tool version, major validation leads and coverage diagnostics.
    */
-  async inspect(snapshot: MiningSnapshot, signal?: AbortSignal): Promise<MiningCcppMemorySafetyInspection> {
-    const executable = await this.resolveExecutable(signal)
-    const copy = await verifiedCopy(snapshot, signal)
-    try {
-      const xml = await this.run(executable, copy.directory, signal)
-      const diagnostics = parseCppcheck(xml)
-      const sourcePaths = new Set(snapshot.files.map(file => file.path))
-      return {
-        leads: diagnostics.flatMap(diagnostic => toLead(diagnostic, copy.directory, sourcePaths)),
-        coverageDiagnostics: diagnostics.flatMap(diagnostic =>
-          toCoverageDiagnostic(diagnostic, copy.directory, sourcePaths)),
-        snapshotCoverageGaps: snapshot.coverageGaps,
-      }
-    } finally {
-      await copy.dispose()
-    }
-  }
-
-  private async resolveExecutable(signal?: AbortSignal): Promise<string> {
-    try {
-      return await this.ctx.subprocess.resolveExecutable(this.options.cppcheckCommand, undefined, signal)
-    } catch (cause) {
-      signal?.throwIfAborted()
-      throw new MiningError(
-        'MINING_ANALYZER_FAILED',
-        `The configured cppcheck executable could not be resolved: ${this.options.cppcheckCommand}.`,
-        { cause },
-      )
-    }
-  }
-
-  private async run(executable: string, cwd: string, signal?: AbortSignal): Promise<string> {
-    const deadline = AbortSignal.timeout(this.options.cppcheckTimeoutMs)
-    const combined = signal === undefined ? deadline : AbortSignal.any([signal, deadline])
+  async inspect(context: MiningAnalyzerContext): Promise<MiningAnalyzerOutput> {
+    const version = await this.version(context)
     const hasProject = this.options.cppcheckArguments.some(argument =>
       argument === '--project' || argument.startsWith('--project='))
-    validateProjectArgument(this.options.cppcheckArguments, cwd)
-    let handle: SubprocessHandle
-    try {
-      handle = this.ctx.subprocess.spawn({
-        argv: [
-          executable,
-          ...this.options.cppcheckLauncherArguments,
-          ...this.options.cppcheckArguments,
-          '--xml',
-          '--xml-version=2',
-          '--enable=warning,information,missingInclude',
-          '--quiet',
-          ...hasProject ? [] : ['.'],
-        ],
-        cwd,
-        stdio: {
-          stdin: 'ignore',
-          stdout: { maxBytes: this.options.processOutputBytes },
-          stderr: { maxBytes: this.options.processOutputBytes },
-        },
-        graceMs: this.options.processGraceMs,
-        signal: combined,
-      })
-    } catch (cause) {
-      signal?.throwIfAborted()
-      throw new MiningError('MINING_ANALYZER_FAILED', 'Cppcheck could not start.', { cause })
-    }
-    const settled = await handle.done.then(outcome => ({ outcome }), (error: unknown) => ({ error }))
-    await handle.waitForExit()
-    signal?.throwIfAborted()
-    if (deadline.aborted) {
+    validateProjectArgument(this.options.cppcheckArguments, context.directory)
+    const result = await context.execute({
+      command: this.options.cppcheckCommand,
+      arguments: [
+        ...this.options.cppcheckLauncherArguments,
+        ...this.options.cppcheckArguments,
+        '--xml',
+        '--xml-version=2',
+        '--enable=warning,information,missingInclude',
+        '--quiet',
+        ...hasProject ? [] : ['.'],
+      ],
+      timeoutMs: this.options.cppcheckTimeoutMs,
+    })
+    if (result.exitCode !== 0) {
       throw new MiningError(
         'MINING_ANALYZER_FAILED',
-        `Cppcheck exceeded ${this.options.cppcheckTimeoutMs}ms.`,
-        'error' in settled ? { cause: settled.error } : undefined,
+        result.stderr.trim() || `Cppcheck exited with ${String(result.exitCode)}.`,
       )
     }
-    if ('error' in settled) {
-      throw new MiningError('MINING_ANALYZER_FAILED', 'Cppcheck did not produce an exit status.', { cause: settled.error })
+    const diagnostics = parseCppcheck(result.stderr)
+    const sourcePaths = new Set(context.files.map(file => file.path))
+    return {
+      analyzerVersion: version,
+      leads: diagnostics.flatMap(diagnostic => toLead(diagnostic, context.directory, sourcePaths)),
+      coverageDiagnostics: diagnostics.flatMap(diagnostic =>
+        toCoverageDiagnostic(diagnostic, context.directory, sourcePaths)),
     }
-    const stdout = handle.collected.stdout?.readFrom(0)
-    const stderr = handle.collected.stderr?.readFrom(0)
-    if (stdout?.lossy || stderr?.lossy) {
-      throw new MiningError('MINING_ANALYZER_FAILED', `Cppcheck output exceeded ${this.options.processOutputBytes} bytes.`)
+  }
+
+  private async version(context: MiningAnalyzerContext): Promise<string> {
+    const result = await context.execute({
+      command: this.options.cppcheckCommand,
+      arguments: [...this.options.cppcheckLauncherArguments, '--version'],
+      timeoutMs: this.options.cppcheckTimeoutMs,
+    })
+    const version = (result.stdout.trim() || result.stderr.trim()).split(/\r?\n/, 1)[0] ?? ''
+    if (result.exitCode !== 0 || version.length === 0) {
+      throw new MiningError('MINING_ANALYZER_FAILED', 'Cppcheck did not return a usable version.')
     }
-    if (settled.outcome.exitCode !== 0) {
-      throw new MiningError('MINING_ANALYZER_FAILED', stderr?.text.trim() || `Cppcheck exited with ${String(settled.outcome.exitCode)}.`)
-    }
-    return stderr?.text ?? ''
+    return version
   }
 }
 
@@ -230,7 +180,7 @@ function toLead(
   diagnostic: ParsedDiagnostic,
   root: string,
   sourcePaths: ReadonlySet<string>,
-): MiningCcppMemorySafetyLead[] {
+): MiningAnalyzerLead[] {
   const kind = leadKinds.get(diagnostic.id)
   if (kind === undefined || diagnostic.severity !== 'error') return []
   const locations = diagnostic.locations.flatMap((location) => {
@@ -241,7 +191,6 @@ function toLead(
   return [{
     kind,
     severity: 'high',
-    checker: 'cppcheck',
     checkerId: diagnostic.id,
     message: diagnostic.message,
     locations,
@@ -253,7 +202,7 @@ function toCoverageDiagnostic(
   diagnostic: ParsedDiagnostic,
   root: string,
   sourcePaths: ReadonlySet<string>,
-): MiningCcppCoverageDiagnostic[] {
+): MiningAnalyzerCoverageDiagnostic[] {
   if (!coverageIds.has(diagnostic.id)) return []
   const location = diagnostic.locations.map(item => sourceLocation(item, root, sourcePaths)).find(item => item !== undefined)
   return [{ checkerId: diagnostic.id, message: diagnostic.message, ...location === undefined ? {} : { location } }]
@@ -265,7 +214,7 @@ function sourceLocation(
   sourcePaths: ReadonlySet<string>,
 ): MiningSourceLocation | undefined {
   const absolute = resolve(root, location['@_file'])
-  if (!contains(root, absolute)) return undefined
+  if (!containsPath(root, absolute)) return undefined
   const line = location['@_line'] === undefined ? 1 : Number(location['@_line'])
   const column = location['@_column'] === undefined ? undefined : Number(location['@_column'])
   if (!Number.isSafeInteger(line) || line < 1 || (column !== undefined && (!Number.isSafeInteger(column) || column < 1))) {
@@ -276,78 +225,13 @@ function sourceLocation(
   return { path, line, ...column === undefined ? {} : { column } }
 }
 
-async function verifiedCopy(snapshot: MiningSnapshot, signal?: AbortSignal): Promise<VerifiedCopy> {
-  const storageRoot = dirname(snapshot.directory)
-  const work = await mkdtemp(join(storageRoot, '.analysis-'))
-  if (!contains(storageRoot, work) || work === storageRoot) {
-    throw new MiningError('MINING_SNAPSHOT_INTEGRITY_FAILED', 'Refusing to use an analysis directory outside the snapshot root.')
-  }
-  try {
-    const sourceRoot = await realpath(join(snapshot.directory, 'content'))
-    for (const file of snapshot.files) {
-      signal?.throwIfAborted()
-      const segments = file.path.split('/')
-      if (segments.length === 0 || segments.some(segment => segment === '' || segment === '.' || segment === '..')) {
-        throw new MiningError('MINING_SNAPSHOT_INTEGRITY_FAILED', `Snapshot manifest path is unsafe: ${file.path}.`)
-      }
-      const source = join(sourceRoot, ...segments)
-      const target = join(work, ...segments)
-      if (!contains(sourceRoot, source) || !contains(work, target)) {
-        throw new MiningError('MINING_SNAPSHOT_INTEGRITY_FAILED', `Snapshot manifest path escapes its root: ${file.path}.`)
-      }
-      const sourceParent = await realpath(dirname(source))
-      if (!contains(sourceRoot, sourceParent)) {
-        throw new MiningError('MINING_SNAPSHOT_INTEGRITY_FAILED', `Snapshot file parent escapes its root: ${file.path}.`)
-      }
-      const sourceFile = await open(source, constants.O_RDONLY | constants.O_NOFOLLOW)
-      let data: Buffer
-      try {
-        const info = await sourceFile.stat()
-        if (!info.isFile()) {
-          throw new MiningError('MINING_SNAPSHOT_INTEGRITY_FAILED', `Snapshot entry is not a regular file: ${file.path}.`)
-        }
-        data = await sourceFile.readFile()
-      } finally {
-        await sourceFile.close()
-      }
-      const digest = createHash('sha256').update(data).digest('hex')
-      if (data.byteLength !== file.bytes || digest !== file.sha256) {
-        throw new MiningError('MINING_SNAPSHOT_INTEGRITY_FAILED', `Snapshot file no longer matches its manifest: ${file.path}.`)
-      }
-      await mkdir(dirname(target), { recursive: true })
-      await writeFile(target, data, { flag: 'wx' })
-    }
-    return {
-      directory: work,
-      dispose: async () => { await removeCopy(storageRoot, work) },
-    }
-  } catch (cause) {
-    await removeCopy(storageRoot, work)
-    if (cause instanceof MiningError) throw cause
-    signal?.throwIfAborted()
-    throw new MiningError('MINING_SNAPSHOT_INTEGRITY_FAILED', 'The snapshot could not be copied for C/C++ inspection.', { cause })
-  }
-}
-
-async function removeCopy(storageRoot: string, work: string): Promise<void> {
-  if (!contains(storageRoot, work) || work === storageRoot) {
-    throw new MiningError('MINING_SNAPSHOT_INTEGRITY_FAILED', 'Refusing to remove an analysis directory outside the snapshot root.')
-  }
-  await rm(work, { recursive: true, force: true })
-}
-
-function contains(parent: string, child: string): boolean {
-  const path = relative(parent, child)
-  return path === '' || (path !== '..' && !path.startsWith(`..${sep}`) && !isAbsolute(path))
-}
-
 function validateProjectArgument(args: readonly string[], cwd: string): void {
   const index = args.findIndex(argument => argument === '--project' || argument.startsWith('--project='))
   if (index < 0) return
   const argument = args[index]
   if (argument === undefined) return
   const value = argument === '--project' ? args[index + 1] : argument.slice('--project='.length)
-  if (value === undefined || value.length === 0 || !contains(cwd, resolve(cwd, value))) {
+  if (value === undefined || value.length === 0 || !containsPath(cwd, resolve(cwd, value))) {
     throw new MiningError('MINING_CONFIG_INVALID', 'The cppcheck project file must be a relative path inside the verified source copy.')
   }
 }

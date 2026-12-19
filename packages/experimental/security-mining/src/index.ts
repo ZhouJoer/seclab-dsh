@@ -7,8 +7,10 @@ import { Service, type Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-storage-domain'
 import type {} from '@deepseek-ai/dsh-subprocess'
-import { CppcheckInspector } from './cppcheck.ts'
+import { MiningAnalyzerRunner } from './analyzer.ts'
+import { CPPCHECK_ANALYZER_ID, CppcheckAnalyzer } from './cppcheck.ts'
 import { MiningError } from './error.ts'
+import { GCC_FANALYZER_ID, GccFanalyzer } from './gcc-fanalyzer.ts'
 import { MiningProjectJournal } from './journal.ts'
 import { PythonCommandInjectionInspector } from './python-command-injection.ts'
 import { renderMiningReport } from './report.ts'
@@ -16,18 +18,23 @@ import { MiningSnapshotter } from './snapshot.ts'
 import type {
   CaptureMiningSnapshotRequest, CreateMiningProjectRequest, InspectCcppMemorySafetyRequest,
   InspectPythonCommandInjectionRequest, MiningCcppMemorySafetyInspection, MiningFinding,
-  MiningProject, MiningProjectId, MiningPythonCommandInjectionInspection,
-  MiningReport, MiningSnapshot, MiningSnapshotId,
+  MiningAnalyzerAdapter, MiningAnalyzerDescriptor, MiningAnalyzerRun, MiningAnalyzerRunId,
+  MiningOperationId, MiningProject, MiningProjectId, MiningPythonCommandInjectionInspection,
+  MiningReport, MiningSnapshot, MiningSnapshotId, RunMiningAnalyzerRequest,
   ProposeMiningFindingRequest, ReviewMiningFindingRequest, SignoffMiningFindingRequest,
   TransitionMiningProjectRequest,
 } from './types.ts'
 
 export { MiningError }
 export { renderMiningReport }
+export { CPPCHECK_ANALYZER_ID, GCC_FANALYZER_ID }
 export type { MiningErrorCode } from './error.ts'
 export { MINING_CHECKS } from './types.ts'
 export type {
-  CaptureMiningSnapshotRequest, CreateMiningProjectRequest, MiningActiveProjectState, MiningCheck,
+  CaptureMiningSnapshotRequest, CreateMiningProjectRequest, MiningActiveProjectState, MiningAnalyzerAdapter,
+  MiningAnalyzerCommand, MiningAnalyzerCommandResult, MiningAnalyzerContext, MiningAnalyzerCoverageDiagnostic,
+  MiningAnalyzerDescriptor, MiningAnalyzerId, MiningAnalyzerLanguage, MiningAnalyzerLead, MiningAnalyzerOutput,
+  MiningAnalyzerRun, MiningAnalyzerRunId, MiningAnalyzerRunState, MiningCheck,
   InspectCcppMemorySafetyRequest, InspectPythonCommandInjectionRequest, MiningCcppCoverageDiagnostic,
   MiningCcppMemorySafetyInspection, MiningCcppMemorySafetyLead, MiningConfirmedFinding,
   MiningCoverageGap, MiningCoverageGapKind, MiningFailurePhase,
@@ -38,10 +45,10 @@ export type {
   MiningSnapshot, MiningSnapshotFile, MiningSnapshotGitState, MiningSnapshotId, MiningSource,
   MiningSourceLocation, MiningStaticEvidence,
   ProposeMiningFindingRequest, ReviewMiningFindingRequest, SignoffMiningFindingRequest,
-  TransitionMiningProjectRequest,
+  RunMiningAnalyzerRequest, TransitionMiningProjectRequest,
 } from './types.ts'
 
-/** Storage, Git allowlist and resource limits for source snapshot capture. */
+/** Source-capture locations, tool commands and analyzer resource limits. */
 export interface Config {
   /** Absolute directory that owns content-addressed source snapshots. */
   readonly snapshotRoot: string
@@ -69,6 +76,16 @@ export interface Config {
   readonly cppcheckArguments: string[]
   /** Deadline in milliseconds for one C/C++ memory-safety inspection. */
   readonly cppcheckTimeoutMs: number
+  /** GCC executable in the subprocess provider's execution world. */
+  readonly gccCommand: string
+  /** Arguments consumed by a configured GCC launcher before compiler options. */
+  readonly gccLauncherArguments: string[]
+  /** Operator-supplied compiler arguments inserted before managed analysis options. */
+  readonly gccArguments: string[]
+  /** Deadline in milliseconds for one C translation unit. */
+  readonly gccTimeoutMs: number
+  /** Most C translation units inspected by one GCC analyzer run. */
+  readonly gccMaxTranslationUnits: number
   /** Most retained bytes from each child-process output stream. */
   readonly processOutputBytes: number
   /** Subprocess termination and pipe-drain grace period in milliseconds. */
@@ -104,6 +121,15 @@ export class SecurityMining extends Service {
       .description('Arguments inserted before managed cppcheck XML output options.'),
     cppcheckTimeoutMs: Schema.natural().min(1).default(300_000)
       .description('Deadline for one C/C++ memory-safety inspection in milliseconds.'),
+    gccCommand: Schema.string().default('gcc').description('GCC executable in the subprocess execution world.'),
+    gccLauncherArguments: Schema.array(Schema.string()).default([])
+      .description('Arguments consumed by a configured GCC launcher before compiler options.'),
+    gccArguments: Schema.array(Schema.string()).default([])
+      .description('Compiler arguments inserted before managed GCC analyzer and SARIF options.'),
+    gccTimeoutMs: Schema.natural().min(1).default(300_000)
+      .description('Deadline for one GCC C translation unit in milliseconds.'),
+    gccMaxTranslationUnits: Schema.natural().min(1).default(1_000)
+      .description('Maximum C translation units inspected by one GCC analyzer run.'),
     processOutputBytes: Schema.natural().min(1).default(1_048_576).description('Maximum captured bytes per child-process output stream.'),
     processGraceMs: Schema.natural().min(1).default(2_000).description('Subprocess termination grace period in milliseconds.'),
   })
@@ -111,7 +137,13 @@ export class SecurityMining extends Service {
   private readonly journal: MiningProjectJournal
   private readonly snapshotter: MiningSnapshotter
   private readonly pythonCommandInjection: PythonCommandInjectionInspector
-  private readonly cppcheck: CppcheckInspector
+  private readonly analyzerRunner: MiningAnalyzerRunner
+  private readonly analysisLifetime = new AbortController()
+  private readonly activeInspections = new Set<Promise<unknown>>()
+  private readonly activeAnalyzerRuns = new Map<MiningOperationId, {
+    readonly fingerprint: string
+    readonly promise: Promise<MiningAnalyzerRun>
+  }>()
 
   /**
    * @param ctx - Host context carrying storage and subprocess facilities.
@@ -122,13 +154,24 @@ export class SecurityMining extends Service {
     this.journal = new MiningProjectJournal(ctx)
     this.snapshotter = new MiningSnapshotter(ctx, config)
     this.pythonCommandInjection = new PythonCommandInjectionInspector(ctx, config)
-    this.cppcheck = new CppcheckInspector(ctx, config)
+    this.analyzerRunner = new MiningAnalyzerRunner(ctx, config)
+    const cppcheck = new CppcheckAnalyzer(config)
+    const gcc = new GccFanalyzer(config)
+    ctx.effect(() => this.analyzerRunner.registry.register(cppcheck), 'security-mining: cppcheck analyzer')
+    ctx.effect(() => this.analyzerRunner.registry.register(gcc), 'security-mining: GCC analyzer')
   }
 
   protected async *[Service.init](): AsyncGenerator<() => Promise<void>, void> {
     await this.journal.open()
     await this.journal.recoverInterrupted(Date.now())
-    yield () => this.journal.close()
+    yield async () => {
+      this.analysisLifetime.abort(new Error('The security mining service is stopping.'))
+      await Promise.allSettled([
+        ...[...this.activeAnalyzerRuns.values()].map(active => active.promise),
+        ...this.activeInspections,
+      ])
+      await this.journal.close()
+    }
   }
 
   /**
@@ -223,6 +266,75 @@ export class SecurityMining extends Service {
   }
 
   /**
+   * Register one source analyzer for the caller's activation.
+   * Callers place this method inside `ctx.effect()` so plugin disposal removes the contribution.
+   * @param adapter - Unique analyzer implementation using the shared verified-copy runtime.
+   * @returns disposer removing exactly this adapter.
+   */
+  registerAnalyzer(adapter: MiningAnalyzerAdapter): () => void {
+    return this.analyzerRunner.registry.register(adapter)
+  }
+
+  /**
+   * List the currently registered source analyzers.
+   * @returns stable detached descriptors sorted by analyzer identity.
+   */
+  analyzers(): MiningAnalyzerDescriptor[] {
+    return this.analyzerRunner.registry.descriptors()
+  }
+
+  /**
+   * Run one analyzer with an idempotent durable terminal record.
+   * Analyzer, timeout, parse and cleanup failures return a `failed` record; cancellation returns `cancelled`.
+   * @param request - Operation key, immutable snapshot, analyzer identity and optional caller cancellation.
+   * @returns completed, failed, cancelled, interrupted or currently running record.
+   */
+  runAnalyzer(request: RunMiningAnalyzerRequest): Promise<MiningAnalyzerRun> {
+    const fingerprint = JSON.stringify([request.snapshotId, request.analyzerId])
+    const active = this.activeAnalyzerRuns.get(request.operationId)
+    if (active !== undefined) {
+      if (active.fingerprint !== fingerprint) {
+        throw new MiningError(
+          'MINING_OPERATION_REUSED',
+          `Mining operation '${request.operationId}' is already running with different input.`,
+        )
+      }
+      return active.promise
+    }
+    const signal = request.signal === undefined
+      ? this.analysisLifetime.signal
+      : AbortSignal.any([request.signal, this.analysisLifetime.signal])
+    const promise = this.runAnalyzerOnce({ ...request, signal })
+    const entry = { fingerprint, promise }
+    this.activeAnalyzerRuns.set(request.operationId, entry)
+    const removeActive = (): void => {
+      if (this.activeAnalyzerRuns.get(request.operationId) === entry) {
+        this.activeAnalyzerRuns.delete(request.operationId)
+      }
+    }
+    void promise.then(removeActive, removeActive)
+    return promise
+  }
+
+  /**
+   * Read one durable analyzer execution.
+   * @param id - Analyzer run identity.
+   * @returns detached run record, or `undefined` when absent.
+   */
+  analyzerRun(id: MiningAnalyzerRunId): MiningAnalyzerRun | undefined {
+    return this.journal.analyzerRun(id)
+  }
+
+  /**
+   * List durable analyzer executions.
+   * @param snapshotId - Optional immutable source identity.
+   * @returns records ordered by start time and identity.
+   */
+  analyzerRuns(snapshotId?: MiningSnapshotId): MiningAnalyzerRun[] {
+    return this.journal.analyzerRuns(snapshotId)
+  }
+
+  /**
    * Inspect one immutable snapshot for evidence-complete Python shell command injection.
    * @param request - Snapshot, evidence producer and optional cancellation.
    * @returns conservative static-proof candidates and parser coverage gaps.
@@ -234,7 +346,10 @@ export class SecurityMining extends Service {
     if (snapshot === undefined) {
       throw new MiningError('MINING_SNAPSHOT_NOT_FOUND', `Mining snapshot ${request.snapshotId} does not exist.`)
     }
-    return await this.pythonCommandInjection.inspect(snapshot, request.producerRunId, request.signal)
+    const signal = request.signal === undefined
+      ? this.analysisLifetime.signal
+      : AbortSignal.any([request.signal, this.analysisLifetime.signal])
+    return await this.trackInspection(this.pythonCommandInjection.inspect(snapshot, request.producerRunId, signal))
   }
 
   /**
@@ -247,7 +362,58 @@ export class SecurityMining extends Service {
     if (snapshot === undefined) {
       throw new MiningError('MINING_SNAPSHOT_NOT_FOUND', `Mining snapshot ${request.snapshotId} does not exist.`)
     }
-    return await this.cppcheck.inspect(snapshot, request.signal)
+    const signal = request.signal === undefined
+      ? this.analysisLifetime.signal
+      : AbortSignal.any([request.signal, this.analysisLifetime.signal])
+    return await this.trackInspection(this.analyzerRunner.inspect(CPPCHECK_ANALYZER_ID, snapshot, signal))
+  }
+
+  private async runAnalyzerOnce(request: RunMiningAnalyzerRequest): Promise<MiningAnalyzerRun> {
+    const snapshot = this.journal.snapshot(request.snapshotId)
+    if (snapshot === undefined) {
+      throw new MiningError('MINING_SNAPSHOT_NOT_FOUND', `Mining snapshot ${request.snapshotId} does not exist.`)
+    }
+    const started = await this.journal.beginAnalyzerRun(
+      request.operationId,
+      request.snapshotId,
+      request.analyzerId,
+      Date.now(),
+    )
+    if (!started.created || started.run.state.kind !== 'running') return started.run
+    const startedAt = started.run.state.startedAt
+    try {
+      const inspection = await this.analyzerRunner.inspect(request.analyzerId, snapshot, request.signal)
+      return await this.journal.finishAnalyzerRun(started.run.id, {
+        kind: 'completed',
+        startedAt,
+        completedAt: Date.now(),
+        inspection,
+      })
+    } catch (cause) {
+      if (request.signal?.aborted) {
+        return await this.journal.finishAnalyzerRun(started.run.id, {
+          kind: 'cancelled',
+          startedAt,
+          cancelledAt: Date.now(),
+        })
+      }
+      const code = cause instanceof MiningError ? cause.code : 'MINING_ANALYZER_FAILED'
+      const message = cause instanceof Error ? cause.message : 'The mining analyzer failed unexpectedly.'
+      return await this.journal.finishAnalyzerRun(started.run.id, {
+        kind: 'failed',
+        startedAt,
+        failedAt: Date.now(),
+        code,
+        message,
+      })
+    }
+  }
+
+  private trackInspection<T>(inspection: Promise<T>): Promise<T> {
+    this.activeInspections.add(inspection)
+    const remove = (): void => { this.activeInspections.delete(inspection) }
+    void inspection.then(remove, remove)
+    return inspection
   }
 
   /**

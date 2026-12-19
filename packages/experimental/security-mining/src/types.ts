@@ -78,6 +78,15 @@ export type MiningFindingId = Branded<'MiningFindingId'>
 /** Opaque identity of one machine analysis or review run. */
 export type MiningMachineRunId = Branded<'MiningMachineRunId'>
 
+/** Opaque identity of one registered source analyzer. */
+export type MiningAnalyzerId = Branded<'MiningAnalyzerId'>
+
+/** Opaque identity of one durable analyzer execution. */
+export type MiningAnalyzerRunId = Branded<'MiningAnalyzerRunId'>
+
+/** Source languages a mining analyzer can inspect. */
+export type MiningAnalyzerLanguage = 'c' | 'cpp'
+
 /** Source selected for a fixed-revision full review. */
 export type MiningSource =
   | { readonly kind: 'local-directory'; readonly path: string }
@@ -273,11 +282,86 @@ export interface InspectPythonCommandInjectionRequest {
   readonly signal?: AbortSignal
 }
 
+/** One command executed by the shared analyzer runtime without a shell. */
+export interface MiningAnalyzerCommand {
+  /** Executable name or absolute path resolved in the subprocess execution world. */
+  readonly command: string
+  /** Arguments passed directly after the executable. */
+  readonly arguments: readonly string[]
+  /** Deadline for this command in milliseconds. */
+  readonly timeoutMs: number
+}
+
+/** Complete bounded process result returned to an analyzer adapter. */
+export interface MiningAnalyzerCommandResult {
+  readonly exitCode: number
+  readonly stdout: string
+  readonly stderr: string
+}
+
+/** Memory-safety lead before the runtime stamps the responsible analyzer. */
+export interface MiningAnalyzerLead {
+  readonly kind: 'use-after-free' | 'out-of-bounds'
+  readonly severity: 'high'
+  readonly checkerId: string
+  readonly message: string
+  readonly locations: readonly MiningSourceLocation[]
+  readonly validationRequired: 'dynamic-confirmation-or-complete-static-proof'
+}
+
+/** Coverage diagnostic before the runtime stamps the responsible analyzer. */
+export interface MiningAnalyzerCoverageDiagnostic {
+  readonly checkerId: string
+  readonly message: string
+  readonly location?: MiningSourceLocation
+}
+
+/** Adapter result collected from one verified snapshot copy. */
+export interface MiningAnalyzerOutput {
+  readonly analyzerVersion: string
+  readonly leads: readonly MiningAnalyzerLead[]
+  readonly coverageDiagnostics: readonly MiningAnalyzerCoverageDiagnostic[]
+}
+
+/** Core-owned resources available to one analyzer adapter invocation. */
+export interface MiningAnalyzerContext {
+  readonly snapshotId: MiningSnapshotId
+  readonly files: readonly MiningSnapshotFile[]
+  readonly directory: string
+  readonly signal: AbortSignal
+  /**
+   * Execute one bounded command in the verified source copy.
+   * @param command - Executable, direct arguments and deadline.
+   * @returns complete retained output and a normal integer exit code.
+   */
+  execute(command: MiningAnalyzerCommand): Promise<MiningAnalyzerCommandResult>
+}
+
+/** Reversible implementation registered for one analyzer identity. */
+export interface MiningAnalyzerAdapter {
+  readonly id: MiningAnalyzerId
+  readonly title: string
+  readonly languages: readonly MiningAnalyzerLanguage[]
+  /**
+   * Inspect one verified disposable copy and return validation-only observations.
+   * @param context - Core-owned source copy, cancellation and process runtime.
+   * @returns tool version, major leads and explicit coverage diagnostics.
+   */
+  inspect(context: MiningAnalyzerContext): Promise<MiningAnalyzerOutput>
+}
+
+/** Public catalog entry for a registered analyzer. */
+export interface MiningAnalyzerDescriptor {
+  readonly id: MiningAnalyzerId
+  readonly title: string
+  readonly languages: readonly MiningAnalyzerLanguage[]
+}
+
 /** C/C++ memory-safety warning retained as a validation lead, never as report evidence. */
 export interface MiningCcppMemorySafetyLead {
   readonly kind: 'use-after-free' | 'out-of-bounds'
   readonly severity: 'high'
-  readonly checker: 'cppcheck'
+  readonly checker: MiningAnalyzerId
   readonly checkerId: string
   readonly message: string
   readonly locations: readonly MiningSourceLocation[]
@@ -286,6 +370,7 @@ export interface MiningCcppMemorySafetyLead {
 
 /** Cppcheck diagnostic that prevents a claim of complete C/C++ source coverage. */
 export interface MiningCcppCoverageDiagnostic {
+  readonly checker: MiningAnalyzerId
   readonly checkerId: string
   readonly message: string
   readonly location?: MiningSourceLocation
@@ -293,6 +378,9 @@ export interface MiningCcppCoverageDiagnostic {
 
 /** C/C++ inspection output separated into major leads and analyzer coverage diagnostics. */
 export interface MiningCcppMemorySafetyInspection {
+  readonly analyzer: MiningAnalyzerId
+  readonly analyzerVersion: string
+  readonly configurationDigest: string
   readonly leads: readonly MiningCcppMemorySafetyLead[]
   readonly coverageDiagnostics: readonly MiningCcppCoverageDiagnostic[]
   readonly snapshotCoverageGaps: readonly MiningCoverageGap[]
@@ -302,6 +390,41 @@ export interface MiningCcppMemorySafetyInspection {
 export interface InspectCcppMemorySafetyRequest {
   readonly snapshotId: MiningSnapshotId
   readonly signal?: AbortSignal
+}
+
+/** Input for one idempotent durable analyzer execution. */
+export interface RunMiningAnalyzerRequest {
+  readonly operationId: MiningOperationId
+  readonly snapshotId: MiningSnapshotId
+  readonly analyzerId: MiningAnalyzerId
+  readonly signal?: AbortSignal
+}
+
+/** Durable terminal or active state of one analyzer execution. */
+export type MiningAnalyzerRunState =
+  | { readonly kind: 'running'; readonly startedAt: number }
+  | {
+    readonly kind: 'completed'
+    readonly startedAt: number
+    readonly completedAt: number
+    readonly inspection: MiningCcppMemorySafetyInspection
+  }
+  | {
+    readonly kind: 'failed'
+    readonly startedAt: number
+    readonly failedAt: number
+    readonly code: string
+    readonly message: string
+  }
+  | { readonly kind: 'cancelled'; readonly startedAt: number; readonly cancelledAt: number }
+  | { readonly kind: 'interrupted'; readonly startedAt: number; readonly interruptedAt: number }
+
+/** Durable analyzer execution bound to one immutable source snapshot. */
+export interface MiningAnalyzerRun {
+  readonly id: MiningAnalyzerRunId
+  readonly analyzerId: MiningAnalyzerId
+  readonly snapshotId: MiningSnapshotId
+  readonly state: MiningAnalyzerRunState
 }
 
 /** Current durable view of one source security review project. */

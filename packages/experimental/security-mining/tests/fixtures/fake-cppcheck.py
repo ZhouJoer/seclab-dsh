@@ -3,6 +3,11 @@
 import sys
 
 
+if "--version" in sys.argv:
+    print("Cppcheck fixture 1.0")
+    raise SystemExit(0)
+
+
 sys.stderr.write("""<?xml version="1.0" encoding="UTF-8"?>
 <results version="2">
   <cppcheck version="fixture"/>

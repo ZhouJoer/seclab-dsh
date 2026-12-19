@@ -9,7 +9,10 @@ import Storage from '@deepseek-ai/dsh-storage'
 import { DomainFacility } from '@deepseek-ai/dsh-storage-domain'
 import LocalSubprocess from '@deepseek-ai/dsh-subprocess-local'
 import SecurityMining, {
+  GCC_FANALYZER_ID,
   MINING_CHECKS,
+  type MiningAnalyzerAdapter,
+  type MiningAnalyzerId,
   type MiningHumanReviewerId,
   type MiningMachineReviewId,
   type MiningMachineRunId,
@@ -44,6 +47,8 @@ async function harness(
     maxTotalBytes?: number
     maxFileBytes?: number
     cppcheckArguments?: string[]
+    gccArguments?: string[]
+    gccMaxTranslationUnits?: number
   } = {},
 ): Promise<{ ctx: Context; pool: MemoryMediaPool; snapshotRoot: string }> {
   const ctx = new Context()
@@ -70,6 +75,11 @@ async function harness(
     cppcheckLauncherArguments: [fileURLToPath(new URL('./fixtures/fake-cppcheck.py', import.meta.url))],
     cppcheckArguments: options.cppcheckArguments ?? [],
     cppcheckTimeoutMs: 10_000,
+    gccCommand: 'python',
+    gccLauncherArguments: [fileURLToPath(new URL('./fixtures/fake-gcc.py', import.meta.url))],
+    gccArguments: options.gccArguments ?? [],
+    gccTimeoutMs: 10_000,
+    gccMaxTranslationUnits: options.gccMaxTranslationUnits ?? 100,
     processOutputBytes: 100_000,
     processGraceMs: 1_000,
   })
@@ -660,6 +670,143 @@ describe('SecurityMining project journal', () => {
     expect(inspection.snapshotCoverageGaps).toContainEqual(expect.objectContaining({ kind: 'non-atomic-local-copy' }))
   })
 
+  it('registers built-in analyzers with explicit language coverage', async () => {
+    const { ctx } = await harness()
+
+    expect(ctx.securityMining.analyzers()).toEqual([
+      { id: 'cppcheck', title: 'Cppcheck', languages: ['c', 'cpp'] },
+      { id: 'gcc-fanalyzer', title: 'GCC static analyzer', languages: ['c'] },
+    ])
+  })
+
+  it('registers and disposes extension analyzers without ambiguous ownership', async () => {
+    const { ctx } = await harness()
+    const id = brandString<MiningAnalyzerId>('fixture-c-analyzer')
+    const adapter: MiningAnalyzerAdapter = {
+      id,
+      title: 'Fixture C analyzer',
+      languages: ['c'],
+      inspect: async () => ({ analyzerVersion: 'fixture 1', leads: [], coverageDiagnostics: [] }),
+    }
+    const dispose = ctx.effect(() => ctx.securityMining.registerAnalyzer(adapter), 'fixture analyzer')
+
+    expect(ctx.securityMining.analyzers()).toContainEqual({ id, title: 'Fixture C analyzer', languages: ['c'] })
+    expect(() => ctx.securityMining.registerAnalyzer(adapter))
+      .toThrow(expect.objectContaining({ code: 'MINING_ANALYZER_DUPLICATE' }))
+
+    await dispose()
+    expect(ctx.securityMining.analyzers()).not.toContainEqual(expect.objectContaining({ id }))
+  })
+
+  it('records GCC C-only SARIF leads and coverage failures as one durable run', async () => {
+    const source = await mkdtemp(join(tmpdir(), 'dsh-security-mining-gcc-'))
+    roots.push(source)
+    await writeFile(join(source, 'uaf.c'), 'void uaf(void) {}\n')
+    await writeFile(join(source, 'bounds.c'), 'void bounds(void) {}\n')
+    await writeFile(join(source, 'broken.c'), 'broken\n')
+    await writeFile(join(source, 'complex.c'), 'void complex(void) {}\n')
+    await writeFile(join(source, 'ignored.cpp'), 'void ignored() {}\n')
+    const first = await harness()
+    const { ctx } = first
+    const snapshot = await ctx.securityMining.captureSnapshot({ source: { kind: 'local-directory', path: source } })
+    const request = {
+      operationId: operationId('gcc-major-leads'),
+      snapshotId: snapshot.id,
+      analyzerId: GCC_FANALYZER_ID,
+    }
+
+    const run = await ctx.securityMining.runAnalyzer(request)
+    const replay = await ctx.securityMining.runAnalyzer(request)
+
+    expect(replay).toEqual(run)
+    expect(ctx.securityMining.analyzerRun(run.id)).toEqual(run)
+    expect(ctx.securityMining.analyzerRuns(snapshot.id)).toEqual([run])
+    expect(run.state.kind).toBe('completed')
+    if (run.state.kind !== 'completed') throw new Error('expected completed GCC fixture run')
+    expect(run.state.inspection).toMatchObject({
+      analyzer: 'gcc-fanalyzer',
+      analyzerVersion: 'gcc (fixture) 15.1.0',
+    })
+    expect(run.state.inspection.configurationDigest).toMatch(/^[0-9a-f]{64}$/)
+    expect(run.state.inspection.leads).toEqual([
+      expect.objectContaining({
+        kind: 'out-of-bounds',
+        checker: 'gcc-fanalyzer',
+        checkerId: '-Wanalyzer-out-of-bounds',
+        locations: [{ path: 'bounds.c', line: 4, column: 10 }],
+      }),
+      expect.objectContaining({
+        kind: 'use-after-free',
+        checker: 'gcc-fanalyzer',
+        checkerId: '-Wanalyzer-use-after-free',
+        locations: [
+          { path: 'uaf.c', line: 7, column: 3 },
+          { path: 'uaf.c', line: 8, column: 3 },
+        ],
+      }),
+    ])
+    expect(run.state.inspection.coverageDiagnostics).toEqual([
+      expect.objectContaining({
+        checker: 'gcc-fanalyzer',
+        checkerId: 'gcc-parse-error',
+        location: { path: 'broken.c', line: 1, column: 1 },
+      }),
+      expect.objectContaining({
+        checker: 'gcc-fanalyzer',
+        checkerId: '-Wanalyzer-too-complex',
+        location: { path: 'complex.c', line: 2, column: 1 },
+      }),
+    ])
+    await ctx.fiber.dispose()
+    contexts.splice(contexts.indexOf(ctx), 1)
+    const restarted = await harness(first.pool, { snapshotRoot: first.snapshotRoot })
+    expect(restarted.ctx.securityMining.analyzerRun(run.id)).toEqual(run)
+  })
+
+  it('records unavailable analyzers as failures instead of empty successful results', async () => {
+    const source = await mkdtemp(join(tmpdir(), 'dsh-security-mining-analyzer-missing-'))
+    roots.push(source)
+    await writeFile(join(source, 'main.c'), 'int main(void) { return 0; }\n')
+    const { ctx } = await harness()
+    const snapshot = await ctx.securityMining.captureSnapshot({ source: { kind: 'local-directory', path: source } })
+
+    const run = await ctx.securityMining.runAnalyzer({
+      operationId: operationId('missing-analyzer'),
+      snapshotId: snapshot.id,
+      analyzerId: brandString<MiningAnalyzerId>('missing-analyzer'),
+    })
+
+    expect(run.state).toMatchObject({ kind: 'failed', code: 'MINING_ANALYZER_NOT_FOUND' })
+    expect(ctx.securityMining.analyzerRuns(snapshot.id)).toEqual([run])
+    await expect(ctx.securityMining.runAnalyzer({
+      operationId: operationId('missing-analyzer'),
+      snapshotId: snapshot.id,
+      analyzerId: GCC_FANALYZER_ID,
+    })).rejects.toMatchObject({ name: 'MiningError', code: 'MINING_OPERATION_REUSED' })
+  })
+
+  it('makes a GCC translation-unit limit an explicit coverage diagnostic', async () => {
+    const source = await mkdtemp(join(tmpdir(), 'dsh-security-mining-gcc-limit-'))
+    roots.push(source)
+    await writeFile(join(source, 'a.c'), 'int a(void) { return 0; }\n')
+    await writeFile(join(source, 'b.c'), 'int b(void) { return 0; }\n')
+    const { ctx } = await harness(new MemoryMediaPool(), { gccMaxTranslationUnits: 1 })
+    const snapshot = await ctx.securityMining.captureSnapshot({ source: { kind: 'local-directory', path: source } })
+
+    const run = await ctx.securityMining.runAnalyzer({
+      operationId: operationId('gcc-limit'),
+      snapshotId: snapshot.id,
+      analyzerId: GCC_FANALYZER_ID,
+    })
+
+    expect(run.state.kind).toBe('completed')
+    if (run.state.kind !== 'completed') throw new Error('expected completed GCC fixture run')
+    expect(run.state.inspection.coverageDiagnostics).toContainEqual(expect.objectContaining({
+      checkerId: 'translation-unit-limit',
+      location: { path: 'b.c', line: 1 },
+    }))
+  })
+
   it('rejects tampered snapshots before starting C/C++ analysis', async () => {
     const source = await mkdtemp(join(tmpdir(), 'dsh-security-mining-cppcheck-tampered-'))
     roots.push(source)
@@ -674,6 +821,11 @@ describe('SecurityMining project journal', () => {
 
   it('rejects cppcheck arguments that replace managed evidence output', async () => {
     await expect(harness(new MemoryMediaPool(), { cppcheckArguments: ['--output-format=sarif'] }))
+      .rejects.toMatchObject({ name: 'MiningError', code: 'MINING_CONFIG_INVALID' })
+  })
+
+  it('rejects GCC arguments that replace managed SARIF analysis options', async () => {
+    await expect(harness(new MemoryMediaPool(), { gccArguments: ['-fdiagnostics-format=text'] }))
       .rejects.toMatchObject({ name: 'MiningError', code: 'MINING_CONFIG_INVALID' })
   })
 

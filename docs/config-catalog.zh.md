@@ -4744,7 +4744,7 @@ export interface RuntimeProcessEvents {
 - `source`: [`packages/experimental/security-mining/src/index.ts`](../packages/experimental/security-mining/src/index.ts)
 
 ```ts config-catalog
-/** Storage, Git allowlist and resource limits for source snapshot capture. */
+/** Source-capture locations, tool commands and analyzer resource limits. */
 export interface Config {
   /** Absolute directory that owns content-addressed source snapshots. */
   readonly snapshotRoot: string
@@ -4772,6 +4772,16 @@ export interface Config {
   readonly cppcheckArguments: string[]
   /** Deadline in milliseconds for one C/C++ memory-safety inspection. */
   readonly cppcheckTimeoutMs: number
+  /** GCC executable in the subprocess provider's execution world. */
+  readonly gccCommand: string
+  /** Arguments consumed by a configured GCC launcher before compiler options. */
+  readonly gccLauncherArguments: string[]
+  /** Operator-supplied compiler arguments inserted before managed analysis options. */
+  readonly gccArguments: string[]
+  /** Deadline in milliseconds for one C translation unit. */
+  readonly gccTimeoutMs: number
+  /** Most C translation units inspected by one GCC analyzer run. */
+  readonly gccMaxTranslationUnits: number
   /** Most retained bytes from each child-process output stream. */
   readonly processOutputBytes: number
   /** Subprocess termination and pipe-drain grace period in milliseconds. */
