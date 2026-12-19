@@ -37,6 +37,7 @@ import type { ComponentProps, ReactNode } from 'react'
 
 type Project = Extract<WorkbenchView['records'][number], { kind: 'engagement' }>['value']
 type Tab = 'graphTitle' | 'overview' | 'activityEntry' | 'assets' | 'findings' | 'evidence' | 'reports' | 'laboratories' | 'improvements' | 'httpTitle'
+type Section = 'tasks' | 'removed' | 'toolbox' | 'improvements'
 /** Native Session ownership and project-scoped reads injected by the plugin. */
 export interface DashboardActions extends ProjectActions, ActivityActions, ImprovementActions, HttpActions, ToolPreferenceActions {
   beginAnalysis(): void
@@ -65,6 +66,12 @@ type Props = InjectFace<{ hooks: DirectoryHooks }> & PropsRenderFactories & Dash
   & Pick<PropsRuntime<'main'>, 'useWorkspaces' | 'useResource'>
   & Pick<PropsRenderSlots<'security.workbench.session'>, 'SessionProvider'>
   & { renderSettings(input: DashboardSessionInput): ReactNode
+    /** Standalone workbench section selected by native navigation. */
+    initialSection?: Section
+    /** Environment selected by the workflow that opened the Toolbox. */
+    toolboxEnvironmentId?: string
+    /** Narrow Toolbox inventory to the workflow that opened it. */
+    toolboxFocus?: 'mining'
     /** The native conversation beside this sidebar; omitted by the standalone workbench. */
     sidebarSessionId?: SessionId }
 
@@ -99,7 +106,7 @@ export function Dashboard(props: Props) {
   const projects = directory.map(item => item.project)
   const states = { running: 'taskRunning', stopping: 'taskStopping', stopped: 'taskStopped', interrupted: 'taskInterrupted', approval: 'taskApproval', blocked: 'taskBlocked', idle: 'taskIdle', removed: 'taskRemoved' } as const
   const [selected, setSelected] = useState('')
-  const [section, setSection] = useState<'tasks' | 'removed' | 'toolbox' | 'improvements'>('tasks')
+  const [section, setSection] = useState<Section>(props.initialSection ?? 'tasks')
   const [tab, setTab] = useState<Tab>('overview')
   const [graphOpened, setGraphOpened] = useState(false)
   const [query, setQuery] = useState('')
@@ -429,6 +436,9 @@ export function Dashboard(props: Props) {
     {!workspaces.length && <><p>{t('dashboardNoWorkspace')}</p><label>{t('dashboardWorkspacePath')}<input value={path} onChange={(event) => { setPath(event.target.value) }} /></label>
       <button disabled={busy || !path.trim()} onClick={() => void perform(async () => { setWorkspace(await props.createWorkspace(path.trim())) })}>{t('dashboardAddWorkspace')}</button></>}
   </div>
+  const toolbox = <Toolbox {...props}
+    {...props.toolboxEnvironmentId ? { initialEnvironmentId: props.toolboxEnvironmentId } : {}}
+    {...props.toolboxFocus ? { initialDomain: props.toolboxFocus } : {}} />
   return <section ref={root} className={`${css.root} ${project?.unsealed ? css.unsealed : ''}`} aria-label={t('title')}>
     <div className={css.main}>
       <header className={css.topbar}><h1>{t('dashboardTitle')}</h1>
@@ -445,7 +455,7 @@ export function Dashboard(props: Props) {
       {deletedProject && <div className={css.deletionNotice} role="status"><span>{t('deleteProjectDone')} · {deletedProject.title}</span>
         <button disabled={busy} onClick={() => void restoreProject(deletedProject)}>{t('deleteProjectUndo')}</button><button onClick={() => { setDeletedProject(undefined) }}>{t('close')}</button></div>}
       {purgedTitle && <div className={css.deletionNotice} role="status"><span>{t('purgeProjectDone')} · {purgedTitle}</span><button onClick={() => { setPurgedTitle('') }}>{t('close')}</button></div>}
-      {section === 'improvements' ? <Improvements {...props} tasks={projects} /> : section === 'toolbox' ? <Toolbox {...props} /> : !selected ? <>
+      {section === 'improvements' ? <Improvements {...props} tasks={projects} /> : section === 'toolbox' ? toolbox : !selected ? <>
         <div className={css.stats}>{([['dashboardTotal', projects.length], ['dashboardStopped', projects.filter(item => !item.archived && item.stopped).length], ['dashboardRemoved', projects.filter(item => item.archived).length]] as const).map(([label, count]) => <article key={label}><span>{t(label)}</span><strong>{count}</strong></article>)}</div>
         <section className={css.panel}><div className={css.listHeader}><h2 ref={listHeading} tabIndex={-1}>{t(section === 'removed' ? 'removedProjects' : 'dashboardTasks')} <span>{visible.length}</span></h2><div className={css.filters}><input aria-label={t('dashboardSearch')} placeholder={t('dashboardSearch')} value={query} onChange={(event) => { setQuery(event.target.value) }} /><select aria-label={t('dashboardStatus')} value={status} onChange={(event) => { setStatus(event.target.value) }}><option value="all">{t('dashboardAll')}</option>{Object.entries(states).map(([state, key]) => <option key={state} value={state}>{t(key)}</option>)}</select></div></div>
           {!received ? (directoryError ? null : <p className={css.empty} role="status">{t('dashboardLoading')}</p>) : !visible.length ? <div className={css.empty}><span className={css.emptyIcon} aria-hidden="true">◇</span><h3>{t(query || status !== 'all' ? 'dashboardNoResults' : 'dashboardEmpty')}</h3><p>{t(query || status !== 'all' ? 'dashboardFilterHint' : 'dashboardEmptyHint')}</p></div> :

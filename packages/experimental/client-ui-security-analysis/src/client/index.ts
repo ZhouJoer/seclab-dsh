@@ -72,12 +72,11 @@ async function unwrap<T>(pending: Promise<RemoteResult<T>>): Promise<T> {
 export async function apply(ctx: Context): Promise<() => Promise<void>> {
   ctx.effect(() => ctx.slots.registerFactory({ name: 'security.resource.actions', scope: 'root', children: { 'security.resource.actions.item': { kind: 'list', scope: 'root' } } }, ResourceActions))
   const disposeRemote = await ctx.remote.$mount(securityRemote)
-  const ui = ctx.inject(['remote.securityWorkbench', 'remote.securityToolInstallations', 'remote.directoryPicker', 'slots', 'locale'], (scoped) => {
+  const ui = ctx.inject(['remote.securityWorkbench', 'remote.directoryPicker', 'slots', 'locale'], (scoped) => {
     scoped.effect(() => scoped.locale.register(NS, { zh, en }))
     for (const key of securityToolNames) scoped.slots.inject('tool.call.toolview', () =>
       scoped.slots.register({ name: 'tool.call.toolview', key, locale: NS }, SecurityToolRow))
     const remote = scoped.remote.securityWorkbench
-    const installations = scoped.remote.securityToolInstallations
     scoped.effect(() => scoped.resources.register<'security-material'>({ protocol: 'security-material',
       async *open(address, { signal }) {
         const url = new URL(address)
@@ -92,18 +91,6 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
       inject: () => ({ notifications }) }, ImprovementToast))
     const projectActions: ProjectActions = {
       installationActions: {
-        subscribeReset: listener => scoped.on('connection/reset', listener),
-        root: () => unwrap(installations.root()),
-        setRoot: (path, revision) => unwrap(installations.setRoot(path, revision)),
-        recipes: () => unwrap(installations.recipes()),
-        preview: request => unwrap(installations.preview(request)),
-        apply: (id, digest, requestId, confirmations) => unwrap(installations.apply(id, digest, requestId, confirmations)),
-        get: id => unwrap(installations.get(id)),
-        list: () => unwrap(installations.list()),
-        follow: (id, cursor, signal) => installations.follow(id, cursor, signal),
-        cancel: id => unwrap(installations.cancel(id)),
-        reconcile: id => unwrap(installations.reconcile(id)),
-        previewRemoval: id => unwrap(installations.previewRemoval(id)),
         pickInstallationDirectory: async () => {
           const result = await scoped.remote.directoryPicker.pick()
           if (result.ok) return { path: result.value, browse: false }
@@ -216,6 +203,11 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
       const workspaces = scoped.workspaces.list.getSnapshot().items
       const workspaceId = workspaces.find(item => current && item.sessionIds.includes(current))?.workspaceId ?? workspaces[0]?.workspaceId
       destination.set({ kind: 'create', mode: 'mining', ...(workspaceId ? { workspaceId } : {}) })
+      scoped.layout.selectPanel(panel)
+    }
+    const openToolbox = (environmentId?: string, focus?: 'mining') => {
+      scoped.layout.beginNavigation()
+      destination.set({ kind: 'toolbox', ...(environmentId ? { environmentId } : {}), ...(focus ? { focus } : {}) })
       scoped.layout.selectPanel(panel)
     }
     const navigation = () => ({ hooks: { directory }, openWorkbench })
@@ -335,6 +327,7 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
       name: 'main', key: panel, locale: NS,
       children: { 'security.workbench.session': { kind: 'single', scope: 'session' } },
       inject: () => ({ ...dashboardActions, hooks: { destination, directory },
+        openToolbox,
         configurationForWorkspace: (id: import('@deepseek-ai/dsh-api-workspace-controller/client').WorkspaceId) => unwrap(remote.configurationForWorkspace(id)),
         configureAnalysisWorkspace: (id: import('@deepseek-ai/dsh-api-workspace-controller/client').WorkspaceId, input: string) => unwrap(remote.configureAnalysisWorkspace(id, input)),
         startAnalysis: async (id: import('@deepseek-ai/dsh-api-workspace-controller/client').WorkspaceId, input: string) => {

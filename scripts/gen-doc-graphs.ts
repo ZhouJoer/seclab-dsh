@@ -1081,6 +1081,14 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Registers scoped HTTP execution with securityWorkbench and owns versioned authentication configuration through credentials.',
   },
   {
+    key: 'securityMining',
+    pkg: 'experimental-security-mining',
+    title: 'Evidence-gated source review domain',
+    mode: 'core',
+    consumers: [],
+    note: 'Owns immutable source snapshots, analyzer runs, coverage records, review findings and machine-plus-human signoff for source audits.',
+  },
+  {
     key: 'securityWorkbench',
     pkg: 'experimental-security-analysis',
     title: 'Security check and evidence domain',

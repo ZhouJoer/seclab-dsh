@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState, type ComponentProps } from 'r
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { WorkbenchConfiguration } from '@deepseek-ai/dsh-experimental-security-analysis/client'
+import type { ToolboxDirectory, WorkbenchConfiguration } from '@deepseek-ai/dsh-experimental-security-analysis/client'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { MiningStart, type MiningStartProps } from './MiningStart.tsx'
 import type { AnalysisCreationActions } from './AnalysisCreation.tsx'
@@ -19,7 +19,13 @@ export interface MiningCreationActions extends AnalysisCreationActions {
   sendAnalysis(this: void, sessionId: SessionId, objective: string): Promise<void>
   /** Open the created conversation with the objective as an unsent draft. */
   openAnalysisChat(this: void, sessionId: SessionId, objective: string): Promise<void>
+  /** Read cached tool observations without starting the mining environment. */
+  toolboxDirectory(this: void, environmentId?: string): Promise<ToolboxDirectory>
+  /** Open manual tool connection and diagnostics in the dedicated Toolbox section. */
+  openToolbox(this: void, environmentId?: string, focus?: 'mining'): void
 }
+
+type MiningToolReadiness = 'loading' | 'ready' | 'unchecked' | 'missing' | 'error'
 
 /**
  * Create a mining task whose workspace is the source directory itself.
@@ -32,6 +38,7 @@ export function MiningCreation(props: MiningCreationActions & PropsLocale<typeof
   const [configuration, setConfiguration] = useState<WorkbenchConfiguration>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [toolReadiness, setToolReadiness] = useState<MiningToolReadiness>('loading')
   const generation = useRef(0)
   // One stable identity per submitted directory: retries reuse the same workspace, task and conversation.
   const attempts = useRef(new Map<string, { operationId: string; sessionId: SessionId; workspaceId: WorkspaceId }>())
@@ -84,9 +91,33 @@ export function MiningCreation(props: MiningCreationActions & PropsLocale<typeof
     [run, props.configureAnalysisWorkspace, workspaceId],
   )
   const workspace = configuration?.workspace
-  const hasMiningEnvironment = configuration?.environments.some(item => item.kind === 'docker') ?? false
+  const miningEnvironment = configuration?.environments.find(item => item.id === 'mining' && item.kind === 'docker')
+    ?? configuration?.environments.find(item => item.kind === 'docker')
+  const hasMiningEnvironment = miningEnvironment !== undefined
+  useEffect(() => {
+    if (!configuration) return
+    if (!miningEnvironment) { setToolReadiness('missing'); return }
+    let current = true
+    setToolReadiness('loading')
+    void props.toolboxDirectory(miningEnvironment.id).then(({ inventory }) => {
+      if (!current) return
+      const required = ['gcc', 'clang', 'cppcheck']
+      const rows = required.map(id => inventory.tools.find(tool => tool.id === id))
+      if (inventory.runtime === 'ready' && rows.every(row => row?.status === 'available')) setToolReadiness('ready')
+      else if (required.every(id => miningEnvironment.tools.includes(id))
+        && rows.every(row => row?.status !== 'missing' && row?.status !== 'error')) setToolReadiness('unchecked')
+      else setToolReadiness('missing')
+    }).catch(() => { if (current) setToolReadiness('error') })
+    return () => { current = false }
+  }, [configuration, miningEnvironment, props.toolboxDirectory])
+  const readinessLabels = { loading: 'miningEnvironmentLoading', ready: 'miningEnvironmentReady',
+    unchecked: 'miningEnvironmentUnchecked', missing: 'miningEnvironmentMissing', error: 'miningEnvironmentError' } as const
   return <section className={css.creation} aria-label={t('newMiningTask')}>
     <h2>{t('newMiningTask')}</h2><p>{t('miningCreationHint')}</p>
+    <div className={css.readiness}>
+      <div><strong>{t('miningEnvironmentStatus')}</strong><span role="status">{t(readinessLabels[toolReadiness])}</span></div>
+      <button onClick={() => { props.openToolbox(miningEnvironment?.id, 'mining') }}>{t('miningOpenToolbox')}</button>
+    </div>
     {error && <p role="alert">{error}<button disabled={busy} onClick={() => void run(() => configuration
       ? Promise.resolve(configuration) : props.configurationForWorkspace(workspaceId))}>{t('dashboardRetry')}</button></p>}
     {configuration && <MiningStart t={t} defaultOpen disabled={busy || !hasMiningEnvironment}

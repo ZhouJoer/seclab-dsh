@@ -17,12 +17,16 @@ const sessionId = 'session-1' as SessionId
 function mount(overrides: Record<string, unknown> = {}) {
   const api = {
     configurationForWorkspace: vi.fn(async () => workbenchConfiguration({
-      environments: [{ id: 'mining', label: 'Mining', tools: [], kind: 'docker', cwd: 'D:/cve' }, { id: 'local', label: 'Local', tools: [], kind: 'local', cwd: '/workspace' }],
+      environments: [{ id: 'other-docker', label: 'Other Docker', tools: [], kind: 'docker', cwd: 'D:/other' },
+        { id: 'mining', label: 'Mining', tools: [], kind: 'docker', cwd: 'D:/cve' }, { id: 'local', label: 'Local', tools: [], kind: 'local', cwd: '/workspace' }],
       workspace: { cwd: '/workspace', revision: 0, configured: true, environmentIds: ['local', 'mining'], maxAttempts: 3 },
     })),
     configureAnalysisWorkspace: vi.fn(async () => workbenchConfiguration()),
     startAnalysis: vi.fn(async (_id: WorkspaceId, _input: string) => ({ sessionId, projectId: 'task' })),
     createWorkspace: vi.fn(async (_path: string) => sourceWorkspaceId),
+    toolboxDirectory: vi.fn(async () => ({ environments: [], inventory: { environmentId: 'mining', kind: 'docker' as const,
+      runtime: 'unchecked' as const, detail: '', checkedAt: 0, workdir: '/workspace', tools: [] } })),
+    openToolbox: vi.fn(),
     sendAnalysis: vi.fn(async () => {}),
     openAnalysisChat: vi.fn(),
     openChat: vi.fn(),
@@ -37,6 +41,7 @@ afterEach(cleanup)
 it('registers the directory as a workspace and starts the task there without copying files', async () => {
   const api = mount()
   await screen.findByText(zh.miningCreationHint)
+  await waitFor(() => { expect(api.toolboxDirectory).toHaveBeenCalledWith('mining') })
   expect(api.createWorkspace).not.toHaveBeenCalled()
   fireEvent.change(screen.getByLabelText(zh.miningSourcePath), { target: { value: 'D:/cve/ndpi/vulnerable' } })
   const start = screen.getByRole<HTMLButtonElement>('button', { name: zh.miningStart })
@@ -91,4 +96,12 @@ it('refuses to start without a mining environment and explains why', async () =>
   fireEvent.change(screen.getByLabelText(zh.miningSourcePath), { target: { value: 'D:/cve/ndpi/vulnerable' } })
   expect((await screen.findByRole('alert')).textContent).toBe(zh.miningNoEnvironment)
   expect(screen.getByRole<HTMLButtonElement>('button', { name: zh.miningStart }).disabled).toBe(true)
+})
+
+it('keeps tool configuration out of the form and routes setup to Toolbox', async () => {
+  const api = mount()
+  await screen.findByText(zh.miningEnvironmentMissing)
+  expect(screen.queryByLabelText(zh.installationRoot)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: zh.miningOpenToolbox }))
+  expect(api.openToolbox).toHaveBeenCalledExactlyOnceWith('mining', 'mining')
 })

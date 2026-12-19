@@ -60,7 +60,8 @@ export function MiningStart(props: MiningStartProps) {
   const [error, setError] = useState('')
   const moduleSelection = MINING_MODULE_SELECTION
   const attempt = useRef<{ payload: string; operationId: string } | undefined>(undefined)
-  const dockerish = props.environments.find(item => item.kind === 'docker')
+  const dockerish = props.environments.find(item => item.id === 'mining' && item.kind === 'docker')
+    ?? props.environments.find(item => item.kind === 'docker')
   const environmentId = dockerish?.id ?? ''
   const environmentIds = [...new Set([environmentId, props.environments.find(item => item.kind === 'local')?.id]
     .filter((id): id is string => !!id))]

@@ -8,6 +8,7 @@ import Schema from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-storage-domain'
 import type {} from '@deepseek-ai/dsh-subprocess'
 import { MiningAnalyzerRunner } from './analyzer.ts'
+import { CLANG_STATIC_ANALYZER_ID, ClangStaticAnalyzer } from './clang-static-analyzer.ts'
 import { CPPCHECK_ANALYZER_ID, CppcheckAnalyzer } from './cppcheck.ts'
 import { MiningError } from './error.ts'
 import { GCC_FANALYZER_ID, GccFanalyzer } from './gcc-fanalyzer.ts'
@@ -27,7 +28,7 @@ import type {
 
 export { MiningError }
 export { renderMiningReport }
-export { CPPCHECK_ANALYZER_ID, GCC_FANALYZER_ID }
+export { CLANG_STATIC_ANALYZER_ID, CPPCHECK_ANALYZER_ID, GCC_FANALYZER_ID }
 export type { MiningErrorCode } from './error.ts'
 export { MINING_CHECKS } from './types.ts'
 export type {
@@ -76,6 +77,8 @@ export interface Config {
   readonly cppcheckArguments: string[]
   /** Deadline in milliseconds for one C/C++ memory-safety inspection. */
   readonly cppcheckTimeoutMs: number
+  /** Absolute source root reported by a cppcheck launcher when it differs from the Host analysis copy. */
+  readonly cppcheckReportedSourceRoot: string
   /** GCC executable in the subprocess provider's execution world. */
   readonly gccCommand: string
   /** Arguments consumed by a configured GCC launcher before compiler options. */
@@ -86,6 +89,18 @@ export interface Config {
   readonly gccTimeoutMs: number
   /** Most C translation units inspected by one GCC analyzer run. */
   readonly gccMaxTranslationUnits: number
+  /** Clang executable in the subprocess provider's execution world. */
+  readonly clangCommand: string
+  /** Arguments consumed by a configured Clang launcher before compiler options. */
+  readonly clangLauncherArguments: string[]
+  /** Operator-supplied compiler arguments inserted before managed analysis options. */
+  readonly clangArguments: string[]
+  /** Deadline in milliseconds for one C or C++ translation unit. */
+  readonly clangTimeoutMs: number
+  /** Most C and C++ translation units inspected by one Clang analyzer run. */
+  readonly clangMaxTranslationUnits: number
+  /** Absolute source root reported by a launcher when it differs from the Host analysis copy. */
+  readonly clangReportedSourceRoot: string
   /** Most retained bytes from each child-process output stream. */
   readonly processOutputBytes: number
   /** Subprocess termination and pipe-drain grace period in milliseconds. */
@@ -121,6 +136,8 @@ export class SecurityMining extends Service {
       .description('Arguments inserted before managed cppcheck XML output options.'),
     cppcheckTimeoutMs: Schema.natural().min(1).default(300_000)
       .description('Deadline for one C/C++ memory-safety inspection in milliseconds.'),
+    cppcheckReportedSourceRoot: Schema.string().default('')
+      .description('Absolute source root reported by a cppcheck launcher such as Docker; empty uses Host paths only.'),
     gccCommand: Schema.string().default('gcc').description('GCC executable in the subprocess execution world.'),
     gccLauncherArguments: Schema.array(Schema.string()).default([])
       .description('Arguments consumed by a configured GCC launcher before compiler options.'),
@@ -130,6 +147,17 @@ export class SecurityMining extends Service {
       .description('Deadline for one GCC C translation unit in milliseconds.'),
     gccMaxTranslationUnits: Schema.natural().min(1).default(1_000)
       .description('Maximum C translation units inspected by one GCC analyzer run.'),
+    clangCommand: Schema.string().default('clang').description('Clang executable in the subprocess execution world.'),
+    clangLauncherArguments: Schema.array(Schema.string()).default([])
+      .description('Arguments consumed by a configured Clang launcher before compiler options.'),
+    clangArguments: Schema.array(Schema.string()).default([])
+      .description('Compiler arguments inserted before managed Clang analyzer and SARIF options.'),
+    clangTimeoutMs: Schema.natural().min(1).default(300_000)
+      .description('Deadline for one Clang C or C++ translation unit in milliseconds.'),
+    clangMaxTranslationUnits: Schema.natural().min(1).default(1_000)
+      .description('Maximum C and C++ translation units inspected by one Clang analyzer run.'),
+    clangReportedSourceRoot: Schema.string().default('')
+      .description('Absolute source root reported by a launcher such as Docker; empty uses Host paths only.'),
     processOutputBytes: Schema.natural().min(1).default(1_048_576).description('Maximum captured bytes per child-process output stream.'),
     processGraceMs: Schema.natural().min(1).default(2_000).description('Subprocess termination grace period in milliseconds.'),
   })
@@ -155,8 +183,10 @@ export class SecurityMining extends Service {
     this.snapshotter = new MiningSnapshotter(ctx, config)
     this.pythonCommandInjection = new PythonCommandInjectionInspector(ctx, config)
     this.analyzerRunner = new MiningAnalyzerRunner(ctx, config)
+    const clang = new ClangStaticAnalyzer(config)
     const cppcheck = new CppcheckAnalyzer(config)
     const gcc = new GccFanalyzer(config)
+    ctx.effect(() => this.analyzerRunner.registry.register(clang), 'security-mining: Clang analyzer')
     ctx.effect(() => this.analyzerRunner.registry.register(cppcheck), 'security-mining: cppcheck analyzer')
     ctx.effect(() => this.analyzerRunner.registry.register(gcc), 'security-mining: GCC analyzer')
   }

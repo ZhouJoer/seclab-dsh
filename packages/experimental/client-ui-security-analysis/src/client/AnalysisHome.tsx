@@ -13,7 +13,9 @@ import type { NS } from './locales.ts'
 import css from './Dashboard.module.css'
 
 /** View selection owned by this client plugin instance. */
-export type AnalysisDestination = { kind: 'overview' } | { kind: 'create'; workspaceId?: WorkspaceId; mode?: 'mining' }
+export type AnalysisDestination = { kind: 'overview' }
+  | { kind: 'toolbox'; environmentId?: string; focus?: 'mining' }
+  | { kind: 'create'; workspaceId?: WorkspaceId; mode?: 'mining' }
   | { kind: 'project'; projectId: string; sessionId?: SessionId }
 /** Navigation source bound by the renderer. */
 export interface AnalysisHomeInjected {
@@ -38,6 +40,10 @@ export function AnalysisHome(props: DashboardActions & MiningCreationActions & I
     props.openChat(id)
   }, [props.selectDestination, props.openChat])
   if (destination.kind !== 'create') return <Dashboard {...props}
+    initialSection={destination.kind === 'toolbox' ? 'toolbox' : 'tasks'}
+    {...destination.kind === 'toolbox' && destination.environmentId
+      ? { toolboxEnvironmentId: destination.environmentId } : {}}
+    {...destination.kind === 'toolbox' && destination.focus ? { toolboxFocus: destination.focus } : {}}
     renderSettings={renderSettings}
     destination={destination.kind === 'project' ? destination : undefined} />
   const workspaceId = destination.workspaceId ?? selected ?? workspaces[0]?.workspaceId

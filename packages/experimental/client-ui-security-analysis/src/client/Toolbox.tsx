@@ -9,14 +9,14 @@ import type { ToolboxDirectory, ToolboxConfiguration, ToolboxConfigurationResult
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { ToolSettings, type ToolConfigurationActions } from './ToolSettings.tsx'
 import { ToolPacks, type ToolPackActions } from './ToolPacks.tsx'
-import { ToolInstallationManager, type ToolInstallationActions } from './ToolInstallationManager.tsx'
+import type { ToolInstallationActions } from './ToolInstallationManager.tsx'
 import { ToolboxCache } from './ToolboxCache.tsx'
 import type { NS } from './locales.ts'
 import css from './Workbench.module.css'
 
 /** Inventory and configuration actions supplied by the authenticated Host. */
 export interface ToolboxActions extends ToolConfigurationActions, ToolPackActions, DeviceActions {
-  installationActions?: ToolInstallationActions
+  installationActions?: Pick<ToolInstallationActions, 'pickInstallationDirectory' | 'listInstallationDirectory'>
   scriptCatalog(this: void): Promise<AnalysisScript[]>
   toolboxDirectory(this: void, environmentId?: string): Promise<ToolboxDirectory>
   toolboxInventory(this: void, environmentId?: string, toolIds?: string[]): Promise<ToolboxDirectory>
@@ -24,11 +24,20 @@ export interface ToolboxActions extends ToolConfigurationActions, ToolPackAction
   ghidraCaches?: Parameters<typeof ToolboxCache>[0]['read']
 }
 
+/** Initial Toolbox context supplied by a focused workflow entry. */
+export interface ToolboxInitialContext {
+  /** Environment to display on first render. */
+  initialEnvironmentId?: string
+  /** Tool domain to display on first render. */
+  initialDomain?: 'mining'
+}
+
 /** Render installations for the loaded environment. Switching environments and retrying reads never run probes.
  * @param props - inventory reader and localized labels.
  * @returns environment selector and categorized installations.
  */
-export function Toolbox(props: ToolboxActions & { notifyImprovement?: (text: string) => void } & PropsLocale<typeof NS>) {
+export function Toolbox(props: ToolboxActions & ToolboxInitialContext
+  & { notifyImprovement?: (text: string) => void } & PropsLocale<typeof NS>) {
   const [tab, setTab] = useState<'tools' | 'scripts' | 'devices'>('tools')
   const id = useId()
   return <section aria-label={props.t('toolbox')}>
@@ -46,9 +55,10 @@ export function Toolbox(props: ToolboxActions & { notifyImprovement?: (text: str
   </section>
 }
 
-function ToolInstallations(props: ToolboxActions & { notifyImprovement?: (text: string) => void } & PropsLocale<typeof NS>) {
+function ToolInstallations(props: ToolboxActions & ToolboxInitialContext
+  & { notifyImprovement?: (text: string) => void } & PropsLocale<typeof NS>) {
   const { toolboxDirectory, toolboxInventory, toolboxConfiguration, toolboxEnvironment, configureTool, toolboxFiles, t } = props
-  const [environment, setEnvironment] = useState<string>()
+  const [environment, setEnvironment] = useState<string | undefined>(props.initialEnvironmentId)
   const [revision, setRevision] = useState(0)
   const [directory, setDirectory] = useState<ToolboxDirectory>()
   const [busy, setBusy] = useState(false)
@@ -58,7 +68,7 @@ function ToolInstallations(props: ToolboxActions & { notifyImprovement?: (text: 
   const [editing, setEditing] = useState<string>()
   const [catalog, setCatalog] = useState<ToolCatalogSnapshot>()
   const [tag, setTag] = useState(''), [pack, setPack] = useState(''), [query, setQuery] = useState('')
-  const [domain, setDomain] = useState('all')
+  const [domain, setDomain] = useState<string>(props.initialDomain ?? 'all')
   const [operation, setOperation] = useState('')
   const [state, setState] = useState('all')
   const generation = useRef(0)
@@ -203,7 +213,7 @@ function ToolInstallations(props: ToolboxActions & { notifyImprovement?: (text: 
           {t(action === 'start' ? 'toolStartEnvironment' : 'toolStopEnvironment')}</button>)}
     </div>
     <div className={`${css.segments} ${css.toolDomains}`} role="group" aria-label={t('toolDomain')}>
-      {([['all', 'toolAll'], ['reverse', 'toolDomainReverse'], ['web', 'toolWeb'],
+      {([['all', 'toolAll'], ['mining', 'toolDomainMining'], ['reverse', 'toolDomainReverse'], ['web', 'toolWeb'],
         ['iot', 'toolDomainIot'], ['general', 'toolDomainGeneral']] as const)
         .map(([value, label]) => <button key={value} aria-pressed={domain === value}
           onClick={() => { setDomain(value); setOperation('') }}>{t(label)}</button>)}
@@ -221,10 +231,6 @@ function ToolInstallations(props: ToolboxActions & { notifyImprovement?: (text: 
         .flatMap(([name, ids]) => [<dt key={'op-' + name}>{name}</dt>, <dd key={'tools-' + name}>{ids.join(' · ')}</dd>])}</dl>
     </details>}
     {catalog && <ToolPacks {...props} catalog={catalog} changed={refresh} />}
-    {props.installationActions && inventory && directory && <ToolInstallationManager actions={props.installationActions}
-      environmentId={inventory.environmentId} environments={directory.environments} t={t}
-      onChanged={refresh}
-      {...props.notifyImprovement ? { notify: props.notifyImprovement } : {}} />}
     <label className={css.field}>{t('toolPurposeSearch')}<input value={query} onChange={(event) => { setQuery(event.target.value) }} /></label>
     <label className={css.field}>{t('toolStateFilter')}<select value={state} onChange={(event) => { setState(event.target.value) }}>
       <option value="all">{t('toolAll')}</option><option value="configured">{t('toolConfigured')}</option>

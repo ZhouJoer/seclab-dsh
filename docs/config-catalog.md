@@ -4770,6 +4770,8 @@ export interface Config {
   readonly cppcheckArguments: string[]
   /** Deadline in milliseconds for one C/C++ memory-safety inspection. */
   readonly cppcheckTimeoutMs: number
+  /** Absolute source root reported by a cppcheck launcher when it differs from the Host analysis copy. */
+  readonly cppcheckReportedSourceRoot: string
   /** GCC executable in the subprocess provider's execution world. */
   readonly gccCommand: string
   /** Arguments consumed by a configured GCC launcher before compiler options. */
@@ -4780,6 +4782,18 @@ export interface Config {
   readonly gccTimeoutMs: number
   /** Most C translation units inspected by one GCC analyzer run. */
   readonly gccMaxTranslationUnits: number
+  /** Clang executable in the subprocess provider's execution world. */
+  readonly clangCommand: string
+  /** Arguments consumed by a configured Clang launcher before compiler options. */
+  readonly clangLauncherArguments: string[]
+  /** Operator-supplied compiler arguments inserted before managed analysis options. */
+  readonly clangArguments: string[]
+  /** Deadline in milliseconds for one C or C++ translation unit. */
+  readonly clangTimeoutMs: number
+  /** Most C and C++ translation units inspected by one Clang analyzer run. */
+  readonly clangMaxTranslationUnits: number
+  /** Absolute source root reported by a launcher when it differs from the Host analysis copy. */
+  readonly clangReportedSourceRoot: string
   /** Most retained bytes from each child-process output stream. */
   readonly processOutputBytes: number
   /** Subprocess termination and pipe-drain grace period in milliseconds. */

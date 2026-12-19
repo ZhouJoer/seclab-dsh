@@ -54,6 +54,151 @@ Optional Host and Docker owner for external HTTP execution and target credential
 
 Source: [`packages/experimental/security-analysis/src/external-web-provider.ts`](../../packages/experimental/security-analysis/src/external-web-provider.ts)
 
+<a id="ctxsecuritymining--securitymining"></a>
+
+### `ctx.securityMining` — `SecurityMining`
+
+Cordis service for durable mining project state and guarded mutations.
+
+```ts cordis-catalog
+/**
+ * Create one fixed-scope full-review project.
+ * @param request - Idempotency key, title and source location.
+ * @returns the durable draft project.
+ */
+createProject(request: CreateMiningProjectRequest): Promise<MiningProject>
+
+/**
+ * Apply one allowed lifecycle transition at an expected revision.
+ * @param request - Revision guard, operation key and transition.
+ * @returns the durable project snapshot produced by the operation.
+ */
+transitionProject(request: TransitionMiningProjectRequest): Promise<MiningProject>
+
+/**
+ * Submit one major finding with sufficient evidence for independent review.
+ * @param request - Finding content and dynamic confirmation or complete static proof.
+ * @returns the durable finding awaiting machine review.
+ */
+proposeFinding(request: ProposeMiningFindingRequest): Promise<MiningFinding>
+
+/**
+ * Record an independent machine-review decision.
+ * @param request - Reviewer run, decision and rationale.
+ * @returns the durable finding after machine review.
+ */
+reviewFinding(request: ReviewMiningFindingRequest): Promise<MiningFinding>
+
+/**
+ * Record an authenticated human decision after machine acceptance.
+ * @param request - Human reviewer identity, decision and rationale.
+ * @returns the durable confirmed or rejected finding.
+ */
+signoffFinding(request: SignoffMiningFindingRequest): Promise<MiningFinding>
+
+/**
+ * List every candidate and reviewed finding of one project.
+ * @param projectId - Owning project.
+ * @returns detached finding snapshots.
+ */
+findings(projectId: MiningProjectId): MiningFinding[]
+
+/**
+ * Build the human-review report from findings accepted by both reviewers.
+ * @param projectId - Owning project.
+ * @returns current project, confirmed findings and the count omitted by the evidence/review rules.
+ */
+report(projectId: MiningProjectId): MiningReport
+
+/**
+ * Render the current confirmed-only project report for a human security reviewer.
+ * @param projectId - Owning project.
+ * @returns stable Markdown containing snapshot coverage, evidence, and both review decisions.
+ */
+renderReport(projectId: MiningProjectId): string
+
+/**
+ * Copy one selected local directory or allowed HTTPS Git revision into immutable storage.
+ * @param request - Source declaration and optional cancellation signal.
+ * @returns persisted content-addressed snapshot manifest.
+ */
+async captureSnapshot(request: CaptureMiningSnapshotRequest): Promise<MiningSnapshot>
+
+/**
+ * Read one captured source snapshot.
+ * @param id - Content-addressed snapshot id.
+ * @returns the persisted manifest, or `undefined` when absent.
+ */
+snapshot(id: MiningSnapshotId): MiningSnapshot | undefined
+
+/**
+ * Register one source analyzer for the caller's activation.
+ * Callers place this method inside `ctx.effect()` so plugin disposal removes the contribution.
+ * @param adapter - Unique analyzer implementation using the shared verified-copy runtime.
+ * @returns disposer removing exactly this adapter.
+ */
+registerAnalyzer(adapter: MiningAnalyzerAdapter): () => void
+
+/**
+ * List the currently registered source analyzers.
+ * @returns stable detached descriptors sorted by analyzer identity.
+ */
+analyzers(): MiningAnalyzerDescriptor[]
+
+/**
+ * Run one analyzer with an idempotent durable terminal record.
+ * Analyzer, timeout, parse and cleanup failures return a `failed` record; cancellation returns `cancelled`.
+ * @param request - Operation key, immutable snapshot, analyzer identity and optional caller cancellation.
+ * @returns completed, failed, cancelled, interrupted or currently running record.
+ */
+runAnalyzer(request: RunMiningAnalyzerRequest): Promise<MiningAnalyzerRun>
+
+/**
+ * Read one durable analyzer execution.
+ * @param id - Analyzer run identity.
+ * @returns detached run record, or `undefined` when absent.
+ */
+analyzerRun(id: MiningAnalyzerRunId): MiningAnalyzerRun | undefined
+
+/**
+ * List durable analyzer executions.
+ * @param snapshotId - Optional immutable source identity.
+ * @returns records ordered by start time and identity.
+ */
+analyzerRuns(snapshotId?: MiningSnapshotId): MiningAnalyzerRun[]
+
+/**
+ * Inspect one immutable snapshot for evidence-complete Python shell command injection.
+ * @param request - Snapshot, evidence producer and optional cancellation.
+ * @returns conservative static-proof candidates and parser coverage gaps.
+ */
+async inspectPythonCommandInjection( request: InspectPythonCommandInjectionRequest, ): Promise<MiningPythonCommandInjectionInspection>
+
+/**
+ * Inspect one immutable snapshot for cppcheck UAF and out-of-bounds validation leads.
+ * @param request - Snapshot and optional cancellation.
+ * @returns major leads that still require report-grade evidence, plus coverage diagnostics.
+ */
+async inspectCcppMemorySafety(request: InspectCcppMemorySafetyRequest): Promise<MiningCcppMemorySafetyInspection>
+
+/**
+ * Read one current project.
+ * @param id - Project identifier.
+ * @returns the current project, or `undefined` when absent.
+ */
+project(id: MiningProjectId): MiningProject | undefined
+
+/**
+ * List all current projects by creation order.
+ * @returns detached project snapshots.
+ */
+projects(): MiningProject[]
+```
+
+Types: [CaptureMiningSnapshotRequest](../../packages/experimental/security-mining/README.md#use-this-package) · [CreateMiningProjectRequest](../../packages/experimental/security-mining/README.md#use-this-package) · [InspectCcppMemorySafetyRequest](../../packages/experimental/security-mining/README.md#use-this-package) · [InspectPythonCommandInjectionRequest](../../packages/experimental/security-mining/README.md#use-this-package) · [MiningAnalyzerAdapter](../../packages/experimental/security-mining/README.md#use-this-package) · [MiningAnalyzerDescriptor](../../packages/experimental/security-mining/README.md#use-this-package) · [MiningAnalyzerRun](../../packages/experimental/security-mining/README.md#use-this-package) · [MiningAnalyzerRunId](../../packages/experimental/security-mining/README.md#use-this-package) · [MiningCcppMemorySafetyInspection](../../packages/experimental/security-mining/README.md#use-this-package) · [MiningFinding](../../packages/experimental/security-mining/README.md#use-this-package) · [MiningProject](../../packages/experimental/security-mining/README.md#use-this-package) · [MiningProjectId](../../packages/experimental/security-mining/README.md#use-this-package) · [MiningPythonCommandInjectionInspection](../../packages/experimental/security-mining/README.md#use-this-package) · [MiningReport](../../packages/experimental/security-mining/README.md#use-this-package) · [MiningSnapshot](../../packages/experimental/security-mining/README.md#use-this-package) · [MiningSnapshotId](../../packages/experimental/security-mining/README.md#use-this-package) · [ProposeMiningFindingRequest](../../packages/experimental/security-mining/README.md#use-this-package) · [ReviewMiningFindingRequest](../../packages/experimental/security-mining/README.md#use-this-package) · [RunMiningAnalyzerRequest](../../packages/experimental/security-mining/README.md#use-this-package) · [SignoffMiningFindingRequest](../../packages/experimental/security-mining/README.md#use-this-package) · [TransitionMiningProjectRequest](../../packages/experimental/security-mining/README.md#use-this-package)
+
+Source: [`packages/experimental/security-mining/src/index.ts`](../../packages/experimental/security-mining/src/index.ts)
+
 <a id="ctxsecuritytoolinstallations--securitytoolinstallations"></a>
 
 ### `ctx.securityToolInstallations` — `SecurityToolInstallations`

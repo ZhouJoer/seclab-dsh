@@ -15577,6 +15577,9 @@ importers:
       '@deepseek-ai/dsh-experimental-security-analysis':
         specifier: workspace:*
         version: link:../security-analysis
+      '@deepseek-ai/dsh-security-mining':
+        specifier: workspace:*
+        version: link:../security-mining
       '@deepseek-ai/dsh-helper':
         specifier: workspace:*
         version: link:../../subagent/helper

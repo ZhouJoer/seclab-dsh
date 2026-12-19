@@ -1,14 +1,14 @@
 /** GCC `-fanalyzer` adapter for C use-after-free and out-of-bounds leads. */
 
-import { fileURLToPath } from 'node:url'
-import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { containsPath } from './analyzer.ts'
+import {
+  distinctAnalyzerCoverageDiagnostics, distinctAnalyzerLeads, sarifSourceLocation,
+} from './analyzer-normalization.ts'
 import { MiningError } from './error.ts'
-import { parseSarif, type ParsedSarifDiagnostic, type ParsedSarifLocation } from './sarif.ts'
+import { parseSarif, type ParsedSarifDiagnostic } from './sarif.ts'
 import type {
   MiningAnalyzerAdapter, MiningAnalyzerContext, MiningAnalyzerCoverageDiagnostic, MiningAnalyzerId,
-  MiningAnalyzerLead, MiningAnalyzerOutput, MiningSourceLocation,
+  MiningAnalyzerLead, MiningAnalyzerOutput,
 } from './types.ts'
 
 /** Stable identity of the built-in GCC static-analyzer adapter. */
@@ -70,6 +70,12 @@ export class GccFanalyzer implements MiningAnalyzerAdapter {
         ...firstOmitted === undefined ? {} : { location: { path: firstOmitted, line: 1 } },
       })
     }
+    if (translationUnits.length === 0) {
+      coverageDiagnostics.push({
+        checkerId: 'no-translation-units',
+        message: 'GCC found no C translation units in the verified source snapshot.',
+      })
+    }
     for (const path of selected) {
       context.signal.throwIfAborted()
       const result = await context.execute({
@@ -78,10 +84,11 @@ export class GccFanalyzer implements MiningAnalyzerAdapter {
           ...this.options.gccLauncherArguments,
           ...this.options.gccArguments,
           '-fanalyzer',
-          '-fsyntax-only',
+          '-c',
+          '-o',
+          '.dsh-security-mining.o',
           '-fdiagnostics-format=sarif-stderr',
-          '--',
-          path,
+          `./${path}`,
         ],
         timeoutMs: this.options.gccTimeoutMs,
       })
@@ -99,8 +106,8 @@ export class GccFanalyzer implements MiningAnalyzerAdapter {
     }
     return {
       analyzerVersion,
-      leads: distinctLeads(leads),
-      coverageDiagnostics: distinctCoverageDiagnostics(coverageDiagnostics),
+      leads: distinctAnalyzerLeads(leads),
+      coverageDiagnostics: distinctAnalyzerCoverageDiagnostics(coverageDiagnostics),
     }
   }
 
@@ -152,19 +159,32 @@ function normalizeDiagnostics(
   let hasCompilerError = false
   for (const diagnostic of diagnostics) {
     const locations = diagnostic.locations.flatMap((location) => {
-      const mapped = sourceLocation(location, root, sourcePaths)
+      const mapped = sarifSourceLocation(root, location, sourcePaths)
       return mapped === undefined ? [] : [mapped]
     })
     const kind = leadKinds.get(diagnostic.ruleId)
-    if (kind !== undefined && locations.length > 0 && (diagnostic.level === 'warning' || diagnostic.level === 'error')) {
-      leads.push({
-        kind,
-        severity: 'high',
-        checkerId: diagnostic.ruleId,
-        message: diagnostic.message,
-        locations,
-        validationRequired: 'dynamic-confirmation-or-complete-static-proof',
-      })
+    if (kind !== undefined && (diagnostic.level === 'warning' || diagnostic.level === 'error')) {
+      if (locations.length > 0) {
+        leads.push({
+          kind,
+          severity: 'high',
+          checkerId: diagnostic.ruleId,
+          message: diagnostic.message,
+          locations,
+          validationRequired: 'dynamic-confirmation-or-complete-static-proof',
+        })
+      } else {
+        coverageDiagnostics.push({
+          checkerId: `${diagnostic.ruleId}-unmapped-location`,
+          message: `GCC reported a selected ${diagnostic.ruleId} diagnostic outside the verified source manifest.`,
+        })
+      }
+      if (locations.length > 0 && locations.length < diagnostic.locations.length) {
+        coverageDiagnostics.push({
+          checkerId: `${diagnostic.ruleId}-partially-unmapped-location`,
+          message: `GCC reported part of a selected ${diagnostic.ruleId} trace outside the verified source manifest.`,
+        })
+      }
     }
     if (diagnostic.level === 'error' && kind === undefined) hasCompilerError = true
     if (incompleteRuleIds.has(diagnostic.ruleId) || (diagnostic.level === 'error' && kind === undefined)) {
@@ -177,68 +197,4 @@ function normalizeDiagnostics(
     }
   }
   return { leads, coverageDiagnostics, hasCompilerError }
-}
-
-function sourceLocation(
-  location: ParsedSarifLocation,
-  root: string,
-  sourcePaths: ReadonlySet<string>,
-): MiningSourceLocation | undefined {
-  const absolute = resolveArtifact(root, location)
-  if (absolute === undefined || !containsPath(root, absolute)) return undefined
-  const path = relative(root, absolute).split(sep).join('/')
-  if (!sourcePaths.has(path)) return undefined
-  return { path, line: location.line, ...location.column === undefined ? {} : { column: location.column } }
-}
-
-function resolveArtifact(root: string, location: ParsedSarifLocation): string | undefined {
-  const { uri, uriBaseId } = location
-  if (uriBaseId !== undefined && uriBaseId !== 'PWD') return undefined
-  if (uri.startsWith('file:')) {
-    try {
-      return fileURLToPath(uri)
-    } catch {
-      return undefined
-    }
-  }
-  if (isAbsolute(uri)) return resolve(uri)
-  if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(uri)) return undefined
-  try {
-    return resolve(root, decodeURIComponent(uri))
-  } catch {
-    return undefined
-  }
-}
-
-function distinctLeads(leads: readonly MiningAnalyzerLead[]): MiningAnalyzerLead[] {
-  const seen = new Set<string>()
-  return leads.filter((lead) => {
-    const key = JSON.stringify([
-      lead.kind,
-      lead.checkerId,
-      lead.message,
-      lead.locations.map(location => [location.path, location.line, location.column ?? null]),
-    ])
-    if (seen.has(key)) return false
-    seen.add(key)
-    return true
-  })
-}
-
-function distinctCoverageDiagnostics(
-  diagnostics: readonly MiningAnalyzerCoverageDiagnostic[],
-): MiningAnalyzerCoverageDiagnostic[] {
-  const seen = new Set<string>()
-  return diagnostics.filter((diagnostic) => {
-    const key = JSON.stringify([
-      diagnostic.checkerId,
-      diagnostic.message,
-      diagnostic.location?.path ?? null,
-      diagnostic.location?.line ?? null,
-      diagnostic.location?.column ?? null,
-    ])
-    if (seen.has(key)) return false
-    seen.add(key)
-    return true
-  })
 }

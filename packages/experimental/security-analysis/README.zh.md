@@ -106,7 +106,7 @@ kind: "package-reference"
 
 对于已适配工具，security_capabilities 提供专用接口及操作。指定 toolIds、details 和 native: true，可加载未覆盖操作或不支持环境的既有高级流程。security_environment 默认省略已适配工具的启动配置；native: true 返回实测启动配置，外部容器库存始终保留该信息。操作员库存保留完整安装信息。导入定义不能替换默认语义接口。既有 Provider 和 Shell 流程继续可用，不会静默切换执行环境。`security_environment` 在 `dynamicAnalysis` 中报告模块状态和验证计划要求。安装检查不会运行目标。本地 CDB 提供方会报告识别到的启动程序架构，在已知架构不匹配时阻止启动目标。
 
-在工具箱配置安装和可选的固定环境。toolConfiguration.path 保存 version 为 1 的 JSON：installations 依次以环境 ID、工具 ID 为键，bindings 将适配器绑定 ID 映射到环境 ID。每项安装包含 command、prefixArgs 和 versionArgs。toolConfiguration.environmentId 指定旧扁平文件所属本机环境；首次保存写入带版本格式。部署中的 environments[].tools 和 toolAdapters.bindings 提供默认值。保存比较修订版本并原子替换文件；检测失败不修改配置。运行中的操作保留安装快照。
+在工具箱接入操作者已经安装的工具和可选固定环境。当前客户端不下载软件包，也不构建工具镜像：本机工具来自操作者选择的可执行文件路径，Docker 工具来自已配置镜像或外部容器，并使用容器内命令名。`toolConfiguration.path` 保存 version 为 1 的 JSON：`installations` 依次以环境 ID、工具 ID 为键，`bindings` 将适配器绑定 ID 映射到环境 ID。每项安装包含 `command`、`prefixArgs` 和 `versionArgs`。`toolConfiguration.environmentId` 指定旧扁平文件所属本机环境；首次保存写入带版本格式。部署中的 `environments[].tools` 和 `toolAdapters.bindings` 提供默认值。保存比较修订版本并原子替换文件；检测失败不修改配置。运行中的操作保留安装快照。
 
 部署安装与绑定无需 toolConfiguration 即可运行；可选文件保存操作员修改。bind 与 reset-binding 只更新路由。安装检查搜索 PATH、Windows Git 相邻的工具目录，本机环境 provider 配置的 `searchDirectories`，以及所选本机环境的 `discovery.searchDirs`。配置可写且修订未变化时，唯一通过验证的本机安装会自动保存；多个候选需要操作者选择。显式安装不会回退到其他命令。Python 模块使用所选解释器检查。发现过程不安装软件，也不选择分析方法：适配器提供能力，Skill 指导方法，模型最终决策。工具专用环境变量及非空 searchPaths 不作为配置来源；旧的空 searchPaths 仍可读取。
 
@@ -193,7 +193,7 @@ Host 与 CLI 的工具检查共用可执行文件发现、依赖排序和探测�
 <a id="roles-tasks-and-tool-management"></a>
 ### 角色、任务和工具管理
 
-工具箱将可共享定义、环境安装配置和实测结果分开管理。`toolCatalogPath` 指定保存 version-1 工具包数组的绝对 JSON 路径；源码启动器使用 `.dsh/security-tool-packs.json`。工具包支持 CLI 命令、导入名与发行包名分开的 Python 模块、JSON 插件查询、既有 provider 引用、自由标签、工具集合、依赖、用法说明与技能引用。导入预览校验引用、循环依赖和名称冲突，不执行命令；显式确认覆盖并检查修订版本后才原子写入。后续查询重新读取定义，进行中的检测保留已捕获的定义。`toolConfiguration` 指定旧本机配置所属的 `environmentId` 和带版本安装 JSON 的 `path`；现有 `.dsh/security-tools.json` 与 `environments[].tools`（包括自定义 ID）继续有效。页面保存安装配置要求有界检测成功，显式配置失败不会静默回退 PATH。操作者可通过共享安装管理器安装支持的工具包。
+工具箱将可共享定义、环境安装配置和实测结果分开管理。`toolCatalogPath` 指定保存 version-1 工具包数组的绝对 JSON 路径；源码启动器使用 `.dsh/security-tool-packs.json`。工具包支持 CLI 命令、导入名与发行包名分开的 Python 模块、JSON 插件查询、既有 provider 引用、自由标签、工具集合、依赖、用法说明与技能引用。导入预览校验引用、循环依赖和名称冲突，不执行命令；显式确认覆盖并检查修订版本后才原子写入。后续查询重新读取定义，进行中的检测保留已捕获的定义。`toolConfiguration` 指定旧本机配置所属的 `environmentId` 和带版本安装 JSON 的 `path`；现有 `.dsh/security-tools.json` 与 `environments[].tools`（包括自定义 ID）继续有效。页面保存安装配置要求有界检测成功，显式配置失败不会静默回退 PATH。当前客户端只接入已有安装，不展示共享软件包安装器。
 
 | 角色 | 任务 | 可用分析能力 |
 |---|---|---|
@@ -216,7 +216,7 @@ Job 负责取消并等待子任务清理。成功取得 job ID 只代表已派�
 
 内置 `binary` provider 不需要外部安装。调用 `security_static`，设置 `provider: "binary"`、指定资产/环境及 `operation: "identity"`、`"hex"` 或 `"strings"`。身份查询接受 parameters "{}"，返回实测 SHA-256 和部分 PE/ELF 头字段。通过 assetId 选择已导入的单文件；源码快照和 parameters.path 在采集前被拒绝。协调者使用 security_help(action: "import") 和 action.kind 为 "import" 的 security_command 导入授权范围内的绝对文件路径；子分析者需向协调者请求导入。十六进制与字符串参数接受字节 `offset` 和 `length`；字符串还接受 `minLength` 与 `encoding`（`ascii` 或 `utf16le`，仅提取可打印 ASCII 字符）。省略长度时取输出预算的八分之一。分页结果保留偏移和不完整标记；跨页字符串需重叠查询。这些观察不能证明文件完全有效、入口可达或存在漏洞。
 
-工具检测不保存安装选择，也不启动容器。结构化检查区分安装、兼容性、连接与目标就绪情况。操作者专用的 `SecurityToolInstallations` 服务将共享账本保存于 `DSH_HOME/security/tool-installations`，独立于项目存储。请求预览前需要选择并保存安装根目录。修改根目录只影响后续计划，已有安装保留原位。
+工具检测不保存安装选择，也不启动容器。结构化检查区分安装、兼容性、连接与目标就绪情况。操作者专用的 `SecurityToolInstallations` 服务继续为既有 CLI 与部署集成保留 `DSH_HOME/security/tool-installations` 下的共享账本，独立于项目存储，但当前工具箱不展示其软件包安装流程。已有账本与操作记录仍可读取。
 
 受管 Kali 预览可能下载固定基础镜像，并使用自有临时容器解析软件包版本和哈希；随后移除该临时容器，不升级选中的运行环境。安装预览固定来源、哈希、命令、目标目录及所需确认；应用时接受已保存的计划和摘要。验证通过后，以版本检查发布项目工具选择。安装成功但发布失败时，`installed-unbound` 保留已测量的安装供核对处理。重新连接后仍可读取有界进度与日志；同一时间只有一个 Host 写入账本。
 

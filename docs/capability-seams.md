@@ -347,6 +347,8 @@ flowchart LR
   pkg_experimental_security_analysis["experimental-security-analysis"]
   svc_securityExternalWeb["ctx.securityExternalWeb<br/>External HTTP verification provider"]
   pkg_experimental_security_profile["experimental-security-profile"]
+  pkg_experimental_security_mining["experimental-security-mining"]
+  svc_securityMining["ctx.securityMining<br/>Evidence-gated source review domain"]
   svc_securityWorkbench["ctx.securityWorkbench<br/>Security check and evidence domain"]
   pkg_experimental_client_ui_security_analysis["experimental-client-ui-security-analysis"]
   svc_securityToolInstallations["ctx.securityToolInstallations<br/>Shared security tool installations"]
@@ -483,6 +485,7 @@ flowchart LR
   pkg_experimental_security_analysis --> svc_securityExternalWeb
   pkg_experimental_security_analysis --> svc_securityToolInstallations
   pkg_experimental_security_analysis --> svc_securityWorkbench
+  pkg_experimental_security_mining --> svc_securityMining
   pkg_experimental_speech_to_text --> svc_speechToText
   pkg_experimental_speech_to_text_sensevoice --> svc_speechToText
   pkg_experimental_translator --> svc_translator
@@ -956,6 +959,7 @@ flowchart LR
 | `ctx.compaction` | `seam` | [`compaction`](../packages/compaction/compaction) | [`compaction-basic`](../packages/compaction/compaction-basic) | [`compaction-basic`](../packages/compaction/compaction-basic) | - | The basic backend consumes post-step pressure and request-error recovery events; there is no model-facing compact tool. |
 | `ctx.subagents` | `seam` | [`subagent`](../packages/subagent/subagent) | [`subagent-spawn-in-process`](../packages/subagent/subagent-spawn-in-process), [`subagent-fork-in-process`](../packages/subagent/subagent-fork-in-process), [`subagent-acp`](../packages/subagent/subagent-acp), [`subagent-codex`](../packages/subagent/subagent-codex), [`subagent-claude-code`](../packages/subagent/subagent-claude-code), [`subagent-dsh-sdk`](../packages/subagent/subagent-dsh-sdk) | [`tool-subagent`](../packages/subagent/tool-subagent), [`tool-subagent-control`](../packages/subagent/tool-subagent-control), [`tool-ralph`](../packages/experimental/tool-ralph) | - | Providers prepare local children or execute external tasks; one activation manager owns both lifecycles. The delegation tool selects a backend, control tools deliver local follow-ups, and workflows await activation results. |
 | `ctx.securityExternalWeb` | `core` | [`experimental-security-analysis`](../packages/experimental/security-analysis) | - | [`experimental-security-analysis`](../packages/experimental/security-analysis), [`experimental-security-profile`](../packages/experimental/security-profile) | - | Registers scoped HTTP execution with securityWorkbench and owns versioned authentication configuration through credentials. |
+| `ctx.securityMining` | `core` | `experimental-security-mining` | - | - | - | Owns immutable source snapshots, analyzer runs, coverage records, review findings and machine-plus-human signoff for source audits. |
 | `ctx.securityWorkbench` | `core` | [`experimental-security-analysis`](../packages/experimental/security-analysis) | - | [`experimental-client-ui-security-analysis`](../packages/experimental/client-ui-security-analysis), [`experimental-security-profile`](../packages/experimental/security-profile) | - | Owns project scope, explicit Session roles, durable checks and immutable validation approval; dedicated analysis and environment providers register through its domain interfaces. |
 | `ctx.securityToolInstallations` | `core` | [`experimental-security-analysis`](../packages/experimental/security-analysis) | - | [`experimental-client-ui-security-analysis`](../packages/experimental/client-ui-security-analysis), [`experimental-security-analysis`](../packages/experimental/security-analysis) | - | Owns the shared installation root, reviewed plans, durable progress and selection publication; registered recipes acquire and verify tools within confirmed destinations. |
 | `ctx.speechToText` | `seam` | [`experimental-speech-to-text`](../packages/experimental/speech-to-text) | [`experimental-speech-to-text-sensevoice`](../packages/experimental/speech-to-text-sensevoice) | [`experimental-api-speech-to-text`](../packages/experimental/api-speech-to-text) | - | Routes explicit recognizers; the browser uses the authenticated Remote and keeps transcripts in the draft until submission. |

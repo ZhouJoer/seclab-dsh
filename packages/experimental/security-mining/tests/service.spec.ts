@@ -9,6 +9,7 @@ import Storage from '@deepseek-ai/dsh-storage'
 import { DomainFacility } from '@deepseek-ai/dsh-storage-domain'
 import LocalSubprocess from '@deepseek-ai/dsh-subprocess-local'
 import SecurityMining, {
+  CLANG_STATIC_ANALYZER_ID,
   GCC_FANALYZER_ID,
   MINING_CHECKS,
   type MiningAnalyzerAdapter,
@@ -21,6 +22,7 @@ import SecurityMining, {
   type MiningReportId,
   type MiningSnapshotId,
 } from '../src/index.ts'
+import { analyzerArtifactSourceLocation } from '../src/analyzer-normalization.ts'
 import { MemoryMediaPool, MemoryStorageBackend } from '../../../storage/storage-domain/tests/helpers/memory-backend.ts'
 
 const contexts: Context[] = []
@@ -47,8 +49,12 @@ async function harness(
     maxTotalBytes?: number
     maxFileBytes?: number
     cppcheckArguments?: string[]
+    cppcheckReportedSourceRoot?: string
     gccArguments?: string[]
     gccMaxTranslationUnits?: number
+    clangArguments?: string[]
+    clangMaxTranslationUnits?: number
+    clangReportedSourceRoot?: string
   } = {},
 ): Promise<{ ctx: Context; pool: MemoryMediaPool; snapshotRoot: string }> {
   const ctx = new Context()
@@ -75,11 +81,18 @@ async function harness(
     cppcheckLauncherArguments: [fileURLToPath(new URL('./fixtures/fake-cppcheck.py', import.meta.url))],
     cppcheckArguments: options.cppcheckArguments ?? [],
     cppcheckTimeoutMs: 10_000,
+    cppcheckReportedSourceRoot: options.cppcheckReportedSourceRoot ?? '/workspace',
     gccCommand: 'python',
     gccLauncherArguments: [fileURLToPath(new URL('./fixtures/fake-gcc.py', import.meta.url))],
     gccArguments: options.gccArguments ?? [],
     gccTimeoutMs: 10_000,
     gccMaxTranslationUnits: options.gccMaxTranslationUnits ?? 100,
+    clangCommand: 'python',
+    clangLauncherArguments: [fileURLToPath(new URL('./fixtures/fake-clang.py', import.meta.url))],
+    clangArguments: options.clangArguments ?? [],
+    clangTimeoutMs: 10_000,
+    clangMaxTranslationUnits: options.clangMaxTranslationUnits ?? 100,
+    clangReportedSourceRoot: options.clangReportedSourceRoot ?? '/workspace',
     processOutputBytes: 100_000,
     processGraceMs: 1_000,
   })
@@ -663,9 +676,16 @@ describe('SecurityMining project journal', () => {
         checkerId: 'arrayIndexOutOfBounds',
         locations: [{ path: 'bounds.c', line: 4, column: 10 }],
       }),
+      expect.objectContaining({
+        kind: 'out-of-bounds',
+        checkerId: 'pointerOutOfBounds',
+        locations: [{ path: 'bounds.c', line: 12, column: 5 }],
+      }),
     ])
     expect(inspection.coverageDiagnostics).toEqual([
       expect.objectContaining({ checkerId: 'missingInclude', location: { path: 'uaf.c', line: 1, column: 1 } }),
+      expect.objectContaining({ checkerId: 'deallocuse-unmapped-location', message: 'Cppcheck reported a selected diagnostic outside the verified source manifest.' }),
+      expect.objectContaining({ checkerId: 'deallocuse-missing-location', message: 'Cppcheck reported a selected diagnostic without a source location.' }),
     ])
     expect(inspection.snapshotCoverageGaps).toContainEqual(expect.objectContaining({ kind: 'non-atomic-local-copy' }))
   })
@@ -674,6 +694,7 @@ describe('SecurityMining project journal', () => {
     const { ctx } = await harness()
 
     expect(ctx.securityMining.analyzers()).toEqual([
+      { id: 'clang-static-analyzer', title: 'Clang Static Analyzer', languages: ['c', 'cpp'] },
       { id: 'cppcheck', title: 'Cppcheck', languages: ['c', 'cpp'] },
       { id: 'gcc-fanalyzer', title: 'GCC static analyzer', languages: ['c'] },
     ])
@@ -705,6 +726,7 @@ describe('SecurityMining project journal', () => {
     await writeFile(join(source, 'bounds.c'), 'void bounds(void) {}\n')
     await writeFile(join(source, 'broken.c'), 'broken\n')
     await writeFile(join(source, 'complex.c'), 'void complex(void) {}\n')
+    await writeFile(join(source, 'unmapped.c'), 'void unmapped(void) {}\n')
     await writeFile(join(source, 'ignored.cpp'), 'void ignored() {}\n')
     const first = await harness()
     const { ctx } = first
@@ -756,11 +778,60 @@ describe('SecurityMining project journal', () => {
         checkerId: '-Wanalyzer-too-complex',
         location: { path: 'complex.c', line: 2, column: 1 },
       }),
+      expect.objectContaining({ checkerId: '-Wanalyzer-use-after-free-partially-unmapped-location' }),
+      expect.objectContaining({ checkerId: '-Wanalyzer-use-after-free-unmapped-location' }),
     ])
     await ctx.fiber.dispose()
     contexts.splice(contexts.indexOf(ctx), 1)
     const restarted = await harness(first.pool, { snapshotRoot: first.snapshotRoot })
     expect(restarted.ctx.securityMining.analyzerRun(run.id)).toEqual(run)
+  })
+
+  it('records only Clang UAF and array-bound diagnostics while retaining compiler coverage failures', async () => {
+    const source = await mkdtemp(join(tmpdir(), 'dsh-security-mining-clang-'))
+    roots.push(source)
+    await writeFile(join(source, 'clang-uaf.c'), 'void uaf(void) {}\n')
+    await writeFile(join(source, 'clang-bounds.cpp'), 'void bounds() {}\n')
+    await writeFile(join(source, 'clang-leak.c'), 'void leak(void) {}\n')
+    await writeFile(join(source, 'clang-broken.c'), 'broken\n')
+    await writeFile(join(source, 'ignored.m'), 'void ignored(void) {}\n')
+    const { ctx } = await harness()
+    const snapshot = await ctx.securityMining.captureSnapshot({ source: { kind: 'local-directory', path: source } })
+
+    const run = await ctx.securityMining.runAnalyzer({
+      operationId: operationId('clang-major-leads'),
+      snapshotId: snapshot.id,
+      analyzerId: CLANG_STATIC_ANALYZER_ID,
+    })
+
+    expect(run.state.kind).toBe('completed')
+    if (run.state.kind !== 'completed') throw new Error('expected completed Clang fixture run')
+    expect(run.state.inspection).toMatchObject({
+      analyzer: 'clang-static-analyzer',
+      analyzerVersion: 'clang version fixture 21.1.8',
+    })
+    expect(run.state.inspection.leads).toEqual([
+      expect.objectContaining({
+        kind: 'out-of-bounds',
+        checkerId: 'security.ArrayBound',
+        locations: [{ path: 'clang-bounds.cpp', line: 4, column: 10 }],
+      }),
+      expect.objectContaining({
+        kind: 'use-after-free',
+        checkerId: 'unix.Malloc',
+        locations: [
+          { path: 'clang-uaf.c', line: 4, column: 16 },
+          { path: 'clang-uaf.c', line: 5, column: 3 },
+          { path: 'clang-uaf.c', line: 6, column: 3 },
+        ],
+      }),
+    ])
+    expect(run.state.inspection.coverageDiagnostics).toEqual([
+      expect.objectContaining({
+        checkerId: 'clang-diagnostic-error',
+        location: { path: 'clang-broken.c', line: 1, column: 1 },
+      }),
+    ])
   })
 
   it('records unavailable analyzers as failures instead of empty successful results', async () => {
@@ -807,6 +878,76 @@ describe('SecurityMining project journal', () => {
     }))
   })
 
+  it('makes Clang translation-unit selection and limits explicit', async () => {
+    const source = await mkdtemp(join(tmpdir(), 'dsh-security-mining-clang-limit-'))
+    roots.push(source)
+    await writeFile(join(source, 'a.C'), 'int a() { return 0; }\n')
+    await writeFile(join(source, 'b.CPP'), 'int b() { return 0; }\n')
+    const { ctx } = await harness(new MemoryMediaPool(), { clangMaxTranslationUnits: 1 })
+    const snapshot = await ctx.securityMining.captureSnapshot({ source: { kind: 'local-directory', path: source } })
+
+    const run = await ctx.securityMining.runAnalyzer({
+      operationId: operationId('clang-limit'),
+      snapshotId: snapshot.id,
+      analyzerId: CLANG_STATIC_ANALYZER_ID,
+    })
+
+    expect(run.state.kind).toBe('completed')
+    if (run.state.kind !== 'completed') throw new Error('expected completed Clang fixture run')
+    expect(run.state.inspection.coverageDiagnostics).toContainEqual(expect.objectContaining({
+      checkerId: 'translation-unit-limit',
+      location: { path: 'b.CPP', line: 1 },
+    }))
+  })
+
+  it('records an explicit Clang coverage diagnostic when no translation unit is eligible', async () => {
+    const source = await mkdtemp(join(tmpdir(), 'dsh-security-mining-clang-empty-'))
+    roots.push(source)
+    await writeFile(join(source, 'README.md'), '# fixture\n')
+    const { ctx } = await harness()
+    const snapshot = await ctx.securityMining.captureSnapshot({ source: { kind: 'local-directory', path: source } })
+
+    const run = await ctx.securityMining.runAnalyzer({
+      operationId: operationId('clang-no-translation-units'),
+      snapshotId: snapshot.id,
+      analyzerId: CLANG_STATIC_ANALYZER_ID,
+    })
+
+    expect(run.state.kind).toBe('completed')
+    if (run.state.kind !== 'completed') throw new Error('expected completed Clang fixture run')
+    expect(run.state.inspection.coverageDiagnostics).toEqual([
+      expect.objectContaining({ checkerId: 'no-translation-units' }),
+    ])
+  })
+
+  it('records an explicit GCC coverage diagnostic when no C translation unit is eligible', async () => {
+    const source = await mkdtemp(join(tmpdir(), 'dsh-security-mining-gcc-empty-'))
+    roots.push(source)
+    await writeFile(join(source, 'README.md'), '# fixture\n')
+    const { ctx } = await harness()
+    const snapshot = await ctx.securityMining.captureSnapshot({ source: { kind: 'local-directory', path: source } })
+
+    const run = await ctx.securityMining.runAnalyzer({
+      operationId: operationId('gcc-no-translation-units'),
+      snapshotId: snapshot.id,
+      analyzerId: GCC_FANALYZER_ID,
+    })
+
+    expect(run.state.kind).toBe('completed')
+    if (run.state.kind !== 'completed') throw new Error('expected completed GCC fixture run')
+    expect(run.state.inspection.coverageDiagnostics).toEqual([
+      expect.objectContaining({ checkerId: 'no-translation-units' }),
+    ])
+  })
+
+  it('maps configured Windows roots without accepting a foreign file URI authority', () => {
+    const files = new Set(['uaf.c'])
+    expect(analyzerArtifactSourceLocation('/host-copy', { uri: 'file:///c:/workspace/uaf.c' }, 3, 2,
+      files, 'C:/workspace')).toEqual({ path: 'uaf.c', line: 3, column: 2 })
+    expect(analyzerArtifactSourceLocation('/host-copy', { uri: 'file://other-host/workspace/uaf.c' }, 3, 2,
+      files, '/workspace')).toBeUndefined()
+  })
+
   it('rejects tampered snapshots before starting C/C++ analysis', async () => {
     const source = await mkdtemp(join(tmpdir(), 'dsh-security-mining-cppcheck-tampered-'))
     roots.push(source)
@@ -826,6 +967,19 @@ describe('SecurityMining project journal', () => {
 
   it('rejects GCC arguments that replace managed SARIF analysis options', async () => {
     await expect(harness(new MemoryMediaPool(), { gccArguments: ['-fdiagnostics-format=text'] }))
+      .rejects.toMatchObject({ name: 'MiningError', code: 'MINING_CONFIG_INVALID' })
+  })
+
+  it('rejects Clang arguments that replace managed SARIF analysis options', async () => {
+    await expect(harness(new MemoryMediaPool(), { clangArguments: ['--analyzer-output=text'] }))
+      .rejects.toMatchObject({ name: 'MiningError', code: 'MINING_CONFIG_INVALID' })
+  })
+
+  it('rejects relative analyzer-reported source roots', async () => {
+    const pool = new MemoryMediaPool()
+    await expect(harness(pool, { clangReportedSourceRoot: '../workspace' }))
+      .rejects.toMatchObject({ name: 'MiningError', code: 'MINING_CONFIG_INVALID' })
+    await expect(harness(pool, { cppcheckReportedSourceRoot: '../workspace' }))
       .rejects.toMatchObject({ name: 'MiningError', code: 'MINING_CONFIG_INVALID' })
   })
 

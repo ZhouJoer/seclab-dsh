@@ -1,10 +1,14 @@
 /** Cppcheck adapter for selected C/C++ memory-safety validation leads. */
 
-import { resolve, relative, sep } from 'node:path'
+import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { XMLParser } from 'fast-xml-parser'
 import { z } from 'zod'
 import { containsPath } from './analyzer.ts'
+import {
+  analyzerArtifactSourceLocation, distinctAnalyzerCoverageDiagnostics, distinctAnalyzerLeads,
+  isAbsoluteAnalyzerSourceRoot,
+} from './analyzer-normalization.ts'
 import { MiningError } from './error.ts'
 import type {
   MiningAnalyzerAdapter, MiningAnalyzerContext, MiningAnalyzerCoverageDiagnostic, MiningAnalyzerId,
@@ -20,6 +24,7 @@ export interface CppcheckOptions {
   readonly cppcheckLauncherArguments: readonly string[]
   readonly cppcheckArguments: readonly string[]
   readonly cppcheckTimeoutMs: number
+  readonly cppcheckReportedSourceRoot: string
 }
 
 const locationSchema = z.object({
@@ -38,10 +43,14 @@ const errorSchema = z.object({
 const leadKinds = new Map<string, MiningAnalyzerLead['kind']>([
   ['deallocuse', 'use-after-free'],
   ['arrayIndexOutOfBounds', 'out-of-bounds'],
+  ['arrayIndexOutOfBoundsCond', 'out-of-bounds'],
   ['bufferAccessOutOfBounds', 'out-of-bounds'],
   ['containerOutOfBounds', 'out-of-bounds'],
+  ['containerOutOfBoundsIndexExpression', 'out-of-bounds'],
   ['negativeIndex', 'out-of-bounds'],
   ['objectIndex', 'out-of-bounds'],
+  ['pointerOutOfBounds', 'out-of-bounds'],
+  ['pointerOutOfBoundsCond', 'out-of-bounds'],
 ])
 
 const coverageIds = new Set([
@@ -68,6 +77,10 @@ export class CppcheckAnalyzer implements MiningAnalyzerAdapter {
     if (conflict !== undefined) {
       throw new MiningError('MINING_CONFIG_INVALID', `cppcheckArguments cannot override managed output option: ${conflict}.`)
     }
+    if (options.cppcheckReportedSourceRoot.length > 0
+      && !isAbsoluteAnalyzerSourceRoot(options.cppcheckReportedSourceRoot)) {
+      throw new MiningError('MINING_CONFIG_INVALID', 'cppcheckReportedSourceRoot must be an absolute path without traversal segments.')
+    }
   }
 
   /**
@@ -77,9 +90,10 @@ export class CppcheckAnalyzer implements MiningAnalyzerAdapter {
    */
   async inspect(context: MiningAnalyzerContext): Promise<MiningAnalyzerOutput> {
     const version = await this.version(context)
+    const sourcePaths = new Set(context.files.map(file => file.path))
     const hasProject = this.options.cppcheckArguments.some(argument =>
       argument === '--project' || argument.startsWith('--project='))
-    validateProjectArgument(this.options.cppcheckArguments, context.directory)
+    validateProjectArguments(this.options.cppcheckArguments, context.directory, sourcePaths)
     const result = await context.execute({
       command: this.options.cppcheckCommand,
       arguments: [
@@ -100,12 +114,18 @@ export class CppcheckAnalyzer implements MiningAnalyzerAdapter {
       )
     }
     const diagnostics = parseCppcheck(result.stderr)
-    const sourcePaths = new Set(context.files.map(file => file.path))
+    const leads = diagnostics.flatMap(diagnostic => toLead(
+      diagnostic,
+      context.directory,
+      sourcePaths,
+      this.options.cppcheckReportedSourceRoot,
+    ))
+    const coverageDiagnostics = diagnostics.flatMap(diagnostic =>
+      toCoverageDiagnostic(diagnostic, context.directory, sourcePaths, this.options.cppcheckReportedSourceRoot))
     return {
       analyzerVersion: version,
-      leads: diagnostics.flatMap(diagnostic => toLead(diagnostic, context.directory, sourcePaths)),
-      coverageDiagnostics: diagnostics.flatMap(diagnostic =>
-        toCoverageDiagnostic(diagnostic, context.directory, sourcePaths)),
+      leads: distinctAnalyzerLeads(leads),
+      coverageDiagnostics: distinctAnalyzerCoverageDiagnostics(coverageDiagnostics),
     }
   }
 
@@ -180,11 +200,12 @@ function toLead(
   diagnostic: ParsedDiagnostic,
   root: string,
   sourcePaths: ReadonlySet<string>,
+  reportedSourceRoot: string,
 ): MiningAnalyzerLead[] {
   const kind = leadKinds.get(diagnostic.id)
   if (kind === undefined || diagnostic.severity !== 'error') return []
   const locations = diagnostic.locations.flatMap((location) => {
-    const mapped = sourceLocation(location, root, sourcePaths)
+    const mapped = sourceLocation(location, root, sourcePaths, reportedSourceRoot)
     return mapped === undefined ? [] : [mapped]
   })
   if (locations.length === 0) return []
@@ -202,36 +223,67 @@ function toCoverageDiagnostic(
   diagnostic: ParsedDiagnostic,
   root: string,
   sourcePaths: ReadonlySet<string>,
+  reportedSourceRoot: string,
 ): MiningAnalyzerCoverageDiagnostic[] {
-  if (!coverageIds.has(diagnostic.id)) return []
-  const location = diagnostic.locations.map(item => sourceLocation(item, root, sourcePaths)).find(item => item !== undefined)
-  return [{ checkerId: diagnostic.id, message: diagnostic.message, ...location === undefined ? {} : { location } }]
+  const mappedLocations = diagnostic.locations.flatMap((item) => {
+    const mapped = sourceLocation(item, root, sourcePaths, reportedSourceRoot)
+    return mapped === undefined ? [] : [mapped]
+  })
+  if (coverageIds.has(diagnostic.id)) {
+    const location = mappedLocations[0]
+    return [{ checkerId: diagnostic.id, message: diagnostic.message, ...location === undefined ? {} : { location } }]
+  }
+  if (diagnostic.severity !== 'error' || !leadKinds.has(diagnostic.id)
+    || diagnostic.locations.length > 0 && mappedLocations.length === diagnostic.locations.length) return []
+  const qualifier = diagnostic.locations.length === 0 ? 'missing'
+    : mappedLocations.length === 0 ? 'unmapped' : 'partially-unmapped'
+  return [{
+    checkerId: `${diagnostic.id}-${qualifier}-location`,
+    message: diagnostic.locations.length === 0
+      ? 'Cppcheck reported a selected diagnostic without a source location.'
+      : `Cppcheck reported ${mappedLocations.length === 0 ? 'a selected diagnostic' : 'part of a selected trace'} outside the verified source manifest.`,
+  }]
 }
 
 function sourceLocation(
   location: z.infer<typeof locationSchema>,
   root: string,
   sourcePaths: ReadonlySet<string>,
+  reportedSourceRoot: string,
 ): MiningSourceLocation | undefined {
-  const absolute = resolve(root, location['@_file'])
-  if (!containsPath(root, absolute)) return undefined
   const line = location['@_line'] === undefined ? 1 : Number(location['@_line'])
   const column = location['@_column'] === undefined ? undefined : Number(location['@_column'])
   if (!Number.isSafeInteger(line) || line < 1 || (column !== undefined && (!Number.isSafeInteger(column) || column < 1))) {
     return undefined
   }
-  const path = relative(root, absolute).split(sep).join('/')
-  if (!sourcePaths.has(path)) return undefined
-  return { path, line, ...column === undefined ? {} : { column } }
+  return analyzerArtifactSourceLocation(
+    root,
+    { uri: location['@_file'] },
+    line,
+    column,
+    sourcePaths,
+    reportedSourceRoot,
+  )
 }
 
-function validateProjectArgument(args: readonly string[], cwd: string): void {
-  const index = args.findIndex(argument => argument === '--project' || argument.startsWith('--project='))
-  if (index < 0) return
-  const argument = args[index]
-  if (argument === undefined) return
-  const value = argument === '--project' ? args[index + 1] : argument.slice('--project='.length)
-  if (value === undefined || value.length === 0 || !containsPath(cwd, resolve(cwd, value))) {
-    throw new MiningError('MINING_CONFIG_INVALID', 'The cppcheck project file must be a relative path inside the verified source copy.')
+function validateProjectArguments(
+  args: readonly string[],
+  cwd: string,
+  sourcePaths: ReadonlySet<string>,
+): void {
+  for (let index = 0; index < args.length; index += 1) {
+    const argument = args[index]
+    if (argument === undefined || (argument !== '--project' && !argument.startsWith('--project='))) continue
+    const value = argument === '--project' ? args[index + 1] : argument.slice('--project='.length)
+    if (argument === '--project') index += 1
+    const absolute = value === undefined ? undefined : resolve(cwd, value)
+    const path = absolute === undefined ? undefined : relative(cwd, absolute).split(sep).join('/')
+    if (value === undefined || value.length === 0 || isAbsolute(value) || absolute === undefined
+      || !containsPath(cwd, absolute) || path === undefined || !sourcePaths.has(path)) {
+      throw new MiningError(
+        'MINING_CONFIG_INVALID',
+        'Each cppcheck project file must name a regular manifest file by a relative path inside the verified source copy.',
+      )
+    }
   }
 }

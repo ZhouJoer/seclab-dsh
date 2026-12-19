@@ -20,10 +20,10 @@ The execution environment is a separate deployment decision. Implicitly download
 - The core runner verifies every manifest file while creating a disposable `.analysis-*` directory below `snapshotRoot`. An adapter receives that directory, detached manifest entries, cancellation, and a no-shell command executor. The executor owns executable resolution, deadlines, bounded stdout and stderr, termination observation, and cleanup.
 - The runner stamps every lead and coverage diagnostic with the registered analyzer id. A completed result records the tool-reported version and a SHA-256 digest of the exact command plan plus the shared output and process-cleanup limits.
 - `runAnalyzer` creates an idempotent record in the `security_mining_v2` `analyzer_runs` table. Running work becomes `completed`, `failed`, or `cancelled`; startup changes a record left running by the previous process to `interrupted`. Tool resolution, parsing, timeout, truncation, process observation, and cleanup failures never become an empty completed result.
-- Tools remain deployment-owned. The package resolves configured commands in the mounted subprocess provider and never installs Python, cppcheck, GCC, Docker, or Kali. The provider determines the execution environment.
+- Tools remain deployment-owned. The package resolves configured commands in the mounted subprocess provider and never installs Python, Cppcheck, Clang, GCC, Docker, or Kali. The provider determines the execution environment.
 - Static analyzer results remain validation leads. They cannot enter `proposeFinding` until a separate run supplies dynamic confirmation or a complete static proof; the existing independent machine review and authenticated human signoff rules still apply.
 
-The first registered implementations are cppcheck for C and C++, and GCC `-fanalyzer` for C. The GCC adapter selects `.c` files, analyzes each as an independent translation unit with `-fsyntax-only`, consumes SARIF 2.1.0 from stderr, and retains only `-Wanalyzer-use-after-free` and `-Wanalyzer-out-of-bounds` as major leads. Compiler errors, analyzer complexity limits, and the configured translation-unit limit remain coverage diagnostics. It does not run project build scripts or link target programs.
+The first registered implementations are Cppcheck and Clang Static Analyzer for C and C++, plus GCC `-fanalyzer` for C. Cppcheck emits XML for one verified tree; the adapter retains only exact error-severity use-after-free and out-of-bounds checker ids. Clang analyzes each selected translation unit without linking, explicitly enables the managed major-memory checkers, consumes SARIF 2.1.0 from stdout, and distinguishes UAF messages from leak and double-free messages emitted by the same checker. GCC selects `.c` files, compiles each independent translation unit without linking, consumes SARIF 2.1.0 from stderr, and retains only `-Wanalyzer-use-after-free` and `-Wanalyzer-out-of-bounds` as major leads. Temporary compiler output stays inside the disposable analysis copy. Compiler errors, missing includes, analyzer complexity limits, unmapped selected locations, missing eligible translation units, and configured translation-unit limits remain coverage diagnostics. None of the adapters runs project build scripts or links target programs.
 
 ## Alternatives considered
 
@@ -33,7 +33,7 @@ The first registered implementations are cppcheck for C and C++, and GCC `-fanal
 
 **Use Kali as the implicit validation environment.** Rejected because a rolling image does not identify the compiler and analyzer bytes used by a run. A deployment can select a container-backed subprocess provider explicitly; the mining package does not choose one.
 
-**Run the project's build system or import its compile database in the first C adapter.** Rejected for the first implementation because build scripts execute project code and compile-database paths need separate validation. GCC analyzes standalone C translation units, and missing definitions or includes remain visible coverage diagnostics.
+**Run the project's build system or import its compile database in the first compiler adapters.** Rejected for the first implementation because build scripts execute project code and compile-database paths need separate validation. Clang and GCC analyze standalone translation units, and missing definitions or includes remain visible coverage diagnostics.
 
 **Promote high-confidence analyzer warnings directly into the main report.** Rejected because tool confidence is not the evidence rule. The report continues to require dynamic confirmation or a complete static proof and both review decisions.
 
@@ -41,6 +41,6 @@ The first registered implementations are cppcheck for C and C++, and GCC `-fanal
 
 - New analyzers reuse one snapshot, subprocess, cleanup, and durable-run implementation, while their tool-specific code selects files, arguments, rules, and normalization.
 - Operators install and pin tools outside this package. A missing or incompatible tool produces a durable failed run, and changing tool configuration requires a new operation id for a new execution.
-- GCC's first implementation can miss project-specific paths because it does not consume a build system or compile database. Coverage diagnostics prevent that limitation from becoming a full-coverage claim.
+- The first Clang and GCC implementations can miss project-specific paths because they do not consume a build system or compile database. Coverage diagnostics prevent that limitation from becoming a full-coverage claim.
 - Disposable source copies consume space under `snapshotRoot` while a run is active. They are removed after process settlement; inability to confirm removal fails the run.
 - Analyzer leads do not weaken the report gate. Dynamic validation, independent machine review execution, authentication, and signoff UI remain separate capabilities.

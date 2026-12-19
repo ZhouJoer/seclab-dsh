@@ -47,6 +47,41 @@
       name: '@deepseek-ai/dsh-storage-sqlite'
       config:
         path: !!js dshHomePath('security/domain.sqlite')
+    - id: security-mining-v2
+      name: '@deepseek-ai/dsh-security-mining'
+      config:
+        snapshotRoot: !!js process.cwd() + '/.dsh/security-mining-v2/snapshots'
+        allowedGitHosts: [github.com]
+        gccCommand: docker
+        gccTimeoutMs: 300000
+        gccLauncherArguments:
+          - run
+          - --rm
+          - --pull=never
+          - --platform=linux/amd64
+          - --network=none
+          - --read-only
+          - --cap-drop=ALL
+          - --security-opt=no-new-privileges
+          - --pids-limit=128
+          - --memory=1g
+          - --cpus=2
+          - --user
+          - '65534:65534'
+          - --tmpfs
+          - '/tmp:rw,noexec,nosuid,size=64m,mode=1777'
+          - --volume
+          - '.:/workspace'
+          - --workdir
+          - /workspace
+          - --init
+          - --entrypoint
+          - timeout
+          - docker.io/library/gcc@sha256:5c2f83335c97e233c80d2bc754bd5c46b2d9c32f236a765a4ac40a59f216c064
+          - --signal=TERM
+          - --kill-after=2s
+          - 285s
+          - gcc
     - id: security-workbench
       name: '@deepseek-ai/dsh-experimental-security-analysis'
       config:
@@ -97,7 +132,7 @@
                 versionArgs: [--list=build-info]
                 source: Operator audit tools; inventory only
           # Managed mining container for sanitizer builds and PoC differential runs.
-          # The image must already exist locally; the dsh toolbox recipe builds one.
+          # The operator builds the image and registers its tools before launching DSH.
           - id: mining
             kind: docker
             label: Mining sanitizer builds

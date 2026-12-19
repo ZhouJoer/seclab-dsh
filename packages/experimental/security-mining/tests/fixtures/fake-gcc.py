@@ -8,7 +8,12 @@ if "--version" in sys.argv:
     print("gcc (fixture) 15.1.0")
     raise SystemExit(0)
 
-source = sys.argv[-1]
+if ("--" in sys.argv or "-fsyntax-only" in sys.argv or "-c" not in sys.argv
+        or "-o" not in sys.argv or not sys.argv[-1].startswith("./")):
+    print("gcc: unsafe or unsupported source argument", file=sys.stderr)
+    raise SystemExit(2)
+
+source = sys.argv[-1][2:]
 results = []
 exit_code = 0
 
@@ -30,6 +35,13 @@ if source == "uaf.c":
                         "physicalLocation": {
                             "artifactLocation": {"uri": "uaf.c", "uriBaseId": "PWD"},
                             "region": {"startLine": 7, "startColumn": 3},
+                        },
+                    },
+                }, {
+                    "location": {
+                        "physicalLocation": {
+                            "artifactLocation": {"uri": "file:///outside/not-captured.c"},
+                            "region": {"startLine": 2, "startColumn": 1},
                         },
                     },
                 }],
@@ -69,6 +81,18 @@ elif source == "complex.c":
         "locations": [{
             "physicalLocation": {
                 "artifactLocation": {"uri": "complex.c", "uriBaseId": "PWD"},
+                "region": {"startLine": 2, "startColumn": 1},
+            },
+        }],
+    })
+elif source == "unmapped.c":
+    results.append({
+        "ruleId": "-Wanalyzer-use-after-free",
+        "level": "warning",
+        "message": {"text": "use of pointer after free outside the snapshot"},
+        "locations": [{
+            "physicalLocation": {
+                "artifactLocation": {"uri": "file:///outside/not-captured.c"},
                 "region": {"startLine": 2, "startColumn": 1},
             },
         }],

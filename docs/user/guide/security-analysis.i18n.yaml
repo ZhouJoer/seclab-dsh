@@ -9,11 +9,11 @@
   en: 0081991d5c3db654
   zh: e9c12e1bb11acff5
 /security-analysis-workbench/1-prepare-the-profile:
-  en: 58fe2be25771ad72
-  zh: 7dea5f6ffefa5f94
+  en: d57d575693c0d2e6
+  zh: 90cd9f4ebf59dbae
 /security-analysis-workbench/1-prepare-the-profile/existing-local-or-remote-docker-containers:
-  en: bc75b423a1cf1a44
-  zh: e128a5f261830ed6
+  en: 126958d57112f926
+  zh: c3e57b0fd2a1b796
 /security-analysis-workbench/1-prepare-the-profile/launch:
   en: 9332b95d214cbe79
   zh: c432aa66ac889e0e
@@ -33,8 +33,8 @@
   en: 107f9e2cf4e4d94a
   zh: a0982d3570219583
 /security-analysis-workbench/3-collect-and-evaluate-evidence:
-  en: 4bfe5bccce6f7054
-  zh: 9afda3086dd36e4d
+  en: e38408eb8ac8992d
+  zh: df8a179794129581
 /security-analysis-workbench/4-approve-and-stop-validation:
   en: c75545da35d6817c
   zh: 2f552b052525f694
@@ -48,8 +48,8 @@
   en: 097cb3d0c7723419
   zh: 599a2536c7830384
 /security-analysis-workbench/cve-blind-rediscovery-benchmark:
-  en: 0ad54ab17d802020
-  zh: de1754dd8a173222
+  en: 614383f3790d2b3a
+  zh: c30211091f9c330c
 /security-analysis-workbench/source-and-static-frontend-projects:
   en: a6d24d35f960e337
   zh: dc3dbd9161cfa6ee

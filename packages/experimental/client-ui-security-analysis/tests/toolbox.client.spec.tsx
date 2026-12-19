@@ -6,7 +6,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
 import type { ToolDefinition, ToolboxDirectory, ToolboxAdapter } from '@deepseek-ai/dsh-experimental-security-analysis/client'
-import { Toolbox, type ToolboxActions } from '../src/client/Toolbox.tsx'
+import { Toolbox, type ToolboxActions, type ToolboxInitialContext } from '../src/client/Toolbox.tsx'
 import { zh } from '../src/client/locales.ts'
 import { builtinToolPack } from '../../security-analysis/src/builtin-tools.ts'
 afterEach(cleanup)
@@ -28,7 +28,7 @@ function directory(id = 'host'): ToolboxDirectory {
       status: 'not-checked', command: '', version: '', location: '', source: 'PATH', detail: '', installUrl: '' })),
   } }
 }
-function renderDirectory(overrides: Partial<ToolboxActions> = {}) {
+function renderDirectory(overrides: Partial<ToolboxActions & ToolboxInitialContext> = {}) {
   const toolboxInventory = vi.fn(async (id?: string) => directory(id))
   render(<Toolbox {...deviceActions} toolboxDirectory={async id => directory(id)} toolboxInventory={toolboxInventory}
     scriptCatalog={async () => []} t={makeTranslate(zh, commonZh)}
@@ -39,19 +39,31 @@ function renderDirectory(overrides: Partial<ToolboxActions> = {}) {
   return toolboxInventory
 }
 
+it('opens the requested source-review environment and domain without an extra selection', async () => {
+  const read = vi.fn<ToolboxActions['toolboxDirectory']>(async id => directory(id))
+  renderDirectory({ initialEnvironmentId: 'box', initialDomain: 'mining', toolboxDirectory: read,
+    toolCatalog: async () => ({ editable: false, revision: '', tools: [
+      { ...tools[0]!, tags: ['general'] }, { ...tools[1]!, tags: ['mining'] },
+    ], packs: [], collections: [] }) })
+  expect(await screen.findByText('external-lab')).toBeDefined()
+  expect(read).toHaveBeenCalledExactlyOnceWith('box')
+  expect(screen.getByRole('button', { name: zh.toolDomainMining }).getAttribute('aria-pressed')).toBe('true')
+  expect(screen.getByText('Viewer · 未检查')).toBeDefined()
+  expect(screen.queryByText('Reader · 当前平台不支持')).toBeNull()
+})
+
 it('withholds previous environment actions until both directory and settings load, including after a failed switch', async () => {
   const pending = Promise.withResolvers<ToolboxDirectory>()
   const read = vi.fn<ToolboxActions['toolboxDirectory']>(async id => directory(id))
     .mockResolvedValueOnce(directory()).mockReturnValueOnce(pending.promise)
   const probe = renderDirectory({ toolboxDirectory: read, toolboxEnvironment: vi.fn(), installationActions: {
-    root: vi.fn(), setRoot: vi.fn(), recipes: vi.fn(), preview: vi.fn(), apply: vi.fn(), get: vi.fn(), list: vi.fn(),
-    follow: vi.fn(), cancel: vi.fn(), reconcile: vi.fn(), previewRemoval: vi.fn(),
     pickInstallationDirectory: vi.fn(), listInstallationDirectory: vi.fn(),
   } })
   await screen.findByText('D:/work')
   const selector = screen.getByLabelText(zh.toolEnvironment)
   expect(screen.getByDisplayValue('Workstation · 本机 · Windows')).toBe(selector)
-  expect(screen.getByRole('button', { name: zh.installationManage })).toBeDefined()
+  expect(screen.queryByRole('button', { name: zh.installationManage })).toBeNull()
+  expect(screen.getByRole('button', { name: zh.toolAddInstallation })).toBeDefined()
   fireEvent.change(selector, { target: { value: 'box' } })
   expect(screen.getByRole('status').textContent).toBe(zh.toolDirectoryBusy)
   expect(screen.queryByText('D:/work')).toBeNull()

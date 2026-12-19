@@ -18,7 +18,7 @@ description: "启动支持逆向、Web 与 IoT 分析的安全工作台。"
 
 需要复用分析方法时，打开**工具箱 → 分析脚本**。流量分析包括抓包概览和报文筛选，MQTT 包括连接时间线和主题，动态观察包括原生模块和导出函数。展开条目查看依赖、必填参数和示例。让分析助手对你的材料使用对应内置脚本，它会加载关联技能、填写参数，并将结果保存到当前任务的分析目录。动态模板仍使用现有验证计划审批流程。浏览脚本库无需选择环境，也不会安装工具。
 
-在仓库根目录执行 `pnpm run build` 构建。源码启动器仍加载已构建的工作区插件；修改 Host 或 Client 插件后，需要先重新构建再重启，刷新页面不能替代构建。打开**安全分析 → 分析工具箱**，在工具卡片点击**配置工具**，或用**添加工具**登记自定义安装。**选择工具文件**浏览运行 DSH 的电脑上的文件，不会上传可执行文件。点击**检测**查看版本和诊断，或点击**检测并保存**在检测成功后立即应用。检测失败不会改变已保存配置。高级参数每行填写一个参数，用于解释器和自定义版本查询。**恢复默认配置**移除所选环境的覆盖项。可选择已配置的本机或托管 Docker 环境管理安装，并按需为适配工具设置**默认执行环境**。没有绑定时，适配器继承任务授权的唯一兼容环境。容器路径直接填写；文件选择器仅用于本机。在独立的 **AI 适配** 区域点击 **保存默认环境**，或点击 **恢复默认环境设置** 删除绑定覆盖；这两项操作不触发安装检测或启动容器。工具卡片分别显示安装状态、专用接口及其支持操作；检测通过不代表项目授权。配置在后续适配调用中生效，模型无需读取启动路径。适配调用固定使用所选绑定，不会回退到其它环境。也可使用下面的命令行入口。使用 Frida 时，`python` 必须安装官方 Frida bindings。工具安装情况和目标是否就绪分开检查。
+在仓库根目录执行 `pnpm run build` 构建。源码启动器仍加载已构建的工作区插件；修改 Host 或 Client 插件后，需要先重新构建再重启，刷新页面不能替代构建。当前工具箱页面不下载或安装外部工具；先通过操作系统包管理器、官方安装包或自己的 Dockerfile 完成安装。打开**安全分析 → 分析工具箱**，在工具卡片点击**接入工具**，或用**接入已有工具**登记自定义安装。**选择工具文件**浏览运行 DSH 的电脑上的文件，不会上传可执行文件。点击**检测**查看实际版本和诊断，或点击**检测并保存**在检测成功后应用。检测失败不会改变已保存配置。高级参数每行填写一个参数，用于解释器和自定义版本查询。**恢复默认配置**移除所选环境的覆盖项。可选择已配置的本机或 Docker 环境，并按需为适配工具设置**默认执行环境**。没有绑定时，适配器继承任务授权的唯一兼容环境。容器工具直接填写容器内路径或命令名；文件选择器仅用于本机。在独立的 **AI 适配** 区域点击 **保存默认环境**，或点击 **恢复默认环境设置** 删除绑定覆盖；这两项操作不触发安装检测或启动容器。工具卡片分别显示安装状态、专用接口及其支持操作；检测通过不代表项目授权。配置在后续适配调用中生效，模型无需读取启动路径。适配调用固定使用所选绑定，不会回退到其它环境。也可使用下面的命令行入口。使用 Frida 时，`python` 必须安装官方 Frida bindings。工具安装情况和目标是否就绪分开检查。
 
 ```sh
 pnpm security:doctor
@@ -29,13 +29,7 @@ pnpm security:doctor python unicorn radare2 tshark jadx --save
 
 工具箱打开时先显示目录，不自动扫描全部工具。按用途搜索或按标签、工具包筛选后，点击单个工具的 **检测** 或 **检测筛选结果**。**工具定义与导入** 支持鼠标编辑 CLI/Python 模块定义、选择 JSON 文件导入以及导出工具包；高级 JSON 可编辑集合、依赖、平台、技能引用与 provider 引用。导入先预览校验并列出冲突，覆盖需要勾选确认；保存只注册定义，不安装软件、不运行命令。定义保存在独立的 `.dsh/security-tool-packs.json`，安装路径仍在原配置文件中。
 
-自动安装时，打开**安装与维护工具**，选择并保存**统一安装目录**，再选择工具包并点击**预览安装计划**。核对版本、下载校验、目标目录和步骤后，点击**确认并执行**。受管 Kali 预览可能下载固定基础镜像，并短暂运行自有临时容器以解析软件包版本；不会升级选中的环境。Windows 配方将工具文件安装到该目录；必要系统组件需要单独授权。更改目录只影响后续安装，不会移动已有工具。共享安装记录跨项目和页面刷新保留；可回到**安装记录 → 日志与诊断**查看进度、取消操作，或对结果不确定的操作执行**重新检查结果**。安装成功但选择未保存时，工具保留以供诊断和显式采用。清理预览会拒绝仍被项目引用的安装。
-
-**检测**只报告安装健康情况，不保存路径，也不启动容器。需要保存发现的候选项时，点击**采用此安装**。对于受管 Docker，先点击**启动环境**再检测工具；外部容器必须已在运行。手动**检测并保存**、CLI `--save` 和安装确认都是显式修改。共享账本与项目选择分开保存；详见[安装所有权与恢复](../../../packages/experimental/security-analysis/README.zh.md#roles-tasks-and-tool-management)。
-
-CLI 使用相同计划和安装记录。运行 `pnpm security:tools install-recipes` 查看工具包，运行 `pnpm security:tools install-root "ABSOLUTE_DIRECTORY"` 选择安装目录。`pnpm security:tools install-preview ghidra-headless` 返回计划 ID 和摘要。核对后使用 `pnpm security:tools install-apply PLAN_ID --digest DIGEST --request-id UNIQUE_ID` 执行，并按预览要求添加各项 `--confirm ID`。`install-status` 列出操作，`install-status OPERATION_ID --follow` 跟踪单个操作。使用 `install-cancel OPERATION_ID`、`install-reconcile OPERATION_ID` 和 `install-remove-preview INSTALLATION_ID` 管理生命周期。运行中的工作台占有共享写入权限时，请通过该工作台操作。添加 `--environment ID` 选择已配置环境；`--config FILE` 和 `--environments FILE` 指定项目文件。
-
-安装 Python 分析模块时，先选择统一目录，再使用长期保留的独立 64 位 Python 3.12–3.14 运行 `pnpm security:python --python "ABSOLUTE_PYTHON_PATH"`。Windows 启动器可使用 `--python py --python-arg=-3.14`。此命令只打印待核对计划；通过 `install-apply` 将[固定版本的运行依赖](../../../packages/experimental/security-analysis/resources/security-python-requirements.txt)安装到统一目录下的新环境。管理器检查 pip 一致性和原生模块后才保存 Python 选择。基础解释器必须持续可用；系统不会自动选择应用缓存。刷新工具箱并运行 `pnpm security:doctor python unicorn capstone pefile r2pipe frida` 检查保存的选择。
+**检测**只报告安装健康情况，不保存路径，也不启动容器。需要保存发现的候选项时，点击**采用此安装**。对于受管 Docker，先点击**启动环境**再检测工具；外部容器必须已在运行。手动**检测并保存**和 CLI `--save` 都是显式修改。Python 分析模块使用操作者安装的长期保留 64 位 Python 3.12–3.14；依赖版本见[运行依赖清单](../../../packages/experimental/security-analysis/resources/security-python-requirements.txt)。完成安装后刷新工具箱，并运行 `pnpm security:doctor python unicorn capstone pefile r2pipe frida` 检查所选解释器和模块。
 
 初始化和工具管理优先使用已有的仓库 `.dsh/security-tools.json`，其次使用已有的 `$DSH_HOME/security/tools.json`，否则创建仓库配置文件。安装配置回退到 Harness home 时，工具定义与环境声明仍位于仓库 `.dsh` 目录。显式 `--config FILE` 优先，并默认从该文件旁读取定义；覆盖时应将 profile 的 `toolConfiguration.path` 配成同一个绝对路径。这些文件包含本机路径，不应复制到另一台电脑；请在另一台电脑单独初始化。
 
@@ -47,7 +41,7 @@ CLI 使用相同计划和安装记录。运行 `pnpm security:tools install-reci
 
 可执行文件路径和参数保存在当前目录下被 Git 忽略的 `.dsh/security-tools.json`。请在仓库根目录运行这些命令。`pnpm security` 与页面共用该文件，工具检查和后续模型请求会重新读取它。已保存路径失效会报错，不会回退到其他安装。脚本配置已安装软件，不修改系统 PATH。专用的 `security_radare2`、`security_r2ghidra`、`security_tshark`、`security_jadx`、`security_file`、`security_strings`、`security_readelf`、`security_objdump` 和 `security_nm` 接受已导入资产 ID 和语义参数。保存的证据支持条目分页，无需重新执行工具。已确认计数直接确定工具身份，与执行是否成功无关；从 Shell 推测的计数仍标为未验证。设备、容器及其他环境仍在[示例 overlay](../../../apps/cli/config/examples/security-analysis/cordis.yml) 中配置。`--config FILE` 用于管理其他 JSON 文件；启动器只读取默认文件。
 
-安装设置使用以下带版本的结构；旧本机映射仍可读取，并在保存时转换。`bindings` 选择已配置的环境，`r2ghidra` 跟随 `radare2`。保存拒绝过期 revision。分析可按需启动已有的受管 Docker 镜像；只读检测不会启动容器。获取 Kali 镜像需要显式安装计划。
+安装设置使用以下带版本的结构；旧本机映射仍可读取，并在保存时转换。`bindings` 选择已配置的环境，`r2ghidra` 跟随 `radare2`。保存拒绝过期 revision。分析可按需启动操作者已配置的受管 Docker 镜像；只读检测不会启动容器。当前版本要求操作者自行获取或构建 Kali 镜像，再登记其不可变镜像 ID。
 
 ```json
 {
@@ -68,7 +62,7 @@ CLI 使用相同计划和安装记录。运行 `pnpm security:tools install-reci
 
 登记外部 Web 目标时，将运行环境选择为 `kali`。显式登记会把 Kali 加入已有任务范围，获批的 HTTP 序列通过该容器内的 Python 运行。目标 origin 与允许的 IP/CIDR 范围必须能从容器访问。凭据与响应脱敏仍由 Host 管理。Docker、容器或 Python 不可用时，计划准备会失败，不会回退到 Host 网络。
 
-要在所选的运行中外部容器内安装 Kali 工具组，先运行 `pnpm security:tools install-preview kali-web --environment kali` 预览。核对确切 daemon 和容器后，执行计划并添加要求的 `--confirm external-container`。软件包修改保留在该容器内；DSH 不接管生命周期。也可自行通过 Kali 软件包管理器安装 Metasploit。`metasploit` 定义通过容器的 PATH 发现 `msfconsole`。在仓库根目录验证已配置的环境：
+使用外部 Kali 容器时，由操作者通过自己的 Dockerfile 或 Kali 软件包管理器安装工具；DSH 不修改该容器，也不接管其生命周期。`metasploit` 定义通过容器的 PATH 发现 `msfconsole`。安装完成后，在仓库根目录验证已配置的环境：
 
 ```sh
 pnpm security:tools doctor metasploit --environment kali
@@ -169,7 +163,7 @@ pnpm security
 
 主聊天页在输入框上方显示小型**工具**计数徽标，点击后在右侧栏打开**工具与进展**。工具卡片分别显示次数和状态徽标，时间线展示各研究方向的结论与下一步；逐次调用和证据默认折叠。进展面板只展示信息，直接在现有输入框补充或纠正分析方向，并使用原生停止按钮。另一个**安全工作台**入口打开可操作的任务侧栏，包含任务设置、解除封印和证据浏览。任务详情的**更多功能 → 工具与进展**展示同一执行时间线。未关联任务的聊天会显示提示，直到首次创建安全分析任务。
 
-打开任务前，在侧栏选择**安全分析**并打开**工具箱**。选择本机或已配置的容器，然后检测需要的工具。支持的工具包可通过**安装与维护工具**安装，也可配置已有可执行文件。检测不安装软件、不保存选择，也不启动 Docker。r2ghidra 跟随选定的 radare2，Unicorn、r2pipe 和 Frida 跟随选定的 Python。停止的容器显示工具未检测；缺少可选工具不代表本机不可用。
+打开任务前，在侧栏选择**安全分析**并打开**工具箱**。选择本机或已配置的容器，然后检测需要的工具。当前版本只接入操作者已安装的可执行文件或 Docker 镜像，不在页面中下载或安装软件。检测不保存选择，也不启动 Docker。r2ghidra 跟随选定的 radare2，Unicorn、r2pipe 和 Frida 跟随选定的 Python。停止的容器显示工具未检测；缺少可选工具不代表本机不可用。
 
 可要求协调者或分析子 agent 编写、编辑并执行分析脚本。生成的分析文件统一存放在所选工作区的 `.dsh/analysis/<task-session-key>/` 下：`scripts/` 放脚本，`outputs/` 放结果和日志，`tmp/` 放中间文件。每个任务和会话各有独立目录，可让 agent 告知具体路径。agent 从该目录运行脚本，用绝对路径读取原始材料。原生工具在 Windows 使用 PowerShell，在 Linux/macOS 使用 Bash；通过对应 Shell 调用 Python。使用 `job_output` 收集后台输出，再通过 `security_capture_analysis(assetId, callIds)` 保存已提交的调用标识。所得脚本分析日志可供发现、子报告和独立复核引用。它保留不完整输出，属于辅助证据，不会自动确认结论。原生脚本遵循 DSH 工作区权限、沙箱和审批；专用验证接口仍使用下述计划流程。
 
@@ -234,7 +228,16 @@ Nuclei 与 Metasploit 专用 provider 执行、审核模块目录、Vulhub 编�
 <a id="cve-blind-rediscovery"></a>
 ## CVE 盲测复现基准
 
-挖掘环境在受管 Docker 容器内用 sanitizer 重编译导入的 C/C++ 源码并运行复现程序。单独准备的镜像需要[开发 Dockerfile](../../../packages/experimental/security-analysis/resources/toolbox/Dockerfile)所列的构建工具和 `/opt/dsh-toolbox/diffcheck.py`；镜像构建自带自检——地址消毒探针程序无法编译运行、或 `llvm-symbolizer`、`cppcheck` 或差分辅助脚本缺失时构建直接失败，残缺镜像无法蒙混上线。在 `environments[].tools` 下注册工具，并上调 `maxDurationMs` 使完整 sanitizer 构建能放入一次审批计划。`pnpm security:toolbox --environment ID --group kali-firmware` 只预览共享管理器的 Kali 软件包安装，不准备基准镜像，也不安装差分辅助脚本。该基准需要位于任务工作区内的源码树，以及修复引用或两个版本。没有源码的固件镜像应通过 `security-firmware` 方法按普通调查任务分析。
+挖掘环境在受管 Docker 容器内用 sanitizer 重编译导入的 C/C++ 源码并运行复现程序。当前版本要求操作者自行构建包含 Python、GCC/G++、Clang、CMake、Make、pkg-config 和 Cppcheck 的镜像，再在 `environments[].image` 与 `environments[].tools` 中登记实测的不可变镜像 ID 和容器内命令。独立的 CVE 基准镜像还需要[开发 Dockerfile](../../../packages/experimental/security-analysis/resources/toolbox/Dockerfile)所述的 `/opt/dsh-toolbox/diffcheck.py`；地址消毒探针程序无法编译运行，或 `llvm-symbolizer`、`cppcheck`、差分辅助脚本缺失时，镜像自检会使构建失败。上调 `maxDurationMs` 使完整 sanitizer 构建能放入一次审批计划。该基准需要位于任务工作区内的源码树，以及修复引用或两个版本。没有源码的固件镜像应通过 `security-firmware` 方法按普通调查任务分析。
+
+在审阅并选定不可变 Kali 基础镜像 digest 后，可从仓库根目录手动构建随工程提供的镜像并读取其本机镜像 ID：
+
+```sh
+docker build --build-arg BASE_IMAGE=kalilinux/kali-last-release@sha256:BASE_DIGEST -t dsh-security-toolbox:VERSION packages/experimental/security-analysis/resources/toolbox
+docker image inspect --format '{{.Id}}' dsh-security-toolbox:VERSION
+```
+
+不要把待审源码复制进镜像。受管验证环境把配置的 `cwd` 只读挂载到 `/workspace`，把每次运行的私有可写目录挂载到 `/dsh-inputs`，并在执行后清理运行目录。独立的 mining-v2 Cppcheck、Clang 与 GCC 适配器先从不可变快照创建经校验的 `.analysis-*` 一次性副本，再把该副本挂载到 `/workspace`；它们不会把原仓库或持久快照直接交给容器。配置对应的 command 与 launcher arguments；当结构化诊断使用容器内绝对路径时，把该适配器的 `*ReportedSourceRoot` 设置为 `/workspace`。更新工具或 Python 脚本时，修改 Dockerfile 或随附脚本、构建新的版本标签、检测工具版本与镜像自检，再把环境切换到新的不可变镜像 ID。随工程提供的 Docker 启动配置不拉取或原地修改镜像，旧镜像可保留到现有任务结束后再由操作者清理。镜像层存放位置由 Docker 数据目录决定，不受源码目录或 DSH 配置路径影响。
 
 该能力为实验性：对话不会自动启动挖掘，工具箱只在折叠卡片中展示。从「新建挖掘任务」创建的任务会选择挖掘模块，挖掘方法会随对话的第一个请求一并提供。方法是 [漏洞挖掘 playbook](../../../packages/experimental/security-analysis/resources/skills/cve-mining.md)：对任何语言栈，阶段顺序、每阶段产出与停止条件都由 playbook 持有。它从源码与挖掘环境的刻画开始（阻塞项立即报告给操作者）——识别技术栈、读取匹配的技术栈参考、从环境已注册的工具中选择分析器与运行时检查——随后是线索重建或攻击面排队、队列审计、候选甄别、按目标支持的最强方式做复现验证（提供了更晚版本时做差分对照，否则用可用的运行时检查或行为性演示），最后是影响与评审；覆盖率引导的模糊测试只在审计无候选时作为受控补充出现，绝不是开局手段。playbook 会先创建分阶段检查计划，并把每个阶段的决策记入 `analysisDirectory/process/` 下的分阶段 Markdown 文件；后续回合与压缩恢复会收到一条已记录的主机提醒，要求重读当前阶段文档。仅选择挖掘模块时会禁用 web 搜索/抓取，让盲挖始终基于登记源码。`pnpm security:cve-bench prepare [--force]` 将每个种子案例固定的漏洞与修复 commit 克隆到 `.dsh/cve-bench/`，写出 `patch.diff` 作为唯一线索，并生成盲测任务与 overlay。`pnpm security:cve-bench run [--launch]` 打印无头启动命令，或以 `--launch` 直接执行；无头会话把工作台存储钉在案例工作区内，对该一次性工作区开启 `approval.sessionSelfApprove`（会话自建任务并自批 mining 计划；其他所有场景仍默认逐条 operator 审批），并对 `webAccess: off` 的案例禁用 web 搜索/抓取工具，使盲态约束落在机制而非提示词上。`pnpm security:cve-bench verify --case <id>` 在 toolbox 镜像内重执行每对已记录的 mining 运行，结构化解析 AddressSanitizer 报告并写出 `verify.json`；`pnpm security:cve-bench grade --case <id>` 读取案例 journal（或 `--report <report.json>` 导出）评分，机械差分结果优先于文本匹配。无头结果按设计不出现在操作员的 Web 工作台里。`pnpm security:cve-bench web --case <id>` 在准备好的案例工作区上打开常规 Web 工作台，供操作员驱动运行：在任务页点「新建挖掘任务」（或对话「新建」菜单的同名项），填写源码目录即可提交，修复参考（补丁文件或修复版目录）、构建提示与任务说明都是可选项。提交的目标文本在意图之外携带成功判据与固定约束。表单会在源码目录位于挖掘环境工作目录之外时给出警示：容器构建与差分验证将不可用，源码审计不受影响；挖掘任务下创建的分阶段检查计划使用挖掘的阶段与判据。该目录直接成为任务的工作区并在原位分析：不复制源码到制品库，目录大小不受限制。在计划审批中逐条批准 mining 计划，结束后对同一份 journal 执行 `verify` 与 `grade`。`pnpm security:cve-bench review --case <id>` 则把同一工作台打开在已完成运行的 journal 上，可在现有侧栏浏览任务、计划、证据与 finding；两个入口都不改动任何网页功能。任务全程看不到 CVE 编号或公告文字；复现标准是同一 PoC 在漏洞构建上触发 sanitizer 崩溃而修复构建正常结束。案例分 tier：`patch-guided` 把修复 diff 作为唯一线索交给会话，`version-diff` 只准备两个版本、不提供补丁文件，定位版本间的安全相关改动本身就是任务的一部分。把包含固定 commit 与评分字段的 JSON 放入 `resources/cve-cases/` 即可新增案例；`cve: "PENDING"` 表示修复尚无公告编号。
 

@@ -53,6 +53,7 @@
     "@deepseek-ai/dsh-tool-fs": "workspace:*",
     "@deepseek-ai/dsh-tool-fs-search": "workspace:*",
     "@deepseek-ai/dsh-experimental-security-analysis": "workspace:*",
+    "@deepseek-ai/dsh-security-mining": "workspace:*",
     "@deepseek-ai/dsh-storage-sqlite": "workspace:*",
     "@deepseek-ai/dsh-agent-preset-registry": "workspace:*",
     "@deepseek-ai/dsh-helper": "workspace:*",
