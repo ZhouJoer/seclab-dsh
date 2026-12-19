@@ -178,6 +178,28 @@ it('keeps an uncertain external operation reconcilable without stopping or rerun
   expect(result).toBeNull()
 })
 
+it('settles a managed image build failure without blocking a safe retry', async () => {
+  const root = await directory()
+  const managedEnvironment: SecurityEnvironment = {
+    id: 'kali', label: 'Kali', kind: 'docker', cwd: root, tools: environment.tools,
+  }
+  const external = await externalPlan(root)
+  const plan: ToolInstallationPlan = {
+    ...external,
+    mode: 'managed-container',
+    environment: managedEnvironment,
+    data: { ...external.data, containerId: '', base: image },
+  }
+  const failure = new Error('Docker build exited with code 100')
+  await expect(executeContainerToolRecipe(plan, context, async (command, args, cwd, cancellation) => {
+    if (args.includes('build')) throw failure
+    return fake(command, args, cwd, cancellation)
+  }, bounds)).rejects.toBe(failure)
+  await expect(reconcileContainerToolRecipe(plan, context, fake)).rejects.toMatchObject({
+    code: 'execution-failed',
+  })
+})
+
 it('records a completed external installation without rebinding the environment', async () => {
   const plan = await externalPlan(await directory())
   const result = await reconcileContainerToolRecipe(plan, context, async (command, args, cwd, cancellation) => args.includes('sh') ? '0' : fake(command, args, cwd, cancellation))

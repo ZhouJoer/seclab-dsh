@@ -231,6 +231,10 @@ export async function executeContainerToolRecipe(plan: ToolInstallationPlan, con
       immutableImage = imageId.parse((await readFile(join(plan.destination, 'image-id'), 'utf8')).trim())
     }
   } catch (error) {
+    // A managed build writes only a fresh generation and an unselected image. Its failure cannot
+    // change the active environment, so retrying with a new plan is safe. An external transaction
+    // mutates a shared container and must remain blocked until its marker establishes the outcome.
+    if (!data.containerId) throw error
     throw new ToolInstallationOutcomeUnknownError('Docker installation did not produce a confirmed result. Reconcile the exact recorded target before retrying.', { cause: error })
   }
   await context.phase('verifying')
@@ -256,6 +260,11 @@ export async function reconcileContainerToolRecipe(plan: ToolInstallationPlan, c
   }
   let stored: string
   try { stored = await readFile(join(plan.destination, 'image-id'), 'utf8') }
-  catch (error) { if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null; throw error }
+  catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+      throw new ToolInstallationError('execution-failed', 'The managed Docker build did not record an immutable image; the active tool selection was unchanged.')
+    }
+    throw error
+  }
   return measureContainer(plan, imageId.parse(stored.trim()), run, context)
 }
