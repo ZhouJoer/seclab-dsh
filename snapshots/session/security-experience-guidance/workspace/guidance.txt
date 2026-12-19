@@ -1,0 +1,2 @@
+TargetFrameworkAttribute
+candidate 3 printable ratio: 0.41

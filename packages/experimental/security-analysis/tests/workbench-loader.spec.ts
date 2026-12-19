@@ -3823,8 +3823,8 @@ it('offers a method on observed static output only and loads its details on dema
   expect(notices[0]).not.toContain('private test data')
   expect(JSON.stringify(model.requests[1]?.messages)).not.toContain('Static code describes')
   expect(JSON.stringify(model.requests[2]?.messages)).toContain('Static code describes')
-  expect(JSON.stringify(model.requests[3]?.messages)).not.toContain('Normal tiered compilation')
-  expect(JSON.stringify(model.requests[4]?.messages)).toContain('Normal tiered compilation')
+  expect(JSON.stringify(model.requests[3]?.messages)).not.toContain('does not establish replacement')
+  expect(JSON.stringify(model.requests[4]?.messages)).toContain('does not establish replacement')
   expect(JSON.stringify(model.requests[4]?.messages)).not.toContain('TargetFrameworkAttribute')
   for (const args of [{ experience: '../input' }, { action: 'check', experience: 'static-evidence' }]) {
     expect(await execute(ctx, agent, 'security_help', args)).toMatchObject({ isError: true,

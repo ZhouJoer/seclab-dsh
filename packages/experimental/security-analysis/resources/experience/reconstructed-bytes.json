@@ -1,0 +1,16 @@
+{
+  "when": {
+    "lineContains": ["printable ratio", "printable?", "printable:", "invalid instruction", "cannot disassemble", "failed to disassemble"]
+  },
+  "summary": "Printable-text scores and linear disassembly are weak validators for reconstructed bytes. Trace remaining transforms and byte selection first; padding or interleaved bytes can hide valid data.",
+  "conditions": "A binary buffer is judged mainly by printable text or rejected by a linear disassembler.",
+  "actions": [
+    "Name the expected output type and one independent invariant. Machine code need not be printable.",
+    "Inspect the producer and consumer for framing, state updates and copy-or-skip loops. Remove bytes only when code justifies the rule.",
+    "Validate instruction boundaries together with a known entry, return or original behavior."
+  ],
+  "pitfalls": [
+    "A few valid instructions or an embedded word do not establish the whole buffer.",
+    "Trying more constants after each invalid result does not identify the transform."
+  ]
+}

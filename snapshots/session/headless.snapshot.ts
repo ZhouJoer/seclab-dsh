@@ -1822,6 +1822,24 @@ describe('headless recorded-session snapshots', () => {
                 expect(methods.every(event => events.indexOf(event) < firstCall), 'methods precede the first tool action').toBe(true)
               }
             }
+            if (scenario.name === 'security-experience-guidance') {
+              const events = parseSessionLog(actualLogs[0]!.content)
+              const results = events.flatMap(event => event.type === 'tool/result' ? [event.data.message] : [])
+              expect(results.map(result => result.toolCallId)).toEqual([
+                'read-managed-guidance', 'read-managed-guidance-details',
+                'read-reconstructed-guidance', 'read-reconstructed-guidance-details',
+              ])
+              const reminders = events.flatMap(event => event.type === 'user/message'
+                && event.data.source.kind === 'plugin:security-analysis-budget'
+                ? event.data.content.flatMap(block => block.type === 'text' ? [block.text] : []) : [])
+              expect(reminders.some(text => text.includes('security_help(experience="managed-runtime")'))).toBe(true)
+              expect(reminders.some(text => text.includes('security_help(experience="reconstructed-bytes")'))).toBe(true)
+              expect(reminders.some(text => text.startsWith('Use existing results first.'))).toBe(false)
+              expect(JSON.stringify(results.find(result => result.toolCallId === 'read-managed-guidance-details')?.content))
+                .toContain('unmanaged pointers')
+              expect(JSON.stringify(results.find(result => result.toolCallId === 'read-reconstructed-guidance-details')?.content))
+                .toContain('copy-or-skip loops')
+            }
             if (scenario.name === 'team-tree-messages') verifyTeamTreeMessage(actualLogs)
             if (scenario.name === 'team-task-inbox') verifyTeamTaskInbox(actualLogs)
             if (scenario.name === 'helper') {

@@ -11,6 +11,7 @@ const lesson = knowledgeEntrySchema.pick({ summary: true, conditions: true, acti
     signals: z.array(signal).min(1).optional(),
     operations: literals.optional(),
     linePrefixes: literals.optional(),
+    lineContains: literals.optional(),
   }).strict().refine(value => Object.keys(value).length > 0, 'Specify at least one trigger.'),
 })
 type Lesson = z.infer<typeof lesson>
@@ -21,14 +22,22 @@ interface ExperienceSelection {
   take(closing: boolean): string | undefined
 }
 
+function containsAny(text: string, fragments: readonly string[] | undefined): boolean {
+  const folded = text.toLowerCase()
+  return fragments?.some(fragment => folded.includes(fragment.toLowerCase())) ?? false
+}
+
 function matches(when: Lesson['when'], observation: Observation) {
   if ('signal' in observation) return when.signals?.includes(observation.signal)
   if ('operation' in observation) return when.operations?.includes(observation.operation)
   const prefixes = when.linePrefixes
-  if (!prefixes?.some(prefix => observation.text.includes(prefix))) return false
+  const fragments = when.lineContains
+  if (!prefixes?.some(prefix => observation.text.includes(prefix))
+    && !containsAny(observation.text, fragments)) return false
   return observation.text.split('\n').some((line) => {
     const content = line.replace(/^(?:\d+: )?\s*/u, '')
-    return prefixes.some(prefix => content.startsWith(prefix))
+    return prefixes?.some(prefix => content.startsWith(prefix))
+      || containsAny(content, fragments)
   })
 }
 

@@ -270,6 +270,7 @@ it('updates changed sections, clears obsolete claims and resets the comparison o
   ] })
   const full = notes.read(current(1))
   expect(full).toContain('完整目录')
+  expect(full).toContain('perform that saved check before broadening the search')
   expect(notes.read(current(2))).toBe('')
   const disputed = current(2, [judgment('date', { checkpoint: { id: 'copy', updatedAt: 2 },
     status: 'withdrawn', reason: '封面不能证明目录完整' })])

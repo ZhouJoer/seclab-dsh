@@ -1,0 +1,15 @@
+{
+  "when": {
+    "linePrefixes": [".assembly extern ", "[assembly: ", "TargetFrameworkAttribute"]
+  },
+  "summary": "Managed metadata is not the whole execution path. When observed bytes or calls cannot come from a managed body, inspect the native host, runtime loading and code-version path before collecting more managed data.",
+  "conditions": "Managed code is present and another observation does not fit its visible implementation.",
+  "actions": [
+    "Trace the method through hosting, instrumentation and its current native entry. Compare the path with normal runtime code-version changes.",
+    "Treat unmanaged pointers, fixed buffers and by-reference lengths as interface clues. Verify which side reads and writes them."
+  ],
+  "pitfalls": [
+    "Tiered compilation can change a native code pointer; require evidence of custom redirection or modification.",
+    "Names and unusual signatures do not establish a hook."
+  ]
+}

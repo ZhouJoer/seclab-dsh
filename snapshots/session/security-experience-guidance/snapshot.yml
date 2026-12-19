@@ -1,0 +1,14 @@
+version: 1
+scenario: security-experience-guidance
+profile: headless
+composition: security-workbench
+recording: authored
+header:
+  class: security-experience-guidance
+  pin: true
+  systemPromptSource: security-workbench
+  toolSchemasSource: security-native-citations
+replay:
+  override: true
+environment:
+  DSH_SECURITY_NATIVE_CITATIONS: '1'

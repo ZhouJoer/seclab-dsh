@@ -27,7 +27,7 @@ it('adds a method with one data file and refuses unknown triggers or oversized r
   expect(catalog.read('book-edition')).toEqual(detail)
   expect(catalog.read('../book-edition')).toBeUndefined()
   expect(() => new ExperienceLibrary(limit - 1, directory)).toThrow('book-edition.json')
-  for (const when of [{}, { signals: ['other'] }, { linePrefixes: [' '] }, { run: 'anything' }]) {
+  for (const when of [{}, { signals: ['other'] }, { linePrefixes: [' '] }, { lineContains: [' '] }, { run: 'anything' }]) {
     writeFileSync(file, JSON.stringify({ ...detail, when }))
     expect(() => new ExperienceLibrary(1024, directory)).toThrow('book-edition.json')
   }
@@ -46,8 +46,28 @@ it('prefers scope limitations, repeats no tip in a request and offers no extra a
   expect(request.take(false)).toContain('static-evidence')
   request.observe({ text: 'TargetFrameworkAttribute' })
   request.observe({ operation: 'callgraph' })
+  expect(request.take(false)).toContain('managed-runtime')
   expect(request.take(false)).toBeUndefined()
   const another = catalog.forRequest()
   another.observe({ text: '12: [assembly: Sample]' })
-  expect(another.take(true)).toBe(catalog.read('static-evidence')?.summary)
+  expect(another.take(true)).toBe(catalog.read('managed-runtime')?.summary)
+})
+
+it('routes managed metadata and reconstruction diagnostics to separate reviewed methods', () => {
+  const catalog = new ExperienceLibrary(4096)
+  const managed = catalog.forRequest()
+  managed.observe({ text: '12: TargetFrameworkAttribute' })
+  expect(managed.take(false)).toContain('managed-runtime')
+  expect(catalog.read('managed-runtime')?.actions).toContain(
+    'Treat unmanaged pointers, fixed buffers and by-reference lengths as interface clues. Verify which side reads and writes them.',
+  )
+
+  const reconstructed = catalog.forRequest()
+  reconstructed.observe({ text: 'candidate 3 printable ratio: 0.41' })
+  expect(reconstructed.take(false)).toContain('reconstructed-bytes')
+  const disassembly = catalog.forRequest()
+  disassembly.observe({ text: 'Decoder: CANNOT DISASSEMBLE candidate' })
+  expect(disassembly.take(false)).toContain('reconstructed-bytes')
+  reconstructed.observe({ text: 'ordinary output' })
+  expect(reconstructed.take(false)).toBeUndefined()
 })
