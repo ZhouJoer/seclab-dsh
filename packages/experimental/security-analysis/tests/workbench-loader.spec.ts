@@ -3811,6 +3811,27 @@ it.each([0, 2])('allows exact comparisons only and respects measurement retentio
   }
 })
 
+it('offers a method on observed static output only and loads its details on demand', async () => {
+  const { ctx, agent, controller, model } = await load(false, 0, { analysisReviewSteps: 12 })
+  await operator(controller, agent)({ kind: 'create', title: 'Build', objective: 'Document release', environmentIds: ['local'], maxAttempts: 1 })
+  const page = readingTool(agent, 'C# and Java notes mention Constant pool:', '12:  Constant pool: private test data', 'Disassembly of section .text')
+  model.nativeCalls = [page, page, page, { name: 'security_help', args: { experience: 'static-evidence' } }]
+  agent.followup(webPrompt('Summarize the build.'))
+  await agent.whenIdle()
+  const notices = budgetNotices(agent).filter(text => text.includes('static-evidence'))
+  expect(notices).toHaveLength(1)
+  expect(notices[0]).not.toContain('private test data')
+  expect(JSON.stringify(model.requests[1]?.messages)).not.toContain('Static code describes')
+  expect(JSON.stringify(model.requests[2]?.messages)).toContain('Static code describes')
+  expect(JSON.stringify(model.requests[3]?.messages)).not.toContain('Normal tiered compilation')
+  expect(JSON.stringify(model.requests[4]?.messages)).toContain('Normal tiered compilation')
+  expect(JSON.stringify(model.requests[4]?.messages)).not.toContain('TargetFrameworkAttribute')
+  for (const args of [{ experience: '../input' }, { action: 'check', experience: 'static-evidence' }]) {
+    expect(await execute(ctx, agent, 'security_help', args)).toMatchObject({ isError: true,
+      error: { info: { name: 'ToolArgsError', code: 'INVALID_ARGS' } } })
+  }
+})
+
 it('distinguishes a successful sampled command from complete coverage', async () => {
   const { agent, controller, model } = await load(false, 0, { analysisReviewSteps: 12 })
   await operator(controller, agent)({ kind: 'create', title: 'Measurements', objective: 'Compare rows', environmentIds: ['local'], maxAttempts: 1 })
@@ -4438,6 +4459,7 @@ it('validates typed checkpoints and preserves direction identity across updates'
   expect(rejection).toContain('observations[1] No citable result')
   expect(rejection).toContain('observations[2] No citable committed result')
   expect(rejection).toContain('Nothing was saved')
+  expect(rejection).toContain('Keep any valid correction and contradicts fields')
   expect(controller.checkpointId(agent.id)).toBe('')
   expect((await execute(ctx, agent, 'security_checkpoint', args, 'first-progress')).isError).toBe(false)
   const id = controller.checkpointId(agent.id)
@@ -4747,6 +4769,55 @@ it('accepts one explicit correction with a checkpoint and restores the revised i
   expect(amended.isError).toBe(false)
 })
 
+it('keeps an explicit counterexample through later saves, compaction and a new request', async () => {
+  const { ctx, agent, controller, model } = await load(false, 0, { skills: true, analysisRecallEntries: 0 })
+  await operator(controller, agent)({ kind: 'create', title: 'Catalogue', objective: 'Compare copies', environmentIds: ['local'], maxAttempts: 1 })
+  const note = { quote: 'Reprinted', wholeLine: true, scope: 'Copy A, imprint', unknown: 'First edition date',
+    contradicts: 'Copy A is a first printing' }
+  const entry = { phase: 'assessment', title: 'Edition', next: 'Review copy B', reason: 'Check the imprint',
+    summary: 'Printing history incomplete', findingIds: [], evidenceIds: [] }
+  const save = { name: 'security_checkpoint', args: { ...entry, observations: [note] } }
+  model.nativeCalls = [
+    readingTool(agent, 'Reprinted 2024'),
+    { name: 'security_checkpoint', args: { ...entry, observations: [note, { ...note, quote: 'absent' }] } },
+    save, save, { name: 'security_checkpoint', args: { ...entry, reason: 'New copy arrived', observations: [] } },
+  ]
+  ctx.on('agent/pre-step', ({ step }, next) => {
+    if (step === 6) compactReadings(agent, agent.session.snapshotEvents().find(event => event.type === 'assistant/message')!.seq)
+    return next()
+  })
+  agent.followup(webPrompt('Compare the copies.'))
+  await agent.whenIdle()
+  const errors = agent.session.snapshotEvents().filter(e => e.type === 'tool/result' && e.data.message.isError)
+  expect(errors, JSON.stringify(errors)).toHaveLength(1)
+  const view = controller.view(agent.id)
+  expect(view.revision).toBe(4)
+  const claims = view.records.filter(row => row.kind === 'judgment')
+  expect(claims).toHaveLength(1)
+  expect(claims[0]?.value).toMatchObject({ title: note.contradicts, status: 'active', comparison: {
+    outcome: 'contradicts', criterion: note.scope, result: 'Reprinted 2024' } })
+  const compacted = budgetNotices(agent).findLast(text => text.includes('Review original observations'))
+  agent.followup(webPrompt('Continue with copy B.'))
+  await agent.whenIdle()
+  const resumed = budgetNotices(agent).findLast(text => text.includes('Saved project data from earlier work'))
+  for (const notice of [compacted, resumed]) {
+    expect(notice).toContain('"contradictedClaim":"Copy A is a first printing"')
+    expect(notice).toContain('Reprinted 2024')
+    expect(notice).toContain('Copy A, imprint')
+    expect(notice).toContain('Review copy B')
+    expect(notice).not.toContain('checkpointNeedsReview')
+  }
+  expect(resumed).toContain('New copy arrived')
+  expect(compacted).not.toContain('New copy arrived')
+  await operator(controller, agent)({ kind: 'withdraw-judgment', id: claims[0]!.value.id, reason: 'Wrong copy selected' })
+  agent.followup(webPrompt('Reassess the catalogue.'))
+  await agent.whenIdle()
+  const corrected = budgetNotices(agent).findLast(text => text.includes('Saved project data from earlier work'))
+  expect(corrected).toContain('"state":"withdrawn"')
+  expect(corrected).toContain('Wrong copy selected')
+  expect(corrected).not.toMatch(/contradictedClaim|Reprinted 2024|Copy A is a first printing/u)
+})
+
 it('reviews a contradictory comparison on an existing source immediately and retires dependent claims', async () => {
   const { agent, controller, model } = await load(false, 0, { skills: true, analysisReviewSteps: 12 })
   await operator(controller, agent)({ kind: 'create', title: 'Catalogue', objective: 'Check the edition',
@@ -4785,7 +4856,8 @@ it('reviews a contradictory comparison on an existing source immediately and ret
   const handoff = budgetNotices(agent).findLast(text => text.includes('Saved project data from earlier work'))
   expect(handoff).toContain('Marked reprinted')
   expect(handoff).toContain('Reprint is dated')
-  expect(handoff).not.toContain(title)
+  expect(handoff).toContain('"contradictedClaim":"' + title + '"')
+  expect(handoff).not.toContain('"title":"' + title + '"')
   expect(handoff).not.toContain('Use latest index')
 })
 

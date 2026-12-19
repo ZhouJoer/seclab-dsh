@@ -464,6 +464,10 @@
                 "unknown": {
                   "type": "string",
                   "description": "What the observation leaves unresolved, up to 160 characters."
+                },
+                "contradicts": {
+                  "type": "string",
+                  "description": "When this quote directly contradicts a claim in this scope, name the claim here (up to 160 characters). Omit for failed attempts or uncertain results. Use correction to revise a saved assessment."
                 }
               },
               "required": [
@@ -833,13 +837,17 @@
     },
     {
       "name": "security_help",
-      "description": "Read the exact input schema of security_command. Set action to the needed command kind, such as import-source, check or finding, to receive only its fields. For complete-task and finding, evidenceIds reference saved security observations; citations can reference an existing native call with {kind:\"tool\",callId} or source lines with {kind:\"source\",path,startLine,endLine}. Add sessionId only for an accessible different session. Read the action schema before submitting; paths and call IDs are not evidenceIds. Omit action only when the full command catalog is needed.",
+      "description": "Read a security_command schema or one optional experience note. Set action to the needed command kind, such as import-source, check or finding, to receive only its fields. For complete-task and finding, evidenceIds reference saved security observations. Citations can reference an existing native call with {kind:\"tool\",callId} or source lines with {kind:\"source\",path,startLine,endLine}. Add sessionId only for an accessible different session. Read the action schema before submitting. Paths and call IDs are not evidenceIds.",
       "parameters": {
         "type": "object",
         "properties": {
           "action": {
             "type": "string",
-            "description": "Command action kind to inspect; omission returns the full command schema."
+            "description": "Command action kind to inspect. Omit both selectors for the full command schema."
+          },
+          "experience": {
+            "type": "string",
+            "description": "Read one optional method by the key from a reminder. Omit action."
           }
         }
       }
@@ -1815,6 +1823,10 @@
                   "unknown": {
                     "type": "string",
                     "description": "What the observation leaves unresolved, up to 160 characters."
+                  },
+                  "contradicts": {
+                    "type": "string",
+                    "description": "When this quote directly contradicts a claim in this scope, name the claim here (up to 160 characters). Omit for failed attempts or uncertain results. Use correction to revise a saved assessment."
                   }
                 },
                 "required": [
@@ -2340,13 +2352,17 @@
       },
       {
         "name": "security_help",
-        "description": "Read the exact input schema of security_command. Set action to the needed command kind, such as import-source, check or finding, to receive only its fields. For complete-task and finding, evidenceIds reference saved security observations; citations can reference an existing native call with {kind:\"tool\",callId} or source lines with {kind:\"source\",path,startLine,endLine}. Add sessionId only for an accessible different session. Read the action schema before submitting; paths and call IDs are not evidenceIds. Omit action only when the full command catalog is needed.",
+        "description": "Read a security_command schema or one optional experience note. Set action to the needed command kind, such as import-source, check or finding, to receive only its fields. For complete-task and finding, evidenceIds reference saved security observations. Citations can reference an existing native call with {kind:\"tool\",callId} or source lines with {kind:\"source\",path,startLine,endLine}. Add sessionId only for an accessible different session. Read the action schema before submitting. Paths and call IDs are not evidenceIds.",
         "parameters": {
           "type": "object",
           "properties": {
             "action": {
               "type": "string",
-              "description": "Command action kind to inspect; omission returns the full command schema."
+              "description": "Command action kind to inspect. Omit both selectors for the full command schema."
+            },
+            "experience": {
+              "type": "string",
+              "description": "Read one optional method by the key from a reminder. Omit action."
             }
           }
         }

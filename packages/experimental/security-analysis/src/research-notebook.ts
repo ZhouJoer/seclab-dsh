@@ -10,11 +10,17 @@ function excerptKey({ sessionId, resultSeq, quote }: Judgment['observations'][nu
   return JSON.stringify([sessionId, resultSeq, quote])
 }
 
-function firstQuote(note: Judgment['observations'][number] | undefined, quoted: Set<string>, contradicted: boolean) {
+function firstQuote(note: Judgment['observations'][number] | undefined, quoted: Set<string>) {
   if (!note) return
-  const { sessionId, resultSeq, quote } = note
+  const { sessionId, resultSeq } = note
   if (quoted.has(excerptKey(note))) return { sessionId, resultSeq }
-  return contradicted ? { sessionId, resultSeq, quote } : note
+  return note
+}
+
+function retiredReference({ id, replacedBy, reason, checkpoint, observations, evidenceIds }: Judgment) {
+  const first = observations[0]
+  return { id, replacedBy, reason, checkpoint, firstEvidenceId: evidenceIds[0],
+    source: first && { sessionId: first.sessionId, resultSeq: first.resultSeq } }
 }
 
 /** Keep references to current assessments, even when a later conclusion depends on an older one. */
@@ -27,19 +33,32 @@ function judgmentSummary({ judgments, sources, classifyEvidence }: Investigation
     groups.set(group, { count: (previous?.count ?? 0) + 1, example: row, prior })
   }
   return [...groups].map(([state, { count, example, prior }]) => {
-    const { id, title, comparison, observations, evidenceIds, replacedBy, reason } = example
-    if (example.status !== 'active') return { state, count, id, replacedBy, reason }
+    const { id, title, comparison, observations, evidenceIds } = example
+    if (example.status !== 'active') return { state, count, ...retiredReference(example),
+      others: prior.length ? prior.map(retiredReference) : undefined }
+    if (state === 'contradicts') {
+      const items = [example, ...prior.toReversed()].map((row) => {
+        const note = row.observations[0]
+        const { usable, inventoryOnly } = classifyEvidence(row.evidenceIds)
+        const repeated = note && note.quote === row.comparison?.result && quoted.has(excerptKey(note))
+        return { id: row.id, contradictedClaim: row.title, criterion: row.comparison?.criterion,
+          result: repeated ? undefined : row.comparison?.result, unknown: repeated || row.checkpoint ? undefined : note?.unknown,
+          source: note && { sessionId: note.sessionId, resultSeq: note.resultSeq },
+          firstEvidenceId: usable[0], inventoryOnly: inventoryOnly || undefined }
+      })
+      return { state, count, items }
+    }
     const { usable: cited, inventoryOnly } = classifyEvidence(evidenceIds)
     const first = observations[0]
     const others = prior.map(row => ({
-      id: row.id, title: state === 'contradicts' ? undefined : brief(row.title),
+      id: row.id, title: brief(row.title),
       evidenceId: row.evidenceIds.find(source => sources.has(source)),
       result: row.observations[0] && { sessionId: row.observations[0].sessionId, resultSeq: row.observations[0].resultSeq },
     }))
-    return { state, count, id, title: state === 'contradicts' ? undefined : title,
+    return { state, count, id, title,
       analystComparison: comparison, dependencies: example.dependsOn.length,
       dependsOn: example.dependsOn.length ? example.dependsOn.slice(0, checkpointObservationLimit) : undefined,
-      firstQuote: firstQuote(first, quoted, state === 'contradicts'),
+      firstQuote: firstQuote(first, quoted),
       firstEvidenceId: cited[0], evidenceCount: evidenceIds.length, completeEvidenceCount: cited.length,
       inventoryOnly: !first && inventoryOnly || undefined,
       others: others.length ? others : undefined }
@@ -130,10 +149,10 @@ function taskNotes(progress: InvestigationProgress, checkpointNeedsReview: boole
 
 function checkpointDirection({ current, savedOutcome, outdated }: InvestigationProgress) {
   if (!current || outdated) return
-  const { title, summary, next } = current
+  const { title, summary, next, reason } = current
   if (current.checkId) return { title }
   const delivered = savedOutcome?.checkpointId === current.id && savedOutcome.updatedAt >= current.updatedAt
-  return { title, next: delivered ? undefined : next, summary }
+  return { title, next: delivered ? undefined : next, summary, reason: reason || undefined }
 }
 
 function notebookPage(progress: InvestigationProgress) {
@@ -141,8 +160,9 @@ function notebookPage(progress: InvestigationProgress) {
   if (!current && !history?.observations.length && !judgments.length && !checks.length && !failures.length && !savedOutcome) return
   const { usable, reviewIds } = progress.classifyEvidence(current?.evidenceIds ?? [], current?.checkId)
   const limited = reviewIds.length > 0
-  const retiredNotes = retired.flatMap(row => row.observations)
-  const seen = new Set(retiredNotes.map(excerptKey))
+  // An independent comparison rejects a claim without invalidating the checkpoint that cited the observation.
+  const retiredNotes = retired.flatMap(row => row.status === 'active' && !row.checkpoint ? [] : row.observations)
+  const seen = new Set(retired.flatMap(row => row.observations.map(excerptKey)))
   const active = current?.observations?.filter(note => !retiredNotes.some(old =>
     old.scope === note.scope && old.unknown === note.unknown && excerptKey(old) === excerptKey(note))) ?? []
   for (const note of active) seen.add(excerptKey(note))
@@ -186,7 +206,7 @@ function fullNotes({ sections, limited }: NotebookPage, progress: InvestigationP
     + (archived ? 'Archived questions may have been resolved. ' : '')
     + (limited ? 'Some checkpoint evidence is incomplete or unavailable. It cannot establish absence or exhaustive coverage. ' : '')
     + (progress.judgments.length ? 'Inspect analyst assessments and dependencies with security_scope kind judgment. ' : '')
-    + (progress.retired.length ? 'Do not rely on contradicted, stale, withdrawn or superseded claims. Reassess dependent conclusions before reuse. ' : '')
+    + (progress.retired.length ? 'Do not rely on contradicted, stale, withdrawn or superseded claims. Before revisiting a contradiction, state which evidence, scope or assumption changed. Reassess dependent conclusions before reuse. ' : '')
     + JSON.stringify({ ...sections, checkpoint })
 }
 

@@ -37,6 +37,10 @@ const checkInput = checkSchema.omit({
 })
 const references = { evidenceIds: z.array(text).max(20).default([]), citations: z.array(citationSchema).max(20).optional() }
 const resultInput = taskOutcomeSchema.shape.results.element.extend(references)
+/** A checkpoint can record a separate analyst comparison against an exact excerpt. */
+export const checkpointNoteInput = checkpointObservationInput.extend({
+  contradicts: text.max(160).optional().describe('One claim directly contradicted by this quote within its stated scope. Omit when inconclusive.'),
+})
 const actions = z.discriminatedUnion('kind', [
   z
     .object({
@@ -66,7 +70,7 @@ const actions = z.discriminatedUnion('kind', [
     title: text.max(100), reason: z.string().max(300), summary: z.string().max(300), next: z.string().max(300),
     correction: z.union([z.object({ judgmentId: text }).strict(),
       z.object({ checkpointId: text, updatedAt: z.number().int().nonnegative() }).strict()]).optional(),
-    observations: z.array(checkpointObservationInput).max(checkpointObservationLimit).optional(),
+    observations: z.array(checkpointNoteInput).max(checkpointObservationLimit).optional(),
     evidenceIds: z.array(text), findingIds: z.array(text),
   }).strict(),
   z.object({ kind: z.literal('import'), path: text.describe('Absolute file in task workspace or import roots; returns a file asset.'), label: text }).strict(),

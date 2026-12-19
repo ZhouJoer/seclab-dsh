@@ -10,8 +10,8 @@ import assert from 'node:assert/strict'
 import { z } from 'zod'
 import { CheckpointQuoteError, type CitationRequest, type ResolvedCitation } from '../citations.ts'
 import type { Citation } from './model.ts'
-import { commandSchema, externalTargetInput, type SecurityCommand } from './commands.ts'
-import { correctCheckpoint, reviseJudgments, staleCheckpointJudgments } from './judgments.ts'
+import { checkpointNoteInput, commandSchema, externalTargetInput, type SecurityCommand } from './commands.ts'
+import { checkpointJudgments, reviseJudgments, staleCheckpointJudgments } from './judgments.ts'
 import { createRequirements, assertCoverage, handoff, validateSupport } from './acceptance.ts'
 import { dependentIds } from './dependencies.ts'
 import { moduleSelectionSchema, moduleAllowsOperation } from '../analysis-modules.ts'
@@ -20,7 +20,6 @@ import { taskContextSchema, resolveTaskContext, type TaskContext } from '../task
 import {
   engagementSchema,
   checkpointSchema,
-  checkpointObservationInput,
   checkpointObservationLimit,
   assetSchema,
   fileAssetSchema,
@@ -91,7 +90,7 @@ function checkpointProblem(input: unknown, issue: z.core.$ZodIssue): string {
 }
 
 function invalidCheckpoint(problems: string[]) {
-  return new HarnessError(['Nothing was saved. Correct these checkpoint fields and retry.', ...problems].join('\n'), 'INVALID_CHECKPOINT')
+  return new HarnessError(['Nothing was saved. Fix the listed fields and resubmit the full checkpoint. Keep any valid correction and contradicts fields.', ...problems].join('\n'), 'INVALID_CHECKPOINT')
 }
 /** Objectives that promise weakness discovery; completion advisories cite findings for them. */
 const vulnerabilityObjective = /漏洞|vulnerabilit|weakness|cve|exploit/iu
@@ -969,7 +968,7 @@ export class SecurityController {
     return this.withArtifactWrite(() => this.commandImpl(sessionId, input, operator, signal, onStopped, defaultTaskContext))
   }
   private async checkpointNotes(sessionId: string, projectId: string,
-    notes: readonly (z.infer<typeof checkpointObservationInput> | undefined)[], signal: AbortSignal) {
+    notes: readonly (z.infer<typeof checkpointNoteInput> | undefined)[], signal: AbortSignal) {
     const observations: z.infer<typeof checkpointSchema>['observations'] = []
     const problems: string[] = []
     for (const [index, note] of notes.entries()) {
@@ -979,7 +978,7 @@ export class SecurityController {
       let resolved: ResolvedCitation
       try {
         resolved = await this.readCitation(sessionId, { kind: 'checkpoint-quote', projectId,
-          callId: note.callId, quote: note.quote, wholeLine: note.wholeLine }, signal)
+          callId: note.callId, quote: note.quote, wholeLine: note.wholeLine, ...(note.contradicts && { requireSuccess: true }) }, signal)
       } catch (error) {
         signal.throwIfAborted()
         if (!(error instanceof CheckpointQuoteError)) throw error
@@ -988,6 +987,11 @@ export class SecurityController {
       }
       signal.throwIfAborted()
       const { callId, resultSeq, checkpointQuote } = resolved
+      const run = note.contradicts && this.activity?.invocation(sessionId, callId)
+      if (run && (run.projectId !== projectId || run.status !== 'completed' || run.incomplete)) {
+        problems.push(`action.observations[${index}] Incomplete or unsuccessful result. Omit contradicts and describe the limitation in unknown.`)
+        continue
+      }
       assert(checkpointQuote !== undefined, 'Checkpoint citation must return its original excerpt')
       observations.push({ callId, quote: checkpointQuote, scope: note.scope, unknown: note.unknown,
         sessionId: brandString<SessionId>(sessionId), resultSeq })
@@ -1003,7 +1007,7 @@ export class SecurityController {
     const binding = this.binding(sessionId)
     if (this.readCitation && Array.isArray(notes) && notes.length <= checkpointObservationLimit && binding?.role === 'coordinator'
       && !this.project(this.journal.view(), binding.engagementId).stopped) {
-      const valid = notes.map(note => checkpointObservationInput.safeParse(note).data)
+      const valid = notes.map(note => checkpointNoteInput.safeParse(note).data)
       const checked = await this.checkpointNotes(sessionId, binding.engagementId, valid, signal)
       problems.push(...checked.problems)
     }
@@ -1147,8 +1151,7 @@ export class SecurityController {
             })
             written.checkpoint = checkpoint
             written.after = current?.activityCursor ?? 0
-            return [{ kind: 'checkpoint', value: checkpoint },
-              ...(correction ? correctCheckpoint(view.records, checkpoint, correction) : [])]
+            return [{ kind: 'checkpoint', value: checkpoint }, ...checkpointJudgments(view.records, checkpoint, action)]
           }
           case 'web-target': {
             const environment = this.environment(project.id, action.environmentId)

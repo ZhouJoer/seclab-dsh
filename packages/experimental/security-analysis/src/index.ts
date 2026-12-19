@@ -50,7 +50,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { isAbsolute, join } from 'node:path'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { defineTool, type ToolStep } from '@deepseek-ai/dsh-tools'
+import { defineTool, ToolArgsError, type ToolStep } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import { PERSONA_PREFIX_SECTION, PERSONA_SUFFIX_SECTION } from '@deepseek-ai/dsh-system-prompt'
@@ -59,6 +59,7 @@ import type { SessionObservation } from '@deepseek-ai/dsh-session-query'
 import { analysisCallPage, analysisLog } from './analysis-log.ts'
 import { isSecurityBrowserTool } from './browser-tools.ts'
 import { installAnalysisBudget, type AnalysisPhase } from './analysis-budget.ts'
+import { ExperienceLibrary } from './experience.ts'
 export type { AnalysisPhase } from './analysis-budget.ts'
 import { closingBrief } from './turn-brief.ts'
 import { installNativeAnalysis } from './native-analysis.ts'
@@ -429,6 +430,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
       scope.effect(() => scope.sessionController.registerReuseGuard(id => this.controller !== undefined && !this.journal?.view().records.some(item => item.kind === 'binding' && item.value.sessionId === id)))
     })
     config = this.config = resolveEnvironmentConfiguration(config)
+    const experience = new ExperienceLibrary(config.modelResultBytes)
     ctx.jobs.attachController('security-analysis')
     if (config.toolCatalogPath && !isAbsolute(config.toolCatalogPath)) throw new Error('toolCatalogPath must be absolute')
     this.catalog = new ToolCatalog(config.toolCatalogPath)
@@ -745,6 +747,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
               wholeLine: { type: 'boolean', description: 'Save the full line containing quote. The line must be unique and at most 240 characters.' },
               scope: { type: 'string', required: true, description: 'What was actually inspected, up to 160 characters.' },
               unknown: { type: 'string', required: true, description: 'What the observation leaves unresolved, up to 160 characters.' },
+              contradicts: { type: 'string', description: 'When this quote directly contradicts a claim in this scope, name the claim here (up to 160 characters). Omit for failed attempts or uncertain results. Use correction to revise a saved assessment.' },
             }, additionalProperties: false } },
           evidenceIds: { type: 'array', items: { type: 'string' }, required: true, description: 'Saved evidence IDs; use [] when none. Paths and tool call IDs are not evidence IDs.' },
           findingIds: { type: 'array', items: { type: 'string' }, required: true, description: 'Saved finding IDs; use [] when none.' },
@@ -1163,12 +1166,19 @@ export default class SecurityWorkbench extends TypertRemoteService {
     ctx.tools.register(
       defineTool({
         name: 'security_help',
-        description: 'Read the exact input schema of security_command. Set action to the needed command kind, such as import-source, check or finding, to receive only its fields. For complete-task and finding, evidenceIds reference saved security observations; citations can reference an existing native call with {kind:"tool",callId} or source lines with {kind:"source",path,startLine,endLine}. Add sessionId only for an accessible different session. Read the action schema before submitting; paths and call IDs are not evidenceIds. Omit action only when the full command catalog is needed.',
+        description: 'Read a security_command schema or one optional experience note. Set action to the needed command kind, such as import-source, check or finding, to receive only its fields. For complete-task and finding, evidenceIds reference saved security observations. Citations can reference an existing native call with {kind:"tool",callId} or source lines with {kind:"source",path,startLine,endLine}. Add sessionId only for an accessible different session. Read the action schema before submitting. Paths and call IDs are not evidenceIds.',
         parameters: {
-          action: { type: 'string', description: 'Command action kind to inspect; omission returns the full command schema.' },
+          action: { type: 'string', description: 'Command action kind to inspect. Omit both selectors for the full command schema.' },
+          experience: { type: 'string', description: 'Read one optional method by the key from a reminder. Omit action.' },
         },
         output,
         execute: (args) => {
+          if (args.experience !== undefined) {
+            if (args.action !== undefined) throw new ToolArgsError(['Choose either action or experience.'])
+            const detail = experience.read(args.experience)
+            if (!detail) throw new ToolArgsError(['Use the exact experience key from the reminder.'])
+            return Promise.resolve(json(detail))
+          }
           if (args.action === 'review') return Promise.resolve(json({ note: 'Finding reviews use the dedicated security_review tool, not a security_command action. When your task data names the finding with its hash, use that identity directly; otherwise read the finding ID and its current hash with security_scope kind finding. Verify the cited source lines with the native read tool, then persist security_review with findingId, basis (static or runtime), verdict (confirmed, refuted or inconclusive), supporting and opposing evidence IDs, explanation and uncertainty; omit findingHash only when the task data carries the bound hash.' }))
           if (args.action === undefined) return Promise.resolve(json(z.toJSONSchema(commandSchema, { io: 'input', reused: 'ref' })))
           const action = commandSchema.shape.action.options.find(option => option.shape.kind.value === args.action)
@@ -1328,7 +1338,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
       await controller.admitTask(exec.agent.id, `task-intake:${exec.agent.id}:${candidate.message.id}`, candidate.action, exec.signal)
       return next()
     })
-    this.analysisBudget = installAnalysisBudget(ctx, config, () => this.controller)
+    this.analysisBudget = installAnalysisBudget(ctx, config, () => this.controller, experience)
 
     ctx.systemPrompt.context({ name: 'security:research-progress', order: ctx.systemPrompt.getContextOrder('SANDBOX_POLICY'),
       interpolate: false, text: ({ agent }) => agent ? this.progressDue(agent) : '',

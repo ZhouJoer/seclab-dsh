@@ -1,12 +1,13 @@
 /** Project-local revisions of analyst interpretations and their explicit dependencies. @module */
 import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import type { SecurityCommand } from './commands.ts'
 import { dependentIds } from './dependencies.ts'
 import { judgmentSchema, type Judgment, type SecurityCheckpoint, type SecurityRecord } from './model.ts'
 
 type Change = Extract<SecurityCommand['action'], { kind: 'judge' | 'withdraw-judgment' }>
-type Correction = NonNullable<Extract<SecurityCommand['action'], { kind: 'checkpoint' }>['correction']>
+type Save = Extract<SecurityCommand['action'], { kind: 'checkpoint' }>
 
 function invalid(message: string): never {
   throw new HarnessError(message, 'INVALID_JUDGMENT')
@@ -44,13 +45,31 @@ export function staleCheckpointJudgments(records: readonly SecurityRecord[], pro
   return staleVersions(active, roots)
 }
 
-/** Supersede the specified interpretation in the same commit as the revised checkpoint.
+/** Commit explicit corrections and independently cited counterexamples with the checkpoint.
  * @param records - committed project data before this save.
  * @param checkpoint - new checkpoint with its resolved citations.
- * @param correction - prior judgment or exact version of a checkpoint summary.
- * @returns changed judgments, including stale dependents and the untested replacement.
+ * @param action - only newly supplied excerpts can record a contradiction.
+ * @returns Changed judgments. A counterexample targets its named claim, never the new checkpoint summary.
  */
-export function correctCheckpoint(records: SecurityRecord[], checkpoint: SecurityCheckpoint, correction: Correction): SecurityRecord[] {
+export function checkpointJudgments(records: SecurityRecord[], checkpoint: SecurityCheckpoint, action: Save): SecurityRecord[] {
+  const changes = action.correction ? correctCheckpoint(records, checkpoint, action.correction) : []
+  for (const [index, note] of (action.observations ?? []).entries()) {
+    const title = note.contradicts
+    if (!title) continue
+    const observation = checkpoint.observations?.[index]
+    if (!observation) invalid('A contradiction requires a resolved checkpoint quote.')
+    const matches = (row: SecurityRecord) => row.kind === 'judgment' && row.value.engagementId === checkpoint.engagementId
+      && row.value.status === 'active' && row.value.comparison?.outcome === 'contradicts' && row.value.title === title
+      && row.value.observations.some(source => isDeepStrictEqual(source, observation))
+    if (records.some(matches) || changes.some(matches)) continue
+    changes.push(...reviseJudgments(records, checkpoint.engagementId, { kind: 'judge', title,
+      comparison: { criterion: observation.scope, result: observation.quote, outcome: 'contradicts' } },
+    { observations: [observation], evidenceIds: [] }))
+  }
+  return changes
+}
+
+function correctCheckpoint(records: SecurityRecord[], checkpoint: SecurityCheckpoint, correction: NonNullable<Save['correction']>): SecurityRecord[] {
   if (!checkpoint.reason.trim() || !checkpoint.summary.trim()) invalid('Supply the conflict in reason and the revised interpretation or uncertainty in summary.')
   let replaces: string
   if ('judgmentId' in correction) replaces = correction.judgmentId

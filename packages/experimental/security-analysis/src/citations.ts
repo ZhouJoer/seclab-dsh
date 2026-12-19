@@ -5,7 +5,15 @@ import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import { checkpointQuoteLimit, type Citation } from './workbench/model.ts'
 import { analysisLog, checkpointSources } from './analysis-log.ts'
 
-type CheckpointQuote = { kind: 'checkpoint-quote'; projectId: string; callId?: string | undefined; quote: string; wholeLine?: boolean | undefined }
+type CheckpointQuote = {
+  kind: 'checkpoint-quote'
+  projectId: string
+  callId?: string | undefined
+  quote: string
+  wholeLine?: boolean | undefined
+  requireSuccess?: boolean
+}
+
 /** Host requests for an observed source window, tool interaction or project-scoped checkpoint excerpt. */
 export type CitationRequest = Citation | CheckpointQuote
 
@@ -55,6 +63,8 @@ function checkpointResult(events: readonly SessionEvent[], inherited: number, re
 
 function resolveCheckpointQuote(events: readonly SessionEvent[], inherited: number, reference: CheckpointQuote): ResolvedCitation {
   const result = checkpointResult(events, inherited, reference)
+  if (reference.requireSuccess && result.data.message.isError)
+    throw new CheckpointQuoteError('A failed tool call cannot support contradicts. Keep the limitation in unknown.')
   const text = result.data.message.content.flatMap(part => part.type === 'text' ? [part.text] : [])
   let quote = reference.quote
   if (reference.wholeLine) {

@@ -1,0 +1,9 @@
+{
+  "when": { "signals": ["sampled"] },
+  "summary": "The command selected a limited output window. A successful exit confirms only that the command ran. Check the scope before treating an unseen item as absent.",
+  "conditions": "A claim about the whole population rests on selected rows.",
+  "actions": [
+    "State which rows were visible and how they were selected. Limit the conclusion to them unless another source establishes coverage."
+  ],
+  "pitfalls": ["Two excerpts from the same sample do not provide independent confirmation."]
+}

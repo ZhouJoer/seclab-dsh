@@ -5,6 +5,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { EngagementId } from './workbench/model.ts'
 import { ProjectReview } from './analysis-review.ts'
+import type { ExperienceLibrary } from './experience.ts'
 import { measurementReminder, registerMeasurementRecall } from './measurement-recall.ts'
 import { differingRows } from './measurement-review.ts'
 import { z } from 'zod'
@@ -46,8 +47,7 @@ interface TurnBudget {
   failedBatches: number
   shellFailures?: { count: number; recovery: string; notified: boolean }
   differingRows?: [number, number]
-  partialResult?: 'pending' | 'notified'
-  sampledResult?: 'pending' | 'notified'
+  experience: ReturnType<ExperienceLibrary['forRequest']>
   counterevidence?: boolean
   missedEdit?: { path: string; count: number }
   rejected?: { fingerprint: string; count: number }
@@ -79,7 +79,8 @@ const savedPremise = z.object({ status: z.literal('saved') })
 const contradictedPremise = z.object({ status: z.literal('contradicted') })
 const contradictedJudgment = z.object({ action: z.object({ kind: z.literal('judge'),
   comparison: z.object({ outcome: z.literal('contradicts') }) }) })
-const incompleteEvidence = z.object({ evidenceId: z.string(), incomplete: z.literal(true) })
+const observation = z.object({ evidenceId: z.string(), operation: z.string().optional(),
+  incomplete: z.boolean().optional(), status: z.string().optional() })
 const foregroundShell = z.object({ kind: z.literal('foreground'), exitCode: z.number().nullable(),
   signal: z.string().nullable(), timedOut: z.boolean(), aborted: z.boolean(),
   stdout: z.object({ text: z.string(), truncated: z.boolean() }).optional() })
@@ -97,14 +98,8 @@ function resultReviews(state: TurnBudget): string[] {
     notices.push('A recorded check contradicts a premise. Withdraw dependent conclusions before proceeding. Keep independent results. If an earlier claim was saved, cite the conflict and set replaces on the revised judgment or correction on the new checkpoint.')
     delete state.counterevidence
   }
-  if (state.sampledResult === 'pending') {
-    notices.push('The command selected a limited output window. A successful exit confirms only that the command ran. Compare the items actually shown with the claimed scope. Check saved output before treating an unseen item as absent.')
-    state.sampledResult = 'notified'
-  }
-  if (state.partialResult === 'pending') {
-    notices.push('The result is incomplete. Limit claims to what was observed. Missing items cannot rule out alternatives or establish exhaustive coverage.')
-    state.partialResult = 'notified'
-  }
+  const hint = state.experience.take(state.closing)
+  if (hint) notices.push(hint)
   return notices
 }
 
@@ -145,10 +140,11 @@ function allowsClosingCall(name: string, args: unknown): boolean {
  * @param ctx - security plugin context owning the listeners and tool guard.
  * @param config - resolved exploration limit and cache accounting policy.
  * @param getController Current owner of project permissions, journal reads and activity.
+ * @param experience Reviewed methods available to this workbench.
  * @returns Phase and delivery controls, with recovery installed after the task and method contexts.
  */
 export function installAnalysisBudget(ctx: Context, config: BudgetConfig,
-  getController: () => SecurityController | undefined): AnalysisBudget {
+  getController: () => SecurityController | undefined, experience: ExperienceLibrary): AnalysisBudget {
   const roleOf = (id: SessionId) => getController()?.binding(id)?.role
   const turns = new Map<SessionId, TurnBudget>()
   const toolRestrictions = new Map<Agent, () => void>()
@@ -187,7 +183,7 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig,
   function stateFor(id: SessionId): TurnBudget {
     let state = turns.get(id)
     if (!state) {
-      state = { used: 0, closing: false, steps: 0, stepsSinceReview: 0, failedBatches: 0,
+      state = { used: 0, closing: false, steps: 0, stepsSinceReview: 0, failedBatches: 0, experience: experience.forRequest(),
         collectedJobs: new Set(), cleanupReads: new Set(), cleanupKills: new Set() }
       turns.set(id, state)
     }
@@ -292,18 +288,27 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig,
         else {
           delete state.shellFailures
           const { stdout } = shell.data
-          if (stdout && !stdout.truncated && selectsWindow(exec.arguments)) state.sampledResult ??= 'pending'
-          if (stdout?.truncated) state.partialResult ??= 'pending'
-          else if (stdout && !state.differingRows) {
-            const rows = differingRows(stdout.text)
-            if (rows) state.differingRows = rows
+          if (stdout?.truncated) state.experience.observe({ signal: 'incomplete' })
+          else if (stdout) {
+            if (selectsWindow(exec.arguments)) state.experience.observe({ signal: 'sampled' })
+            state.experience.observe({ text: stdout.text })
+            if (!state.differingRows) {
+              const rows = differingRows(stdout.text)
+              if (rows) state.differingRows = rows
+            }
           }
         }
       }
     }
     if (exec.agent && !result.isError && roleOf(exec.agent.id) === 'coordinator') {
-      if (result.value && typeof result.value === 'object' && 'evidenceId' in result.value && incompleteEvidence.safeParse(result.value).success)
-        stateFor(exec.agent.id).partialResult ??= 'pending'
+      const hints = stateFor(exec.agent.id).experience
+      const record = result.value && typeof result.value === 'object' && 'evidenceId' in result.value
+        ? observation.safeParse(result.value).data : undefined
+      if (record?.incomplete || record?.status === 'incomplete') hints.observe({ signal: 'incomplete' })
+      else if (record?.operation) hints.observe({ operation: record.operation.slice(record.operation.lastIndexOf('.') + 1) })
+      else if (exec.name === 'read') {
+        for (const block of result.content) if (block.type === 'text') hints.observe({ text: block.text })
+      }
       if ((exec.name === 'security_command' && contradictedJudgment.safeParse(exec.arguments).success)
         || (exec.name === 'premise_check' && contradictedPremise.safeParse(result.value).success))
         stateFor(exec.agent.id).counterevidence = true

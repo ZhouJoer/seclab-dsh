@@ -100,7 +100,27 @@ it('retains competing hypotheses and the comparison that contradicts a retired c
   expect(text).toContain('"state":"contradicts"')
   expect(text).toContain('Two distinct dates')
   expect(text).toContain('"firstEvidenceId":"date"')
-  expect(text).not.toMatch(/Hypothesis obsolete|Hypothesis counter/u)
+  expect(text).toContain('"contradictedClaim":"Hypothesis counter"')
+  expect(text).not.toMatch(/Hypothesis obsolete|"title":"Hypothesis counter"/u)
+})
+
+it('keeps recent counterexamples scoped without invalidating an independently updated checkpoint', () => {
+  const observation = { sessionId: 'reader', resultSeq: 3, callId: 'label', quote: 'Second printing',
+    scope: 'Copy B', unknown: 'Edition' }
+  const records = Array.from({ length: 6 }, (_, i) => judgment('date-' + String(i), { observations: [observation],
+    comparison: { criterion: observation.scope, outcome: 'contradicts', result: observation.quote } }))
+  const page = recordSchema.parse({ kind: 'checkpoint', value: {
+    id: 'label', engagementId: 'catalogue', title: 'Imprint', phase: 'assessment', reason: 'Another copy',
+    summary: 'Undated', next: 'Check the cover', observations: [observation], evidenceIds: [], findings: [], createdAt: 1, updatedAt: 2,
+  } })
+  const text = notebook([...records, page])
+  expect(text).toContain('"state":"contradicts","count":6')
+  expect(text.match(/"contradictedClaim"/gu)).toHaveLength(4)
+  expect(text.match(/Second printing/gu)).toHaveLength(1)
+  expect(text).toContain('Hypothesis date-2')
+  expect(text).toContain('Hypothesis date-5')
+  expect(text).not.toMatch(/date-1|checkpointNeedsReview/u)
+  expect(text).toContain('Check the cover')
 })
 
 it('limits each selection and makes omissions visible without breaking Unicode characters', () => {

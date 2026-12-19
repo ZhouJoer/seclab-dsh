@@ -115,6 +115,7 @@
     "resources/**/*.py",
     "resources/kali-debug.Dockerfile",
     "resources/skills/*.md",
+    "resources/experience/*.json",
     "resources/prompts/unsealed.md",
     "resources/**/*.js",
     "resources/cve-cases/*.json",

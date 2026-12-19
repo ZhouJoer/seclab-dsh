@@ -1,0 +1,9 @@
+{
+  "when": { "signals": ["incomplete"] },
+  "summary": "The result is incomplete. Limit claims to what was observed. Missing items cannot rule out alternatives or establish exhaustive coverage.",
+  "conditions": "A result was cut short or the producer reported incomplete coverage.",
+  "actions": [
+    "Preserve directly observed facts and record the missing portion as unknown. Revisit any exclusions that depended on completeness."
+  ],
+  "pitfalls": ["Successful execution and complete output are separate facts."]
+}

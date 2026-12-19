@@ -1,0 +1,15 @@
+{
+  "when": {
+    "operations": ["decompile", "disassemble", "callgraph", "instructions"],
+    "linePrefixes": [".assembly extern ", "[assembly: ", "TargetFrameworkAttribute", "Disassembly of section ", "Constant pool:", "Compiled from \"", "; ModuleID = "]
+  },
+  "summary": "Static code describes a build. It cannot establish which implementation ran. Loading, dispatch, instrumentation and JIT recompilation can change what executes.",
+  "conditions": "A claim about observed behavior relies on metadata, a listing or a reconstructed call graph.",
+  "actions": [
+    "Separate what the artifact contains from what was observed for a specific build, input and environment.",
+    "If they disagree, retain both observations with their sources. Leave the cause unresolved until the evidence distinguishes it."
+  ],
+  "pitfalls": [
+    "A decompiler can omit runtime substitutions. A different code address alone does not establish a hook. Normal tiered compilation can also change code versions."
+  ]
+}

@@ -35,6 +35,15 @@ it('binds a checkpoint excerpt to the public output of one local call in the rec
   expect(() => resolveCitation(events, 3, cwd, note)).toThrow('committed result')
 })
 
+it('keeps a failed read as a limitation but rejects it as a counterexample', () => {
+  const [call, result] = read('missing', 1, 'Cannot read')
+  const failure = { ...result, data: { ...result.data, message: { ...result.data.message, isError: true } } }
+  const reference = { kind: 'checkpoint-quote' as const, projectId: 'one', quote: 'Cannot read' }
+  const events = [project(0, 'one'), call, failure]
+  expect(resolveCitation(events, 0, cwd, reference).checkpointQuote).toBe(reference.quote)
+  expect(() => resolveCitation(events, 0, cwd, { ...reference, requireSuccess: true })).toThrow(CheckpointQuoteError)
+})
+
 it('selects an original result in the bound project with a unique literal and preserves the entire requested line', () => {
   const events = [project(0, 'other'), ...read('foreign', 1, 'entries=5'),
     project(3, 'one'), ...read('list', 4, 'header\r\n  entries=5, nested=2  \r\nend')]
