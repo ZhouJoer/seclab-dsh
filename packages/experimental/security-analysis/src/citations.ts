@@ -58,7 +58,7 @@ function checkpointResult(events: readonly SessionEvent[], inherited: number, re
   if (reference.callId !== undefined) {
     throw new CheckpointQuoteError('No citable committed result for this callId with a complete recording and binding to this project. Omit callId to locate the exact excerpt.')
   }
-  throw new CheckpointQuoteError('No citable result in this project and Session contains that exact excerpt. Use a shorter literal from a single visible result.')
+  throw new CheckpointQuoteError('No citable result in this project and Session contains that exact excerpt. Read the exact result with security_evidence and retry with a literal excerpt, or omit observations and retain the evidenceId in the checkpoint summary.')
 }
 
 function resolveCheckpointQuote(events: readonly SessionEvent[], inherited: number, reference: CheckpointQuote): ResolvedCitation {

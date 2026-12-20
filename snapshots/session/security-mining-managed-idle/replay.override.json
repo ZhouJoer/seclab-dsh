@@ -21,7 +21,7 @@
     "kind": "chunks",
     "chunks": [
       { "type": "block-start", "index": 0, "blockType": "tool-call" },
-      { "type": "block-end", "index": 0, "block": { "type": "tool-call", "id": "register-cppcheck", "name": "security_mining_process", "arguments": "{\"action\":{\"kind\":\"register-analyzer\",\"stageCheckId\":\"00000000-0000-4000-9000-000000001004\",\"tool\":\"cppcheck\",\"configuration\":\"Project include paths and preprocessor definitions\"}}" } },
+      { "type": "block-end", "index": 0, "block": { "type": "tool-call", "id": "register-cppcheck", "name": "security_mining_process", "arguments": "{\"action\":{\"kind\":\"register-analyzer\",\"checkId\":\"00000000-0000-4000-9000-000000001004\",\"tool\":\"cppcheck\",\"configuration\":\"Project include paths and preprocessor definitions\"}}" } },
       { "type": "usage", "usage": { "inputTokens": 3, "outputTokens": 3 } },
       { "type": "finish", "reason": { "kind": "tool-calls" } }
     ]

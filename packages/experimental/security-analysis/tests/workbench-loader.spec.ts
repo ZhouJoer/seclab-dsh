@@ -2682,6 +2682,13 @@ else if (args.includes('--output')) {
     const planSchema: unknown = JSON.parse(plan.content.filter(block => block.type === 'text').map(block => block.text).join(''))
     expect(planSchema).toHaveProperty('properties.action.properties.kind.const', 'plan')
     expect(planSchema).toHaveProperty('$defs')
+    const registerAnalyzer = await execute(ctx, agent, 'security_help', { action: 'register-analyzer' })
+    expect(registerAnalyzer.isError, JSON.stringify(registerAnalyzer)).toBe(false)
+    const miningSchema: unknown = JSON.parse(registerAnalyzer.content.filter(block => block.type === 'text')
+      .map(block => block.text).join(''))
+    expect(miningSchema).toHaveProperty('properties.action.properties.kind.const', 'register-analyzer')
+    expect(miningSchema).toHaveProperty('properties.action.properties.checkId.type', 'string')
+    expect(miningSchema).not.toHaveProperty('properties.action.properties.stageCheckId')
     const full = await execute(ctx, agent, 'security_help')
     expect(full.isError, JSON.stringify(full)).toBe(false)
     const fullSchema: unknown = JSON.parse(full.content.filter(block => block.type === 'text').map(block => block.text).join(''))
@@ -2689,7 +2696,7 @@ else if (args.includes('--output')) {
     expect(fullSchema).toHaveProperty('$defs')
     const unknown = await execute(ctx, agent, 'security_help', { action: 'not-a-command' })
     expect(unknown.isError).toBe(true)
-    expect(JSON.stringify(unknown)).toContain('Unknown security command action: not-a-command')
+    expect(JSON.stringify(unknown)).toContain('Unknown security command or mining-process action: not-a-command')
     // Finding reviews live on the dedicated security_review tool; asking for the command namespace gets guidance.
     const review = await execute(ctx, agent, 'security_help', { action: 'review' })
     expect(review.isError).toBe(false)
@@ -2845,7 +2852,7 @@ else if (args.includes('--output')) {
         languageFamilies: { items: { enum: ['c-cpp', 'jvm', 'javascript', 'go', 'python', 'other'] } },
         items: { items: { properties: { category: { enum: ['general', 'public-api-boundary'] } } } },
         analyzerEvidenceIds: { items: { type: 'string' } },
-      } } } })
+      }, required: ['kind', 'checkId'] } } })
     expect(ctx.tools.get('security_plan_mining', agent)?.parameters).not.toHaveProperty('properties.sourceDir')
     expect(ctx.tools.get('security_execute', agent)?.parameters).toEqual({ type: 'object',
       required: ['planId'], properties: { planId: { type: 'string' } } })
@@ -2885,7 +2892,7 @@ else if (args.includes('--output')) {
       && item.value.mining?.kind === 'stage' && item.value.mining.stage === 'environment')
     if (environmentStage?.kind !== 'check') throw new Error('Missing mining environment stage')
     await controller.updateMiningProcess(agent.id, 'register-cppcheck-fixture', { kind: 'register-analyzer',
-      stageCheckId: environmentStage.value.id, tool: 'cppcheck', configuration: 'Fixture include paths' },
+      checkId: environmentStage.value.id, tool: 'cppcheck', configuration: 'Fixture include paths' },
     new AbortController().signal)
     const analyzer = controller.view(agent.id).records.find(item => item.kind === 'check'
       && item.value.mining?.kind === 'analyzer' && item.value.mining.tool === 'cppcheck')
@@ -2896,6 +2903,16 @@ else if (args.includes('--output')) {
         '--enable=warning,portability', '--inline-suppr', '--xml', '--xml-version=2', '{sourceDir}/src',
       ] }] }, 'call-plan-cppcheck')
     expect(cppcheck.isError, JSON.stringify(cppcheck)).toBe(false)
+    const planCountBeforeInvalid = controller.view(agent.id).records.filter(item => item.kind === 'plan').length
+    const invalidCppcheck = await execute(ctx, agent, 'security_plan_mining', { checkId: analyzer.value.id,
+      hypothesis: 'Cppcheck excludes generated sources', expectedObservation: 'Cppcheck report', cleanup: 'Build root only',
+      durationMs: 1000, kind: 'build', buildTag: 'fixture-cppcheck-invalid', steps: [{ tool: 'cppcheck', args: [
+        '--enable=warning', '--xml', '--xml-version=2', '--exclude={sourceDir}/third_party', '{sourceDir}/src',
+      ] }] }, 'call-plan-cppcheck-invalid')
+    expect(invalidCppcheck.isError).toBe(true)
+    expect(JSON.stringify(invalidCppcheck)).toContain('Cppcheck does not support --exclude')
+    expect(JSON.stringify(invalidCppcheck)).toContain('-iPATH')
+    expect(controller.view(agent.id).records.filter(item => item.kind === 'plan')).toHaveLength(planCountBeforeInvalid)
     const cppcheckPlan = controller.view(agent.id).records.filter(item => item.kind === 'plan').at(-1)
     expect(cppcheckPlan?.kind === 'plan' ? cppcheckPlan.value : null).toMatchObject({ status: 'pending',
       operation: { approvalUse: 'single-execution', provider: 'mining', operation: 'build', parameters: {
@@ -4562,6 +4579,8 @@ it('validates typed checkpoints and preserves direction identity across updates'
   expect(rejection).toContain('next has 302 characters. Maximum 300')
   expect(rejection).toContain('observations[0].scope has 161 characters. Maximum 160')
   expect(rejection).toContain('observations[1] No citable result')
+  expect(rejection).toContain('Read the exact result with security_evidence')
+  expect(rejection).toContain('omit observations and retain the evidenceId')
   expect(rejection).toContain('observations[2] No citable committed result')
   expect(rejection).toContain('Nothing was saved')
   expect(rejection).toContain('Keep any valid correction and contradicts fields')

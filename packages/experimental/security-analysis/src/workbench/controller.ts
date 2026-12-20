@@ -100,6 +100,23 @@ function invalidCheckpoint(problems: string[]) {
 /** Objectives that promise weakness discovery; completion advisories cite findings for them. */
 const vulnerabilityObjective = /漏洞|vulnerabilit|weakness|cve|exploit/iu
 const cppcheckConfigurationIssue = /preprocessorErrorDirective|missingInclude|syntaxError|noValidConfiguration|tooManyConfigs/iu
+
+/** Whether one execution consumes the bound check's attempt budget.
+ * Analyzer configuration repair after a recorded configuration error prepares a later analyzer invocation; only the
+ * plan that invokes the analyzer consumes another analyzer attempt.
+ * @param check - planned check bound to the execution.
+ * @param plan - immutable approved plan.
+ * @returns true when the execution is an attempt at the check criterion.
+ */
+function consumesCheckAttempt(check: CheckStep, plan: ValidationPlan): boolean {
+  if (check.mining?.kind !== 'analyzer' || check.mining.issue === undefined
+    || plan.operation.provider !== 'mining' || plan.operation.operation !== 'build') return true
+  const steps = plan.operation.parameters.steps
+  if (!Array.isArray(steps)) return true
+  const analyzerTool = check.mining.tool
+  return steps.some(step => typeof step === 'object' && step !== null && !Array.isArray(step)
+    && 'tool' in step && step.tool === analyzerTool)
+}
 function supportsExternalHttp(environment: SecurityEnvironment | undefined): environment is SecurityEnvironment {
   return environment !== undefined && (environment.kind === 'local' || environment.kind === 'docker')
 }
@@ -639,11 +656,11 @@ export class SecurityController {
               ...(input.blocker ? { blocker: input.blocker } : {}) } }) }]
         }
         case 'register-analyzer': {
-          const parent = stage(input.stageCheckId, 'environment')
+          const parent = stage(input.checkId, 'environment')
           const duplicate = view.records.some(item => item.kind === 'check' && item.value.engagementId === project.id
             && item.value.mining?.kind === 'analyzer' && item.value.mining.parentCheckId === parent.value.id
             && item.value.mining.tool === input.tool)
-          if (duplicate) throw new HarnessError('This analyzer is already registered for the environment stage', 'MINING_PROCESS_DUPLICATE')
+          if (duplicate) throw new HarnessError('This analyzer is already registered. Read the environment-stage children and reuse its checkId.', 'MINING_PROCESS_DUPLICATE')
           return [{ kind: 'check', value: checkSchema.parse({ id: randomUUID(), engagementId: project.id,
             assetId: parent.value.assetId, title: `Run ${input.tool} as an independent analyzer`, phase: 'recon',
             criterion: 'Record one usable primary report, or the exact reason the analyzer is unavailable',
@@ -680,7 +697,7 @@ export class SecurityController {
               ...(input.outcome === 'configuration-error' ? { issue: input.detail } : {}) } }) }]
         }
         case 'register-queue': {
-          const parent = stage(input.stageCheckId, 'queue')
+          const parent = stage(input.checkId, 'queue')
           const existing = new Set(view.records.flatMap(item => item.kind === 'check'
             && item.value.engagementId === project.id && item.value.mining?.kind === 'queue-item'
             ? [item.value.mining.key] : []))
@@ -722,7 +739,7 @@ export class SecurityController {
               searchScope: input.searchScope, conclusion: input.conclusion, finalStatus: input.status } }) }]
         }
         case 'register-variant': {
-          const parent = stage(input.stageCheckId, 'validation')
+          const parent = stage(input.checkId, 'validation')
           const asset = view.records.find(item => item.kind === 'asset' && item.value.id === input.sourceAssetId
             && item.value.engagementId === project.id)
           if (asset?.kind !== 'asset' || !('kind' in asset.value)
@@ -2341,7 +2358,7 @@ export class SecurityController {
       && item.value.engagementId === binding.engagementId)
     if (check?.kind !== 'check' || check.value.status !== 'planned')
       throw new HarnessError('The validation check is not ready for execution', 'PLAN_NOT_EXECUTABLE')
-    if (check.value.attempts >= project.maxAttempts)
+    if (consumesCheckAttempt(check.value, plan) && check.value.attempts >= project.maxAttempts)
       throw new HarnessError('The validation check attempt budget is exhausted', 'PLAN_NOT_EXECUTABLE')
     this.dependencies(view, check.value)
     if (view.records.some(item => item.kind === 'delegation' && item.value.checkId === plan.checkId
@@ -2431,14 +2448,16 @@ export class SecurityController {
         const item = view.records.find(item => item.kind === 'check' && item.value.id === plan.checkId)
         if (item?.kind !== 'check' || item.value.status !== 'planned')
           throw new Error('Check must be planned before execution')
-        if (item.value.attempts >= project.maxAttempts) throw new Error('Check attempt budget exhausted')
+        const consumesAttempt = consumesCheckAttempt(item.value, plan)
+        if (consumesAttempt && item.value.attempts >= project.maxAttempts) throw new Error('Check attempt budget exhausted')
         this.dependencies(view, item.value)
         if (view.records.some(row => row.kind === 'delegation' && row.value.checkId === plan.checkId &&
           ['pending', 'running'].includes(row.value.status))) throw new HarnessError('Check already delegated', 'CHECK_BUSY')
         return [
           {
             kind: 'check',
-            value: { ...item.value, status: 'running', attempts: item.value.attempts + 1, ownerSessionId: sessionId },
+            value: { ...item.value, status: 'running',
+              attempts: item.value.attempts + (consumesAttempt ? 1 : 0), ownerSessionId: sessionId },
           },
           {
             kind: 'execution',

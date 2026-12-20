@@ -833,7 +833,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
       defineTool({
         name: 'security_command',
         description:
-          'Submit one project update. Pass only the action object described by security_help; the Host supplies revision and operation identity. Use judge to record an interpretation, its sources, dependencies and optional test comparison independently of a checkpoint. Correct it with replaces or use withdraw-judgment. Both mark dependent judgments stale. Read kind judgment with security_scope. Reserve check and finish for planned criteria. Use security_complete, not a complete-task action, when the requested objective is achieved. Report generation is a separate user-triggered action. Use conclude with reviewId to apply a persisted independent review to its finding. Use reconcile only for interrupted checks. Use import-source for an absolute source file or directory; import only the selection authorized by the user. For a member already captured in a source asset, use import-member with source assetId, exact relative path and label. Returns committed revision and changed record IDs; read full records with security_scope. Use remember for concise structured retrospectives or reusable experience without reasoning traces or evidence. Operator approval is separate.',
+          'Submit one project update. Pass only the action object described by security_help; the Host supplies revision and operation identity. Use judge to record an interpretation, its sources, dependencies and optional test comparison independently of a checkpoint. Correct it with replaces or use withdraw-judgment. Both mark dependent judgments stale. Read kind judgment with security_scope. Reserve check and finish for planned criteria. Use security_complete, not a complete-task action, when the requested objective is achieved. Report generation is a separate user-triggered action. Use conclude with reviewId to apply a persisted independent review to its finding. Use reconcile for blocked or interrupted checks; use reopen only for completed checks whose acceptance must change. Use import-source for an absolute source file or directory; import only the selection authorized by the user. For a member already captured in a source asset, use import-member with source assetId, exact relative path and label. Returns committed revision and changed record IDs; read full records with security_scope. Use remember for concise structured retrospectives or reusable experience without reasoning traces or evidence. Operator approval is separate.',
         parameters: {
           action: {
             type: 'object', required: true, additionalProperties: true,
@@ -860,13 +860,12 @@ export default class SecurityWorkbench extends TypertRemoteService {
     ctx.tools.register(
       defineTool({
         name: 'security_mining_process',
-        description: 'Record authoritative mining progress and refresh the four process Markdown projections. Pass one action: stage-note; register-analyzer or record-analyzer; register-queue or record-queue; register-variant or record-variant. Queue results require code and callers, analyzer evidence or an exact unavailable reason, search scope, conclusion and final status. Cppcheck configuration-error keeps its analyzer check open for a configured rerun. The Host supplies revision and operation identity; do not edit projected process Markdown by hand.',
+        description: 'Record authoritative mining progress and refresh the four process Markdown projections. Pass one action: stage-note; register-analyzer or record-analyzer; register-queue or record-queue; register-variant or record-variant. Every action uses checkId: register actions select their parent stage check, while record actions select the child check being updated. Queue results require code and callers, analyzer evidence or an exact unavailable reason, search scope, conclusion and final status. Cppcheck configuration-error keeps its analyzer check open for a configured rerun. The Host supplies revision and operation identity; do not edit projected process Markdown by hand.',
         parameters: {
           action: { type: 'object', required: true, additionalProperties: false, properties: {
             kind: { type: 'string', required: true,
               enum: ['stage-note', 'register-analyzer', 'record-analyzer', 'register-queue', 'record-queue', 'register-variant', 'record-variant'] },
-            checkId: { type: 'string', description: 'Stage, analyzer, queue-item or variant check being updated.' },
-            stageCheckId: { type: 'string', description: 'Parent stage check returned by the mining template.' },
+            checkId: { type: 'string', required: true, description: 'Register actions: parent stage check returned by the mining template. Other actions: stage, analyzer, queue-item or variant check being updated.' },
             summary: { type: 'string', description: 'Current stage decisions and coverage.' },
             blocker: { type: 'string', description: 'Exact blocker and operator action that resolves it.' },
             languageFamilies: { type: 'array',
@@ -965,6 +964,8 @@ export default class SecurityWorkbench extends TypertRemoteService {
             if (steps.length !== 1 || cppcheck.length !== 1)
               throw new ToolArgsError(['Cppcheck must be the only step in an independent mining build plan.'])
             const argv = cppcheck[0]?.args ?? []
+            if (argv.some((arg: string) => arg === '--exclude' || arg.startsWith('--exclude=')))
+              throw new ToolArgsError(['Cppcheck does not support --exclude. Exclude a path with one literal -iPATH argument, for example -i{sourceDir}/third_party.'])
             if (argv.some((arg: string) => arg.startsWith('--error-exitcode')))
               throw new ToolArgsError(['Cppcheck plans must not use --error-exitcode; diagnostics are evidence, not build failure.'])
             if (!argv.includes('--xml') || !argv.includes('--xml-version=2'))
@@ -1264,9 +1265,9 @@ export default class SecurityWorkbench extends TypertRemoteService {
     ctx.tools.register(
       defineTool({
         name: 'security_help',
-        description: 'Read a security_command action schema or one optional experience note. Set action to the needed command kind, such as import-source, check or finding, to receive only its fields. The returned object is passed as security_command.action; the Host supplies revision and operation identity. Use security_complete for task outcomes. For finding, evidenceIds reference saved security observations. Citations can reference an existing native call with {kind:"tool",callId} or source lines with {kind:"source",path,startLine,endLine}. Add sessionId only for an accessible different session. Paths and call IDs are not evidenceIds.',
+        description: 'Read one security_command or security_mining_process action schema, or one optional experience note. Set action to the needed action kind, such as import-source, check, finding or register-analyzer, to receive only its fields. Pass the returned action to the tool that owns that kind: mining-process actions use security_mining_process; all other returned action schemas use security_command. The Host supplies revision and operation identity. Use security_complete for task outcomes. For finding, evidenceIds reference saved security observations. Citations can reference an existing native call with {kind:"tool",callId} or source lines with {kind:"source",path,startLine,endLine}. Add sessionId only for an accessible different session. Paths and call IDs are not evidenceIds.',
         parameters: {
-          action: { type: 'string', description: 'Command action kind to inspect. Omit both selectors for the full command schema.' },
+          action: { type: 'string', description: 'Command or mining-process action kind to inspect. Omit both selectors for the full command schema.' },
           experience: { type: 'string', description: 'Read one optional method by the key from a reminder. Omit action.' },
         },
         output,
@@ -1282,8 +1283,10 @@ export default class SecurityWorkbench extends TypertRemoteService {
           if (args.action === undefined) return Promise.resolve(json(z.toJSONSchema(
             z.object({ action: commandSchema.shape.action }).strict(), { io: 'input', reused: 'ref' })))
           const action = commandSchema.shape.action.options.find(option => option.shape.kind.value === args.action)
-          if (!action) throw new Error(`Unknown security command action: ${args.action}`)
-          return Promise.resolve(json(z.toJSONSchema(z.object({ action }).strict(), { io: 'input' })))
+          if (action) return Promise.resolve(json(z.toJSONSchema(z.object({ action }).strict(), { io: 'input' })))
+          const miningAction = miningProcessActionSchema.options.find(option => option.shape.kind.value === args.action)
+          if (miningAction) return Promise.resolve(json(z.toJSONSchema(z.object({ action: miningAction }).strict(), { io: 'input' })))
+          throw new ToolArgsError([`Unknown security command or mining-process action: ${args.action}`])
         },
       }),
     )

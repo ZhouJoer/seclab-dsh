@@ -181,7 +181,7 @@ it('keeps analyzer, queue and completion state authoritative for mining projecti
     kind: 'stage-note', checkId: stage('environment').id, summary: 'CMake C library; Cppcheck selected.',
     languageFamilies: ['c-cpp'] }, new AbortController().signal)
   await controller.updateMiningProcess('parent', 'mining-analyzer-register', {
-    kind: 'register-analyzer', stageCheckId: stage('environment').id, tool: 'cppcheck',
+    kind: 'register-analyzer', checkId: stage('environment').id, tool: 'cppcheck',
     configuration: 'Project include paths and defines' }, new AbortController().signal)
   const analyzer = controller.view('parent').records.find(item => item.kind === 'check'
     && item.value.mining?.kind === 'analyzer')
@@ -192,13 +192,13 @@ it('keeps analyzer, queue and completion state authoritative for mining projecti
   const evidenceIds = action.results[0]!.evidenceIds
   await send({ kind: 'finish', checkId: stage('environment').id, evidenceIds, rationale: 'Environment characterized' })
   await controller.updateMiningProcess('parent', 'mining-queue-register-parser', { kind: 'register-queue',
-    stageCheckId: stage('queue').id, items: [{ key: 'parser', category: 'general', entryPoint: 'packet parser',
+    checkId: stage('queue').id, items: [{ key: 'parser', category: 'general', entryPoint: 'packet parser',
       untrustedInput: 'network bytes', sensitiveOperation: 'offset read', exposure: 'remote', complexity: 'stateful',
       source: 'src/parser.c', rankReason: 'remote parser', weaknessClasses: ['out-of-bounds'] }] }, new AbortController().signal)
   await expect(send({ kind: 'finish', checkId: stage('queue').id, evidenceIds, rationale: 'Queue ranked' }))
     .rejects.toMatchObject({ code: 'MINING_PROCESS_INCOMPLETE' })
   await controller.updateMiningProcess('parent', 'mining-queue-register-api-boundary', { kind: 'register-queue',
-    stageCheckId: stage('queue').id, items: [{ key: 'api-index', category: 'public-api-boundary', entryPoint: 'public index accessor',
+    checkId: stage('queue').id, items: [{ key: 'api-index', category: 'public-api-boundary', entryPoint: 'public index accessor',
       untrustedInput: 'caller index', sensitiveOperation: 'collection lookup', exposure: 'library API', complexity: 'low',
       source: 'src/api.c', rankReason: 'count boundary', weaknessClasses: ['off-by-one'] }] }, new AbortController().signal)
   await send({ kind: 'finish', checkId: stage('queue').id, evidenceIds, rationale: 'Queue ranked' })
@@ -237,7 +237,7 @@ it('keeps a Cppcheck analyzer open until a configuration error is rerun', async 
     && item.value.mining?.kind === 'stage' && item.value.mining.stage === 'environment')
   if (environment?.kind !== 'check') throw new Error('Missing mining environment stage')
   await controller.updateMiningProcess('parent', 'cppcheck-register', { kind: 'register-analyzer',
-    stageCheckId: environment.value.id, tool: 'cppcheck', configuration: 'Project include paths' },
+    checkId: environment.value.id, tool: 'cppcheck', configuration: 'Project include paths' },
   new AbortController().signal)
   const analyzer = controller.view('parent').records.find(item => item.kind === 'check'
     && item.value.mining?.kind === 'analyzer')
@@ -271,13 +271,28 @@ it('keeps a Cppcheck analyzer open until a configuration error is rerun', async 
     detail: 'Generate compile_commands.json and rerun' }, new AbortController().signal)
   expect(controller.view('parent').records.find(item => item.kind === 'check' && item.value.id === analyzer.value.id))
     .toMatchObject({ value: { status: 'planned' } })
+  expect(renderMiningProcessDocuments(controller.view('parent'), controller.projects()[0]!.id)['environment.md'])
+    .toContain('| configuration-error |')
+  const configurationPlanId = 'cppcheck-configuration-setup'
+  await send({ kind: 'plan', checkId: analyzer.value.id, operation: { provider: 'mining', operation: 'build',
+    environmentId: 'local', assetId, impact: 'analysis-write', parameters: { sourceDir: root,
+      buildTag: configurationPlanId, steps: [{ tool: 'sh', args: ['-c', 'generate compile_commands.json'] }] } },
+  hypothesis: 'Project configuration becomes available', expectedObservation: 'Configuration is generated',
+  impact: 'Build root only', cleanup: 'Remove the isolated build root', durationMs: 1000 })
+  const configurationPlan = controller.view('parent').records.filter(item => item.kind === 'plan').at(-1)
+  if (configurationPlan?.kind !== 'plan') throw new Error('Missing configuration plan')
+  await send({ kind: 'approve', planId: configurationPlan.value.id }, true)
+  await controller.execute('parent', configurationPlan.value.id, configurationPlanId,
+    controller.view('parent').revision, configurationPlanId + '-call', new AbortController().signal)
+  expect(controller.view('parent').records.find(item => item.kind === 'check' && item.value.id === analyzer.value.id))
+    .toMatchObject({ value: { status: 'planned', attempts: 1 } })
   report = '{"stderr":"<results version=\\"2\\"><errors/></results>"}'
   const configuredEvidence = await executeAnalyzer('cppcheck-configured')
   await controller.updateMiningProcess('parent', 'cppcheck-usable', { kind: 'record-analyzer',
     checkId: analyzer.value.id, outcome: 'usable', evidenceId: configuredEvidence, detail: 'Configured report retained' },
   new AbortController().signal)
   const completed = controller.view('parent').records.find(item => item.kind === 'check' && item.value.id === analyzer.value.id)
-  expect(completed).toMatchObject({ value: { status: 'completed',
+  expect(completed).toMatchObject({ value: { status: 'completed', attempts: 2,
     mining: { evidenceIds: [configurationEvidence, configuredEvidence] } } })
   if (completed?.kind !== 'check' || completed.value.mining?.kind !== 'analyzer') throw new Error('Missing completed analyzer')
   expect(completed.value.mining.issue).toBeUndefined()

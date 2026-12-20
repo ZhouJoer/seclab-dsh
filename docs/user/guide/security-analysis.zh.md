@@ -240,7 +240,7 @@ pnpm security:toolbox bootstrap-mining
 
 该能力为实验性：对话不会自动启动挖掘，工具箱只在折叠卡片中展示。从**新建挖掘任务**创建的任务会选择挖掘模块，并在首个请求中获得[漏洞挖掘 playbook](../../../packages/experimental/security-analysis/resources/skills/cve-mining.md)。playbook 依次刻画源码与环境、重建已有线索或排序攻击面、审计全部队列项、甄别候选、用最强可用复现方式验证，再记录影响并评审。仅选择挖掘模块时会禁用 Web 搜索与抓取。受管 stopped 环境表示空闲，首次获批执行会自动启动；外部 stopped 容器仍需其所有者启动，不可用环境则报告 Docker 或传输故障。
 
-流程状态由主机机制而不是固定提示词保证。`template` 动作创建四个阶段 check；`security_mining_process` 登记分析器、队列项和源码变体并记录结果。`analysisDirectory/process/` 下的 `environment.md`、`queue.md`、`triage.md` 与 `validation.md` 是这份结构化状态的生成投影，不是可编辑的进度记录。完成任务必须满足：每个分析器都有证据或准确不可用原因，C/C++ 具有独立的公共 API 索引/计数边界扫描，每个队列项都有代码及调用者、分析器证据、搜索范围、结论和终态，每个必需源码变体都有成功构建证据。Cppcheck 先登记，再通过不含 `--error-exitcode` 的独立 XML 单步计划运行；配置错误会保持 check 打开，直到记录配置后的重跑。长回合批次、后续回合与压缩恢复都会提醒模型先更新结构化进度。
+流程状态由主机机制而不是固定提示词保证。`template` 动作创建四个阶段 check；`security_mining_process` 登记分析器、队列项和源码变体并记录结果。所有挖掘过程动作统一使用 `checkId`：登记动作选择父阶段，记录动作选择待更新的子 check；`security_help` 可返回两类动作的 schema。`analysisDirectory/process/` 下的 `environment.md`、`queue.md`、`triage.md` 与 `validation.md` 是这份结构化状态的生成投影，不是可编辑的进度记录。完成任务必须满足：每个分析器都有证据或准确不可用原因，C/C++ 具有独立的公共 API 索引/计数边界扫描，每个队列项都有代码及调用者、分析器证据、搜索范围、结论和终态，每个必需源码变体都有成功构建证据。Cppcheck 先登记，再通过不含 `--error-exitcode` 的独立 XML 单步计划运行；路径使用 `-iPATH`，不能使用不受支持的 `--exclude`。配置错误会保持 check 打开，单独的配置准备计划可生成工程配置且不消耗分析器尝试次数，随后配置后的分析器重跑才计数。长回合批次、后续回合与压缩恢复都会提醒模型先更新结构化进度。
 
 `pnpm security:cve-bench prepare [--force]` 将各案例固定的漏洞与修复 commit 克隆到 `.dsh/cve-bench/`，把 `patch.diff` 作为唯一线索并生成盲测任务与 overlay。`pnpm security:cve-bench run [--launch]` 打印或启动无头运行；只有该一次性工作区会开启 `approval.sessionSelfApprove`，`webAccess: off` 会用机制禁用 Web 工具。`verify --case <id>` 重跑已记录的运行对并把 AddressSanitizer 结果解析到 `verify.json`；`grade --case <id>` 对 journal 或导出报告评分。无头结果不会进入操作者的 Web 工作台。
 

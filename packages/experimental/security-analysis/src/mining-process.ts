@@ -42,12 +42,12 @@ export const miningProcessActionSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('stage-note'), checkId: text, summary: text.max(2000),
     blocker: z.string().max(1000).optional(),
     languageFamilies: z.array(miningLanguageFamilySchema).min(1).max(20).optional() }).strict(),
-  z.object({ kind: z.literal('register-analyzer'), stageCheckId: text, tool: text.max(64),
+  z.object({ kind: z.literal('register-analyzer'), checkId: text, tool: text.max(64),
     configuration: text.max(2000) }).strict(),
   z.object({ kind: z.literal('record-analyzer'), checkId: text,
     outcome: z.enum(['usable', 'configuration-error', 'unavailable']), evidenceId: text.optional(),
     detail: text.max(2000) }).strict(),
-  z.object({ kind: z.literal('register-queue'), stageCheckId: text, items: z.array(z.object({
+  z.object({ kind: z.literal('register-queue'), checkId: text, items: z.array(z.object({
     key: text.max(128), category: z.enum(['general', 'public-api-boundary']).default('general'),
     entryPoint: text.max(600), untrustedInput: text.max(600), sensitiveOperation: text.max(600),
     exposure: text.max(300), complexity: text.max(300), source: text.max(600), rankReason: text.max(600),
@@ -57,7 +57,7 @@ export const miningProcessActionSchema = z.discriminatedUnion('kind', [
     analyzerEvidenceIds: z.array(text).max(20).default([]), analyzerUnavailableReason: z.string().max(1000).optional(),
     searchScope: text.max(1500), conclusion: text.max(2000),
     status: z.enum(['completed', 'blocked', 'skipped']) }).strict(),
-  z.object({ kind: z.literal('register-variant'), stageCheckId: text, name: text.max(128),
+  z.object({ kind: z.literal('register-variant'), checkId: text, name: text.max(128),
     sourceAssetId: text, buildTag: text.max(64) }).strict(),
   z.object({ kind: z.literal('record-variant'), checkId: text, planIds: z.array(text).min(1).max(20),
     evidenceIds: z.array(text).min(1).max(20), conclusion: text.max(2000) }).strict(),
@@ -84,6 +84,13 @@ function heading(title: string, check: CheckStep | undefined): string[] {
     ...(check?.mining?.kind === 'stage' && check.mining.blocker ? [`Blocker: ${check.mining.blocker}`, ''] : [])]
 }
 
+function analyzerStatus(check: CheckStep): string {
+  if (check.mining?.kind !== 'analyzer') return check.status
+  if (check.mining.issue) return 'configuration-error'
+  if (check.mining.unavailableReason) return 'unavailable'
+  return check.status
+}
+
 /** Render all process documents from the durable mining checks.
  * @param view - project view containing stage and child checks.
  * @param engagementId - task owning the process.
@@ -100,7 +107,7 @@ export function renderMiningProcessDocuments(view: WorkbenchView, engagementId: 
     environment.push(`Language families: ${environmentStage.mining.languageFamilies.join(', ') || 'not recorded'}`, '')
   environment.push('| Analyzer | Configuration | Evidence | Availability | Status |', '| --- | --- | --- | --- | --- |')
   for (const check of analyzers) if (check.mining?.kind === 'analyzer') environment.push(
-    `| ${cell(check.mining.tool)} | ${cell(check.mining.configuration)} | ${cell(check.mining.evidenceIds.join(', '))} | ${cell(check.mining.unavailableReason ?? check.mining.issue ?? 'available')} | ${check.status} |`)
+    `| ${cell(check.mining.tool)} | ${cell(check.mining.configuration)} | ${cell(check.mining.evidenceIds.join(', '))} | ${cell(check.mining.unavailableReason ?? check.mining.issue ?? 'available')} | ${analyzerStatus(check)} |`)
   const queueDocument = heading('Ranked audit queue', stage(checks, 'queue'))
   queueDocument.push('| Key | Category | Entry point | Untrusted input | Sensitive operation | Exposure | Complexity | Source | Rank reason | Weakness classes | Status |',
     '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |')
