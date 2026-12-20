@@ -603,6 +603,12 @@ ownerTag(): string
  * @returns resolved environment choices and deployment budgets. */
 @Remote('configurationForWorkspace') async configurationForWorkspace(workspaceId: string): Promise<WorkbenchConfiguration>
 
+/** Resolve mining source paths against the configured environment without starting it.
+ * @param input - JSON mining environment, source path and optional fix reference.
+ * @returns canonical paths and the validation mode the configured layout supports.
+ */
+@Remote('preflightMining') async preflightMining(input: string): Promise<MiningPreflightResult>
+
 /** Save the default environment selection before creating a task.
  * @param workspaceId - existing native workspace identity.
  * @param input - revision-checked workspace settings.

@@ -4906,6 +4906,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'resolved environment choices and deployment budgets.',
       },
       {
+        signature: '@Remote(\'preflightMining\') async preflightMining(input: string): Promise<MiningPreflightResult>',
+        description: 'Resolve mining source paths against the configured environment without starting it.',
+        parameters: [{ name: 'input', description: 'JSON mining environment, source path and optional fix reference.' }],
+        returns: 'canonical paths and the validation mode the configured layout supports.',
+      },
+      {
         signature: '@Remote(\'configureAnalysisWorkspace\') async configureAnalysisWorkspace(workspaceId: string, input: string): Promise<WorkbenchConfiguration>',
         description: 'Save the default environment selection before creating a task.',
         parameters: [{ name: 'workspaceId', description: 'existing native workspace identity.' }, { name: 'input', description: 'revision-checked workspace settings.' }],
@@ -11800,6 +11806,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type MiningOperationId = Branded<\'MiningOperationId\'>;',
   },
   {
+    name: 'MiningPreflightPath',
+    declaration: 'export interface MiningPreflightPath {\n    path: string;\n    kind: \'file\' | \'directory\';\n    insideEnvironment: boolean;\n}',
+  },
+  {
+    name: 'MiningPreflightResult',
+    declaration: 'export interface MiningPreflightResult {\n    version: 1;\n    environmentId: string;\n    environmentRoot: string;\n    source: MiningPreflightPath & {\n        kind: \'directory\';\n    };\n    fixReference?: MiningPreflightPath | undefined;\n    validationMode: MiningValidationMode;\n    suggestedEnvironmentRoot?: string | undefined;\n    suggestedEnvironmentRootBroad?: boolean | undefined;\n    broadEnvironmentRoot: boolean;\n    requiresStaticOnlyConfirmation: boolean;\n    requiresNoDifferentialConfirmation: boolean;\n}',
+  },
+  {
     name: 'MiningProject',
     declaration: 'export interface MiningProject {\n    readonly id: MiningProjectId;\n    readonly title: string;\n    readonly source: MiningSource;\n    readonly mode: \'full\';\n    readonly checks: readonly MiningCheck[];\n    readonly snapshotId?: MiningSnapshotId;\n    readonly revision: number;\n    readonly state: MiningProjectState;\n    readonly createdAt: number;\n    readonly updatedAt: number;\n}',
   },
@@ -11862,6 +11876,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'MiningStaticEvidence',
     declaration: 'export interface MiningStaticEvidence {\n    readonly kind: \'complete-static-proof\';\n    readonly producerRunId: MiningMachineRunId;\n    readonly entryPoint: MiningSourceLocation;\n    readonly dangerousOperation: MiningSourceLocation;\n    readonly trace: readonly MiningProofStep[];\n    readonly requiredPreconditions: readonly string[];\n    readonly eliminatedAlternatives: readonly string[];\n}',
+  },
+  {
+    name: 'MiningValidationMode',
+    declaration: 'export type MiningValidationMode = \'all-variants\' | \'primary-only\' | \'none\';',
   },
   {
     name: 'ModDefinition',
