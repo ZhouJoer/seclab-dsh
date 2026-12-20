@@ -1,8 +1,10 @@
 /** Security command validation and durable project authority. @module */
 import { resolve } from 'node:path'
+import { realpath } from 'node:fs/promises'
 import { requireScope } from '../objective-source.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { brandString } from '@deepseek-ai/dsh-brand'
+import { assertNever } from '@deepseek-ai/dsh-util-values'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import type { HelperState } from '@deepseek-ai/dsh-helper/types'
@@ -17,6 +19,8 @@ import { dependentIds } from './dependencies.ts'
 import { moduleSelectionSchema, moduleAllowsOperation } from '../analysis-modules.ts'
 import { artifactReaders, offlineMetadataTools } from '../tool-adapter-catalog.ts'
 import { taskContextSchema, resolveTaskContext, type TaskContext } from '../task-context.ts'
+import type { MiningConfirmations, MiningPreflightResult } from '../mining-intake.ts'
+import { miningProcessActionSchema, type MiningProcessAction } from '../mining-process.ts'
 import {
   engagementSchema,
   checkpointSchema,
@@ -48,6 +52,7 @@ import {
   type WorkbenchView,
   type SecurityDelegation,
   type SecurityDelegationId,
+  type ValidationPlan,
 } from './model.ts'
 import { primaryProjectId, type SecurityJournal } from './journal.ts'
 import type { SecurityActivityStore } from './activity.ts'
@@ -94,6 +99,7 @@ function invalidCheckpoint(problems: string[]) {
 }
 /** Objectives that promise weakness discovery; completion advisories cite findings for them. */
 const vulnerabilityObjective = /漏洞|vulnerabilit|weakness|cve|exploit/iu
+const cppcheckConfigurationIssue = /preprocessorErrorDirective|missingInclude|syntaxError|noValidConfiguration|tooManyConfigs/iu
 function supportsExternalHttp(environment: SecurityEnvironment | undefined): environment is SecurityEnvironment {
   return environment !== undefined && (environment.kind === 'local' || environment.kind === 'docker')
 }
@@ -537,7 +543,11 @@ export class SecurityController {
    * @param resolve - resolve workspace defaults only for the first successful commit.
    * @returns committed task scope. */
   async createWorkspaceTask(sessionId: SessionId, operationId: string, root: string,
-    input: { title: string; environmentIds?: string[] },
+    input: {
+      title: string
+      environmentIds?: string[]
+      mining?: { preflight: MiningPreflightResult; confirmations: MiningConfirmations } | undefined
+    },
     resolve: () => Promise<Pick<Extract<SecurityCommand['action'], { kind: 'create' }>, 'maxAttempts' | 'moduleSelection' | 'taskContext' | 'unsealed'>
       & { environmentIds?: string[] }>): Promise<WorkbenchView> {
     await this.journal.commit(operationId, undefined, { sessionId, root, input }, async (view) => {
@@ -546,14 +556,217 @@ export class SecurityController {
       const defaults = await resolve()
       const environmentIds = input.environmentIds ?? defaults.environmentIds
       if (!environmentIds?.length) throw new Error('Select an available analysis environment')
-      const action = { ...defaults, ...input, environmentIds, kind: 'create' as const, objective: '' }
+      const { mining, ...creation } = input
+      const action = { ...defaults, ...creation, environmentIds, kind: 'create' as const, objective: '' }
       const records = this.createRecords(sessionId, action)
       const project = records.find(record => record.kind === 'engagement')
       assert(project?.kind === 'engagement')
       const asset = workspaceAssetSchema.parse({ kind: 'workspace', id: randomUUID(), engagementId: project.value.id, label: root, root })
-      project.value = { ...project.value, mainSessionId: sessionId, automaticTitle: true, workspaceMaterials: { root, assetId: asset.id } }
+      let fixAsset: Asset | undefined
+      if (mining?.preflight.fixReference?.kind === 'directory') {
+        fixAsset = workspaceAssetSchema.parse({ kind: 'workspace', id: randomUUID(), engagementId: project.value.id,
+          label: mining.preflight.fixReference.path, root: mining.preflight.fixReference.path })
+      } else if (mining?.preflight.fixReference?.kind === 'file') {
+        const artifact = await importSource(this.artifacts, mining.preflight.fixReference.path,
+          [mining.preflight.fixReference.path], this.options.sourceLimits?.() ?? DEFAULT_SOURCE_LIMITS)
+        fixAsset = sourceAssetSchema.parse({ kind: 'source', id: randomUUID(), engagementId: project.value.id,
+          label: mining.preflight.fixReference.path, artifact, identity: 'measured',
+          inputSource: { kind: 'path', path: mining.preflight.fixReference.path } })
+      }
+      project.value = { ...project.value, mainSessionId: sessionId, automaticTitle: true,
+        workspaceMaterials: { root, assetId: asset.id }, ...(mining ? { mining: {
+          version: 1 as const,
+          environmentId: mining.preflight.environmentId,
+          environmentRoot: mining.preflight.environmentRoot,
+          source: { ...mining.preflight.source, assetId: asset.id },
+          ...(mining.preflight.fixReference && fixAsset
+            ? { fixReference: { ...mining.preflight.fixReference, assetId: fixAsset.id } }
+            : {}),
+          validationMode: mining.preflight.validationMode,
+          confirmations: mining.confirmations,
+        } } : {}) }
       records.push({ kind: 'asset', value: asset })
+      if (fixAsset) records.push({ kind: 'asset', value: fixAsset })
       return records
+    })
+    return this.view(sessionId)
+  }
+
+  /** Commit one structured mining-process update.
+   * @param sessionId - coordinating mining Session.
+   * @param operationId - Host-derived tool-call identity.
+   * @param action - parsed stage, analyzer, queue or variant update.
+   * @param signal - owning tool cancellation.
+   * @returns current task view after the update.
+   */
+  async updateMiningProcess(sessionId: string, operationId: string, action: MiningProcessAction,
+    signal: AbortSignal): Promise<WorkbenchView> {
+    const input = miningProcessActionSchema.parse(action)
+    await this.journal.commit(operationId, undefined, { sessionId, input }, async (view) => {
+      signal.throwIfAborted()
+      const binding = this.requireBinding(view, sessionId)
+      if (binding.role !== 'coordinator') throw new HarnessError('Coordinator role required', 'MINING_PROCESS_FORBIDDEN')
+      const project = this.project(view, binding.engagementId)
+      if (project.stopped || project.archived) throw new HarnessError('The mining task is inactive or stopped', 'MINING_PROCESS_FORBIDDEN')
+      const check = (id: string): Extract<SecurityRecord, { kind: 'check' }> => {
+        const record = view.records.find(item => item.kind === 'check' && item.value.id === id
+          && item.value.engagementId === project.id)
+        if (record?.kind !== 'check') throw new HarnessError('Unknown mining check for this task', 'MINING_PROCESS_CHECK_REQUIRED')
+        return record
+      }
+      const stage = (id: string, expected: 'environment' | 'queue' | 'validation') => {
+        const record = check(id)
+        if (record.value.mining?.kind !== 'stage' || record.value.mining.stage !== expected)
+          throw new HarnessError(`Select the ${expected} mining stage check`, 'MINING_PROCESS_CHECK_REQUIRED')
+        return record
+      }
+      const evidence = (id: string, assetId: string) => {
+        const record = view.records.find(item => item.kind === 'evidence' && item.value.id === id
+          && item.value.engagementId === project.id && item.value.assetId === assetId)
+        if (record?.kind !== 'evidence') throw new HarnessError('Mining process evidence is missing or belongs to another asset', 'MINING_PROCESS_EVIDENCE_REQUIRED')
+        return record
+      }
+      switch (input.kind) {
+        case 'stage-note': {
+          const record = check(input.checkId)
+          if (record.value.mining?.kind !== 'stage')
+            throw new HarnessError('Stage notes require a mining stage check', 'MINING_PROCESS_CHECK_REQUIRED')
+          if (input.languageFamilies && record.value.mining.stage !== 'environment')
+            throw new HarnessError('Language families belong to the environment stage note', 'MINING_PROCESS_INVALID_OUTCOME')
+          return [{ kind: 'check', value: checkSchema.parse({ ...record.value,
+            mining: { ...record.value.mining, summary: input.summary,
+              ...(input.languageFamilies ? { languageFamilies: [...new Set(input.languageFamilies)] } : {}),
+              ...(input.blocker ? { blocker: input.blocker } : {}) } }) }]
+        }
+        case 'register-analyzer': {
+          const parent = stage(input.stageCheckId, 'environment')
+          const duplicate = view.records.some(item => item.kind === 'check' && item.value.engagementId === project.id
+            && item.value.mining?.kind === 'analyzer' && item.value.mining.parentCheckId === parent.value.id
+            && item.value.mining.tool === input.tool)
+          if (duplicate) throw new HarnessError('This analyzer is already registered for the environment stage', 'MINING_PROCESS_DUPLICATE')
+          return [{ kind: 'check', value: checkSchema.parse({ id: randomUUID(), engagementId: project.id,
+            assetId: parent.value.assetId, title: `Run ${input.tool} as an independent analyzer`, phase: 'recon',
+            criterion: 'Record one usable primary report, or the exact reason the analyzer is unavailable',
+            dependencies: parent.value.dependencies, evidenceIds: [], status: 'planned', attempts: 0, rationale: '',
+            mining: { version: 1, kind: 'analyzer', parentCheckId: parent.value.id,
+              tool: input.tool, configuration: input.configuration, evidenceIds: [] } }) }]
+        }
+        case 'record-analyzer': {
+          const record = check(input.checkId)
+          if (record.value.mining?.kind !== 'analyzer')
+            throw new HarnessError('Select a registered analyzer check', 'MINING_PROCESS_CHECK_REQUIRED')
+          const measured = input.evidenceId ? evidence(input.evidenceId, record.value.assetId) : undefined
+          if (input.outcome !== 'unavailable' && !measured)
+            throw new HarnessError('Analyzer results require the execution evidence ID', 'MINING_PROCESS_EVIDENCE_REQUIRED')
+          if (measured && measured.value.checkId !== record.value.id)
+            throw new HarnessError('Analyzer evidence must come from this analyzer check', 'MINING_PROCESS_EVIDENCE_REQUIRED')
+          const bytes = measured ? await this.artifacts.read(measured.value.artifact) : undefined
+          const configurationError = record.value.mining.tool === 'cppcheck' && bytes !== undefined
+            && cppcheckConfigurationIssue.test(bytes.toString('utf8'))
+          if (input.outcome === 'usable' && configurationError)
+            throw new HarnessError('Cppcheck reported preprocessing or configuration errors. Generate project configuration or compile_commands.json and rerun the independent analyzer plan.', 'CPPCHECK_CONFIGURATION_ERROR')
+          if (input.outcome === 'configuration-error' && record.value.mining.tool !== 'cppcheck')
+            throw new HarnessError('configuration-error is reserved for a Cppcheck configuration rerun', 'MINING_PROCESS_INVALID_OUTCOME')
+          if (input.outcome === 'configuration-error' && !configurationError)
+            throw new HarnessError('The Cppcheck evidence does not contain a recognized preprocessing or configuration error', 'MINING_PROCESS_INVALID_OUTCOME')
+          let status: CheckStep['status'] = 'completed'
+          if (input.outcome === 'configuration-error') status = 'planned'
+          if (input.outcome === 'unavailable') status = 'blocked'
+          const ids = [...new Set([...record.value.mining.evidenceIds, ...(input.evidenceId ? [input.evidenceId] : [])])]
+          const { issue: _issue, unavailableReason: _unavailableReason, ...retainedMining } = record.value.mining
+          return [{ kind: 'check', value: checkSchema.parse({ ...record.value, status,
+            evidenceIds: ids, rationale: input.detail, mining: { ...retainedMining, evidenceIds: ids,
+              ...(input.outcome === 'unavailable' ? { unavailableReason: input.detail } : {}),
+              ...(input.outcome === 'configuration-error' ? { issue: input.detail } : {}) } }) }]
+        }
+        case 'register-queue': {
+          const parent = stage(input.stageCheckId, 'queue')
+          const existing = new Set(view.records.flatMap(item => item.kind === 'check'
+            && item.value.engagementId === project.id && item.value.mining?.kind === 'queue-item'
+            ? [item.value.mining.key] : []))
+          const repeated = input.items.find(item => existing.has(item.key))
+          if (repeated) throw new HarnessError(`Queue key is already registered: ${repeated.key}`, 'MINING_PROCESS_DUPLICATE')
+          if (new Set(input.items.map(item => item.key)).size !== input.items.length)
+            throw new HarnessError('Queue keys must be unique', 'MINING_PROCESS_DUPLICATE')
+          return input.items.map(item => ({ kind: 'check' as const, value: checkSchema.parse({
+            id: randomUUID(), engagementId: project.id, assetId: parent.value.assetId,
+            title: item.key, phase: 'assessment', criterion: 'Record code and callers, analyzer evidence or its exact unavailable reason, search scope, conclusion and final status',
+            dependencies: [parent.value.id], evidenceIds: [], status: 'planned', attempts: 0, rationale: '',
+            mining: { version: 1, kind: 'queue-item', parentCheckId: parent.value.id, ...item,
+              analyzerEvidenceIds: [] },
+          }) }))
+        }
+        case 'record-queue': {
+          const record = check(input.checkId)
+          if (record.value.mining?.kind !== 'queue-item')
+            throw new HarnessError('Select a registered mining queue item', 'MINING_PROCESS_CHECK_REQUIRED')
+          if (!input.analyzerEvidenceIds.length && !input.analyzerUnavailableReason)
+            throw new HarnessError('Record analyzer evidence or its exact unavailable reason', 'MINING_PROCESS_EVIDENCE_REQUIRED')
+          const analyzers = view.records.flatMap(item => item.kind === 'check'
+            && item.value.engagementId === project.id && item.value.mining?.kind === 'analyzer'
+            ? [item.value] : [])
+          const analyzerIds = new Set<string>(analyzers.map(item => item.id))
+          for (const id of input.analyzerEvidenceIds) {
+            const measured = evidence(id, record.value.assetId)
+            if (!measured.value.checkId || !analyzerIds.has(measured.value.checkId))
+              throw new HarnessError('Queue analyzer evidence must come from a registered analyzer check', 'MINING_PROCESS_EVIDENCE_REQUIRED')
+          }
+          if (input.analyzerUnavailableReason && !analyzers.some(item => item.status === 'blocked'
+            && item.mining?.kind === 'analyzer' && item.mining.unavailableReason === input.analyzerUnavailableReason))
+            throw new HarnessError('An unavailable reason requires a registered analyzer recorded as unavailable', 'MINING_PROCESS_EVIDENCE_REQUIRED')
+          return [{ kind: 'check', value: checkSchema.parse({ ...record.value, status: input.status,
+            evidenceIds: [...new Set([...record.value.evidenceIds, ...input.analyzerEvidenceIds])],
+            rationale: input.conclusion, mining: { ...record.value.mining,
+              codeAndCallers: input.codeAndCallers, analyzerEvidenceIds: input.analyzerEvidenceIds,
+              ...(input.analyzerUnavailableReason ? { analyzerUnavailableReason: input.analyzerUnavailableReason } : {}),
+              searchScope: input.searchScope, conclusion: input.conclusion, finalStatus: input.status } }) }]
+        }
+        case 'register-variant': {
+          const parent = stage(input.stageCheckId, 'validation')
+          const asset = view.records.find(item => item.kind === 'asset' && item.value.id === input.sourceAssetId
+            && item.value.engagementId === project.id)
+          if (asset?.kind !== 'asset' || !('kind' in asset.value)
+            || (asset.value.kind !== 'workspace' && asset.value.kind !== 'source'))
+            throw new HarnessError('A mining source variant must select a registered source directory asset', 'MINING_PROCESS_ASSET_REQUIRED')
+          const allowed = project.mining ? [project.mining.source.assetId,
+            ...(project.mining.fixReference?.kind === 'directory' ? [project.mining.fixReference.assetId] : [])] : undefined
+          if (allowed && !allowed.includes(asset.value.id))
+            throw new HarnessError('The source variant is outside the preflighted mining paths', 'MINING_PROCESS_ASSET_REQUIRED')
+          if (view.records.some(item => item.kind === 'check' && item.value.engagementId === project.id
+            && item.value.mining?.kind === 'variant' && (item.value.mining.name === input.name
+              || item.value.mining.buildTag === input.buildTag)))
+            throw new HarnessError('Variant names and build tags must be unique', 'MINING_PROCESS_DUPLICATE')
+          return [{ kind: 'check', value: checkSchema.parse({ id: randomUUID(), engagementId: project.id,
+            assetId: asset.value.id, title: `Build source variant ${input.name}`, phase: 'validation',
+            criterion: 'Record the approved plan, build evidence and conclusion for this isolated source variant',
+            dependencies: parent.value.dependencies, evidenceIds: [], status: 'planned', attempts: 0, rationale: '',
+            mining: { version: 1, kind: 'variant', parentCheckId: parent.value.id, name: input.name,
+              sourceAssetId: asset.value.id, buildTag: input.buildTag, planIds: [], evidenceIds: [] } }) }]
+        }
+        case 'record-variant': {
+          const record = check(input.checkId)
+          if (record.value.mining?.kind !== 'variant')
+            throw new HarnessError('Select a registered source variant check', 'MINING_PROCESS_CHECK_REQUIRED')
+          const variant = record.value.mining
+          for (const id of input.planIds) {
+            if (!view.records.some(item => item.kind === 'plan' && item.value.id === id
+              && item.value.checkId === record.value.id && item.value.engagementId === project.id
+              && item.value.operation.provider === 'mining' && item.value.operation.operation === 'build'
+              && item.value.operation.parameters.buildTag === variant.buildTag))
+              throw new HarnessError('Variant plan does not belong to this check', 'MINING_PROCESS_PLAN_REQUIRED')
+          }
+          for (const id of input.evidenceIds) {
+            const measured = evidence(id, record.value.assetId)
+            if (measured.value.checkId !== record.value.id || !measured.value.planId
+              || !input.planIds.includes(measured.value.planId) || measured.value.incomplete || measured.value.failure)
+              throw new HarnessError('Variant evidence must come from one of the named plans', 'MINING_PROCESS_EVIDENCE_REQUIRED')
+          }
+          return [{ kind: 'check', value: checkSchema.parse({ ...record.value, status: 'completed',
+            evidenceIds: input.evidenceIds, rationale: input.conclusion, mining: { ...variant,
+              planIds: input.planIds, evidenceIds: input.evidenceIds, conclusion: input.conclusion } }) }]
+        }
+        default: return assertNever(input)
+      }
     })
     return this.view(sessionId)
   }
@@ -1252,7 +1465,7 @@ export class SecurityController {
               this.options.sourceLimits?.() ?? DEFAULT_SOURCE_LIMITS)
             return this.importedRecords(sourceAssetSchema.parse({
               kind: 'source', id: randomUUID(), engagementId: project.id, label: action.label,
-              artifact, identity: 'measured',
+              artifact, identity: 'measured', inputSource: { kind: 'path', path: await realpath(action.path) },
             }))
           }
           case 'import-member': {
@@ -1295,12 +1508,12 @@ export class SecurityController {
               [
                 'recon',
                 'Characterize the source and the mining environment',
-                'Record identity, stack and build system, the selected analyzers and runtime checks with their availability, and the mining environment probe result with its blocker in process/environment.md',
+                'Record identity, every source language family, stack and build system, the selected analyzers and runtime checks with their availability, and the mining environment probe result with its blocker in process/environment.md',
               ],
               [
                 'surface',
                 'Map the attack surface and rank the audit queue',
-                'Rank entry points, untrusted inputs and sensitive operations into an audit queue with exposure and complexity reasons, and the weakness classes considered per entry, in process/queue.md',
+                'Rank entry points, untrusted inputs and sensitive operations into an audit queue with exposure and complexity reasons, and the weakness classes considered per entry, in process/queue.md; for C/C++, add a separate public API collection index/count boundary item',
               ],
               [
                 'assessment',
@@ -1336,7 +1549,10 @@ export class SecurityController {
             ]
             const records: SecurityRecord[] = []
             let previous: string | undefined
+            const miningStages = { recon: ['environment', 'environment.md'], surface: ['queue', 'queue.md'],
+              assessment: ['triage', 'triage.md'], validation: ['validation', 'validation.md'] } as const
             for (const [phase, title, criterion] of stages) {
+              const miningStage = miningStages[phase as keyof typeof miningStages]
               const check = checkSchema.parse({
                 id: randomUUID(),
                 engagementId: project.id,
@@ -1349,6 +1565,8 @@ export class SecurityController {
                 status: 'planned',
                 attempts: 0,
                 rationale: '',
+                ...(mining ? { mining: { version: 1, kind: 'stage',
+                  stage: miningStage[0], document: miningStage[1] } } : {}),
               })
               records.push({ kind: 'check', value: check })
               previous = check.id
@@ -1444,6 +1662,7 @@ export class SecurityController {
             const next = action.kind === 'progress' && !passing ? action.next : undefined
             if (!passing && !next) throw new HarnessError('State the remaining check or unblock condition in next', 'MISSING_NEXT')
             if (passing && !action.evidenceIds.length && !action.citations?.length) throw new Error('Completion requires evidence')
+            if (passing) this.assertMiningStageReady(view, check)
             evidence(action.evidenceIds, check.assetId)
             if (!requirement) this.dependencies(view, check)
             const cited = action.citations?.length
@@ -1730,6 +1949,7 @@ export class SecurityController {
           assert(outcome, 'Report retry retains its task outcomes')
           const records: SecurityRecord[] = []
           const results = []
+          if (action.kind === 'complete-task') this.assertMiningProcessComplete(view, current)
           requireScope(current, action, this.requested?.(sessionId, current))
           const accepted = current.requirements && assertCoverage(view, current.requirements, outcome.results)
           const local = method === 'local' || method === 'combined'
@@ -1970,6 +2190,63 @@ export class SecurityController {
     throw new HarnessError(`Check dependencies are incomplete for ${requirement.key}. Use security_progress to pass ${keys.join(', ')} before retrying ${requirement.key}.`,
       'REQUIREMENT_DEPENDENCIES_INCOMPLETE')
   }
+  private assertMiningStageReady(view: WorkbenchView, check: CheckStep): void {
+    if (check.mining?.kind !== 'stage') return
+    const project = this.project(view, check.engagementId)
+    const children = view.records.flatMap(record => record.kind === 'check'
+      && record.value.engagementId === project.id && record.value.mining
+      ? [record.value] : [])
+    if (check.mining.stage === 'environment') {
+      if (!check.mining.languageFamilies.length)
+        throw new HarnessError('Record the detected source language families before finishing environment characterization', 'MINING_PROCESS_INCOMPLETE')
+      const analyzers = children.filter(item => item.mining?.kind === 'analyzer')
+      if (!analyzers.length || analyzers.some(item => item.status !== 'completed' && item.status !== 'blocked'))
+        throw new HarnessError('Record every selected analyzer as usable or unavailable before finishing environment characterization', 'MINING_PROCESS_INCOMPLETE')
+      if (analyzers.some(item => item.mining?.kind === 'analyzer' && !item.mining.evidenceIds.length
+        && !item.mining.unavailableReason))
+        throw new HarnessError('Each analyzer requires evidence or an exact unavailable reason', 'MINING_PROCESS_INCOMPLETE')
+      return
+    }
+    const queue = children.filter(item => item.mining?.kind === 'queue-item')
+    if (check.mining.stage === 'queue') {
+      if (!queue.length) throw new HarnessError('Register the ranked audit queue before finishing attack-surface mapping', 'MINING_PROCESS_INCOMPLETE')
+      const environmentStage = children.find(item => item.mining?.kind === 'stage'
+        && item.mining.stage === 'environment')
+      const cFamily = environmentStage?.mining?.kind === 'stage'
+        && environmentStage.mining.languageFamilies.includes('c-cpp')
+      if (cFamily && !queue.some(item => item.mining?.kind === 'queue-item'
+        && item.mining.category === 'public-api-boundary'))
+        throw new HarnessError('The C/C++ queue requires a separate public API index/count boundary item', 'MINING_PROCESS_INCOMPLETE')
+      return
+    }
+    if (check.mining.stage === 'triage') {
+      if (!queue.length || queue.some(item => item.mining?.kind !== 'queue-item' || !item.mining.finalStatus
+        || !item.mining.codeAndCallers || !item.mining.searchScope || !item.mining.conclusion
+        || (!item.mining.analyzerEvidenceIds.length && !item.mining.analyzerUnavailableReason)))
+        throw new HarnessError('Every queue item must record code and callers, analyzer evidence or its exact unavailable reason, search scope, conclusion and final status', 'MINING_PROCESS_INCOMPLETE')
+      return
+    }
+    const variants = children.filter(item => item.mining?.kind === 'variant')
+    if (project.mining?.validationMode === 'none') {
+      if (!project.mining.confirmations.staticOnly)
+        throw new HarnessError('Static-only validation was not confirmed at task creation', 'MINING_PROCESS_INCOMPLETE')
+      return
+    }
+    const expected = project.mining?.validationMode === 'all-variants'
+      ? [project.mining.source.assetId, project.mining.fixReference?.assetId].filter((id): id is string => !!id)
+      : [project.mining?.source.assetId ?? check.assetId]
+    if (expected.some(assetId => !variants.some(item => item.assetId === assetId && item.status === 'completed'
+      && item.mining?.kind === 'variant' && item.mining.evidenceIds.length)))
+      throw new HarnessError('Record a completed build with evidence for every preflighted source variant', 'MINING_PROCESS_INCOMPLETE')
+  }
+  private assertMiningProcessComplete(view: WorkbenchView, project: Engagement): void {
+    if (!project.mining && project.moduleSelection?.modules.includes('mining') !== true) return
+    const stages = view.records.flatMap(record => record.kind === 'check' && record.value.engagementId === project.id
+      && record.value.mining?.kind === 'stage' ? [record.value] : [])
+    if (stages.length !== 4 || stages.some(check => check.status !== 'completed'))
+      throw new HarnessError('Complete all four structured mining stages before submitting the task outcome', 'MINING_PROCESS_INCOMPLETE')
+    for (const check of stages) this.assertMiningStageReady(view, check)
+  }
   /**
    * Recover unsettled checks without repeating any external operation.
    * @returns completion after interrupted state is durable.
@@ -2029,6 +2306,55 @@ export class SecurityController {
     return this.journal.view().records.filter(item => item.kind === 'knowledge' && item.value.published && !item.value.supersededBy && !item.value.excluded)
   }
 
+  /** Check every mutable prerequisite before approval or job allocation.
+   * @param sessionId - coordinating Session.
+   * @param planId - pending or approved validation plan.
+   * @param allowPending - accept a pending plan while preparing its approval prompt.
+   * @param operationId - optional retry identity allowed to reuse its own execution.
+   * @returns the immutable plan when execution can proceed after any required approval.
+   */
+  assertExecutionReady(sessionId: string, planId: string, allowPending: boolean,
+    operationId?: string): ValidationPlan {
+    const view = this.journal.view()
+    const binding = this.requireBinding(view, sessionId)
+    if (binding.role !== 'coordinator') throw new HarnessError('Only the coordinator executes validation plans', 'PLAN_NOT_EXECUTABLE')
+    const project = this.project(view, binding.engagementId)
+    if (project.stopped || project.archived) throw new HarnessError('The analysis task is inactive or stopped', 'PLAN_NOT_EXECUTABLE')
+    const record = view.records.find(item => item.kind === 'plan' && item.value.id === planId
+      && item.value.engagementId === binding.engagementId)
+    if (record?.kind !== 'plan') throw new HarnessError('Unknown validation plan for this task', 'PLAN_NOT_EXECUTABLE')
+    const plan = record.value
+    const pending = allowPending && plan.status === 'pending'
+    if (!pending && (plan.status !== 'approved' || (plan.approvedUntil ?? 0) <= Date.now()))
+      throw new HarnessError('Plan is not approved or its approval expired', 'PLAN_NOT_EXECUTABLE')
+    const environment = this.environment(binding.engagementId, plan.operation.environmentId,
+      plan.operation.provider === 'external-web')
+    if (this.environmentHash(environment) !== plan.environmentHash)
+      throw new HarnessError('Environment configuration changed; prepare another plan', 'PLAN_NOT_EXECUTABLE')
+    if (!moduleAllowsOperation(plan.operation.provider, plan.operation.operation, project.moduleSelection))
+      throw new HarnessError('The analysis module for this plan is not enabled', 'PLAN_NOT_EXECUTABLE')
+    this.providers.get(plan.operation.provider)
+    if (!view.records.some(item => item.kind === 'asset' && item.value.id === plan.operation.assetId
+      && item.value.engagementId === binding.engagementId))
+      throw new HarnessError('The validation plan asset is unavailable', 'PLAN_NOT_EXECUTABLE')
+    const check = view.records.find(item => item.kind === 'check' && item.value.id === plan.checkId
+      && item.value.engagementId === binding.engagementId)
+    if (check?.kind !== 'check' || check.value.status !== 'planned')
+      throw new HarnessError('The validation check is not ready for execution', 'PLAN_NOT_EXECUTABLE')
+    if (check.value.attempts >= project.maxAttempts)
+      throw new HarnessError('The validation check attempt budget is exhausted', 'PLAN_NOT_EXECUTABLE')
+    this.dependencies(view, check.value)
+    if (view.records.some(item => item.kind === 'delegation' && item.value.checkId === plan.checkId
+      && (item.value.status === 'pending' || item.value.status === 'running')))
+      throw new HarnessError('The validation check already has an active assignment', 'CHECK_BUSY')
+    if (plan.operation.approvalUse === 'single-execution') {
+      const used = view.records.find(item => item.kind === 'execution' && item.value.planId === planId)
+      if (used?.kind === 'execution' && used.value.id !== operationId)
+        throw new HarnessError('This plan has already been used; prepare a new replay plan', 'PLAN_NOT_EXECUTABLE')
+    }
+    return plan
+  }
+
   /**
    * Execute an approved plan once for an operation identity.
    * @param sessionId - coordinating session.
@@ -2047,6 +2373,8 @@ export class SecurityController {
     callId: string,
     signal: AbortSignal,
   ): Promise<WorkbenchView> {
+    if (!this.journal.view().records.some(item => item.kind === 'execution' && item.value.id === operationId))
+      this.assertExecutionReady(sessionId, planId, false, operationId)
     return this.withArtifactWrite(() => this.executeImpl(sessionId, planId, operationId, expectedRevision, callId, signal))
   }
   private async executeImpl(

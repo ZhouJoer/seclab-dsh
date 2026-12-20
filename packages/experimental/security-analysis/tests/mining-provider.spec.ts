@@ -98,14 +98,14 @@ it('keeps a one-step Cppcheck plan literal through path substitution and returns
   const { provider, context, source } = await fixture()
   const request = operationSchema.parse({ provider: 'mining', operation: 'build', environmentId: 'mining', assetId: 'asset',
     parameters: { sourceDir: source, buildTag: 'cppcheck-audit', steps: [{ tool: 'cppcheck', args: [
-      '--enable=warning,portability', '--inline-suppr', '--template={id}:{file}:{line}:{message}', '{sourceDir}/src',
+      '--enable=warning,portability', '--inline-suppr', '--xml', '--xml-version=2', '{sourceDir}/src',
     ] }] }, impact: 'observe' })
   const prepared = await provider.prepare(request, context)
   expect(prepared).toMatchObject({ impact: 'analysis-write', parameters: { steps: [{ tool: 'cppcheck', args: [
-    '--enable=warning,portability', '--inline-suppr', '--template={id}:{file}:{line}:{message}', '/workspace/json-c/src',
+    '--enable=warning,portability', '--inline-suppr', '--xml', '--xml-version=2', '/workspace/json-c/src',
   ] }] } })
   vi.mocked(runProcess).mockResolvedValueOnce({ ...completed,
-    stderr: 'arrayIndexOutOfBounds:/workspace/json-c/src/api.c:42:Array index out of bounds' })
+    stderr: '<results version="2"><errors><error id="arrayIndexOutOfBounds" msg="Array index out of bounds"><location file="/workspace/json-c/src/api.c" line="42"/></error></errors></results>' })
   const result = await provider.run(prepared, context)
   expect(result.incomplete).toBe(false)
   expect(result.summary).toContain('arrayIndexOutOfBounds')
@@ -113,12 +113,12 @@ it('keeps a one-step Cppcheck plan literal through path substitution and returns
     stderr: string
     steps: Array<{ tool: string; exitCode: number }>
   }
-  expect(report.stderr).toContain('api.c:42')
+  expect(report.stderr).toContain('file="/workspace/json-c/src/api.c" line="42"')
   expect(report.steps).toHaveLength(1)
   expect(report.steps[0]?.tool).toBe('cppcheck')
   expect(report.steps[0]?.exitCode).toBe(0)
   expect(vi.mocked(runProcess).mock.calls[0]?.slice(2, 4)).toEqual(['cppcheck', [
-    '--enable=warning,portability', '--inline-suppr', '--template={id}:{file}:{line}:{message}', '/workspace/json-c/src',
+    '--enable=warning,portability', '--inline-suppr', '--xml', '--xml-version=2', '/workspace/json-c/src',
   ]])
 })
 it('marks a failed build step as provider failure while retaining collected output', async () => {

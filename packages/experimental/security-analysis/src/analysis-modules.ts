@@ -47,7 +47,7 @@ export const analysisModules: readonly AnalysisModule[] = [
     skills: ['security-kali', 'security-web'], tools: [], scripts: [] },
   { id: 'mining', description: 'Vulnerability discovery and rediscovery in a registered source tree of any language stack: characterize the target and its environment, audit systematically, then reproduce and validate in the mining environment.',
     entrySkill: 'security-cve-mining',
-    skills: ['security-cve-mining'], tools: ['plan-mining'], scripts: [] },
+    skills: ['security-cve-mining'], tools: ['plan-mining', 'mining-process'], scripts: [] },
 ]
 
 /** Resolve absent historical selections without rewriting their records.

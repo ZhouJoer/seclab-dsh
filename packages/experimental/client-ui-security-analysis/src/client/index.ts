@@ -329,6 +329,8 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
       inject: () => ({ ...dashboardActions, hooks: { destination, directory },
         openToolbox,
         configurationForWorkspace: (id: import('@deepseek-ai/dsh-api-workspace-controller/client').WorkspaceId) => unwrap(remote.configurationForWorkspace(id)),
+        preflightMining: (input: import('@deepseek-ai/dsh-experimental-security-analysis/client').MiningPreflightRequest) =>
+          unwrap(remote.preflightMining(JSON.stringify(input))),
         configureAnalysisWorkspace: (id: import('@deepseek-ai/dsh-api-workspace-controller/client').WorkspaceId, input: string) => unwrap(remote.configureAnalysisWorkspace(id, input)),
         startAnalysis: async (id: import('@deepseek-ai/dsh-api-workspace-controller/client').WorkspaceId, input: string) => {
           const result = await unwrap(remote.startAnalysis(id, input))

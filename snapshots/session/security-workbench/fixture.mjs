@@ -227,8 +227,8 @@ export async function apply(ctx) {
             assert(context.environment.containerId?.startsWith('dsh-security-'), 'approved execution must start the managed container')
             await waitForMiningRead(context.signal)
             return {
-              bytes: Buffer.from('src/fixture.c:3:7: warning: Uninitialized variable: value [uninitvar]\n'),
-              mediaType: 'text/plain', summary: 'Cppcheck reported one uninitialized variable', incomplete: false,
+              bytes: Buffer.from('<results version="2"><errors><error id="uninitvar" msg="Uninitialized variable: value"><location file="src/fixture.c" line="3"/></error></errors></results>\n'),
+              mediaType: 'application/xml', summary: 'Cppcheck reported one uninitialized variable', incomplete: false,
               toolVersion: 'Cppcheck fixture 2.17.1', observationKind: 'implementation',
             }
           },
@@ -270,6 +270,7 @@ export async function apply(ctx) {
     securityCtx.securityWorkbench.importToolPack(pack, preview.revision, false)
     securityCtx.on('tools/execute', async (exec, next) => {
       // Later replay calls cite these observations regardless of unrelated Session UUID allocations.
+      if (exec.callId === 'register-cppcheck') return commandIO.run({ identifier: 4000 }, next)
       if (exec.callId === 'plan-cppcheck') return commandIO.run({ identifier: 5000 }, next)
       if (exec.callId === 'execute-cppcheck') return commandIO.run({ identifier: 6000 }, next)
       if (exec.callId === 'observe-outside-sample') return commandIO.run({ identifier: 1000 }, next)

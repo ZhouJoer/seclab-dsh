@@ -1,5 +1,7 @@
 /** Durable security-check records and provider requests. @module */
 import { z } from 'zod'
+import { miningTaskMetadataSchema } from '../mining-intake.ts'
+import { miningCheckMetadataSchema } from '../mining-process.ts'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -146,6 +148,8 @@ export const engagementSchema = z
     }).strict()).min(1).max(30) }).strict().optional(),
     completion: taskCompletionSchema.optional(),
     moduleSelection: moduleSelectionSchema.optional(),
+    /** Canonical source layout and explicit validation limits selected at mining-task admission. */
+    mining: miningTaskMetadataSchema.optional(),
     /** Operator-enabled direct-execution contract anchored to this project's registered scope. */
     unsealed: z.boolean().optional(),
   })
@@ -204,6 +208,8 @@ export const checkSchema = z
     coverage: text.max(600).optional(),
     progress: z.object({ summary: text.max(300), next: text.max(300),
       reassessment: text.max(300).optional(), blocked: z.boolean() }).strict().optional(),
+    /** Structured mining progress projected to process Markdown by the Host. */
+    mining: miningCheckMetadataSchema.optional(),
   })
   .strict()
 /** Provider observations stay separate from analyst assessments. */

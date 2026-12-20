@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.3.0-rc.2/structured-mining-tasks/guide.md
+/:
+  en: ba32e3fe21ea2b1b
+  zh: 2d9329aef624d7a0
+/mining-tasks-use-structured-process-state:
+  en: 888f950755a2cbb5
+  zh: 36ff7900266bbb2f
+/mining-tasks-use-structured-process-state/change:
+  en: 71e01b75eafd2ee4
+  zh: 7f4d91de0dddbdd4
+/mining-tasks-use-structured-process-state/migration:
+  en: 5b8b9fecace1301c
+  zh: 77e9d8008c83f5ba

@@ -34,6 +34,7 @@ const checkInput = checkSchema.omit({
   ownerSessionId: true,
   coverage: true,
   progress: true,
+  mining: true,
 })
 const references = { evidenceIds: z.array(text).max(20).default([]), citations: z.array(citationSchema).max(20).optional() }
 const resultInput = taskOutcomeSchema.shape.results.element.extend(references)

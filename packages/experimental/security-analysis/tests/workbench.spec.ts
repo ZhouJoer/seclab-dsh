@@ -27,6 +27,7 @@ import { refineKnowledge, refinementSchema } from '../src/workbench/knowledge.ts
 import { removeLegacySearchIndex, searchRecords } from '../src/workbench/search.ts'
 import { openTaskSettings } from '../src/task-settings.ts'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import { renderMiningProcessDocuments } from '../src/mining-process.ts'
 
 async function harness(citationReader?: ConstructorParameters<typeof SecurityController>[6],
   selfApprove = false, objective = 'Inspect an owned sample') {
@@ -93,6 +94,194 @@ async function completionFixture(objective?: string) {
   ], limitations: '仅离线复现，未在 Android 设备运行。' }
   return { ...fixture, action }
 }
+
+it('retains canonical mining intake and registers both source variants as workspace assets', async () => {
+  const { controller, root } = await harness()
+  const source = join(root, 'cases', 'libssh', 'vulnerable')
+  const fixed = join(root, 'cases', 'libssh', 'fixed')
+  await Promise.all([mkdir(source, { recursive: true }), mkdir(fixed, { recursive: true })])
+  const sessionId = SessionId('mining-intake')
+  await controller.createWorkspaceTask(sessionId, 'create-mining-intake', source, {
+    title: 'libssh audit', environmentIds: ['local', 'kali'], mining: {
+      preflight: { version: 1, environmentId: 'kali', environmentRoot: root,
+        source: { path: source, kind: 'directory', insideEnvironment: true },
+        fixReference: { path: fixed, kind: 'directory', insideEnvironment: true },
+        validationMode: 'all-variants', broadEnvironmentRoot: false,
+        requiresStaticOnlyConfirmation: false, requiresNoDifferentialConfirmation: false },
+      confirmations: { staticOnly: false, noDifferential: false },
+    },
+  }, async () => ({ maxAttempts: 3,
+    moduleSelection: { mode: 'manual', modules: ['mining'], reason: 'Mining intake' } }))
+  const view = controller.view(sessionId)
+  const project = view.records.find(item => item.kind === 'engagement')
+  if (project?.kind !== 'engagement') throw new Error('Missing mining engagement')
+  const workspaces = view.records.flatMap(item => item.kind === 'asset' && 'kind' in item.value
+    && item.value.kind === 'workspace' ? [item.value] : [])
+  expect(workspaces.map(item => item.root).sort()).toEqual([fixed, source].sort())
+  expect(project.value.mining).toMatchObject({ version: 1, environmentId: 'kali', environmentRoot: root,
+    validationMode: 'all-variants', source: { path: source }, fixReference: { path: fixed } })
+  expect(typeof project.value.mining?.source.assetId).toBe('string')
+  expect(typeof project.value.mining?.fixReference?.assetId).toBe('string')
+  expect(workspaces.map(item => item.id)).toEqual(expect.arrayContaining([
+    project.value.mining!.source.assetId, project.value.mining!.fixReference!.assetId,
+  ]))
+})
+
+it('registers a mining patch lead as an immutable readable source asset', async () => {
+  const { controller, artifacts, root } = await harness()
+  const source = join(root, 'patch-case', 'vulnerable')
+  const patch = join(root, 'patch-case', 'fix.patch')
+  await mkdir(source, { recursive: true })
+  await writeFile(patch, 'diff --git a/src/api.c b/src/api.c\n')
+  const sessionId = SessionId('mining-patch-intake')
+  await controller.createWorkspaceTask(sessionId, 'create-mining-patch-intake', source, {
+    title: 'Patch-guided audit', environmentIds: ['local', 'kali'], mining: {
+      preflight: { version: 1, environmentId: 'kali', environmentRoot: source,
+        source: { path: source, kind: 'directory', insideEnvironment: true },
+        fixReference: { path: patch, kind: 'file', insideEnvironment: false },
+        validationMode: 'primary-only', broadEnvironmentRoot: false,
+        requiresStaticOnlyConfirmation: false, requiresNoDifferentialConfirmation: false },
+      confirmations: { staticOnly: false, noDifferential: false },
+    },
+  }, async () => ({ maxAttempts: 3,
+    moduleSelection: { mode: 'manual', modules: ['mining'], reason: 'Patch-guided intake' } }))
+  const view = controller.view(sessionId)
+  const project = view.records.find(item => item.kind === 'engagement')
+  if (project?.kind !== 'engagement') throw new Error('Missing patch-guided engagement')
+  const patchAsset = view.records.find(item => item.kind === 'asset'
+    && item.value.id === project.value.mining?.fixReference?.assetId)
+  if (patchAsset?.kind !== 'asset' || !('kind' in patchAsset.value) || patchAsset.value.kind !== 'source')
+    throw new Error('Missing patch source asset')
+  const manifest = sourceManifestSchema.parse(JSON.parse((await artifacts.read(patchAsset.value.artifact)).toString('utf8')))
+  expect(manifest.files).toMatchObject([{ path: 'fix.patch' }])
+})
+
+it('keeps analyzer, queue and completion state authoritative for mining projections', async () => {
+  const fixture = await completionFixture('Audit this C source for a vulnerability')
+  const { controller, journal, send, assetId, action, root } = fixture
+  await send({ kind: 'modules', selection: { mode: 'manual', modules: ['mining'], reason: 'Source audit' } }, true)
+  const before = journal.view()
+  const project = before.records.find(item => item.kind === 'engagement')
+  if (project?.kind !== 'engagement') throw new Error('Missing project')
+  await journal.commit('mining-intake-fixture', before.revision, {}, () => [{ kind: 'engagement', value: {
+    ...project.value, mining: { version: 1, environmentId: 'mining', environmentRoot: root,
+      source: { path: root, kind: 'directory', insideEnvironment: false, assetId },
+      validationMode: 'none', confirmations: { staticOnly: true, noDifferential: false } },
+  } }])
+  await expect(send(action)).rejects.toMatchObject({ code: 'MINING_PROCESS_INCOMPLETE' })
+  await send({ kind: 'template', assetId })
+  const stages = controller.view('parent').records.flatMap(item => item.kind === 'check'
+    && item.value.mining?.kind === 'stage' ? [item.value] : [])
+  const stage = (name: 'environment' | 'queue' | 'triage' | 'validation') => {
+    const found = stages.find(item => item.mining?.kind === 'stage' && item.mining.stage === name)
+    if (!found) throw new Error('Missing mining stage ' + name)
+    return found
+  }
+  await controller.updateMiningProcess('parent', 'mining-stage-note', {
+    kind: 'stage-note', checkId: stage('environment').id, summary: 'CMake C library; Cppcheck selected.',
+    languageFamilies: ['c-cpp'] }, new AbortController().signal)
+  await controller.updateMiningProcess('parent', 'mining-analyzer-register', {
+    kind: 'register-analyzer', stageCheckId: stage('environment').id, tool: 'cppcheck',
+    configuration: 'Project include paths and defines' }, new AbortController().signal)
+  const analyzer = controller.view('parent').records.find(item => item.kind === 'check'
+    && item.value.mining?.kind === 'analyzer')
+  if (analyzer?.kind !== 'check') throw new Error('Missing analyzer check')
+  await controller.updateMiningProcess('parent', 'mining-analyzer-result', {
+    kind: 'record-analyzer', checkId: analyzer.value.id, outcome: 'unavailable',
+    detail: 'The static-only task cannot start the configured container.' }, new AbortController().signal)
+  const evidenceIds = action.results[0]!.evidenceIds
+  await send({ kind: 'finish', checkId: stage('environment').id, evidenceIds, rationale: 'Environment characterized' })
+  await controller.updateMiningProcess('parent', 'mining-queue-register-parser', { kind: 'register-queue',
+    stageCheckId: stage('queue').id, items: [{ key: 'parser', category: 'general', entryPoint: 'packet parser',
+      untrustedInput: 'network bytes', sensitiveOperation: 'offset read', exposure: 'remote', complexity: 'stateful',
+      source: 'src/parser.c', rankReason: 'remote parser', weaknessClasses: ['out-of-bounds'] }] }, new AbortController().signal)
+  await expect(send({ kind: 'finish', checkId: stage('queue').id, evidenceIds, rationale: 'Queue ranked' }))
+    .rejects.toMatchObject({ code: 'MINING_PROCESS_INCOMPLETE' })
+  await controller.updateMiningProcess('parent', 'mining-queue-register-api-boundary', { kind: 'register-queue',
+    stageCheckId: stage('queue').id, items: [{ key: 'api-index', category: 'public-api-boundary', entryPoint: 'public index accessor',
+      untrustedInput: 'caller index', sensitiveOperation: 'collection lookup', exposure: 'library API', complexity: 'low',
+      source: 'src/api.c', rankReason: 'count boundary', weaknessClasses: ['off-by-one'] }] }, new AbortController().signal)
+  await send({ kind: 'finish', checkId: stage('queue').id, evidenceIds, rationale: 'Queue ranked' })
+  const queue = controller.view('parent').records.flatMap(item => item.kind === 'check'
+    && item.value.mining?.kind === 'queue-item' ? [item.value] : [])
+  await expect(controller.updateMiningProcess('parent', 'mining-queue-result-inexact', { kind: 'record-queue', checkId: queue[0]!.id,
+    codeAndCallers: 'Read parser and two callers', analyzerUnavailableReason: 'Cppcheck unavailable',
+    analyzerEvidenceIds: [], searchScope: 'src/parser.c and callers', conclusion: 'No surviving candidate', status: 'completed' },
+  new AbortController().signal)).rejects.toMatchObject({ code: 'MINING_PROCESS_EVIDENCE_REQUIRED' })
+  await controller.updateMiningProcess('parent', 'mining-queue-result-1', { kind: 'record-queue', checkId: queue[0]!.id,
+    codeAndCallers: 'Read parser and two callers', analyzerUnavailableReason: 'The static-only task cannot start the configured container.',
+    analyzerEvidenceIds: [], searchScope: 'src/parser.c and callers', conclusion: 'No surviving candidate', status: 'completed' }, new AbortController().signal)
+  await expect(send({ kind: 'finish', checkId: stage('triage').id, evidenceIds, rationale: 'Queue audited' }))
+    .rejects.toMatchObject({ code: 'MINING_PROCESS_INCOMPLETE' })
+  await controller.updateMiningProcess('parent', 'mining-queue-result-2', { kind: 'record-queue', checkId: queue[1]!.id,
+    codeAndCallers: 'Read accessor, count function and sibling APIs', analyzerUnavailableReason: 'The static-only task cannot start the configured container.',
+    analyzerEvidenceIds: [], searchScope: 'all exported collection accessors', conclusion: 'Equal index is rejected', status: 'completed' }, new AbortController().signal)
+  await send({ kind: 'finish', checkId: stage('triage').id, evidenceIds, rationale: 'Queue audited' })
+  await controller.updateMiningProcess('parent', 'mining-validation-note', { kind: 'stage-note',
+    checkId: stage('validation').id, summary: 'Static-only mode retained as a limitation.',
+    blocker: 'Move the source under the mining environment root for runtime validation.' }, new AbortController().signal)
+  await send({ kind: 'finish', checkId: stage('validation').id, evidenceIds, rationale: 'Static validation limit recorded' })
+  await send(action)
+  expect(controller.projects()[0]?.completion?.status).toBe('saved')
+  const documents = renderMiningProcessDocuments(controller.view('parent'), project.value.id)
+  expect(documents['queue.md']).toContain('public-api-boundary')
+  expect(documents['triage.md']).toContain('Read accessor, count function and sibling APIs')
+  expect(documents['validation.md']).toContain('Static-only mode retained as a limitation.')
+})
+
+it('keeps a Cppcheck analyzer open until a configuration error is rerun', async () => {
+  const { controller, send, assetId, root } = await completionFixture('Audit this C source for a vulnerability')
+  await send({ kind: 'modules', selection: { mode: 'manual', modules: ['mining'], reason: 'Source audit' } }, true)
+  await send({ kind: 'template', assetId })
+  const environment = controller.view('parent').records.find(item => item.kind === 'check'
+    && item.value.mining?.kind === 'stage' && item.value.mining.stage === 'environment')
+  if (environment?.kind !== 'check') throw new Error('Missing mining environment stage')
+  await controller.updateMiningProcess('parent', 'cppcheck-register', { kind: 'register-analyzer',
+    stageCheckId: environment.value.id, tool: 'cppcheck', configuration: 'Project include paths' },
+  new AbortController().signal)
+  const analyzer = controller.view('parent').records.find(item => item.kind === 'check'
+    && item.value.mining?.kind === 'analyzer')
+  if (analyzer?.kind !== 'check') throw new Error('Missing analyzer check')
+  let report = '{"stderr":"<error id=\\"missingInclude\\"/>"}'
+  controller.providers.register({ id: 'mining', operations: ['build'], resolve: value => value,
+    run: async () => ({ bytes: Buffer.from(report), mediaType: 'application/json', summary: 'Cppcheck report',
+      incomplete: false, toolVersion: 'fixture' }) })
+  const executeAnalyzer = async (operationId: string) => {
+    await send({ kind: 'plan', checkId: analyzer.value.id, operation: { provider: 'mining', operation: 'build',
+      environmentId: 'local', assetId, impact: 'analysis-write', parameters: { sourceDir: root,
+        buildTag: operationId, steps: [{ tool: 'cppcheck', args: ['--xml', '--xml-version=2', root] }] } },
+    hypothesis: 'Cppcheck analyzes the source', expectedObservation: 'One XML report', impact: 'Build root only',
+    cleanup: 'Remove the isolated build root', durationMs: 1000 })
+    const plan = controller.view('parent').records.filter(item => item.kind === 'plan').at(-1)
+    if (plan?.kind !== 'plan') throw new Error('Missing analyzer plan')
+    await send({ kind: 'approve', planId: plan.value.id }, true)
+    await controller.execute('parent', plan.value.id, operationId, controller.view('parent').revision,
+      operationId + '-call', new AbortController().signal)
+    const evidence = controller.view('parent').records.find(item => item.kind === 'evidence'
+      && item.value.planId === plan.value.id)
+    if (evidence?.kind !== 'evidence') throw new Error('Missing analyzer evidence')
+    return evidence.value.id
+  }
+  const configurationEvidence = await executeAnalyzer('cppcheck-unconfigured')
+  await expect(controller.updateMiningProcess('parent', 'cppcheck-usable-too-early', { kind: 'record-analyzer',
+    checkId: analyzer.value.id, outcome: 'usable', evidenceId: configurationEvidence, detail: 'Initial report' },
+  new AbortController().signal)).rejects.toMatchObject({ code: 'CPPCHECK_CONFIGURATION_ERROR' })
+  await controller.updateMiningProcess('parent', 'cppcheck-configuration-error', { kind: 'record-analyzer',
+    checkId: analyzer.value.id, outcome: 'configuration-error', evidenceId: configurationEvidence,
+    detail: 'Generate compile_commands.json and rerun' }, new AbortController().signal)
+  expect(controller.view('parent').records.find(item => item.kind === 'check' && item.value.id === analyzer.value.id))
+    .toMatchObject({ value: { status: 'planned' } })
+  report = '{"stderr":"<results version=\\"2\\"><errors/></results>"}'
+  const configuredEvidence = await executeAnalyzer('cppcheck-configured')
+  await controller.updateMiningProcess('parent', 'cppcheck-usable', { kind: 'record-analyzer',
+    checkId: analyzer.value.id, outcome: 'usable', evidenceId: configuredEvidence, detail: 'Configured report retained' },
+  new AbortController().signal)
+  const completed = controller.view('parent').records.find(item => item.kind === 'check' && item.value.id === analyzer.value.id)
+  expect(completed).toMatchObject({ value: { status: 'completed',
+    mining: { evidenceIds: [configurationEvidence, configuredEvidence] } } })
+  if (completed?.kind !== 'check' || completed.value.mining?.kind !== 'analyzer') throw new Error('Missing completed analyzer')
+  expect(completed.value.mining.issue).toBeUndefined()
+})
 
 it('registers independent deliverables and revokes dependent acceptance on reopen', async () => {
   const { controller, assetId, send, action } = await completionFixture()

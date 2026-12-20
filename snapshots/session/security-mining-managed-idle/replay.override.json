@@ -21,7 +21,7 @@
     "kind": "chunks",
     "chunks": [
       { "type": "block-start", "index": 0, "blockType": "tool-call" },
-      { "type": "block-end", "index": 0, "block": { "type": "tool-call", "id": "plan-cppcheck", "name": "security_plan_mining", "arguments": "{\"checkId\":\"00000000-0000-4000-9000-000000001004\",\"hypothesis\":\"Cppcheck identifies bounded warning leads in the source tree\",\"expectedObservation\":\"A primary Cppcheck report with diagnostic identifiers\",\"cleanup\":\"Only the isolated build root remains\",\"durationMs\":30000,\"kind\":\"build\",\"buildTag\":\"cppcheck-replay\",\"sourceDir\":\"{{cwd}}\",\"steps\":[{\"tool\":\"cppcheck\",\"args\":[\"--enable=warning\",\"--error-exitcode=2\",\"{sourceDir}/src\"]}]}" } },
+      { "type": "block-end", "index": 0, "block": { "type": "tool-call", "id": "register-cppcheck", "name": "security_mining_process", "arguments": "{\"action\":{\"kind\":\"register-analyzer\",\"stageCheckId\":\"00000000-0000-4000-9000-000000001004\",\"tool\":\"cppcheck\",\"configuration\":\"Project include paths and preprocessor definitions\"}}" } },
       { "type": "usage", "usage": { "inputTokens": 3, "outputTokens": 3 } },
       { "type": "finish", "reason": { "kind": "tool-calls" } }
     ]
@@ -30,7 +30,16 @@
     "kind": "chunks",
     "chunks": [
       { "type": "block-start", "index": 0, "blockType": "tool-call" },
-      { "type": "block-end", "index": 0, "block": { "type": "tool-call", "id": "execute-cppcheck", "name": "security_execute", "arguments": "{\"planId\":\"00000000-0000-4000-9000-000000005001\",\"operationId\":\"execute-cppcheck-replay\",\"expectedRevision\":3}" } },
+      { "type": "block-end", "index": 0, "block": { "type": "tool-call", "id": "plan-cppcheck", "name": "security_plan_mining", "arguments": "{\"checkId\":\"00000000-0000-4000-9000-000000004001\",\"hypothesis\":\"Cppcheck identifies bounded warning leads in the source tree\",\"expectedObservation\":\"A primary Cppcheck XML report with diagnostic identifiers\",\"cleanup\":\"Only the isolated build root remains\",\"durationMs\":30000,\"kind\":\"build\",\"buildTag\":\"cppcheck-replay\",\"steps\":[{\"tool\":\"cppcheck\",\"args\":[\"--enable=warning\",\"--xml\",\"--xml-version=2\",\"{sourceDir}/src\"]}]}" } },
+      { "type": "usage", "usage": { "inputTokens": 3, "outputTokens": 3 } },
+      { "type": "finish", "reason": { "kind": "tool-calls" } }
+    ]
+  },
+  {
+    "kind": "chunks",
+    "chunks": [
+      { "type": "block-start", "index": 0, "blockType": "tool-call" },
+      { "type": "block-end", "index": 0, "block": { "type": "tool-call", "id": "execute-cppcheck", "name": "security_execute", "arguments": "{\"planId\":\"00000000-0000-4000-9000-000000005001\"}" } },
       { "type": "usage", "usage": { "inputTokens": 3, "outputTokens": 3 } },
       { "type": "finish", "reason": { "kind": "tool-calls" } }
     ]
@@ -49,6 +58,15 @@
     "chunks": [
       { "type": "block-start", "index": 0, "blockType": "tool-call" },
       { "type": "block-end", "index": 0, "block": { "type": "tool-call", "id": "read-cppcheck-evidence", "name": "security_evidence", "arguments": "{\"evidenceId\":\"00000000-0000-4000-9000-000000006008\",\"offset\":0,\"length\":4096}" } },
+      { "type": "usage", "usage": { "inputTokens": 3, "outputTokens": 3 } },
+      { "type": "finish", "reason": { "kind": "tool-calls" } }
+    ]
+  },
+  {
+    "kind": "chunks",
+    "chunks": [
+      { "type": "block-start", "index": 0, "blockType": "tool-call" },
+      { "type": "block-end", "index": 0, "block": { "type": "tool-call", "id": "record-cppcheck", "name": "security_mining_process", "arguments": "{\"action\":{\"kind\":\"record-analyzer\",\"checkId\":\"00000000-0000-4000-9000-000000004001\",\"outcome\":\"usable\",\"evidenceId\":\"00000000-0000-4000-9000-000000006008\",\"detail\":\"The structured Cppcheck report was read and retained.\"}}" } },
       { "type": "usage", "usage": { "inputTokens": 3, "outputTokens": 3 } },
       { "type": "finish", "reason": { "kind": "tool-calls" } }
     ]

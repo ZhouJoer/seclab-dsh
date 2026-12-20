@@ -924,7 +924,14 @@ else if (op === 'inspect') {
   if (!container) process.exit(1)
   console.log(args.includes('{{.State.Running}}') && !args.includes('{{.State.Running}}\u0020{{.Image}}')
     ? String(container.running) : container.running + '\u0020' + container.image)
-} else if (op === 'ps') console.log(Object.keys(value.containers).filter(name => value.containers[name].labeled).join('\\n'))
+} else if (op === 'ps') {
+  const filters = args.filter((arg, index) => args[index - 1] === '--filter')
+  if (!filters.includes('label=dsh.security.environment=managed') || !filters.some(filter => filter.startsWith('label=dsh.security.owner='))) {
+    console.error('invalid filter ' + filters.join(','))
+    process.exit(1)
+  }
+  console.log(Object.keys(value.containers).filter(name => value.containers[name].labeled).join('\\n'))
+}
 else if (op === 'start') { value.containers[args[1]].running = true; write(value) }
 else if (op === 'kill') { value.containers[args[1]].running = false; write(value) }
 else if (op === 'rm') { delete value.containers[args[2]]; write(value) }
@@ -943,10 +950,12 @@ else throw new Error('Unexpected Docker operation: ' + op)
     controller.options.environments.push(environment)
     const manager = controller.environments.get('local').manager
     const container = await controller.manageEnvironment(environment.id, signal => manager.ensureRunning(environment, signal))
+    const calls = (await readFile(fixture.log, 'utf8')).trim().split('\n').map(line => JSON.parse(line) as string[])
+    expect(calls).toContainEqual(expect.arrayContaining(['ps', '-a', '--filter', 'label=dsh.security.environment=managed',
+      '--filter', expect.stringMatching(/^label=dsh\.security\.owner=/u)]))
     expect(container).toBe('leftover')
     expect(environment.containerId).toBe('leftover')
-    expect((await readFile(fixture.log, 'utf8')).trim().split('\n').map(line => JSON.parse(line) as string[]))
-      .not.toContainEqual(expect.arrayContaining(['run']))
+    expect(calls).not.toContainEqual(expect.arrayContaining(['run']))
   })
   it('recycles a leftover container whose image no longer matches the configured one', async () => {
     const { controller } = await load(false, 0, { native: true })
@@ -1255,8 +1264,8 @@ else throw new Error('Unexpected Docker operation: ' + op)
       ['validation', 'Reproduce and validate'],
     ])
     expect(checks.map(item => item.kind === 'check' ? item.value.criterion : '')).toEqual([
-      'Record identity, stack and build system, the selected analyzers and runtime checks with their availability, and the mining environment probe result with its blocker in process/environment.md',
-      'Rank entry points, untrusted inputs and sensitive operations into an audit queue with exposure and complexity reasons, and the weakness classes considered per entry, in process/queue.md',
+      'Record identity, every source language family, stack and build system, the selected analyzers and runtime checks with their availability, and the mining environment probe result with its blocker in process/environment.md',
+      'Rank entry points, untrusted inputs and sensitive operations into an audit queue with exposure and complexity reasons, and the weakness classes considered per entry, in process/queue.md; for C/C++, add a separate public API collection index/count boundary item',
       'For every queue item, record the code and callers read, analyzer evidence or the exact reason it was unavailable, search scope, conclusion and final status in process/triage.md; record each surviving candidate with its violated invariant, exact function and lines, reachable input path and conditions, and each exclusion with its reason',
       'Through approved mining plans, record the selected validation strategy and why, each source variant\'s build and runs, and the observations that distinguish the claim in process/validation.md, then the suspected finding with its review request',
     ])
@@ -2646,9 +2655,8 @@ else if (args.includes('--output')) {
     const { ctx, agent } = await load()
     const command = ctx.tools.get('security_command', agent)
     expect(command?.parameters).toMatchObject({
-      type: 'object', required: ['operationId', 'expectedRevision', 'action'],
-      properties: { operationId: { type: 'string' }, expectedRevision: { type: 'integer' },
-        action: { type: 'object', required: ['kind'], additionalProperties: true } },
+      type: 'object', required: ['action'],
+      properties: { action: { type: 'object', required: ['kind'], additionalProperties: true } },
     })
     expect(command?.parameters).not.toHaveProperty('properties.command')
     const encoded = { command: JSON.stringify({ operationId: 'old', expectedRevision: 0, action: { kind: 'report' } }) }
@@ -2657,10 +2665,8 @@ else if (args.includes('--output')) {
     expect(selected.isError, JSON.stringify(selected)).toBe(false)
     const schema: unknown = JSON.parse(selected.content.filter(block => block.type === 'text').map(block => block.text).join(''))
     expect(schema).toMatchObject({
-      type: 'object', required: ['operationId', 'expectedRevision', 'action'], additionalProperties: false,
+      type: 'object', required: ['action'], additionalProperties: false,
       properties: {
-        operationId: { type: 'string', minLength: 1 },
-        expectedRevision: { type: 'integer', minimum: 0 },
         action: { required: ['kind', 'check'], additionalProperties: false, properties: {
           kind: { const: 'check' },
           check: { required: ['assetId', 'title', 'phase', 'criterion', 'dependencies', 'evidenceIds'],
@@ -2689,6 +2695,14 @@ else if (args.includes('--output')) {
     expect(review.isError).toBe(false)
     expect(JSON.stringify(review)).toContain('security_review')
     expect(JSON.stringify(review)).toContain('findingHash')
+    const completion = await execute(ctx, agent, 'security_help', { action: 'complete-task' })
+    expect(completion.isError).toBe(false)
+    expect(JSON.stringify(completion)).toContain('security_complete')
+    const rejectedCompletion = await execute(ctx, agent, 'security_command', { action: { kind: 'complete-task',
+      results: [{ title: 'Result', result: 'Verified result', evidenceIds: [] }], limitations: '' } },
+    'reject-command-completion')
+    expect(rejectedCompletion.isError).toBe(true)
+    expect(JSON.stringify(rejectedCompletion)).toContain('security_complete')
   })
   // A submitted plan is pending; security_execute asks the operator inside the call and branches on the answer.
   async function runPendingPlan(outcome: 'allowed-once' | 'rejected' | 'cancelled' | 'self' | 'danger' | 'never',
@@ -2719,7 +2733,7 @@ else if (args.includes('--output')) {
     const prompted: { reason?: string; toolName: string }[] = []
     if (outcome === 'rejected' || outcome === 'cancelled' || outcome === 'allowed-once')
       ctx.on('approval/request', async (request) => { prompted.push(request); return outcome })
-    model.nativeCalls = [{ name: 'security_execute', args: { planId: plan.id, operationId: 'execute-1', expectedRevision: controller.view(agent.id).revision } }]
+    model.nativeCalls = [{ name: 'security_execute', args: { planId: plan.id } }]
     agent.followup(webPrompt('Run the validation plan.'))
     await agent.whenIdle()
     const result = agent.session.snapshotEvents().find(event => event.type === 'tool/result'
@@ -2736,6 +2750,40 @@ else if (args.includes('--output')) {
     }
     return { prompted, text, after: thePlan(controller, agent, plan.id), run }
   }
+  it('rejects an unready pending plan before asking the operator for approval', async () => {
+    const { ctx, agent, controller } = await load(false, 0)
+    const send = operator(controller, agent)
+    await send({ kind: 'create', title: 'Readiness fixture', objective: 'Respect check dependencies',
+      environmentIds: ['local'], maxAttempts: 3 })
+    const path = join(agent.session.header.cwd!, 'readiness-target.txt')
+    await writeFile(path, 'fixture')
+    await send({ kind: 'import', path, label: 'Readiness target' })
+    const asset = controller.view(agent.id).records.find(item => item.kind === 'asset')
+    if (asset?.kind !== 'asset') throw new Error('Missing readiness asset')
+    await send({ kind: 'check', check: { assetId: asset.value.id, title: 'Prerequisite', phase: 'recon',
+      criterion: 'Record the prerequisite', dependencies: [], evidenceIds: [] } })
+    const prerequisite = controller.view(agent.id).records.find(item => item.kind === 'check')
+    if (prerequisite?.kind !== 'check') throw new Error('Missing prerequisite check')
+    await send({ kind: 'check', check: { assetId: asset.value.id, title: 'Dependent validation', phase: 'validation',
+      criterion: 'Run after the prerequisite', dependencies: [prerequisite.value.id], evidenceIds: [] } })
+    const dependent = controller.view(agent.id).records.filter(item => item.kind === 'check').at(-1)
+    if (dependent?.kind !== 'check') throw new Error('Missing dependent check')
+    const run = vi.fn(async () => ({ bytes: Buffer.from('unexpected'), mediaType: 'text/plain', summary: 'ran',
+      incomplete: false, toolVersion: 'fixture' }))
+    controller.providers.register({ id: 'readiness-run', operations: ['request'], resolve: value => value, run })
+    await send({ kind: 'plan', checkId: dependent.value.id, operation: { provider: 'readiness-run', operation: 'request',
+      assetId: asset.value.id, environmentId: 'local', impact: 'observe', parameters: {} },
+    hypothesis: 'The dependent request runs', expectedObservation: 'One response', impact: 'Read', cleanup: 'None', durationMs: 1000 })
+    const plan = controller.view(agent.id).records.find(item => item.kind === 'plan')
+    if (plan?.kind !== 'plan') throw new Error('Missing readiness plan')
+    const prompted = vi.fn(async () => 'allowed-once' as const)
+    ctx.on('approval/request', prompted)
+    const result = await execute(ctx, agent, 'security_execute', { planId: plan.value.id }, 'execute-unready-plan')
+    expect(result.isError).toBe(true)
+    expect(JSON.stringify(result)).toContain('dependencies are incomplete')
+    expect(prompted).not.toHaveBeenCalled()
+    expect(run).not.toHaveBeenCalled()
+  })
   it('revokes a pending plan without running it when the operator rejects it', async () => {
     const { prompted, text, after, run } = await runPendingPlan('rejected')
     expect(prompted).toHaveLength(1)
@@ -2790,10 +2838,22 @@ else if (args.includes('--output')) {
     controller.providers.register({ id: 'mining', operations: ['build', 'run'], resolve: value => value, run })
     await send({ kind: 'create', title: 'Mining task', objective: 'Rediscover the weakness', environmentIds: ['local', 'mining'], maxAttempts: 3,
       moduleSelection: { mode: 'manual', modules: ['mining'], reason: 'Blind rediscovery' } })
+    expect(ctx.tools.get('security_mining_process', agent)?.parameters).toMatchObject({ type: 'object',
+      properties: { action: { additionalProperties: false, properties: {
+        kind: { enum: ['stage-note', 'register-analyzer', 'record-analyzer', 'register-queue', 'record-queue',
+          'register-variant', 'record-variant'] },
+        languageFamilies: { items: { enum: ['c-cpp', 'jvm', 'javascript', 'go', 'python', 'other'] } },
+        items: { items: { properties: { category: { enum: ['general', 'public-api-boundary'] } } } },
+        analyzerEvidenceIds: { items: { type: 'string' } },
+      } } } })
+    expect(ctx.tools.get('security_plan_mining', agent)?.parameters).not.toHaveProperty('properties.sourceDir')
+    expect(ctx.tools.get('security_execute', agent)?.parameters).toEqual({ type: 'object',
+      required: ['planId'], properties: { planId: { type: 'string' } } })
     const sample = join(agent.session.header.cwd!, 'sample.exe')
-    const source = join(agent.session.header.cwd!, 'main.c')
+    const source = join(agent.session.header.cwd!, 'source-fixture')
     await writeFile(sample, 'fixture')
-    await writeFile(source, 'int main(void) { return 0; }\n')
+    await mkdir(join(source, 'src'), { recursive: true })
+    await writeFile(join(source, 'src', 'main.c'), 'int main(void) { return 0; }\n')
     await send({ kind: 'import', path: sample, label: 'Binary sample' })
     await send({ kind: 'import-source', path: source, label: 'Vulnerable source' })
     const target = controller.view(agent.id).records.find(item => item.kind === 'asset' && 'kind' in item.value && item.value.kind === 'source')
@@ -2805,7 +2865,7 @@ else if (args.includes('--output')) {
     if (wrongCheck.kind !== 'check') throw new Error('Missing wrong-asset check')
     const wrong = await execute(ctx, agent, 'security_plan_mining', { checkId: wrongCheck.value.id, hypothesis: 'The build links',
       expectedObservation: 'Steps complete', cleanup: 'Build root only', durationMs: 1000, kind: 'build', buildTag: 'fixture',
-      sourceDir: agent.session.header.cwd!, steps: [{ tool: 'sh', args: ['-c', 'true'] }] })
+      steps: [{ tool: 'sh', args: ['-c', 'true'] }] })
     expect(wrong.isError).toBe(true)
     expect(JSON.stringify(wrong)).toContain('check asset to be a workspace or source target')
     await send({ kind: 'check', check: { assetId: target.value.id, phase: 'validation', title: 'Differential build', criterion: 'Both builds settle', dependencies: [], evidenceIds: [] } })
@@ -2813,23 +2873,34 @@ else if (args.includes('--output')) {
     if (check.kind !== 'check') throw new Error('Missing differential check')
     const build = await execute(ctx, agent, 'security_plan_mining', { checkId: check.value.id, hypothesis: 'The sanitizer build links',
       expectedObservation: 'Build steps complete', cleanup: 'Build root only', durationMs: 1000, kind: 'build', buildTag: 'fixture-asan',
-      sourceDir: agent.session.header.cwd!, steps: [{ tool: 'sh', args: ['-c', 'make -C {sourceDir}'] }] }, 'call-plan-build')
+      steps: [{ tool: 'sh', args: ['-c', 'make -C {sourceDir}'] }] }, 'call-plan-build')
     expect(build.isError, JSON.stringify(build)).toBe(false)
     const buildPlan = controller.view(agent.id).records.find(item => item.kind === 'plan'
       && item.value.operation.assetId === target.value.id)
     expect(buildPlan?.kind === 'plan' && buildPlan.value.status).toBe('pending')
     expect(JSON.parse(build.content.filter(block => block.type === 'text').map(block => block.text).join('')))
       .toMatchObject({ planId: buildPlan?.kind === 'plan' ? buildPlan.value.id : null, status: 'pending' })
-    const cppcheck = await execute(ctx, agent, 'security_plan_mining', { checkId: check.value.id,
+    await send({ kind: 'template', assetId: target.value.id })
+    const environmentStage = controller.view(agent.id).records.find(item => item.kind === 'check'
+      && item.value.mining?.kind === 'stage' && item.value.mining.stage === 'environment')
+    if (environmentStage?.kind !== 'check') throw new Error('Missing mining environment stage')
+    await controller.updateMiningProcess(agent.id, 'register-cppcheck-fixture', { kind: 'register-analyzer',
+      stageCheckId: environmentStage.value.id, tool: 'cppcheck', configuration: 'Fixture include paths' },
+    new AbortController().signal)
+    const analyzer = controller.view(agent.id).records.find(item => item.kind === 'check'
+      && item.value.mining?.kind === 'analyzer' && item.value.mining.tool === 'cppcheck')
+    if (analyzer?.kind !== 'check') throw new Error('Missing Cppcheck analyzer check')
+    const cppcheck = await execute(ctx, agent, 'security_plan_mining', { checkId: analyzer.value.id,
       hypothesis: 'Cppcheck reports bounded warning leads', expectedObservation: 'Cppcheck report', cleanup: 'Build root only',
-      durationMs: 1000, kind: 'build', buildTag: 'fixture-cppcheck', sourceDir: agent.session.header.cwd!,
-      steps: [{ tool: 'cppcheck', args: ['--enable=warning,portability', '--inline-suppr', '{sourceDir}/src'] }] }, 'call-plan-cppcheck')
+      durationMs: 1000, kind: 'build', buildTag: 'fixture-cppcheck', steps: [{ tool: 'cppcheck', args: [
+        '--enable=warning,portability', '--inline-suppr', '--xml', '--xml-version=2', '{sourceDir}/src',
+      ] }] }, 'call-plan-cppcheck')
     expect(cppcheck.isError, JSON.stringify(cppcheck)).toBe(false)
     const cppcheckPlan = controller.view(agent.id).records.filter(item => item.kind === 'plan').at(-1)
     expect(cppcheckPlan?.kind === 'plan' ? cppcheckPlan.value : null).toMatchObject({ status: 'pending',
       operation: { approvalUse: 'single-execution', provider: 'mining', operation: 'build', parameters: {
-        buildTag: 'fixture-cppcheck', steps: [{ tool: 'cppcheck', args: [
-          '--enable=warning,portability', '--inline-suppr', '{sourceDir}/src',
+        sourceDir: source, buildTag: 'fixture-cppcheck', steps: [{ tool: 'cppcheck', args: [
+          '--enable=warning,portability', '--inline-suppr', '--xml', '--xml-version=2', '{sourceDir}/src',
         ] }],
       } } })
     const mineRun = await execute(ctx, agent, 'security_plan_mining', { checkId: check.value.id, hypothesis: 'The reproducer fails the vulnerable build',
@@ -3957,16 +4028,15 @@ it('keeps experiments available and does not treat changed checkpoint text as a 
   const experiment = { name: 'web_search', args: {} }
   const checkpoint = { kind: 'checkpoint', phase: 'recon', title: 'Observed values', reason: 'Shared state predicts equal outputs.',
     summary: 'The two observations differ.', next: 'Compare outputs after resetting the input.', evidenceIds: [], findingIds: [] }
-  const save = (operationId: string, revision: number, reason = checkpoint.reason) => ({ name: 'security_command', args: {
-    action: { ...checkpoint, reason }, expectedRevision: revision, operationId,
+  const save = (reason = checkpoint.reason) => ({ name: 'security_command', args: {
+    action: { ...checkpoint, reason },
   } })
-  const revision = controller.view(agent.id).revision
-  model.nativeCalls = [...Array.from({ length: 4 }, () => inspect), experiment, save('stale', revision - 1),
-    experiment, save('empty-review', revision, ''), experiment, save('save-review', revision + 1), experiment]
+  model.nativeCalls = [...Array.from({ length: 4 }, () => inspect), experiment, save(),
+    experiment, save(''), experiment, save(), experiment]
   agent.followup(webPrompt('Investigate the samples.'))
   await agent.whenIdle()
   const results = agent.session.snapshotEvents().filter(event => event.type === 'tool/result')
-  expect(results.slice(4).map(event => event.data.message.isError)).toEqual([false, true, false, false, false, false, false])
+  expect(results.slice(4).map(event => event.data.message.isError)).toEqual([false, false, false, false, false, false, false])
   for (const request of model.requests) expect(request.tools).toEqual(model.requests[0]!.tools)
   expect(search).toHaveBeenCalledTimes(4)
   expect(budgetNotices(agent).filter(text => text.includes('If a result contradicts a premise'))).toHaveLength(1)
@@ -4443,25 +4513,20 @@ it('revokes an unused delivery reservation when a new human request is claimed',
   expect(model.requests[4]!.tools ?? []).toEqual([])
 })
 
-it('reads the current revision and retries a failed wrap-up save before finalizing', async () => {
+it('supplies the current revision for a wrap-up save before finalizing', async () => {
   const { agent, controller, model } = await load(false, 0, { analysisTurnTokens: 1000 })
   await operator(controller, agent)({ kind: 'create', title: 'Recover save', objective: 'Inspect source', environmentIds: ['local'], maxAttempts: 1 })
   model.usageTokens = 1200
   const action = { kind: 'checkpoint', phase: 'assessment', title: 'Observed input', reason: 'Record verified progress',
     summary: 'Input inspected; behavior unverified.', next: 'Compare the original behavior.', evidenceIds: [], findingIds: [] }
-  model.nativeCalls[1] = { name: 'security_command', args: { operationId: 'stale-save', expectedRevision: 0, action } }
-  model.nativeCalls[2] = { name: 'security_scope', args: {} }
-  model.nativeCalls[3] = { name: 'security_command', args: () => ({
-    operationId: 'fresh-save', expectedRevision: controller.view(agent.id).revision, action,
-  }) }
+  model.nativeCalls[1] = { name: 'security_command', args: { action } }
   agent.followup(webPrompt('Inspect the project.'))
   await agent.whenIdle()
-  expect(model.requests).toHaveLength(5)
+  expect(model.requests).toHaveLength(3)
   expect(model.requests[2]!.tools?.some(tool => tool.name === 'security_command')).toBe(true)
-  expect(model.requests[3]!.tools?.some(tool => tool.name === 'security_command')).toBe(true)
   for (const request of model.requests) expect(request.tools).toEqual(model.requests[0]!.tools)
-  expect(JSON.stringify(model.requests[4]!.messages)).toContain('A permitted save action succeeded')
-  expect(JSON.stringify(model.requests[4]!.messages)).toContain('Do not retry denied tools or print tool-call markup such as DSML')
+  expect(JSON.stringify(model.requests[2]!.messages)).toContain('A permitted save action succeeded')
+  expect(JSON.stringify(model.requests[2]!.messages)).toContain('Do not retry denied tools or print tool-call markup such as DSML')
   expect(controller.view(agent.id).records.filter(record => record.kind === 'checkpoint').map(record => record.value.title)).toEqual(['Observed input'])
 })
 
@@ -4469,8 +4534,8 @@ it('ends unsuccessful wrap-up retries with an explicit unsaved-progress summary'
   const { agent, controller, model, shell } = await load(false, 0, { analysisTurnTokens: 1000, analysisWrapUpSteps: 2 })
   await operator(controller, agent)({ kind: 'create', title: 'Bound retries', objective: 'Inspect source', environmentIds: ['local'], maxAttempts: 1 })
   model.usageTokens = 1200
-  const failed = { name: 'security_command', args: { operationId: 'stale', expectedRevision: 0,
-    action: { kind: 'checkpoint', phase: 'assessment', title: 'Unsaved', reason: 'Summarize', summary: 'Unverified.', next: 'Inspect.', evidenceIds: [], findingIds: [] },
+  const failed = { name: 'security_command', args: {
+    action: { kind: 'checkpoint', phase: 'assessment', title: '', reason: 'Summarize', summary: 'Unverified.', next: 'Inspect.', evidenceIds: [], findingIds: [] },
   } }
   model.nativeCalls[1] = failed
   model.nativeCalls[2] = failed
@@ -4688,6 +4753,31 @@ it('requests a research checkpoint after unreported native analysis without assi
   expect(JSON.stringify(model.requests[1]!.messages)).toContain('Record what changed, its source, remaining uncertainty and the next check or unblock condition')
   expect(JSON.stringify(model.requests[1]!.messages)).toContain('invocation counts do not establish a new phase')
   expect(controller.view(agent.id).records.filter(record => record.kind === 'checkpoint').map(record => record.value.phase)).toEqual(['recon'])
+})
+
+it('adds the mining process reminder to a same-batch progress request', async () => {
+  const { agent, controller, model } = await load(false, 0, { analysisProgressCalls: 1 })
+  const send = operator(controller, agent)
+  const source = join(roots[roots.length - 1]!, 'same-batch-mining-source')
+  await mkdir(source)
+  await writeFile(join(source, 'parse.c'), 'int parse(const char *value) { return value[0]; }\n')
+  await send({ kind: 'create', title: 'Mining progress', objective: 'Audit the source', environmentIds: ['local'], maxAttempts: 1,
+    moduleSelection: { mode: 'manual', modules: ['mining'], reason: 'Source audit' } })
+  await send({ kind: 'import-source', path: source, label: 'Mining source' })
+  const asset = controller.view(agent.id).records.find(item => item.kind === 'asset')
+  if (asset?.kind !== 'asset') throw new Error('Missing mining source asset')
+  await send({ kind: 'template', assetId: asset.value.id })
+  model.nativeCalls[0] = { name: 'pwsh', args: { command: 'Write-Output observation' } }
+  model.nativeCalls[1] = { name: 'security_checkpoint', args: { phase: 'recon', title: 'Inspect source',
+    reason: 'Record observations', summary: 'Parser source observed.', next: 'Record the environment stage.', evidenceIds: [], findingIds: [] } }
+  agent.followup(webPrompt('Inspect the mining source.'))
+  await agent.whenIdle()
+  const first = JSON.stringify(model.requests[0]!.messages)
+  const next = JSON.stringify(model.requests[1]!.messages)
+  expect(first).not.toContain('Research progress has unsaved observations')
+  expect(next).toContain('Research progress has unsaved observations')
+  expect(next).toContain('analysisDirectory/process/')
+  expect(next).toContain('security_mining_process')
 })
 
 it('keeps inventory-only checkpoint claims provisional across a user continuation', async () => {
@@ -5369,17 +5459,15 @@ it.each(['directory', 'file'] as const)('imports and reads a source %s through t
   expect(receipt.detail).toContain('security_evidence')
   expect(receipt.revision).toBeGreaterThan(beforeObservation)
   const next = await execute(ctx, agent, 'security_command', {
-    operationId: 'check-from-observation', expectedRevision: receipt.revision,
     action: { kind: 'check', check: { assetId: asset.value.id, title: 'Inspect source observation', phase: 'assessment',
       criterion: 'Explain the observed source line', dependencies: [], evidenceIds: [receipt.evidenceId] } },
-  })
+  }, 'check-from-observation')
   expect(next.isError, JSON.stringify(next)).toBe(false)
   expect(controller.view(agent.id).records.filter(item => item.kind === 'check')).toHaveLength(1)
-  const stale = await execute(ctx, agent, 'security_command', {
-    operationId: 'stale-observation-revision', expectedRevision: receipt.revision, action: { kind: 'template', assetId: asset.value.id },
-  })
-  expect(stale.isError).toBe(true)
-  expect(JSON.stringify(stale)).toContain('Security state changed; reload before retrying')
+  const template = await execute(ctx, agent, 'security_command', {
+    action: { kind: 'template', assetId: asset.value.id },
+  }, 'template-from-current-state')
+  expect(template.isError, JSON.stringify(template)).toBe(false)
   const evidence = controller.view(agent.id).records.find(item => item.kind === 'evidence')
   expect(evidence).toMatchObject({ kind: 'evidence', value: { provider: 'source', method: 'static', source: { sessionId: agent.id } } })
   if (evidence?.kind !== 'evidence') throw new Error('Missing observation')
@@ -5827,7 +5915,7 @@ it('settles a timed-out improvement request without publishing or retrying it', 
   })
 })
 
-it.each(['security_command', 'security_complete'])('delivers coordinator outcomes through %s and reuses the operator report', async (tool) => {
+it('delivers coordinator outcomes through security_complete and reuses the operator report', async () => {
   const { ctx, agent, controller, model } = await load(false, 0, { dedicatedModel: false })
   const send = operator(controller, agent)
   await send({ kind: 'create', title: 'Challenge results', objective: 'Deliver the recovered inputs', environmentIds: ['local'], maxAttempts: 1 })
@@ -5839,14 +5927,10 @@ it.each(['security_command', 'security_complete'])('delivers coordinator outcome
   const evidence = await controller.observe(agent.id, { provider: 'source', operation: 'read', assetId: asset.value.id,
     environmentId: 'local', parameters: { path: 'solution.txt', startLine: 1, limit: 10 }, impact: 'observe' }, 'solution-read', new AbortController().signal)
   if (evidence.kind !== 'evidence') throw new Error('Missing evidence')
-  const receipt = await execute(ctx, agent, tool, tool === 'security_complete' ? { summary: 'Recovered inputs verified offline', results: [
+  const receipt = await execute(ctx, agent, 'security_complete', { summary: 'Recovered inputs verified offline', results: [
     { title: 'Inputs', result: 'first / second / third / fourth', evidenceIds: [evidence.value.id], toolCallIds: [] },
     { title: 'Flag', result: 'owned-fixture@example.test', evidenceIds: [evidence.value.id], toolCallIds: [] },
-  ], limitations: '仅离线验证，未运行原始应用。' } : { operationId: 'completion',
-    expectedRevision: controller.view(agent.id).revision, action: { kind: 'complete-task', results: [
-      { title: 'Inputs', result: 'first / second / third / fourth', evidenceIds: [evidence.value.id] },
-      { title: 'Flag', result: 'owned-fixture@example.test', evidenceIds: [evidence.value.id] },
-    ], limitations: '仅离线验证，未运行原始应用。' } })
+  ], limitations: '仅离线验证，未运行原始应用。' })
   expect(receipt.isError).toBe(false)
   expect(controller.projects()[0]?.completion?.status).toBe('saved')
   expect(controller.view(agent.id).records.some(record => record.kind === 'report')).toBe(false)

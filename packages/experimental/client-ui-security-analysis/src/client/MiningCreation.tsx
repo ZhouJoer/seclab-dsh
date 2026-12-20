@@ -3,7 +3,8 @@ import { useCallback, useEffect, useRef, useState, type ComponentProps } from 'r
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { ToolboxDirectory, WorkbenchConfiguration } from '@deepseek-ai/dsh-experimental-security-analysis/client'
+import type { MiningPreflightRequest, MiningPreflightResult, ToolboxDirectory,
+  WorkbenchConfiguration } from '@deepseek-ai/dsh-experimental-security-analysis/client'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { MiningStart, type MiningStartProps } from './MiningStart.tsx'
 import type { AnalysisCreationActions } from './AnalysisCreation.tsx'
@@ -21,6 +22,8 @@ export interface MiningCreationActions extends AnalysisCreationActions {
   openAnalysisChat(this: void, sessionId: SessionId, objective: string): Promise<void>
   /** Read cached tool observations without starting the mining environment. */
   toolboxDirectory(this: void, environmentId?: string): Promise<ToolboxDirectory>
+  /** Canonicalize mining paths and classify the supported validation layout. */
+  preflightMining(this: void, input: MiningPreflightRequest): Promise<MiningPreflightResult>
   /** Open manual tool connection and diagnostics in the dedicated Toolbox section. */
   openToolbox(this: void, environmentId?: string, focus?: 'mining'): void
 }
@@ -70,7 +73,7 @@ export function MiningCreation(props: MiningCreationActions & PropsLocale<typeof
     // The Host owns conversation identity; use the session it actually created, not the one requested.
     const created = await props.startAnalysis(attempt.workspaceId, JSON.stringify({ operationId: attempt.operationId,
       sessionId: attempt.sessionId, title: input.title, environmentIds: input.environmentIds,
-      moduleSelection: input.moduleSelection }))
+      moduleSelection: input.moduleSelection, mining: input.mining }))
     started.current = created.sessionId
   }, [props.createWorkspace, props.startAnalysis, t])
   const send = useCallback(async (objective: string) => {
@@ -128,6 +131,8 @@ export function MiningCreation(props: MiningCreationActions & PropsLocale<typeof
     {error && <p role="alert">{error}<button disabled={busy} onClick={() => void run(() => configuration
       ? Promise.resolve(configuration) : props.configurationForWorkspace(workspaceId))}>{t('dashboardRetry')}</button></p>}
     {configuration && <MiningStart t={t} defaultOpen disabled={busy || !hasMiningEnvironment}
+      defaultSourcePath={miningEnvironment?.cwd}
+      preflight={props.preflightMining}
       defaultTaskContext={workspace?.taskContext}
       taskContextMaxBytes={configuration.taskContextMaxBytes}
       limits={configuration.materialLimits} environments={configuration.environments}

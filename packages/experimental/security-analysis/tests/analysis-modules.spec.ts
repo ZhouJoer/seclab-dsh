@@ -46,6 +46,7 @@ it('routes the mining module to the mining method and leaves execution tools ava
   for (const tool of ['security_execute', 'security_command', 'security_complete', 'security_delegate'])
     expect(moduleAllowsTool(tool, selection)).toBe(true)
   expect(moduleAllowsTool('security_plan_mining', selection)).toBe(true)
+  expect(moduleAllowsTool('security_mining_process', selection)).toBe(true)
   expect(moduleAllowsOperation('mining', 'build', selection)).toBe(true)
   expect(moduleAllowsOperation('mining', 'run', selection)).toBe(true)
 })
@@ -54,6 +55,7 @@ it('gates the mining provider and plan tool on the mining module like other spec
   expect(moduleAllowsOperation('mining', 'build', unselected)).toBe(false)
   expect(moduleAllowsOperation('mining', 'run', unselected)).toBe(false)
   expect(moduleAllowsTool('security_plan_mining', unselected)).toBe(false)
+  expect(moduleAllowsTool('security_mining_process', unselected)).toBe(false)
   expect(moduleAllowsTool('security_execute', unselected)).toBe(true)
 })
 it('keeps blind mining grounded in the registered source by gating external research', () => {

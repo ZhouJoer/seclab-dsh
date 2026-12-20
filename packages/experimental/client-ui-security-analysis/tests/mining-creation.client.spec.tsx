@@ -41,6 +41,13 @@ function mount(overrides: Record<string, unknown> = {}) {
     configureAnalysisWorkspace: vi.fn(async () => workbenchConfiguration()),
     startAnalysis: vi.fn(async (_id: WorkspaceId, _input: string) => ({ sessionId, projectId: 'task' })),
     createWorkspace: vi.fn(async (_path: string) => sourceWorkspaceId),
+    preflightMining: vi.fn(async (input: { environmentId: string; sourcePath: string; fixReference?: string }) => ({
+      version: 1 as const, environmentId: input.environmentId, environmentRoot: 'D:/cve',
+      source: { path: input.sourcePath, kind: 'directory' as const, insideEnvironment: true },
+      ...(input.fixReference ? { fixReference: { path: input.fixReference, kind: 'directory' as const, insideEnvironment: true } } : {}),
+      validationMode: input.fixReference ? 'all-variants' as const : 'primary-only' as const,
+      broadEnvironmentRoot: false, requiresStaticOnlyConfirmation: false, requiresNoDifferentialConfirmation: false,
+    })),
     toolboxDirectory: vi.fn(async () => ({ environments: [], inventory: { environmentId: 'mining', kind: 'docker' as const,
       runtime: 'unchecked' as const, detail: '', checkedAt: 0, workdir: '/workspace', tools: [] } })),
     openToolbox: vi.fn(),
@@ -78,12 +85,15 @@ it('registers the directory as a workspace and starts the task there without cop
     operationId: string
     material?: unknown
     moduleSelection?: { mode: string; modules: string[] }
+    mining?: { environmentId: string; sourcePath: string; confirmations: { staticOnly: boolean; noDifferential: boolean } }
   }
   expect(request.title).toBe('vulnerable')
   expect(request.sessionId).toMatch(/^[0-9a-f-]{36}$/u)
   expect([...request.environmentIds].sort()).toEqual(['local', 'mining'])
   expect(request.operationId).toMatch(/^[0-9a-f-]{36}$/u)
   expect(request.material).toBeUndefined()
+  expect(request.mining).toEqual({ environmentId: 'mining', sourcePath: 'D:/cve/ndpi/vulnerable',
+    confirmations: { staticOnly: false, noDifferential: false } })
   // The mining method is the task's module, so the Host supplies it to the model before any work.
   expect(request.moduleSelection).toEqual({ mode: 'manual', modules: ['mining'], reason: '' })
   expect(api.sendAnalysis).toHaveBeenCalledWith(sessionId, expect.stringContaining('D:/cve/ndpi/vulnerable'))

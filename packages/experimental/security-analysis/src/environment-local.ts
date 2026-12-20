@@ -241,8 +241,8 @@ export class LocalEnvironmentManager {
     const imageId = inspected.stdout.trim()
     if (inspected.truncated || !/^sha256:[a-f0-9]{64}$/u.test(imageId)) throw new Error('Docker did not return an immutable image identity')
     const leftovers = await runProcess(this.ctx, environment, 'docker',
-      ['ps', '-a', '--filter', 'label.dsh.security.environment=' + environment.id,
-        '--filter', 'label.dsh.security.owner=' + this.ownerTag,
+      ['ps', '-a', '--filter', 'label=dsh.security.environment=' + environment.id,
+        '--filter', 'label=dsh.security.owner=' + this.ownerTag,
         '--format', '{{.Names}}'], limits)
     requireProcessSuccess(leftovers)
     for (const name of leftovers.stdout.split('\n').map(line => line.trim()).filter(Boolean)) {

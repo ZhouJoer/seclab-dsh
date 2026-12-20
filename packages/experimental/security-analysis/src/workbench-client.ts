@@ -5,6 +5,8 @@ export { analysisModules, resolveModuleSelection } from './analysis-modules.ts'
 export type { AnalysisModule, AnalysisModuleId, ModuleSelection } from './analysis-modules.ts'
 export type { TaskContext } from './task-context.ts'
 export type { WorkbenchConfiguration } from './workbench-configuration-types.ts'
+export type { MiningConfirmations, MiningPreflightRequest, MiningPreflightResult,
+  MiningTaskInput, MiningValidationMode } from './mining-intake.ts'
 export type { HttpIdentityDescription, HttpIdentityId, HttpStepId, HttpStep, HttpSequence, HttpHistoryItem, HttpHistoryPage, HttpExchangePage } from './http-model.ts'
 export type { SecurityProjectSummary } from './project-directory.ts'
 export type { MaterialBrowserView, MaterialEntry, MaterialDocument } from './material-browser-types.ts'
