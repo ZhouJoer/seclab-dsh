@@ -1,0 +1,14 @@
+version: 1
+scenario: security-mining-managed-idle
+profile: headless
+composition: security-workbench
+recording: authored
+header:
+  class: security-mining-managed-idle
+  pin: true
+  changes: 1
+  systemPromptSource: security-workbench
+replay:
+  override: true
+environment:
+  DSH_SECURITY_MINING_MANAGED_IDLE: '1'

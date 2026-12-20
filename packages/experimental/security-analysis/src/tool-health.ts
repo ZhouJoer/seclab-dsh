@@ -1,6 +1,6 @@
 /** Structured installation diagnostics shared by the toolbox and CLI. @module */
 import type { ToolDefinition } from './tool-definitions.ts'
-import type { ToolboxEnvironment, ToolboxTool } from './toolbox-types.ts'
+import type { ToolboxEnvironment, ToolboxInventory, ToolboxTool } from './toolbox-types.ts'
 import type { SecurityEnvironment } from './workbench/providers.ts'
 
 /** Select the operating system used for installation compatibility.
@@ -30,6 +30,24 @@ export function toolboxEnvironment(environment: SecurityEnvironment): ToolboxEnv
   return { id: environment.id, label: environment.label, kind: environment.kind, management, platform: toolboxPlatform(environment),
     actions: management === 'managed-container' ? ['inspect', 'start', 'stop', 'install']
       : management === 'device' ? ['inspect'] : ['inspect', 'install'] }
+}
+
+/** Explain the lifecycle action that follows one runtime observation to the model.
+ * @param environment - environment ownership and lifecycle support.
+ * @param inventory - current measured runtime state.
+ * @returns task-facing action without changing the runtime or installation state.
+ */
+export function toolboxRuntimeAction(environment: ToolboxEnvironment, inventory: ToolboxInventory): string {
+  if (inventory.runtime === 'ready') return 'No runtime lifecycle action is required.'
+  if (inventory.runtime === 'unavailable')
+    return 'Resolve the Docker or transport failure described in detail before runtime execution.'
+  if (inventory.runtime === 'unchecked')
+    return 'Run a fresh health check before relying on this runtime. Health checks do not start containers.'
+  if (environment.management === 'managed-container')
+    return 'Submit the required plan and call security_execute. After approval, supported mining and adapter execution starts this managed container automatically; do not ask the operator to start it.'
+  if (environment.management === 'external-container')
+    return 'Ask the external container owner to start it, then run a fresh health check.'
+  return 'Ask the runtime owner to start it, then run a fresh health check.'
 }
 
 /** Attach prerequisite observations while retaining the original probe diagnostics.

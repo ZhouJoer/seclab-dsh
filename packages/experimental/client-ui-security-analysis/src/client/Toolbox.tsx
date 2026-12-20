@@ -11,6 +11,7 @@ import { ToolSettings, type ToolConfigurationActions } from './ToolSettings.tsx'
 import { ToolPacks, type ToolPackActions } from './ToolPacks.tsx'
 import type { ToolInstallationActions } from './ToolInstallationManager.tsx'
 import { ToolboxCache } from './ToolboxCache.tsx'
+import { environmentRuntimeLabelKey } from './environment-runtime.ts'
 import type { NS } from './locales.ts'
 import css from './Workbench.module.css'
 
@@ -194,9 +195,8 @@ function ToolInstallations(props: ToolboxActions & ToolboxInitialContext
           {inventory.containerId && <><dt>{t('toolContainerName')}</dt><dd><code>{inventory.containerId}</code></dd></>}
           <dt>{t('toolWorkdir')}</dt><dd><code>{inventory.workdir}</code></dd>
         </dl>
-        <p>{t(inventory.runtime === 'unchecked' ? 'toolUnchecked' : inventory.runtime === 'ready' ? 'toolRuntimeReady'
-          : inventory.runtime === 'stopped' ? 'toolRuntimeStopped' : 'toolRuntimeUnavailable')}
-        {inventory.checkedAt > 0 && <> · {t('toolCheckedAt')} {new Date(inventory.checkedAt).toLocaleString()}</>}</p>
+        <p>{t(environmentRuntimeLabelKey(inventory.runtime, selected?.management))}
+          {inventory.checkedAt > 0 && <> · {t('toolCheckedAt')} {new Date(inventory.checkedAt).toLocaleString()}</>}</p>
         {inventory.detail && <p>{inventory.detail}</p>}
         {inventory.kind === 'docker' && <p className={css.summaryHint}>{t('toolContainerPathsHint')}</p>}
         {selected?.management === 'external-container' && <p className={css.summaryHint}>{t('toolExternalLimits')}</p>}

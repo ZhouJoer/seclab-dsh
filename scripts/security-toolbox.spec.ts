@@ -33,6 +33,17 @@ it('documents preview, shared root and explicit digest-confirmed application', a
   } finally { log.mockRestore() }
 })
 
+it('documents the configurable mining workspace', async () => {
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+  try {
+    await bootstrapMiningToolbox(['--help'])
+    expect(log.mock.calls[0]?.[0]).toMatchInlineSnapshot(`
+      "pnpm security:toolbox bootstrap-mining [--docker COMMAND] [--tag IMAGE] [--base IMAGE@sha256:DIGEST] [--platform PLATFORM] [--workspace DIRECTORY] [--environments FILE]
+      Build and self-test the project C source mining image, then save its immutable image ID and workspace as the mining environment. The workspace defaults to the repository root and must already exist. Docker must already be installed and running."
+    `)
+  } finally { log.mockRestore() }
+})
+
 it('builds and checks the mining image before preserving other project environments', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'dsh-toolbox-'))
   const environments = join(directory, 'security-environments.json')
@@ -45,7 +56,8 @@ it('builds and checks the mining image before preserving other project environme
   const { runner, calls } = fakeRunner()
   const log = vi.spyOn(console, 'log').mockImplementation(() => {})
   try {
-    await bootstrapMiningToolbox(['--docker', 'docker-test', '--tag', 'dsh-test:mining', '--environments', environments], runner)
+    await bootstrapMiningToolbox(['--docker', 'docker-test', '--tag', 'dsh-test:mining', '--workspace', directory,
+      '--environments', environments], runner)
     expect(calls.map(call => call.args[0])).toEqual(['build', 'run', 'image'])
     expect(calls[0]).toMatchObject({ command: 'docker-test' })
     expect(calls[0]?.args).toContain('TOOLBOX_MODE=mining')
@@ -55,11 +67,28 @@ it('builds and checks the mining image before preserving other project environme
     expect(saved.defaultEnvironmentIds).toEqual(['local'])
     expect(saved.httpEnvironmentId).toBe('local')
     expect(saved.environments[0]?.cwd).toBe('.')
-    expect(saved.environments[1]).toMatchObject({ id: 'mining', kind: 'docker', image: 'sha256:' + 'a'.repeat(64) })
+    expect(saved.environments[1]).toMatchObject({ id: 'mining', kind: 'docker', cwd: directory,
+      image: 'sha256:' + 'a'.repeat(64) })
     expect((saved.environments[1]?.tools as Array<{ id: string }>).map(tool => tool.id))
       .toEqual(['docker', 'python', 'git', 'cmake', 'make', 'gcc', 'clang', 'pkg-config', 'cppcheck', 'sh'])
   } finally {
     log.mockRestore()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+it('rejects an unavailable mining workspace before building or changing configuration', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'dsh-toolbox-'))
+  const environments = join(directory, 'security-environments.json')
+  const original = '{"environments":[]}\n'
+  await writeFile(environments, original)
+  const { runner, calls } = fakeRunner()
+  try {
+    await expect(bootstrapMiningToolbox(['--workspace', join(directory, 'missing'), '--environments', environments], runner))
+      .rejects.toThrow('--workspace directory is unavailable')
+    expect(calls).toEqual([])
+    expect(await readFile(environments, 'utf8')).toBe(original)
+  } finally {
     await rm(directory, { recursive: true, force: true })
   }
 })
@@ -73,6 +102,29 @@ it('does not change the environment file when Docker returns an invalid image ID
   const log = vi.spyOn(console, 'log').mockImplementation(() => {})
   try {
     await expect(bootstrapMiningToolbox(['--environments', environments], runner)).rejects.toThrow('invalid image ID')
+    expect(await readFile(environments, 'utf8')).toBe(original)
+  } finally {
+    log.mockRestore()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+it('does not inspect or save an image when its capability check fails', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'dsh-toolbox-'))
+  const environments = join(directory, 'security-environments.json')
+  const original = '{"environments":[]}\n'
+  await writeFile(environments, original)
+  const calls: string[] = []
+  const runner: ToolboxCommandRunner = { async run(_command, args) {
+    calls.push(args[0] ?? '')
+    if (args[0] === 'run') throw new Error('Cppcheck analysis probe failed')
+    return { stdout: '' }
+  } }
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+  try {
+    await expect(bootstrapMiningToolbox(['--workspace', directory, '--environments', environments], runner))
+      .rejects.toThrow('Cppcheck analysis probe failed')
+    expect(calls).toEqual(['build', 'run'])
     expect(await readFile(environments, 'utf8')).toBe(original)
   } finally {
     log.mockRestore()

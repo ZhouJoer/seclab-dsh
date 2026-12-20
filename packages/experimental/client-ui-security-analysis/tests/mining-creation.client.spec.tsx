@@ -6,6 +6,7 @@ import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { ToolboxDirectory } from '@deepseek-ai/dsh-experimental-security-analysis/client'
 import { MiningCreation } from '../src/client/MiningCreation.tsx'
 import { workbenchConfiguration } from './configuration-fixture.client.ts'
 import { zh } from '../src/client/locales.ts'
@@ -13,14 +14,30 @@ import { zh } from '../src/client/locales.ts'
 const workspaceId = 'workspace' as WorkspaceId
 const sourceWorkspaceId = 'source-workspace' as WorkspaceId
 const sessionId = 'session-1' as SessionId
+const miningTools = ['gcc', 'clang', 'cppcheck']
+
+function configurationWithMining(tools: string[] = []) {
+  return workbenchConfiguration({
+    environments: [{ id: 'other-docker', label: 'Other Docker', tools: [], kind: 'docker', cwd: 'D:/other' },
+      { id: 'mining', label: 'Mining', tools, kind: 'docker', cwd: 'D:/cve' },
+      { id: 'local', label: 'Local', tools: [], kind: 'local', cwd: '/workspace' }],
+    workspace: { cwd: '/workspace', revision: 0, configured: true, environmentIds: ['local', 'mining'], maxAttempts: 3 },
+  })
+}
+
+function miningDirectory(runtime: ToolboxDirectory['inventory']['runtime'],
+  management: 'managed-container' | 'external-container' = 'managed-container', available = true): ToolboxDirectory {
+  return { environments: [{ id: 'mining', label: 'Mining', kind: 'docker', management }], inventory: {
+    environmentId: 'mining', kind: 'docker', runtime, detail: '', checkedAt: 1, workdir: '/workspace',
+    tools: miningTools.map(id => ({ id, category: 'utility', invocation: 'shell',
+      status: available ? 'available' : 'not-checked', command: id, version: '1', location: '/usr/bin/' + id,
+      source: 'image', detail: '', installUrl: '' })),
+  } }
+}
 
 function mount(overrides: Record<string, unknown> = {}) {
   const api = {
-    configurationForWorkspace: vi.fn(async () => workbenchConfiguration({
-      environments: [{ id: 'other-docker', label: 'Other Docker', tools: [], kind: 'docker', cwd: 'D:/other' },
-        { id: 'mining', label: 'Mining', tools: [], kind: 'docker', cwd: 'D:/cve' }, { id: 'local', label: 'Local', tools: [], kind: 'local', cwd: '/workspace' }],
-      workspace: { cwd: '/workspace', revision: 0, configured: true, environmentIds: ['local', 'mining'], maxAttempts: 3 },
-    })),
+    configurationForWorkspace: vi.fn(async () => configurationWithMining()),
     configureAnalysisWorkspace: vi.fn(async () => workbenchConfiguration()),
     startAnalysis: vi.fn(async (_id: WorkspaceId, _input: string) => ({ sessionId, projectId: 'task' })),
     createWorkspace: vi.fn(async (_path: string) => sourceWorkspaceId),
@@ -104,4 +121,30 @@ it('keeps tool configuration out of the form and routes setup to Toolbox', async
   expect(screen.queryByLabelText(zh.installationRoot)).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: zh.miningOpenToolbox }))
   expect(api.openToolbox).toHaveBeenCalledExactlyOnceWith('mining', 'mining')
+})
+
+it.each([
+  ['ready', 'managed-container', zh.miningEnvironmentReady],
+  ['stopped', 'managed-container', zh.miningEnvironmentManagedIdle],
+  ['stopped', 'external-container', zh.miningEnvironmentExternalStopped],
+  ['unavailable', 'managed-container', zh.miningEnvironmentUnavailable],
+  ['unchecked', 'managed-container', zh.miningEnvironmentUnchecked],
+] as const)('shows %s readiness for a %s runtime without blocking static task creation', async (runtime, management, label) => {
+  mount({ configurationForWorkspace: vi.fn(async () => configurationWithMining(miningTools)),
+    toolboxDirectory: vi.fn(async () => miningDirectory(runtime, management, runtime === 'ready')) })
+  expect(await screen.findByText(label)).toBeDefined()
+  fireEvent.change(screen.getByLabelText(zh.miningSourcePath), { target: { value: 'D:/cve/project' } })
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: zh.miningStart }).disabled).toBe(false)
+})
+
+it('keeps loading visible until observations arrive and reports a failed directory read', async () => {
+  const pending = Promise.withResolvers<ToolboxDirectory>()
+  const toolboxDirectory = vi.fn(() => pending.promise)
+  const page = mount({ configurationForWorkspace: vi.fn(async () => configurationWithMining(miningTools)),
+    toolboxDirectory })
+  expect(await screen.findByText(zh.miningEnvironmentLoading)).toBeDefined()
+  await waitFor(() => { expect(toolboxDirectory).toHaveBeenCalledOnce() })
+  await act(async () => { pending.reject(new Error('offline')) })
+  expect(await screen.findByText(zh.miningEnvironmentError)).toBeDefined()
+  expect(page.openToolbox).not.toHaveBeenCalled()
 })

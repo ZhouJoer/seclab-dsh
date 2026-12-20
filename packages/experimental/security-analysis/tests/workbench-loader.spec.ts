@@ -236,7 +236,7 @@ function independentTool(ctx: Context, name: string, execute = vi.fn(async () =>
 }
 
 async function load(inheritJobTool = false, knowledgeIntervalMs = 0,
-  options: { fileSandbox?: boolean; advisor?: boolean; jobs?: boolean; browser?: boolean; externalKali?: boolean; bindings?: Record<string, string>; deviceId?: string; adapters?: boolean | 'deployment'; evolution?: Partial<EvolutionConfig>; installations?: ToolInstallation[]; dedicatedModel?: boolean; analysisTurnTokens?: number; analysisReviewSteps?: number; analysisRecallEntries?: number; analysisRecallTolerance?: number; analysisWrapUpSteps?: number; analysisProgressCalls?: number; analysisCountCacheReads?: boolean; skills?: boolean; native?: boolean; taskIntake?: 'current' | 'other' | 'default'; maxConcurrentDelegations?: number; maxOutputBytes?: number; delegationTimeoutMs?: number; sessionSelfApprove?: boolean } = {}) {
+  options: { fileSandbox?: boolean; advisor?: boolean; jobs?: boolean; browser?: boolean; externalKali?: boolean; bindings?: Record<string, string>; deviceId?: string; adapters?: boolean | 'deployment'; evolution?: Partial<EvolutionConfig>; installations?: ToolInstallation[]; dedicatedModel?: boolean; analysisTurnTokens?: number; analysisReviewSteps?: number; analysisRecallEntries?: number; analysisRecallTolerance?: number; analysisWrapUpSteps?: number; analysisProgressCalls?: number; analysisCountCacheReads?: boolean; skills?: boolean; native?: boolean; taskIntake?: 'current' | 'other' | 'default'; maxConcurrentDelegations?: number; maxOutputBytes?: number; modelResultBytes?: number; delegationTimeoutMs?: number; sessionSelfApprove?: boolean } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'dsh-workbench-loader-'))
   roots.push(root)
   const model = new ScopeModel()
@@ -343,6 +343,7 @@ async function load(inheritJobTool = false, knowledgeIntervalMs = 0,
                       ...(options.maxConcurrentDelegations === undefined ? {}
                         : { maxConcurrentDelegations: options.maxConcurrentDelegations }),
                       ...(options.maxOutputBytes === undefined ? {} : { maxOutputBytes: options.maxOutputBytes }),
+                      ...(options.modelResultBytes === undefined ? {} : { modelResultBytes: options.modelResultBytes }),
                       ...(options.delegationTimeoutMs === undefined ? {} : { delegationTimeoutMs: options.delegationTimeoutMs }),
                       ...(options.sessionSelfApprove ? { approval: { sessionSelfApprove: true } } : {}),
                       ...(options.analysisCountCacheReads === undefined ? {}
@@ -1256,7 +1257,7 @@ else throw new Error('Unexpected Docker operation: ' + op)
     expect(checks.map(item => item.kind === 'check' ? item.value.criterion : '')).toEqual([
       'Record identity, stack and build system, the selected analyzers and runtime checks with their availability, and the mining environment probe result with its blocker in process/environment.md',
       'Rank entry points, untrusted inputs and sensitive operations into an audit queue with exposure and complexity reasons, and the weakness classes considered per entry, in process/queue.md',
-      'Record each surviving candidate with its violated invariant, exact function and lines, reachable input path and conditions, and excluded candidates with reasons, in process/triage.md',
+      'For every queue item, record the code and callers read, analyzer evidence or the exact reason it was unavailable, search scope, conclusion and final status in process/triage.md; record each surviving candidate with its violated invariant, exact function and lines, reachable input path and conditions, and each exclusion with its reason',
       'Through approved mining plans, record the selected validation strategy and why, each source variant\'s build and runs, and the observations that distinguish the claim in process/validation.md, then the suspected finding with its review request',
     ])
   })
@@ -2263,6 +2264,31 @@ else if (args.includes('--output')) {
     expect(updatedCatalog[0]?.adapter.checkStatus).toBeUndefined()
     expect(inspect).toHaveBeenCalledTimes(1)
   })
+  it('keeps runtimeAction in complete and compact environment projections', async () => {
+    const { ctx, agent, controller } = await load(false, 0, { modelResultBytes: 1024 })
+    await operator(controller, agent)({ kind: 'create', title: 'Runtime state', objective: 'Inspect environment state',
+      environmentIds: ['local'], maxAttempts: 1 })
+    const manager = controller.environments.get('local').manager
+    const inspect = vi.spyOn(manager, 'inventory')
+      .mockResolvedValueOnce({ environmentId: 'local', kind: 'local', runtime: 'ready', checkedAt: 1,
+        workdir: agent.session.header.cwd!, detail: 'Host runtime ready', tools: [] })
+      .mockResolvedValueOnce({ environmentId: 'local', kind: 'local', runtime: 'stopped', checkedAt: 2,
+        workdir: agent.session.header.cwd!, detail: 'Runtime stopped', tools: [{
+          id: 'file', category: 'utility' as const, status: 'available' as const,
+          command: 'file', version: 'v'.repeat(4000), location: '/private/file', source: 'Fixture', detail: '',
+          installUrl: '', invocation: 'shell' as const,
+        }] })
+    const complete = (await execute(ctx, agent, 'security_environment', { environmentId: 'local' })).value as Record<string, unknown>
+    expect(complete).toMatchObject({ runtime: 'ready', runtimeAction: 'No runtime lifecycle action is required.' })
+    expect(complete).not.toHaveProperty('compact')
+    const compact = (await execute(ctx, agent, 'security_environment', { environmentId: 'local' }, 'compact-environment')).value as Record<string, unknown>
+    expect(compact.runtime).toBe('stopped')
+    if (typeof compact.runtimeAction !== 'string' || typeof compact.compact !== 'string')
+      throw new Error('Compact environment projection omitted its model guidance')
+    expect(compact.runtimeAction).toContain('runtime owner to start it')
+    expect(compact.compact).toContain('toolId or toolIds')
+    expect(inspect).toHaveBeenCalledTimes(2)
+  })
   it('checks preferences before committing without restricting auxiliary native execution', async () => {
     const installations = [{ id: 'radare2', command: process.execPath,
       prefixArgs: ['-e', 'console.log("fixture 1.0")', '--'], versionArgs: ['--version'], source: 'Fixture' },
@@ -2752,11 +2778,12 @@ else if (args.includes('--output')) {
     expect(text).toContain('approval policy is set to never')
     expect(run).not.toHaveBeenCalled()
   })
-  it('binds mining plans to the named check asset and accepts run plans without steps', async () => {
+  it('binds mining plans to the named check asset, preserves one-step Cppcheck argv and accepts run plans without steps', async () => {
     const { ctx, agent, controller } = await load(false, 0)
     const send = operator(controller, agent)
     controller.options.environments.push({ id: 'mining', kind: 'docker', label: 'Dig', cwd: agent.session.header.cwd!,
-      image: 'dsh-security-toolbox:test', tools: [{ id: 'sh', command: 'sh', versionArgs: [], source: 'Fixture' }] })
+      image: 'dsh-security-toolbox:test', tools: [{ id: 'sh', command: 'sh', versionArgs: [], source: 'Fixture' },
+        { id: 'cppcheck', command: 'cppcheck', versionArgs: ['--version'], source: 'Fixture' }] })
     const run = vi.fn(async () => ({ bytes: Buffer.from('built'), mediaType: 'application/json', summary: 'steps completed',
       incomplete: false, toolVersion: 'mining fixture' }))
     controller.providers.register({ id: 'mining', operations: ['build', 'run'], resolve: value => value, run })
@@ -2792,6 +2819,18 @@ else if (args.includes('--output')) {
     expect(buildPlan?.kind === 'plan' && buildPlan.value.status).toBe('pending')
     expect(JSON.parse(build.content.filter(block => block.type === 'text').map(block => block.text).join('')))
       .toMatchObject({ planId: buildPlan?.kind === 'plan' ? buildPlan.value.id : null, status: 'pending' })
+    const cppcheck = await execute(ctx, agent, 'security_plan_mining', { checkId: check.value.id,
+      hypothesis: 'Cppcheck reports bounded warning leads', expectedObservation: 'Cppcheck report', cleanup: 'Build root only',
+      durationMs: 1000, kind: 'build', buildTag: 'fixture-cppcheck', sourceDir: agent.session.header.cwd!,
+      steps: [{ tool: 'cppcheck', args: ['--enable=warning,portability', '--inline-suppr', '{sourceDir}/src'] }] }, 'call-plan-cppcheck')
+    expect(cppcheck.isError, JSON.stringify(cppcheck)).toBe(false)
+    const cppcheckPlan = controller.view(agent.id).records.filter(item => item.kind === 'plan').at(-1)
+    expect(cppcheckPlan?.kind === 'plan' ? cppcheckPlan.value : null).toMatchObject({ status: 'pending',
+      operation: { approvalUse: 'single-execution', provider: 'mining', operation: 'build', parameters: {
+        buildTag: 'fixture-cppcheck', steps: [{ tool: 'cppcheck', args: [
+          '--enable=warning,portability', '--inline-suppr', '{sourceDir}/src',
+        ] }],
+      } } })
     const mineRun = await execute(ctx, agent, 'security_plan_mining', { checkId: check.value.id, hypothesis: 'The reproducer fails the vulnerable build',
       expectedObservation: 'Sanitizer report', cleanup: 'Build root only', durationMs: 1000, kind: 'run', buildTag: 'fixture-asan', program: 'poc' }, 'call-plan-run')
     expect(mineRun.isError, JSON.stringify(mineRun)).toBe(false)

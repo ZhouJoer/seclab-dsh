@@ -1786,6 +1786,39 @@ describe('headless recorded-session snapshots', () => {
               expect(actualLogs[0]!.content).not.toContain('Research notebook.')
               expect(actualLogs[0]!.content).toContain('A permitted save action succeeded')
             }
+            if (scenario.name === 'security-mining-managed-idle') {
+              const events = parseSessionLog(actualLogs[0]!.content)
+              const results = events.flatMap(event => event.type === 'tool/result' ? [event.data.message] : [])
+              expect(results.map(result => [result.toolCallId, result.isError])).toEqual([
+                ['inspect-managed-mining', false], ['list-mining-checks', false], ['plan-cppcheck', false],
+                ['execute-cppcheck', false], ['collect-cppcheck', false], ['read-cppcheck-evidence', false],
+                ['verify-mining-checks', false],
+              ])
+              const resultText = (callId: string) => results.find(result => result.toolCallId === callId)?.content
+                .flatMap(block => block.type === 'text' ? [block.text] : []).join('') ?? ''
+              expect(JSON.parse(resultText('inspect-managed-mining'))).toMatchObject({
+                runtime: 'stopped', runtimeAction: expect.stringContaining('starts this managed container automatically'),
+              })
+              const initialChecks = JSON.parse(resultText('list-mining-checks')) as JsonObject
+              const finalChecks = JSON.parse(resultText('verify-mining-checks')) as JsonObject
+              expect(initialChecks).toMatchObject({ total: 4, hasMore: false })
+              expect(finalChecks).toMatchObject({ total: 4, hasMore: false })
+              expect(finalChecks.records).toEqual(initialChecks.records)
+              const planCall = events.find(event => event.type === 'tool/call' && event.data.callId === 'plan-cppcheck')
+              if (planCall?.type !== 'tool/call') throw new Error('Missing recorded Cppcheck plan')
+              const plan = JSON.parse(planCall.data.arguments) as JsonObject
+              expect(plan.steps).toEqual([{ tool: 'cppcheck', args: [
+                '--enable=warning', '--error-exitcode=2', '{sourceDir}/src',
+              ] }])
+              expect(JSON.parse(resultText('plan-cppcheck'))).toMatchObject({ status: 'pending' })
+              expect(resultText('collect-cppcheck')).toContain('"status":"completed"')
+              expect(JSON.parse(resultText('read-cppcheck-evidence'))).toMatchObject({
+                incomplete: false, text: expect.stringContaining('[uninitvar]'),
+              })
+              expect(events).toContainEqual(expect.objectContaining({
+                type: 'job/settled', data: expect.objectContaining({ kind: 'security-check', status: 'completed' }),
+              }))
+            }
             if (scenario.name === 'security-native-citations' || scenario.name === 'security-observation-failure') {
               const results = parseSessionLog(actualLogs[0]!.content)
                 .flatMap(event => event.type === 'tool/result' ? [event.data.message] : [])

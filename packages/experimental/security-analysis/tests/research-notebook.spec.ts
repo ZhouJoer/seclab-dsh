@@ -363,6 +363,22 @@ it('counts only scheduled idle reviews of a recorded pending objective and clear
   expect(review.stalledReviews).toBe(0)
 })
 
+it('repeats the process-document reminder for every scheduled mining batch in the same turn', () => {
+  const mining = recordSchema.parse({ kind: 'engagement', value: { ...project.value,
+    moduleSelection: { mode: 'manual', modules: ['mining'], reason: '' },
+  } })
+  const review = new ProjectReview(brandString<EngagementId>('catalogue'), SessionId('reader'), {
+    view: () => ({ revision: 1, records: [mining] }),
+  })
+  const batch = { scheduled: true, busy: false, restoring: false }
+  for (const notices of [review.afterBatch(batch), review.afterBatch(batch)]) {
+    expect(notices.filter(text => text.includes('analysisDirectory/process/'))).toHaveLength(1)
+    expect(notices.join(' ')).toContain('Before further reading')
+    expect(notices.join(' ')).toContain('completion counts')
+  }
+  expect(review.afterBatch({ ...batch, scheduled: false })).toEqual([])
+})
+
 it('keeps a checkpoint citation warning when the same batch also changes the notebook', () => {
   const checkpoint = recordSchema.parse({ kind: 'checkpoint', value: {
     id: 'imprint', title: 'Imprint', engagementId: 'catalogue', phase: 'assessment', reason: 'Read a page',

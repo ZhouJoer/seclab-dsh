@@ -52,6 +52,17 @@ it('opens the requested source-review environment and domain without an extra se
   expect(screen.queryByText('Reader · 当前平台不支持')).toBeNull()
 })
 
+it('distinguishes an idle managed container from an external container that the operator must start', async () => {
+  const read = vi.fn<ToolboxActions['toolboxDirectory']>(async (id) => {
+    const value = directory(id)
+    return { ...value, inventory: { ...value.inventory, runtime: 'stopped' } }
+  })
+  renderDirectory({ initialEnvironmentId: 'managed', toolboxDirectory: read })
+  expect(await screen.findByText(zh.toolRuntimeManagedStopped)).toBeDefined()
+  fireEvent.change(screen.getByLabelText(zh.toolEnvironment), { target: { value: 'box' } })
+  expect(await screen.findByText(zh.toolRuntimeExternalStopped)).toBeDefined()
+})
+
 it('withholds previous environment actions until both directory and settings load, including after a failed switch', async () => {
   const pending = Promise.withResolvers<ToolboxDirectory>()
   const read = vi.fn<ToolboxActions['toolboxDirectory']>(async id => directory(id))

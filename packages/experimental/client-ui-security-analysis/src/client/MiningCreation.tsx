@@ -25,7 +25,8 @@ export interface MiningCreationActions extends AnalysisCreationActions {
   openToolbox(this: void, environmentId?: string, focus?: 'mining'): void
 }
 
-type MiningToolReadiness = 'loading' | 'ready' | 'unchecked' | 'missing' | 'error'
+type MiningToolReadiness = 'loading' | 'ready' | 'managed-idle' | 'external-stopped'
+  | 'unchecked' | 'unavailable' | 'missing' | 'error'
 
 /**
  * Create a mining task whose workspace is the source directory itself.
@@ -99,11 +100,15 @@ export function MiningCreation(props: MiningCreationActions & PropsLocale<typeof
     if (!miningEnvironment) { setToolReadiness('missing'); return }
     let current = true
     setToolReadiness('loading')
-    void props.toolboxDirectory(miningEnvironment.id).then(({ inventory }) => {
+    void props.toolboxDirectory(miningEnvironment.id).then(({ environments, inventory }) => {
       if (!current) return
       const required = ['gcc', 'clang', 'cppcheck']
       const rows = required.map(id => inventory.tools.find(tool => tool.id === id))
-      if (inventory.runtime === 'ready' && rows.every(row => row?.status === 'available')) setToolReadiness('ready')
+      const management = environments.find(item => item.id === inventory.environmentId)?.management
+      if (inventory.runtime === 'stopped' && management === 'managed-container') setToolReadiness('managed-idle')
+      else if (inventory.runtime === 'stopped' && management === 'external-container') setToolReadiness('external-stopped')
+      else if (inventory.runtime === 'unavailable') setToolReadiness('unavailable')
+      else if (inventory.runtime === 'ready' && rows.every(row => row?.status === 'available')) setToolReadiness('ready')
       else if (required.every(id => miningEnvironment.tools.includes(id))
         && rows.every(row => row?.status !== 'missing' && row?.status !== 'error')) setToolReadiness('unchecked')
       else setToolReadiness('missing')
@@ -111,7 +116,9 @@ export function MiningCreation(props: MiningCreationActions & PropsLocale<typeof
     return () => { current = false }
   }, [configuration, miningEnvironment, props.toolboxDirectory])
   const readinessLabels = { loading: 'miningEnvironmentLoading', ready: 'miningEnvironmentReady',
-    unchecked: 'miningEnvironmentUnchecked', missing: 'miningEnvironmentMissing', error: 'miningEnvironmentError' } as const
+    'managed-idle': 'miningEnvironmentManagedIdle', 'external-stopped': 'miningEnvironmentExternalStopped',
+    unchecked: 'miningEnvironmentUnchecked', unavailable: 'miningEnvironmentUnavailable',
+    missing: 'miningEnvironmentMissing', error: 'miningEnvironmentError' } as const
   return <section className={css.creation} aria-label={t('newMiningTask')}>
     <h2>{t('newMiningTask')}</h2><p>{t('miningCreationHint')}</p>
     <div className={css.readiness}>

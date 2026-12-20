@@ -679,7 +679,7 @@
     },
     {
       "name": "security_environment",
-      "description": "Check tool versions and runtime health in one project environment. Checks leave installation settings unchanged. See security_capabilities for adapter configuration. Health is not sample evidence.",
+      "description": "Check tool versions and runtime health in one project environment. Health checks do not start containers: stopped means inactive, not unavailable. Checks leave installation settings unchanged. See security_capabilities for adapter configuration. Health is not sample evidence.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -2038,7 +2038,7 @@
       },
       {
         "name": "security_environment",
-        "description": "Check tool versions and runtime health in one project environment. Checks leave installation settings unchanged. See security_capabilities for adapter configuration. Health is not sample evidence.",
+        "description": "Check tool versions and runtime health in one project environment. Health checks do not start containers: stopped means inactive, not unavailable. Checks leave installation settings unchanged. See security_capabilities for adapter configuration. Health is not sample evidence.",
         "parameters": {
           "type": "object",
           "properties": {

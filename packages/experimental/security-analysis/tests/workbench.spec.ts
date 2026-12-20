@@ -1757,32 +1757,42 @@ describe('security workbench', () => {
     await expect(send({ kind: 'leave' }, false, 'bench')).rejects.toThrow(/operator/)
   })
 
-  it('starts the managed mining container when an approved mining plan executes', async () => {
+  it('starts a recently observed stopped managed container before approved mining execution and saves evidence', async () => {
     const { root, controller, send, journal } = await harness()
+    const order: string[] = []
     const miningEnvironment: SecurityEnvironment = { id: 'dig', kind: 'docker', label: 'Dig', cwd: root,
       image: 'fixture-image:latest', tools: [{ id: 'cmake', command: 'cmake', versionArgs: ['--version'], source: 'Fixture' }] }
     controller.options.environments.push(miningEnvironment)
-    controller.environments.register({ id: 'local', manager: {
-      devices: async environment => ({ environmentId: environment.id, checkedAt: Date.now(), checks: [], devices: [] }),
-      inventory: async environment => ({ environmentId: environment.id, kind: 'docker' as const, runtime: 'unchecked' as const,
-        detail: 'fixture', checkedAt: Date.now(), workdir: '/workspace', tools: [] }),
+    const ensureRunning = vi.fn(async (environment: SecurityEnvironment) => {
+      order.push('ensureRunning')
+      if (!environment.containerId) {
+        environment.containerId = 'fixture-container'
+        environment.resolvedImageId = 'fixture-image@sha256:fixture'
+      }
+      return environment.containerId
+    })
+    const manager = {
+      devices: async (environment: SecurityEnvironment) => ({
+        environmentId: environment.id, checkedAt: Date.now(), checks: [], devices: [],
+      }),
+      inventory: async (environment: SecurityEnvironment) => { order.push('inventory'); return {
+        environmentId: environment.id, kind: 'docker' as const, runtime: 'stopped' as const,
+        detail: 'Managed container is stopped', checkedAt: Date.now(), workdir: '/workspace', tools: [],
+      } },
       inspect: async () => ({ id: 'dig', ready: false, diagnostics: [], tools: [] }),
-      start: async (environment) => {
+      start: async (environment: SecurityEnvironment) => {
         environment.containerId = 'fixture-container'
         environment.resolvedImageId = 'fixture-image@sha256:fixture'
         return 'fixture-container'
       },
-      ensureRunning: async (environment) => {
-        if (!environment.containerId) {
-          environment.containerId = 'fixture-container'
-          environment.resolvedImageId = 'fixture-image@sha256:fixture'
-        }
-        return environment.containerId
-      },
+      ensureRunning,
       stop: async () => {},
-    } })
-    const run = vi.fn(async () => ({ bytes: Buffer.from('built'), mediaType: 'application/json', summary: 'steps completed',
-      incomplete: false, toolVersion: 'mining container fixture-image:latest', observationKind: 'implementation' as const }))
+    }
+    controller.environments.register({ id: 'local', manager })
+    const observed = await manager.inventory(miningEnvironment)
+    expect(observed.runtime).toBe('stopped')
+    const run = vi.fn(async () => { order.push('run'); return { bytes: Buffer.from('built'), mediaType: 'application/json', summary: 'steps completed',
+      incomplete: false, toolVersion: 'mining container fixture-image:latest', observationKind: 'implementation' as const } })
     controller.providers.register({ id: 'mining', operations: ['build'], resolve: request => request, run })
     await send({ kind: 'create', title: 'Dig task', objective: 'Sanitizer build', environmentIds: ['dig'], maxAttempts: 3,
       moduleSelection: { mode: 'manual', modules: ['mining'], reason: 'Mining container test' } }, true, 'digger')
@@ -1805,7 +1815,13 @@ describe('security workbench', () => {
     await send({ kind: 'approve', planId: plan.value.id }, true, 'digger')
     await controller.execute('digger', plan.value.id, randomUUID(), journal.view().revision, 'dig-call', new AbortController().signal)
     expect(miningEnvironment.containerId).toBe('fixture-container')
+    expect(ensureRunning).toHaveBeenCalledOnce()
     expect(run).toHaveBeenCalledTimes(1)
+    expect(order).toEqual(['inventory', 'ensureRunning', 'run'])
+    const evidence = controller.view('digger').records.find(item => item.kind === 'evidence'
+      && item.value.source.callId === 'dig-call')
+    if (evidence?.kind !== 'evidence') throw new Error('Missing mining execution evidence')
+    expect(evidence.value).toMatchObject({ provider: 'mining', operation: 'build', summary: 'steps completed' })
   })
 
   it('names the failing execution evidence in the thrown error and the execution record', async () => {

@@ -1305,7 +1305,7 @@ export class SecurityController {
               [
                 'assessment',
                 'Audit the queue and triage candidates',
-                'Record each surviving candidate with its violated invariant, exact function and lines, reachable input path and conditions, and excluded candidates with reasons, in process/triage.md',
+                'For every queue item, record the code and callers read, analyzer evidence or the exact reason it was unavailable, search scope, conclusion and final status in process/triage.md; record each surviving candidate with its violated invariant, exact function and lines, reachable input path and conditions, and each exclusion with its reason',
               ],
               [
                 'validation',

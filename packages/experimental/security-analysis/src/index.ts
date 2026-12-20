@@ -85,7 +85,7 @@ import { ToolInstallationSelections } from './tool-installation-settings.ts'
 import { listGhidraHeadlessCaches, removeGhidraHeadlessCache, type GhidraHeadlessCache } from './ghidra-headless.ts'
 import { toolInstallationConfig, type ToolInstallationConfig } from './tool-installation-config.ts'
 export { SecurityToolInstallations } from './tool-installations.ts'
-import { inventoryTools, toolboxEnvironment, toolHealth } from './tool-health.ts'
+import { inventoryTools, toolboxEnvironment, toolboxRuntimeAction, toolHealth } from './tool-health.ts'
 import { toolLocation } from './workbench/process.ts'
 import { modelPage, recordDetail, commandReceipt, sourceEvidenceLines, type CommandReceipt } from './workbench/model-view.ts'
 import { SourceProvider } from './workbench/source.ts'
@@ -660,7 +660,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
     ctx.tools.register(
       defineTool({
         name: 'security_environment',
-        description: 'Check tool versions and runtime health in one project environment. Checks leave installation settings unchanged. See security_capabilities for adapter configuration. Health is not sample evidence.',
+        description: 'Check tool versions and runtime health in one project environment. Health checks do not start containers: stopped means inactive, not unavailable. Checks leave installation settings unchanged. See security_capabilities for adapter configuration. Health is not sample evidence.',
         parameters: { environmentId: { type: 'string', required: true }, toolId: { type: 'string' }, toolIds: { type: 'array', items: { type: 'string' } },
           native: { type: 'boolean', description: 'Include measured launch configuration for advanced native workflows. External-container inventory always retains it.' },
           cached: { type: 'boolean', description: 'Read existing observations only, without probes or starting containers. Missing observations remain unchecked.' },
@@ -681,10 +681,12 @@ export default class SecurityWorkbench extends TypertRemoteService {
             requiresValidationPlan: true, targetChecked: false,
             detail: 'Runtime readiness covers the environment only. Unlisted tools are unverified. Installation checks do not establish architecture compatibility, execution approval or a successful target observation.',
           }
+          const runtimeEnvironment = toolboxEnvironment(environment)
           const renderInventory = (inventory: ToolboxInventory, rendered: object) => {
-            const result = { ...rendered, dynamicAnalysis: scope }
+            const runtimeAction = toolboxRuntimeAction(runtimeEnvironment, inventory)
+            const result = { ...rendered, runtimeAction, dynamicAnalysis: scope }
             return json(Buffer.byteLength(JSON.stringify(result)) <= config.modelResultBytes
-              ? result : { ...compactToolInventory(inventory), dynamicAnalysis: scope })
+              ? result : { ...compactToolInventory(inventory), runtimeAction, dynamicAnalysis: scope })
           }
           if (args.cached) {
             if (args.devices) throw new Error('Device inspection requires a fresh observation')
@@ -851,7 +853,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
     ctx.tools.register(
       defineTool({
         name: 'security_plan_mining',
-        description: 'Propose one mining build or run as structured fields; the Host wraps them into a pending validation plan on the same asset as the named check. Prefer this over hand-writing a plan command. Call security_execute on the returned planId: the operator is asked to approve it there.',
+        description: 'Propose one mining build or run as structured fields; the Host wraps them into a pending validation plan on the same asset as the named check. Prefer this over hand-writing a plan command. Call security_execute on the returned planId: the operator is asked to approve it there, and an approved managed mining execution starts a stopped container automatically.',
         parameters: {
           checkId: { type: 'string', required: true, description: 'Validation check this plan belongs to; the plan runs against that check\'s asset.' },
           hypothesis: { type: 'string', required: true, description: 'What the run will show and why it distinguishes the claim.' },

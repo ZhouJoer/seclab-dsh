@@ -12,6 +12,7 @@ import { JudgmentList } from './Judgments.tsx'
 import css from './Dashboard.module.css'
 import { useProjectActivity, type ProjectActivity } from './useProjectActivity.ts'
 import { latestDirection, requirementStates } from './investigation.ts'
+import { environmentRuntimeLabelKey } from './environment-runtime.ts'
 
 /** Project-scoped activity reads and child-history navigation shared by progress views. */
 export interface ActivityActions {
@@ -197,8 +198,7 @@ export function ActivityTimeline(props: TimelineProps & { activity: ProjectActiv
         return <p key={id}><span>{t(index ? 'additionalEnvironment' : 'runOn')}</span> {env?.label ?? id}
           {platform && <> · {platform === 'win32' ? t('toolWindows') : platform === 'linux' ? t('toolLinux')
             : platform === 'darwin' ? t('toolMacOS') : platform}</>}
-          {env ? <> · {t(env.runtime === 'ready' ? 'toolRuntimeReady' : env.runtime === 'stopped' ? 'toolRuntimeStopped'
-            : env.runtime === 'unavailable' ? 'toolRuntimeUnavailable' : 'toolUnchecked')}</>
+          {env ? <> · {t(environmentRuntimeLabelKey(env.runtime, env.management))}</>
             : connected && <> · {t('activityEnvironmentMissing')}</>}
         </p>
       })}

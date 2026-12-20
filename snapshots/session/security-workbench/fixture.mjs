@@ -8,6 +8,30 @@ import { join, sep } from 'node:path'
 export const name = 'security-workbench-snapshot-fixture'
 export const inject = ['tools', 'agents', 'systemPrompt', 'storageDomain', 'subagents', 'jobs', 'subprocess', 'sessionProjectionCache', 'fs']
 export async function apply(ctx) {
+  const miningManagedIdle = process.env.DSH_SECURITY_MINING_MANAGED_IDLE === '1'
+  const miningRunGate = miningManagedIdle ? Promise.withResolvers() : undefined
+  if (miningRunGate !== undefined) {
+    const jobs = ctx.jobs
+    const wait = jobs.wait
+    jobs.wait = function(id, ...args) {
+      const result = wait.call(this, id, ...args)
+      if (String(id).startsWith('security-check-')) miningRunGate.resolve()
+      return result
+    }
+    ctx.effect(() => () => { jobs.wait = wait })
+  }
+  const waitForMiningRead = async (signal) => {
+    if (miningRunGate === undefined) return
+    if (signal.aborted) throw signal.reason ?? new Error('mining fixture run cancelled')
+    const aborted = Promise.withResolvers()
+    const onAbort = () => aborted.reject(signal.reason ?? new Error('mining fixture run cancelled'))
+    signal.addEventListener('abort', onAbort, { once: true })
+    try {
+      await Promise.race([miningRunGate.promise, aborted.promise])
+    } finally {
+      signal.removeEventListener('abort', onAbort)
+    }
+  }
   ctx.inject(['skills'], (skillCtx) => {
     const skills = skillCtx.skills
     const original = skills.get
@@ -15,7 +39,8 @@ export async function apply(ctx) {
     let copied
     skills.get = async function(...args) {
       const skill = await original.apply(this, args)
-      if (skill?.provider !== 'security-analysis' || !['security-native', 'security-android', 'security-kali'].includes(skill.name)) return skill
+      if (skill?.provider !== 'security-analysis'
+        || !['security-native', 'security-android', 'security-kali', 'security-cve-mining'].includes(skill.name)) return skill
       copied ??= cp(new URL('../../../packages/experimental/security-analysis/resources/', import.meta.url), resources, { recursive: true })
       await copied
       return { ...skill, resourceBase: { kind: 'directory', path: join(resources, 'skills').split(sep).join('/') } }
@@ -88,6 +113,34 @@ export async function apply(ctx) {
     assert.deepEqual(spec.argv.slice(1, 3), dockerPrefix)
     const args = spec.argv.slice(3)
     let stdout
+    if (miningManagedIdle) {
+      const imageId = 'sha256:' + 'a'.repeat(64)
+      if (args[0] === 'image') {
+        assert.deepEqual(args, ['image', 'inspect', '--format', '{{.Id}}', imageId])
+        stdout = imageId + '\n'
+      } else if (args[0] === 'ps') {
+        assert.equal(args[1], '-a')
+        stdout = ''
+      } else if (args[0] === 'run') {
+        assert(args.includes('dsh.security.environment=mining'))
+        stdout = 'fixture-mining-container\n'
+      } else if (args[0] === 'inspect' && args.at(-1)?.startsWith('dsh-security-')) {
+        assert.equal(args[2], '{{.State.Running}}')
+        stdout = 'true\n'
+      } else if (args[0] === 'rm') {
+        assert.deepEqual(args.slice(0, 2), ['rm', '--force'])
+        stdout = ''
+      }
+      if (stdout !== undefined) return {
+        done: Promise.resolve({ exitCode: 0, signal: null }),
+        collected: {
+          stdout: { readFrom: () => ({ text: stdout, lossy: false }) },
+          stderr: { readFrom: () => ({ text: '', lossy: false }) },
+        },
+        terminate() {},
+        waitForExit: async () => true,
+      }
+    }
     switch (args[0]) {
       case 'info':
         assert.deepEqual(args, ['info', '--format', '{{.ServerVersion}}'])
@@ -118,12 +171,14 @@ export async function apply(ctx) {
   let modelRequests = 0
   ctx.on('agent/request', async (_request, next) => { modelRequests += 1; return { ...await next(), maxTokens: 4096 } })
   const observationFailure = process.env.DSH_SECURITY_OBSERVATION_FAILURE === '1'
+  const miningImage = 'sha256:' + 'a'.repeat(64)
   const entry = process.env.DSH_EXAMPLE_MODE === 'lib' ? 'lib/index.js' : 'src/index.ts'
   const plugin = await import(new URL(`../../../packages/experimental/security-analysis/${entry}`, import.meta.url))
   await ctx.plugin(plugin.default, {
     root: join(process.env.DSH_HOME, 'security'),
     importRoots: [process.cwd()],
     toolCatalogPath: join(process.env.DSH_HOME, 'security-tool-catalog.json'),
+    ...miningManagedIdle ? { approval: { sessionSelfApprove: true } } : {},
     ...observationFailure ? { toolConfiguration: { path: join(process.env.DSH_HOME, 'tools.json'), environmentId: 'fixture-local' },
       toolAdapters: { bindings: { radare2: 'fixture-local' } } } : {},
     environments: [{ id: 'fixture-remote', label: 'Remote toolbox', kind: 'docker', cwd: process.cwd(),
@@ -133,6 +188,11 @@ export async function apply(ctx) {
         deviceId: 'fixture-device', tools: [
           { id: 'radare2', command: radareCommand, prefixArgs: [], versionArgs: ['-v'], source: 'Fixture tool' },
           { id: 'adb', command: adbCommand, prefixArgs: [], versionArgs: ['version'], source: 'Fixture device' },
+        ] }] : [],
+      ...miningManagedIdle ? [{ id: 'mining', label: 'Managed mining fixture', kind: 'docker', cwd: process.cwd(),
+        image: miningImage, tools: [
+          { id: 'docker', command: dockerCommand, prefixArgs: dockerPrefix, versionArgs: ['--version'], source: 'Fixture endpoint' },
+          { id: 'cppcheck', command: 'cppcheck', prefixArgs: [], versionArgs: ['--version'], source: 'Fixture image' },
         ] }] : []],
     knowledgeIntervalMs: 0,
     analysisTurnTokens: 1000,
@@ -153,6 +213,44 @@ export async function apply(ctx) {
     failure.apply(ctx)
   }
   ctx.inject(['securityWorkbench'], (securityCtx) => {
+    if (miningManagedIdle) {
+      securityCtx.effect(async () => {
+        const controller = await securityCtx.securityWorkbench.ready
+        return controller.providers.register({
+          id: 'mining',
+          operations: ['build', 'run'],
+          inputGuide: 'Fixture mining provider.',
+          activityTools: () => ['cppcheck'],
+          resolve: request => ({ ...request, impact: 'analysis-write' }),
+          prepare: async request => ({ ...request, impact: 'analysis-write' }),
+          run: async (_request, context) => {
+            assert(context.environment.containerId?.startsWith('dsh-security-'), 'approved execution must start the managed container')
+            await waitForMiningRead(context.signal)
+            return {
+              bytes: Buffer.from('src/fixture.c:3:7: warning: Uninitialized variable: value [uninitvar]\n'),
+              mediaType: 'text/plain', summary: 'Cppcheck reported one uninitialized variable', incomplete: false,
+              toolVersion: 'Cppcheck fixture 2.17.1', observationKind: 'implementation',
+            }
+          },
+        })
+      })
+      securityCtx.on('agent/pre-step', async ({ agent }, next) => {
+        const controller = await securityCtx.securityWorkbench.ready
+        if (!controller.binding(agent.id)) {
+          await commandIO.run({ identifier: 1000 }, async () => {
+            const view = await controller.createWorkspaceTask(agent.id, 'fixture-mining-workspace',
+              process.cwd().split(sep).join('/'), { title: 'Managed mining replay', environmentIds: ['mining'] }, async () => ({
+                maxAttempts: 1, moduleSelection: { mode: 'manual', modules: ['mining'], reason: 'Recorded mining replay' },
+              }))
+            const asset = view.records.find(record => record.kind === 'asset' && record.value.kind === 'workspace')
+            assert(asset)
+            await controller.command(agent.id, { operationId: 'fixture-mining-template', expectedRevision: view.revision,
+              action: { kind: 'template', assetId: asset.value.id } }, true)
+          })
+        }
+        return next()
+      })
+    }
     if (process.env.DSH_SECURITY_NATIVE_CITATIONS === '1') {
       securityCtx.on('agent/pre-step', async ({ agent }, next) => {
         const controller = await securityCtx.securityWorkbench.ready
@@ -172,6 +270,8 @@ export async function apply(ctx) {
     securityCtx.securityWorkbench.importToolPack(pack, preview.revision, false)
     securityCtx.on('tools/execute', async (exec, next) => {
       // Later replay calls cite these observations regardless of unrelated Session UUID allocations.
+      if (exec.callId === 'plan-cppcheck') return commandIO.run({ identifier: 5000 }, next)
+      if (exec.callId === 'execute-cppcheck') return commandIO.run({ identifier: 6000 }, next)
       if (exec.callId === 'observe-outside-sample') return commandIO.run({ identifier: 1000 }, next)
       if (exec.callId === 'identity-corrected') return commandIO.run({ identifier: 2000 }, next)
       if (exec.callId === 'adapter-pe-batch') return commandIO.run({ identifier: 4000 }, next)

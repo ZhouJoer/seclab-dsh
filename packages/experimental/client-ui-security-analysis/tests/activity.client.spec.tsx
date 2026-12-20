@@ -142,18 +142,21 @@ it('shows offline choices, warns about newer calls and reopens a failed page wit
   const direction = view.records.find(item => item.kind === 'checkpoint')!.value
   direction.activityCursor = 1
   view.records.unshift(recordSchema.parse({ kind: 'engagement', value: { id: 'project', title: 'Archive',
-    objective: 'Check the directory', environmentIds: ['local', 'box'], stopped: false, maxAttempts: 3 } }))
+    objective: 'Check the directory', environmentIds: ['local', 'box', 'managed'], stopped: false, maxAttempts: 3 } }))
   const activityDetails = vi.fn(async () => ({ items: [], next: null, through: 3 }))
     .mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ items: [], next: null, through: 2 })
   render(<ActivityTimeline project="project" view={view} openChild={vi.fn()} activityDetails={activityDetails}
     activity={{ connected: true, usage: [], briefs: [], error: '', retry: vi.fn(),
       calls: [{ checkpointId: direction.id, total: 1, latestStart: 2, latestChange: 3 }],
-      placement: { environments: [{ id: 'local', label: 'Host', kind: 'local', platform: 'win32', runtime: 'ready' },
-        { id: 'box', label: 'Fixture', kind: 'docker', platform: 'linux', runtime: 'unchecked' }],
+      placement: { environments: [{ id: 'local', label: 'Host', kind: 'local', platform: 'win32', runtime: 'ready', management: 'local' },
+        { id: 'box', label: 'Fixture', kind: 'docker', platform: 'linux', runtime: 'stopped', management: 'external-container' },
+        { id: 'managed', label: 'Managed', kind: 'docker', platform: 'linux', runtime: 'stopped', management: 'managed-container' }],
       routes: [{ tool: 'file', environmentId: 'box', fixed: false }, { tool: 'nm', environmentId: 'local', fixed: true }] } }}
     skillUsage={async () => ({ items: [], unavailableSessions: [], unattributedReads: 0 })} t={makeTranslate(en, common)} />)
   expect(screen.getByText(/Host · Windows/)).toBeTruthy()
   expect(screen.getByText(/Fixture · Linux/)).toBeTruthy()
+  expect(screen.getByText(new RegExp(en.toolRuntimeExternalStopped))).toBeTruthy()
+  expect(screen.getByText(new RegExp(en.toolRuntimeManagedStopped))).toBeTruthy()
   fireEvent.click(screen.getByText(en.activityRoutes))
   expect(screen.getByText('file → box').parentElement?.textContent).toContain(en.activityAuto)
   expect(screen.getByText('nm → local').parentElement?.textContent).toContain(en.activityFixed)

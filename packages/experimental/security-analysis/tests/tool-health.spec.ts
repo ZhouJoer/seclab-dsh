@@ -1,9 +1,9 @@
 /** Inventory separates measured installations from compatibility and target prerequisites. @module */
 import { expect, it } from 'vitest'
 import { parseToolDefinition } from '../src/tool-definitions.ts'
-import { toolHealth, toolboxEnvironment } from '../src/tool-health.ts'
+import { toolHealth, toolboxEnvironment, toolboxRuntimeAction } from '../src/tool-health.ts'
 import { toolLocation } from '../src/workbench/process.ts'
-import type { ToolboxTool } from '../src/toolbox-types.ts'
+import type { ToolboxEnvironment, ToolboxInventory, ToolboxTool } from '../src/toolbox-types.ts'
 const row: ToolboxTool = { id: 'java', category: 'runtime', status: 'available', command: 'java', location: 'java',
   version: 'openjdk version "21.0.4"', source: 'operator', detail: '', installUrl: '', invocation: 'shell' }
 
@@ -52,4 +52,17 @@ it('keeps Host paths out of managed container locations before startup', () => {
   const container = { ...host, kind: 'docker' as const }
   expect(toolLocation(container)).toEqual({ workdir: '/workspace' })
   expect(toolLocation({ ...container, containerId: 'owned' })).toEqual({ workdir: '/workspace', containerId: 'owned' })
+})
+
+it.each([
+  ['ready', 'managed-container', 'No runtime lifecycle action'],
+  ['stopped', 'managed-container', 'starts this managed container automatically'],
+  ['stopped', 'external-container', 'external container owner to start it'],
+  ['unavailable', 'managed-container', 'failure described in detail'],
+  ['unchecked', 'managed-container', 'Health checks do not start containers'],
+] as const)('projects the %s runtime action for %s ownership', (runtime, management, expected) => {
+  const environment: ToolboxEnvironment = { id: 'fixture', label: 'Fixture', kind: 'docker', management }
+  const inventory: ToolboxInventory = { environmentId: 'fixture', kind: 'docker', runtime, detail: 'fixture',
+    checkedAt: 1, workdir: '/workspace', tools: [] }
+  expect(toolboxRuntimeAction(environment, inventory)).toContain(expected)
 })

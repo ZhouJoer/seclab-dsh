@@ -40,6 +40,28 @@ for name, command in commands.items():
 if not os.path.isfile("/opt/dsh-toolbox/diffcheck.py"):
     failures.append("/opt/dsh-toolbox/diffcheck.py is missing")
 
+with tempfile.TemporaryDirectory(prefix="dsh-mining-cppcheck-") as directory:
+    source = pathlib.Path(directory) / "uninit_probe.c"
+    source.write_text(
+        "int dsh_cppcheck_probe(void) { int value; return value; }\n"
+        "int main(void) { return dsh_cppcheck_probe(); }\n"
+    )
+    try:
+        analysis = subprocess.run(
+            ["cppcheck", "--enable=warning", "--error-exitcode=2", "--template={id}:{message}", source.name],
+            cwd=directory, capture_output=True, text=True, timeout=timeout,
+        )
+        report = analysis.stdout + analysis.stderr
+        if analysis.returncode != 2 or "uninitvar" not in report:
+            failures.append(
+                "cppcheck analysis probe did not report uninitvar with exit 2: "
+                + ("exit=" + str(analysis.returncode) + " " + report[-2048:])
+            )
+        else:
+            versions["cppcheck.analysis"] = "passed"
+    except (OSError, subprocess.TimeoutExpired) as error:
+        failures.append("cppcheck analysis probe failed: " + str(error)[:2048])
+
 with tempfile.TemporaryDirectory(prefix="dsh-mining-asan-") as directory:
     source = pathlib.Path(directory) / "asan_probe.c"
     source.write_text(

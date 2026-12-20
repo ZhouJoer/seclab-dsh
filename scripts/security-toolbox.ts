@@ -1,5 +1,5 @@
 /** Preview reviewed toolbox changes or bootstrap the project mining environment. @module */
-import { mkdir, readFile } from 'node:fs/promises'
+import { mkdir, readFile, stat } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { execa } from 'execa'
@@ -80,7 +80,8 @@ async function saveMiningEnvironment(path: string, environment: SecurityEnvironm
 }
 
 /** Build, verify and select the project-owned C source mining image.
- * @param args - optional Docker command, image/base selections, platform and environment file.
+ * The workspace defaults to the repository root and must be an existing directory.
+ * @param args - optional Docker command, image/base selections, platform, workspace and environment file.
  * @param runner - shell-free command adapter; tests supply a deterministic implementation.
  * @returns completion after the immutable image ID is saved to the project environment file.
  */
@@ -89,10 +90,10 @@ export async function bootstrapMiningToolbox(args: string[], runner: ToolboxComm
     tag: { type: 'string', default: DEFAULT_MINING_TAG },
     base: { type: 'string', default: DEFAULT_MINING_BASE },
     docker: { type: 'string', default: 'docker' }, environments: { type: 'string' },
-    platform: { type: 'string' }, help: { type: 'boolean' },
+    platform: { type: 'string' }, workspace: { type: 'string' }, help: { type: 'boolean' },
   } })
   if (values.help) {
-    console.log('pnpm security:toolbox bootstrap-mining [--docker COMMAND] [--tag IMAGE] [--base IMAGE@sha256:DIGEST] [--platform PLATFORM] [--environments FILE]\nBuild and self-test the project C source mining image, then save its immutable image ID as the mining environment. Docker must already be installed and running.')
+    console.log('pnpm security:toolbox bootstrap-mining [--docker COMMAND] [--tag IMAGE] [--base IMAGE@sha256:DIGEST] [--platform PLATFORM] [--workspace DIRECTORY] [--environments FILE]\nBuild and self-test the project C source mining image, then save its immutable image ID and workspace as the mining environment. The workspace defaults to the repository root and must already exist. Docker must already be installed and running.')
     return
   }
   if (!values.docker.trim()) throw new Error('--docker requires a command or absolute executable path')
@@ -101,6 +102,12 @@ export async function bootstrapMiningToolbox(args: string[], runner: ToolboxComm
   const root = resolve(import.meta.dirname, '..')
   const context = join(root, 'packages/experimental/security-analysis/resources/toolbox')
   const environments = resolve(values.environments ?? join(root, '.dsh/security-environments.json'))
+  if (values.workspace !== undefined && !values.workspace.trim()) throw new Error('--workspace requires a directory')
+  const workspace = resolve(values.workspace ?? root)
+  const workspaceEntry = await stat(workspace).catch((error: unknown) => {
+    throw new Error(`--workspace directory is unavailable: ${workspace}`, { cause: error })
+  })
+  if (!workspaceEntry.isDirectory()) throw new Error(`--workspace requires a directory: ${workspace}`)
   const buildArgs = ['build', '--build-arg', `BASE_IMAGE=${values.base}`, '--build-arg', 'TOOLBOX_MODE=mining',
     '--build-arg', `TOOLBOX_PACKAGES=${MINING_PACKAGES}`, '--tag', values.tag]
   if (values.platform) buildArgs.push('--platform', values.platform)
@@ -115,7 +122,7 @@ export async function bootstrapMiningToolbox(args: string[], runner: ToolboxComm
     ['image', 'inspect', '--format={{.Id}}', values.tag], { capture: true })
   const image = inspected.stdout.trim()
   if (!IMAGE_ID.test(image)) throw new Error(`Docker returned an invalid image ID for ${values.tag}; no environment changes were saved`)
-  await saveMiningEnvironment(environments, { id: 'mining', kind: 'docker', label: 'C source audit', cwd: root,
+  await saveMiningEnvironment(environments, { id: 'mining', kind: 'docker', label: 'C source audit', cwd: workspace,
     image, tools: miningTools(values.docker) })
   console.log(`Saved self-tested mining image ${image} to ${environments}. Restart the security profile to apply it.`)
 }

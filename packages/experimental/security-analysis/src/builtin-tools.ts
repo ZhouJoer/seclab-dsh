@@ -953,7 +953,7 @@ On reuse, verify saved file hashes, reread the recipe's applicability, bind the 
       'args': ['--version'],
       'url': 'https://cppcheck.sourceforge.io/',
       'provider': 'mining',
-      'guide': 'Run one bounded static scan over the mining source as a build step, for example sh -c "cppcheck --enable=warning,portability --inline-suppr {sourceDir}/src 2>&1 | tail -200". Read the report as soon as the step finishes; never leave it for a later turn. A report dominated by preprocessor or configuration errors (for example #error lines from missing platform defines) is a failed run, not evidence: rerun with the project\'s configure defines or compile database before triaging. Triage each warning by reading the cited function with its callers; an unsuppressed warning is a lead, not a finding. Record excluded warnings with reasons.',
+      'guide': 'Submit Cppcheck as its own one-step mining build plan, for example tool cppcheck with literal argv ["--enable=warning,portability", "--inline-suppr", "{sourceDir}/src"]. Do not combine the analyzer with compilation or later steps: its stdout and stderr must be the execution\'s primary report. Read that report and record its evidence ID in the same turn. A report dominated by preprocessor or configuration errors (for example #error lines from missing platform defines) is a failed run, not evidence of no warnings: generate the project configuration or compile_commands.json, then rerun Cppcheck in another independent one-step plan before triaging. Triage each warning by reading the cited function with its callers; an unsuppressed warning is a lead, not a finding. Record excluded warnings with reasons.',
       'skills': ['security-cve-mining'],
     },
   ].map(managedToolDefinition),

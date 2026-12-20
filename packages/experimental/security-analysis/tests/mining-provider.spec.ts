@@ -33,6 +33,7 @@ async function fixture() {
       tools: [
         { id: 'cmake', command: 'cmake', versionArgs: ['--version'], source: 'image' },
         { id: 'make', command: 'make', versionArgs: ['--version'], source: 'image' },
+        { id: 'cppcheck', command: 'cppcheck', versionArgs: ['--version'], source: 'image' },
       ] } }
   const provider = new MiningProvider(ctx, { graceMs: 100, maxInputBytes: 4096 })
   const source = join(workspace, 'json-c')
@@ -92,6 +93,33 @@ it('runs each approved step through its registered container tool and records pe
   expect(args).toEqual(['-C', '/dsh-inputs/mining/cve-asan', '-j2'])
   expect(environment.tools.find(tool => tool.id === 'make')?.command).toBe('make')
   void ctx2
+})
+it('keeps a one-step Cppcheck plan literal through path substitution and returns its report as primary output', async () => {
+  const { provider, context, source } = await fixture()
+  const request = operationSchema.parse({ provider: 'mining', operation: 'build', environmentId: 'mining', assetId: 'asset',
+    parameters: { sourceDir: source, buildTag: 'cppcheck-audit', steps: [{ tool: 'cppcheck', args: [
+      '--enable=warning,portability', '--inline-suppr', '--template={id}:{file}:{line}:{message}', '{sourceDir}/src',
+    ] }] }, impact: 'observe' })
+  const prepared = await provider.prepare(request, context)
+  expect(prepared).toMatchObject({ impact: 'analysis-write', parameters: { steps: [{ tool: 'cppcheck', args: [
+    '--enable=warning,portability', '--inline-suppr', '--template={id}:{file}:{line}:{message}', '/workspace/json-c/src',
+  ] }] } })
+  vi.mocked(runProcess).mockResolvedValueOnce({ ...completed,
+    stderr: 'arrayIndexOutOfBounds:/workspace/json-c/src/api.c:42:Array index out of bounds' })
+  const result = await provider.run(prepared, context)
+  expect(result.incomplete).toBe(false)
+  expect(result.summary).toContain('arrayIndexOutOfBounds')
+  const report = JSON.parse(Buffer.from(result.bytes).toString()) as {
+    stderr: string
+    steps: Array<{ tool: string; exitCode: number }>
+  }
+  expect(report.stderr).toContain('api.c:42')
+  expect(report.steps).toHaveLength(1)
+  expect(report.steps[0]?.tool).toBe('cppcheck')
+  expect(report.steps[0]?.exitCode).toBe(0)
+  expect(vi.mocked(runProcess).mock.calls[0]?.slice(2, 4)).toEqual(['cppcheck', [
+    '--enable=warning,portability', '--inline-suppr', '--template={id}:{file}:{line}:{message}', '/workspace/json-c/src',
+  ]])
 })
 it('marks a failed build step as provider failure while retaining collected output', async () => {
   const { provider, context, source } = await fixture()

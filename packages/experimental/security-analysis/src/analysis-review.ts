@@ -99,7 +99,8 @@ export class ProjectReview {
   afterBatch(batch: { scheduled: boolean; busy: boolean; restoring: boolean }): string[] {
     const { scheduled, busy, restoring } = batch
     if (!scheduled && !this.pending) return []
-    const current = investigationProgress(this.controller.view(this.id))
+    const view = this.controller.view(this.id)
+    const current = investigationProgress(view)
     const notices: string[] = []
     const source = this.pending === 'checkpoint' && sourceNotice(current)
     delete this.pending
@@ -108,6 +109,8 @@ export class ProjectReview {
       notices.push(source)
     }
     if (scheduled) {
+      const project = view.records.find(row => row.kind === 'engagement')?.value
+      if (project?.moduleSelection?.modules.includes('mining')) notices.unshift(MINING_PROCESS_REMINDER)
       const initial = this.lastHint === undefined
       const comparison = recordNew(this.compared, current.compared)
       const advanced = recordNew(this.recorded, current.recorded)
