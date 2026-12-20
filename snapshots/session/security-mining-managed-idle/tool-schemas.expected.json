@@ -829,14 +829,14 @@
           },
           "experience": {
             "type": "string",
-            "description": "Read one optional method by the key from a reminder. Omit action."
+            "description": "Read one optional method by the key from a reminder or a method note. Omit action."
           }
         }
       }
     },
     {
       "name": "security_progress",
-      "description": "Update one registered deliverable in one call. Saves the item and its research summary together. Use passed only with verified evidence. Use working or blocked for unresolved work. No separate checkpoint, capture, finish or revision lookup is needed.",
+      "description": "Save one registered item and its summary together. Use working or blocked for unresolved work. To pass, cite verified evidence explicitly. No separate checkpoint, capture, finish or revision lookup needed.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -866,14 +866,14 @@
           },
           "evidenceIds": {
             "type": "array",
-            "description": "Existing evidence for this asset.",
+            "description": "Saved evidence for this asset. Workspace items also accept directly imported files.",
             "items": {
               "type": "string"
             }
           },
           "toolCallIds": {
             "type": "array",
-            "description": "Committed native calls in this Session. The Host saves the original observations.",
+            "description": "Committed calls in this Session. Reuses unique saved evidence or captures native observations.",
             "items": {
               "type": "string"
             }
@@ -2051,7 +2051,7 @@
             },
             "experience": {
               "type": "string",
-              "description": "Read one optional method by the key from a reminder. Omit action."
+              "description": "Read one optional method by the key from a reminder or a method note. Omit action."
             }
           }
         }
@@ -2346,7 +2346,7 @@
       },
       {
         "name": "security_progress",
-        "description": "Update one registered deliverable in one call. Saves the item and its research summary together. Use passed only with verified evidence. Use working or blocked for unresolved work. No separate checkpoint, capture, finish or revision lookup is needed.",
+        "description": "Save one registered item and its summary together. Use working or blocked for unresolved work. To pass, cite verified evidence explicitly. No separate checkpoint, capture, finish or revision lookup needed.",
         "parameters": {
           "type": "object",
           "properties": {
@@ -2376,14 +2376,14 @@
             },
             "evidenceIds": {
               "type": "array",
-              "description": "Existing evidence for this asset.",
+              "description": "Saved evidence for this asset. Workspace items also accept directly imported files.",
               "items": {
                 "type": "string"
               }
             },
             "toolCallIds": {
               "type": "array",
-              "description": "Committed native calls in this Session. The Host saves the original observations.",
+              "description": "Committed calls in this Session. Reuses unique saved evidence or captures native observations.",
               "items": {
                 "type": "string"
               }

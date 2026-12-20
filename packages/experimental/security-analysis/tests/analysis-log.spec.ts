@@ -1,6 +1,7 @@
 /** Captures only committed caller-owned native interactions. @module */
 import { expect, it } from 'vitest'
-import { SessionSeq, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { SessionId, SessionSeq, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { JobId } from '@deepseek-ai/dsh-jobs'
 import { createToolResultMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { analysisCallPage, analysisLog } from '../src/analysis-log.ts'
 
@@ -33,6 +34,22 @@ it('captures background start and earlier output up to an immutable cutoff', () 
   const failed = [call(0, 'failed', 'bash', { run_in_background: true }), result(1, 'failed', 'Execution denied', true)]
   expect(analysisLog(failed, 0, ['failed'])).toEqual(failed)
 })
+it('links timeout promotion to later output only for the exact registered shell job', () => {
+  const start = call(0, 'start', 'pwsh')
+  const registration: SessionEvent<'job/registered'> = { type: 'job/registered', seq: SessionSeq(1), time: 1,
+    data: { jobId: JobId('owned'), owner: SessionId('reader'), kind: 'pwsh', label: 'Read pages', startedAt: 1,
+      toolCall: { callId: start.data.callId, rootCallId: start.data.callId } } }
+  const receipt = result(2, 'start', 'Page one\n[still running after 100ms; moved to background job owned]')
+  const output = [call(3, 'read', 'job_output', { job_id: 'owned' }), result(4, 'read', 'Page two')]
+  const events = [start, registration, receipt, ...output]
+  expect(analysisCallPage(events, 0, 0, 2048, 'owned').calls).toMatchObject([{ callId: 'read', jobId: 'owned' }])
+  expect(analysisLog(events, 0, ['read'])).toEqual([start, receipt, ...output])
+  expect(() => analysisLog(events, 0, ['start'])).toThrow('collecting')
+  expect(() => analysisLog([start, receipt, ...output], 0, ['read'])).toThrow('own recorded shell start')
+  const other = { ...registration, data: { ...registration.data, jobId: JobId('other') } }
+  expect(() => analysisLog([start, other, receipt, ...output], 0, ['read'])).toThrow('own recorded shell start')
+})
+
 it('exposes capturable call IDs separately from background job identities', () => {
   const events = [call(0, 'inherited'), result(1, 'inherited', 'parent output'),
     call(2, 'start', 'pwsh'), result(3, 'start', 'started background job pwsh-13'),

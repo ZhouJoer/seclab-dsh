@@ -14,7 +14,7 @@ import { CheckpointQuoteError, type CitationRequest, type ResolvedCitation } fro
 import type { Citation } from './model.ts'
 import { checkpointNoteInput, commandSchema, externalTargetInput, type SecurityCommand } from './commands.ts'
 import { checkpointJudgments, reviseJudgments, staleCheckpointJudgments } from './judgments.ts'
-import { createRequirements, assertCoverage, handoff, validateSupport } from './acceptance.ts'
+import { createRequirements, assertCoverage, assertRequirementSources, handoff, progressSources, validateSupport } from './acceptance.ts'
 import { dependentIds } from './dependencies.ts'
 import { moduleSelectionSchema, moduleAllowsOperation } from '../analysis-modules.ts'
 import { artifactReaders, offlineMetadataTools } from '../tool-adapter-catalog.ts'
@@ -1230,9 +1230,11 @@ export class SecurityController {
   }
 
   private async rejectCommand(sessionId: string, input: unknown, error: z.ZodError, signal: AbortSignal): Promise<never> {
-    const draft = z.object({ action: z.object({ kind: z.literal('checkpoint'), observations: z.unknown().optional() }) }).safeParse(input)
+    const draft = z.object({ action: z.object({ kind: z.enum(['checkpoint', 'progress']), observations: z.unknown().optional() }) }).safeParse(input)
     if (!draft.success) throw error
     const problems = error.issues.map(issue => checkpointProblem(input, issue))
+    if (draft.data.action.kind === 'progress')
+      throw new HarnessError(['Progress was not saved. Correct the listed fields and resubmit with the valid references.', ...problems].join('\n'), 'INVALID_PROGRESS')
     const notes = draft.data.action.observations
     const binding = this.binding(sessionId)
     if (this.readCitation && Array.isArray(notes) && notes.length <= checkpointObservationLimit && binding?.role === 'coordinator'
@@ -1678,17 +1680,25 @@ export class SecurityController {
             const rationale = action.kind === 'finish' ? action.rationale : action.summary
             const next = action.kind === 'progress' && !passing ? action.next : undefined
             if (!passing && !next) throw new HarnessError('State the remaining check or unblock condition in next', 'MISSING_NEXT')
-            if (passing && !action.evidenceIds.length && !action.citations?.length) throw new Error('Completion requires evidence')
+            if (passing && !action.evidenceIds.length && !action.citations?.length)
+              throw new HarnessError('Completion requires evidence. Cite saved evidenceIds or native calls explicitly, even after a working update.', 'MISSING_EVIDENCE')
             if (passing) this.assertMiningStageReady(view, check)
-            evidence(action.evidenceIds, check.assetId)
-            if (!requirement) this.dependencies(view, check)
-            const cited = action.citations?.length
-              ? await this.citedEvidence(view, sessionId, check.assetId, action.evidenceIds, action.citations, signal)
-              : { records: [], ids: [...new Set(action.evidenceIds)] }
+            const sources = requirement ? progressSources(view, project.id, sessionId, action)
+              : { ids: action.evidenceIds, citations: action.citations }
+            if (requirement) assertRequirementSources(view, project, check, sources.ids)
+            else {
+              evidence(sources.ids, check.assetId)
+              this.dependencies(view, check)
+            }
+            const native = sources.citations?.length
+              ? await this.citedEvidence(view, sessionId, check.assetId, [], sources.citations, signal)
+              : { records: [], ids: [] }
+            const cited = { records: native.records, ids: [...new Set([...sources.ids, ...native.ids])] }
             const reassessment = action.kind === 'progress' && action.status === 'working' ? action.reassessment : undefined
+            const last = !passing && check.progress && view.records.findLast(row => row.kind === 'checkpoint' &&
+              row.value.engagementId === project.id && row.value.checkId === check.id)
+            const previous = last && last.kind === 'checkpoint' ? last.value.evidenceIds : []
             if (action.kind === 'progress' && action.status === 'working' && check.progress) {
-              const last = view.records.findLast(row => row.kind === 'checkpoint' && row.value.checkId === check.id)
-              const previous = last?.kind === 'checkpoint' ? last.value.evidenceIds : []
               if (!cited.ids.some(id => !previous.includes(id)) &&
                 (!reassessment || check.progress.reassessment === reassessment || check.progress.next === next))
                 throw new HarnessError('No new evidence. Reassess the assumption and counterevidence in reassessment and change next, or mark the item blocked.', 'PROGRESS_STALLED')
@@ -1716,7 +1726,7 @@ export class SecurityController {
                 previousCheckpointId: same ? same.previousCheckpointId : prior?.id,
                 activityCursor: this.activity?.progress(project.id, sessionId).cursor,
                 phase: check.phase, title: check.title.slice(0, 100), reason: check.criterion.slice(0, 300),
-                summary: rationale.slice(0, 300), next: next ?? '', evidenceIds: cited.ids, findings: [],
+                summary: rationale.slice(0, 300), next: next ?? '', evidenceIds: cited.ids.length ? cited.ids : previous, findings: [],
                 createdAt: same?.createdAt ?? Date.now(), updatedAt: Math.max(Date.now(), (same?.updatedAt ?? 0) + 1),
               })
               records.push({ kind: 'checkpoint', value: written.checkpoint })
@@ -1978,10 +1988,14 @@ export class SecurityController {
           for (const result of outcome.results) {
             const references = result.evidenceIds.length || !result.requirement ? result.evidenceIds
               : accepted?.get(result.requirement) ?? []
+            const item = current.requirements?.items.find(row => row.key === result.requirement)
+            const check = item && view.records.find(row => row.kind === 'check' && row.value.id === item.checkId)
+            if (check?.kind === 'check') assertRequirementSources(view, current, check.value, references)
             const target = view.records.find(record => record.kind === 'asset' && record.value.engagementId === project.id &&
               'kind' in record.value && record.value.kind === 'workspace')
             const existing = view.records.find(record => record.kind === 'evidence' && references.includes(record.value.id))
-            const assetId = target?.kind === 'asset' ? target.value.id : existing?.kind === 'evidence' ? existing.value.assetId : undefined
+            const assetId = check?.kind === 'check' ? check.value.assetId : target?.kind === 'asset' ? target.value.id
+              : existing?.kind === 'evidence' ? existing.value.assetId : undefined
             const citations = 'citations' in result ? result.citations : undefined
             for (const id of references) if (!view.records.some(record => record.kind === 'evidence' &&
               record.value.id === id && record.value.engagementId === project.id))
@@ -1992,8 +2006,6 @@ export class SecurityController {
             cited.ids = [...new Set([...references, ...cited.ids])]
             if (!cited.ids.length) throw new Error('A result requires an observed citation or saved evidence')
             if (local) {
-              const item = current.requirements?.items.find(row => row.key === result.requirement)
-              const check = item && view.records.find(row => row.kind === 'check' && row.value.id === item.checkId)
               await validateSupport({ ...view, records: [...view.records, ...records, ...cited.records] }, {
                 checkId: item?.checkId, evidenceIds: cited.ids,
                 coverage: check?.kind === 'check' ? check.value.coverage : outcome.limitations.trim(),

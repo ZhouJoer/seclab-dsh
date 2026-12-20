@@ -497,6 +497,67 @@ it('registers against the selected project revision while another project change
   await expect(controller.command('other', { operationId: 'switched', expectedRevision: beforeSelection, action })).rejects.toThrow('state changed')
 })
 
+it('accepts explicitly cited workspace members while keeping file checks and final results in scope', async () => {
+  const { controller, send, root, action } = await completionFixture()
+  const session = SessionId('inventory')
+  const created = await controller.createWorkspaceTask(session, 'workspace-inventory', root, { title: 'Inventory' },
+    async () => ({ environmentIds: ['local'], maxAttempts: 3 }))
+  const workspace = created.records.find(row => row.kind === 'asset')!.value.id
+  const submit = (input: SecurityCommand['action']) => send(input, false, session)
+  const imported = await submit({ kind: 'import-member', assetId: workspace, path: 'sample.exe', label: 'Member' })
+  const member = imported.records.filter(row => row.kind === 'asset').find(row => row.value.id !== workspace)!.value.id
+  const other = await submit({ kind: 'import', path: join(root, 'sample.exe'), label: 'Separate import' })
+  const separate = other.records.filter(row => row.kind === 'asset').find(row => row.value.label === 'Separate import')!.value.id
+  const observe = async (assetId: string, callId: string) => {
+    const row = await controller.observe(session, { provider: 'binary', operation: 'hex', assetId, environmentId: 'local',
+      parameters: {}, impact: 'observe' }, callId, new AbortController().signal)
+    if (row.kind !== 'evidence') throw new Error('Missing observation')
+    return row.value.id
+  }
+  const fileId = await observe(member, 'read-member')
+  const otherId = await observe(separate, 'read-separate')
+  const row = { key: 'inventory', title: 'Inventory', assetId: workspace, phase: 'assessment' as const,
+    criterion: 'List entries', required: true, dependsOn: [] as string[] }
+  await submit({ kind: 'requirements', items: [row, { ...row, key: 'file', assetId: separate, required: false }] })
+  const progress = { kind: 'progress' as const, requirement: row.key, status: 'working' as const,
+    summary: 'Listed the file', next: 'Compare the saved entry', evidenceIds: [fileId] }
+  await expect(submit({ ...progress, evidenceIds: action.results[0]!.evidenceIds })).rejects.toThrow('foreign')
+  await expect(submit({ ...progress, evidenceIds: [otherId] })).rejects.toThrow('another asset')
+  await expect(submit({ ...progress, requirement: 'file' })).rejects.toThrow('another asset')
+  await submit(progress)
+  const accepted = await submit({ ...progress, status: 'passed', evidenceIds: [], citations: [{ kind: 'tool', callId: 'read-member' }] })
+  expect(accepted.records.filter(entry => entry.kind === 'evidence')).toHaveLength(2)
+  expect(accepted.records.find(entry => entry.kind === 'check' && entry.value.status === 'completed')?.value)
+    .toMatchObject({ evidenceIds: [fileId] })
+  const complete = (evidenceIds: string[]) => submit({ kind: 'complete-task', limitations: 'One file',
+    results: [{ requirement: row.key, title: 'Entry', result: 'Listed', evidenceIds }] })
+  await expect(complete([fileId, otherId])).rejects.toThrow('another asset')
+  const saved = await complete([])
+  expect(saved.records.find(entry => entry.kind === 'engagement')?.value.completion?.results[0]?.evidenceIds).toEqual([fileId])
+})
+
+it('reports all progress limits and preserves partial references without granting acceptance or freshness', async () => {
+  const { controller, assetId, send, action } = await completionFixture()
+  await send({ kind: 'requirements', items: [{ key: 'list', title: 'Inventory', assetId, phase: 'assessment',
+    criterion: 'List entries', required: true, dependsOn: [] }] })
+  const work = { kind: 'progress' as const, requirement: 'list', status: 'working' as const,
+    summary: 'An entry was found', next: 'Verify the count', evidenceIds: action.results[0]!.evidenceIds }
+  const before = controller.view('parent').revision
+  await expect(send({ ...work, summary: 'a'.repeat(301), next: 'b'.repeat(350) })).rejects.toThrow(
+    /summary has 301 characters. Maximum 300.[\s\S]*next has 350 characters. Maximum 300/u)
+  expect(controller.view('parent').revision).toBe(before)
+  await send(work)
+  const update = await send({ ...work, evidenceIds: [], next: 'Read the header', reassessment: 'A header may affect the count' })
+  expect(update.records.find(row => row.kind === 'checkpoint')?.value.evidenceIds).toEqual(work.evidenceIds)
+  await expect(send(work)).rejects.toThrow('No new evidence')
+  await expect(send({ ...work, status: 'passed', evidenceIds: [] })).rejects.toThrow('Completion requires evidence')
+  await send({ ...work, status: 'passed' })
+  const checkId = controller.view('parent').records.find(row => row.kind === 'check')!.value.id
+  await send({ kind: 'reopen', checkId, rationale: 'The input changed' })
+  const reopened = await send({ ...work, evidenceIds: [] })
+  expect(reopened.records.find(row => row.kind === 'checkpoint')?.value.evidenceIds).toEqual([])
+})
+
 it('requires a different next check and reassessment when working without new evidence', async () => {
   const { controller, assetId, send, action } = await completionFixture()
   const row = { key: 'rows', title: 'Rows', assetId, phase: 'assessment' as const, criterion: 'Count rows',

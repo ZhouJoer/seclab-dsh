@@ -1,8 +1,20 @@
 /** Project cancellation for native workspace processes and owned jobs. @module */
 import type { Context } from '@deepseek-ai/cordis'
 import { JobId } from '@deepseek-ai/dsh-jobs'
+import { z } from 'zod'
 import type { SecurityController } from './workbench/controller.ts'
 import { isSecurityBrowserTool } from './browser-tools.ts'
+
+const jobReceipt = z.object({ kind: z.enum(['background', 'promoted']), jobId: z.string().min(1) })
+
+/** Resolve the job that still owns a shell command after the dispatcher returns.
+ * @param value - structured shell result.
+ * @returns the runtime job identity for both explicit and timeout-triggered background work.
+ */
+export function nativeJobId(value: unknown): JobId | undefined {
+  const receipt = jobReceipt.safeParse(value)
+  return receipt.success ? JobId(receipt.data.jobId) : undefined
+}
 
 /** Join native execution to project stop without waiting for the coordinating Agent.
  * @param ctx - Host tool and job services.
@@ -23,10 +35,8 @@ export function installNativeAnalysis(ctx: Context, ready: Promise<SecurityContr
     let background = false
     try {
       const result = await next()
-      const value = result.value
-      if (!result.isError && value && typeof value === 'object' && !Array.isArray(value)
-        && value.kind === 'background' && typeof value.jobId === 'string') {
-        const id = JobId(value.jobId)
+      const id = !result.isError && (exec.name === 'bash' || exec.name === 'pwsh') ? nativeJobId(result.value) : undefined
+      if (id) {
         const finished = () => {
           const state = ctx.jobs.get(id, owner).status
           return state !== 'running' && state !== 'stopping'

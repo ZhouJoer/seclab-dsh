@@ -3,7 +3,7 @@ import { requirementProgress } from '@deepseek-ai/dsh-experimental-security-anal
 import { useState } from 'react'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { MarkdownText } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import type { SecuritySkillUsagePage, SecurityActivityFrame, SecurityActivityPage, SecurityDelegation, WorkbenchView } from '@deepseek-ai/dsh-experimental-security-analysis/client'
+import type { SecuritySkillUsagePage, SecurityActivityFrame, SecurityActivityPage, SecurityDelegation, SecurityToolUsage, WorkbenchView } from '@deepseek-ai/dsh-experimental-security-analysis/client'
 import type { NS } from './locales.ts'
 import { DelegationList } from './DelegationList.tsx'
 import { SkillUsage } from './SkillUsage.tsx'
@@ -31,6 +31,34 @@ type TimelineProps = Pick<ActivityActions, 'skillUsage' | 'openChild' | 'activit
   openEvidence?: (id: string) => void
   openFinding?: (id: string) => void
   openPlans?: () => void
+}
+
+function interpreterLabel(shell: SecurityToolUsage['shell'], t: TimelineProps['t']) {
+  return t(shell === 'pwsh' ? 'activityPowerShell' : shell === 'bash' ? 'activityBash' : 'activityUnattributed')
+}
+
+function ToolCard({ item, t }: { item: SecurityToolUsage; t: TimelineProps['t'] }) {
+  const label = item.verified ? item.tool : interpreterLabel(item.shell, t)
+  const { requestErrors = 0, truncated = 0, withStderr = 0 } = item
+  const failed = item.failed - requestErrors
+  const unverified = item.incomplete - requestErrors - truncated
+  return <div className={css.toolCard} role="group" aria-label={`${label} ×${item.total}`}>
+    <div className={css.toolName}><strong>{label}</strong><span className={css.toolCount}>×{item.total}</span></div>
+    {!item.verified && <p className={css.muted}>{t(item.shell ? 'activityShellHint' : 'activityCandidates')}</p>}
+    <div className={css.toolStates}>
+      {item.running > 0 && <span data-state="running">{t('running')} <b>{item.running}</b></span>}
+      {item.completed > 0 && <span data-state="completed">{t('completed')} <b>{item.completed}</b></span>}
+      {failed > 0 && <span data-state="failed">{t('failed')} <b>{failed}</b></span>}
+      {requestErrors > 0 && <span data-state="failed">{t('activityRequestError')} <b>{requestErrors}</b></span>}
+      {item.cancelled > 0 && <span>{t('activityCancelled')} <b>{item.cancelled}</b></span>}
+      {item.unknown > 0 && <span>{t('activityUnknown')} <b>{item.unknown}</b></span>}
+    </div>
+    {(truncated > 0 || unverified > 0 || withStderr > 0) && <div className={css.toolStates}>
+      {truncated > 0 && <span>{t('activityTruncated')} <b>{truncated}</b></span>}
+      {unverified > 0 && <span>{t('activityPartial')} <b>{unverified}</b></span>}
+      {withStderr > 0 && <span>{t('activityStderr')} <b>{withStderr}</b></span>}
+    </div>}
+  </div>
 }
 
 /** Render research directions without adding a new milestone for every call or turn.
@@ -115,19 +143,7 @@ export function ActivityTimeline(props: TimelineProps & { activity: ProjectActiv
         : direction.reason && <p><span className={css.briefLabel}>{t('activityReason')}</span> {direction.reason}</p>}
       {!direction.id && calls && requirements.length > 0 && <p className={css.muted}>{t('activityUnlinkedHint')}</p>}
       {tools.length > 0 && <div className={css.toolGrid} aria-label={t('activityTools')}>
-        {tools.map(item => <div className={css.toolCard} key={item.tool} role="group"
-          aria-label={`${item.verified ? item.tool : t('activityUnattributed')} ×${item.total}`}>
-          <div className={css.toolName}><strong>{item.verified ? item.tool : t('activityUnattributed')}</strong><span className={css.toolCount}>×{item.total}</span></div>
-          {!item.verified && <p className={css.muted}>{t('activityCandidates')}</p>}
-          <div className={css.toolStates}>
-            {item.running > 0 && <span data-state="running">{t('running')} <b>{item.running}</b></span>}
-            {item.completed > 0 && <span data-state="completed">{t('completed')} <b>{item.completed}</b></span>}
-            {item.failed > 0 && <span data-state="failed">{t('failed')} <b>{item.failed}</b></span>}
-            {item.cancelled > 0 && <span>{t('activityCancelled')} <b>{item.cancelled}</b></span>}
-            {item.unknown > 0 && <span>{t('activityUnknown')} <b>{item.unknown}</b></span>}
-            {item.incomplete > 0 && <span>{t('activityPartial')} <b>{item.incomplete}</b></span>}
-          </div>
-        </div>)}
+        {tools.map(item => <ToolCard item={item} key={JSON.stringify([item.tool, item.shell, item.verified])} t={t} />)}
       </div>}
       {(direction.findings.length > 0 || summary) && <div className={css.brief}>
         <span className={css.briefLabel}>{t(hasJudgments ? 'judgmentStage' : 'activityConclusion')}</span>
@@ -144,6 +160,9 @@ export function ActivityTimeline(props: TimelineProps & { activity: ProjectActiv
       {'activityCursor' in direction && direction.activityCursor !== undefined && calls && calls.latestStart > direction.activityCursor &&
         <p className={css.muted}>{t('activitySince')}</p>}
       <CheckpointNotes checkpoint={direction} brief={brief} t={t} />
+      {brief?.budget && <p className={css.muted}>{t('activityTurnBudget')} {brief.budget.used} / {brief.budget.limit}
+        {' · '}{t(brief.budget.countCacheReads ? 'activityWithCache' : 'activityWithoutCache')}
+        {brief.budget.used >= brief.budget.limit && <> · <strong>{t('activityBudgetReached')}</strong></>}</p>}
       {next && <div className={css.nextAction}><span className={css.briefLabel}>{t('activityNext')}</span>
         <MarkdownText text={next} labels={markdownLabels} /></div>}
       {children.length > 0 && <DelegationList items={children} view={props.view} openChild={props.openChild} t={t} />}
@@ -248,13 +267,16 @@ function DirectionDetails(props: TimelineProps & { id: string; evidenceIds: read
     {page && props.latestChange > page.through && <p role="status">{t('activityStale')}</p>}
     <button disabled={loading} onClick={() => void read()}>{t('activityRefresh')}</button>
     {page?.items.map(item => <article className={css.record} key={item.id}>
-      <strong>{item.verified ? item.tools.join(', ') : t('activityUnattributed')} · {t(item.status === 'cancelled' ? 'activityCancelled' : item.status === 'unknown' ? 'activityUnknown' : item.status)}</strong>
+      <strong>{item.verified ? item.tools.join(', ') : interpreterLabel(item.shell, t)} · {t(item.outputIssue === 'request-error'
+        ? 'activityRequestError' : item.status === 'cancelled' ? 'activityCancelled' : item.status === 'unknown' ? 'activityUnknown' : item.status)}</strong>
       {!item.verified && item.tools.some(name => name !== 'script') &&
         <p className={css.muted}>{t('activityMentions')} · {item.tools.join(', ')}</p>}
       {item.requestEnvironmentId && <p>{t('activityRequestEnvironment')} · <code>{item.requestEnvironmentId}</code></p>}
       {item.finishedAt !== undefined && item.finishedAt >= item.startedAt &&
         <p className={css.muted}>{t('activityElapsed')} · {item.finishedAt - item.startedAt} {t('activityMillis')}</p>}
-      {item.incomplete && <p>{t('activityIncomplete')}</p>}
+      {item.incomplete && item.outputIssue !== 'request-error' &&
+        <p>{t(item.outputIssue === 'truncated' ? 'activityTruncated' : 'activityIncomplete')}</p>}
+      {item.hasStderr && item.status === 'completed' && <p>{t('activityStderr')}</p>}
       <details><summary>{t('toolDetails')}</summary><pre className={css.artifact}>{item.parameters}</pre><pre className={css.artifact}>{item.detail}</pre>
         <p>{t('activityCall')}: {item.sessionId} / {item.callId}</p></details>
       {props.view.records.filter(record => record.kind === 'evidence' && (item.evidenceIds.includes(record.value.id)

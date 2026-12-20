@@ -2,6 +2,7 @@
 import { staleCheckpointJudgments } from './workbench/judgments.ts'
 import type { CheckStep, Engagement, Evidence, Judgment, SecurityCheckpoint, WorkbenchView } from './workbench/model.ts'
 import { requirementProgress } from './workbench/requirements.ts'
+import { matchesRequirementAsset } from './workbench/acceptance.ts'
 
 function openCriterion(requirements: ReturnType<typeof requirementProgress>, checks: ReadonlyMap<string, CheckStep>,
   current: SecurityCheckpoint | undefined) {
@@ -25,7 +26,7 @@ function openCriterion(requirements: ReturnType<typeof requirementProgress>, che
   return { focus, openState: undefined }
 }
 
-function evidenceIndex(view: WorkbenchView, accepted: ReadonlyMap<string, CheckStep>) {
+function evidenceIndex(view: WorkbenchView, project: Engagement | undefined, accepted: ReadonlyMap<string, CheckStep>) {
   const sources = new Map<string, string>()
   const partial = new Map<string, Evidence>()
   const inventories = new Set<string>()
@@ -37,13 +38,13 @@ function evidenceIndex(view: WorkbenchView, accepted: ReadonlyMap<string, CheckS
       failures.push(evidence)
       continue
     }
+    if (evidence.observationKind === 'inventory') inventories.add(evidence.id)
     if (evidence.incomplete) {
-      if (evidence.provider === 'session-tool') partial.set(evidence.id, evidence)
+      partial.set(evidence.id, evidence)
       continue
     }
     const { sessionId, callId } = evidence.source
     sources.set(evidence.id, JSON.stringify([sessionId, callId]))
-    if (evidence.observationKind === 'inventory') inventories.add(evidence.id)
   }
   const scoped = new Map<string, CheckStep>()
   for (const check of accepted.values()) if (check.coverage?.trim()) scoped.set(check.id, check)
@@ -55,12 +56,12 @@ function evidenceIndex(view: WorkbenchView, accepted: ReadonlyMap<string, CheckS
     for (const id of ids) {
       const source = partial.get(id)
       if (sources.has(id)) usable.push(id)
-      else if (check && source && source.engagementId === check.engagementId && source.assetId === check.assetId
-        && check.evidenceIds.includes(id)) scopedIds.push(id)
+      else if (check && project && source && source.engagementId === check.engagementId && check.evidenceIds.includes(id)
+        && matchesRequirementAsset(view, project, check.assetId, source.assetId)) scopedIds.push(id)
       else reviewIds.push(id)
     }
-    return { usable, scopedIds, reviewIds,
-      inventoryOnly: !scopedIds.length && usable.length > 0 && usable.every(id => inventories.has(id)) }
+    const cited = [...usable, ...scopedIds]
+    return { usable, scopedIds, reviewIds, inventoryOnly: cited.length > 0 && cited.every(id => inventories.has(id)) }
   }
   return { sources, inventories, failures, classifyEvidence }
 }
@@ -123,7 +124,7 @@ export function investigationProgress(view: WorkbenchView): InvestigationProgres
     if (item.state === 'passed' && check && check.engagementId === project?.id && !needsReview.has(check.id))
       accepted.set(item.key, check)
   }
-  const evidence = evidenceIndex(view, accepted)
+  const evidence = evidenceIndex(view, project, accepted)
   const recorded = new Set<string>()
   for (const check of checks) {
     if (check.status !== 'completed' || needsReview.has(check.id)) continue
@@ -151,10 +152,17 @@ export function investigationProgress(view: WorkbenchView): InvestigationProgres
     if (source) linked.add(source)
   }
   for (const note of current?.observations ?? []) linked.add(JSON.stringify([note.sessionId, note.callId]))
-  if (!outdated) {
-    if (current?.checkId) recorded.add(JSON.stringify([current.checkId, current.summary, current.next]))
-    for (const source of linked) recorded.add(source)
+  for (const item of requirements) {
+    if (item.state !== 'working' && item.state !== 'blocked') continue
+    const saved = latest.get(item.checkId)
+    if (!saved || !byId.get(item.checkId)?.progress || invalid.has(checkpointVersion(saved))) continue
+    recorded.add(JSON.stringify([item.checkId, item.state]))
+    for (const id of saved.evidenceIds) {
+      const source = evidence.sources.get(id)
+      if (source) recorded.add(source)
+    }
   }
+  if (!outdated) for (const source of linked) recorded.add(source)
   const inventoryOnly = !!current?.evidenceIds.length && !current.observations?.length
     && current.evidenceIds.every(id => evidence.inventories.has(id))
   return { projectId: project?.id, objective: project?.objective || project?.title, savedOutcome: project?.completion,

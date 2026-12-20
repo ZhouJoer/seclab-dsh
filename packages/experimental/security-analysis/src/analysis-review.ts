@@ -19,6 +19,10 @@ function sourceNotice({ current, linked, checklist, inventoryOnly }: Investigati
 function reviewHint(current: InvestigationProgress, comparison: boolean, stalled: boolean) {
   if (comparison) return 'A recorded comparison cites an additional source. Apply its result to the judgments that depend on it.'
   if (!stalled) return ''
+  const checkpoint = current.current
+  if (current.checklist && current.openState === 'working' && checkpoint && checkpoint.checkId === current.openCheckId &&
+    !checkpoint.evidenceIds.length)
+    return 'This item has no cited evidence. In the next security_progress update, cite existing evidenceIds or a committed toolCallIds entry. Rewording the summary does not advance the item. If blocked, explain what is missing and continue only with independent work.'
   if (current.checklist) return 'Review the last result against its criterion. If verified, use security_progress now. If it only repeats an observation, identify an alternative explanation and what would distinguish it, or mark the item blocked and switch.'
   return 'Use existing results first. If a result contradicts a premise, withdraw the claim and its dependent conclusions before continuing. Check coverage and compare an independent explanation. Name the observation that would distinguish them.'
     + (current.openCheckId ? ' Open criterion: ' + current.openCheckId + '.' : '')
@@ -38,7 +42,7 @@ export class ProjectReview {
   private readonly compared = new Set<string>()
   private lastHint?: string
   private stalled = 0
-  private pending?: 'checkpoint' | 'update'
+  private pending?: 'checkpoint' | 'progress' | 'update'
   private lastActivity?: string
 
   constructor(readonly projectId: EngagementId, private readonly id: SessionId,
@@ -48,11 +52,12 @@ export class ProjectReview {
   get stalledReviews(): number { return this.stalled }
 
   /** Schedule at most one review for the batch, retaining a checkpoint's citation check.
-   * @param kind A saved checkpoint or another recorded notebook change.
+   * @param kind A checkpoint, checklist save or another recorded notebook change.
    */
-  changed(kind: 'checkpoint' | 'update'): void {
-    this.stalled = 0
+  changed(kind: 'checkpoint' | 'progress' | 'update'): void {
+    if (kind !== 'progress') this.stalled = 0
     if (kind === 'checkpoint') this.pending = kind
+    else if (kind === 'progress' && this.stalled && this.pending !== 'checkpoint') this.pending = kind
     else if (this.notebook.published) this.pending ??= kind
   }
 
@@ -103,6 +108,7 @@ export class ProjectReview {
     const current = investigationProgress(view)
     const notices: string[] = []
     const source = this.pending === 'checkpoint' && sourceNotice(current)
+    if (this.pending === 'progress' && this.stalled && [...current.recorded].some(id => !this.recorded.has(id))) this.stalled = 0
     delete this.pending
     if (source && !this.notices.has(source)) {
       this.notices.add(source)

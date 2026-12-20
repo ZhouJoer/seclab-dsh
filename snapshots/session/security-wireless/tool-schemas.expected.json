@@ -431,18 +431,10 @@
     },
     {
       "name": "security_command",
-      "description": "Submit one project update. Pass the object described by security_help directly. Use judge to record an interpretation, its sources, dependencies and optional test comparison independently of a checkpoint. Correct it with replaces or use withdraw-judgment. Both mark dependent judgments stale. Read kind judgment with security_scope. Reserve check and finish for planned criteria. Actions: requirements, progress, delegation-disposition, modules, import, import-source, import-member, checkpoint, judge, withdraw-judgment, template, check, finish, reopen, reconcile, finding, revise-finding, finding-http-reference, conclude, plan, stop, revoke, remember, complete-task, report. Use complete-task only when the requested objective is achieved: submit verdict (plain-sentence answer to the objective), results with title, exact result and evidenceIds, limitations describing the validation actually performed, and noFindingReason when a vulnerability-oriented task records no finding. It saves outcomes only. Report generation is a separate user-triggered action. Use report to generate or retry the same official report when asked; do not use write for a report unless the user explicitly requests an additional file. Use conclude with reviewId to apply a persisted independent review to its finding. Use reconcile only for interrupted checks. Use import-source for an absolute source file or directory; import only the selection authorized by the user. For a member already captured in a source asset, use import-member with source assetId, exact relative path and label. This reuses the immutable snapshot without Host import permissions. Returns committed revision and changed record IDs; read full records with security_scope. Use remember for concise structured retrospectives or reusable experience without reasoning traces or evidence. Plans require checkId, operation, hypothesis, expectedObservation, impact, cleanup and durationMs. Operator approval is separate.",
+      "description": "Submit one project update. Pass only the action object described by security_help; the Host supplies revision and operation identity. Use judge to record an interpretation, its sources, dependencies and optional test comparison independently of a checkpoint. Correct it with replaces or use withdraw-judgment. Both mark dependent judgments stale. Read kind judgment with security_scope. Reserve check and finish for planned criteria. Use security_complete, not a complete-task action, when the requested objective is achieved. Report generation is a separate user-triggered action. Use conclude with reviewId to apply a persisted independent review to its finding. Use reconcile for blocked or interrupted checks; use reopen only for completed checks whose acceptance must change. Use import-source for an absolute source file or directory; import only the selection authorized by the user. For a member already captured in a source asset, use import-member with source assetId, exact relative path and label. Returns committed revision and changed record IDs; read full records with security_scope. Use remember for concise structured retrospectives or reusable experience without reasoning traces or evidence. Operator approval is separate.",
       "parameters": {
         "type": "object",
         "properties": {
-          "operationId": {
-            "type": "string",
-            "description": "Unique ID for this update. Reuse only for an identical retry."
-          },
-          "expectedRevision": {
-            "type": "integer",
-            "description": "Latest project revision. Refresh security_scope after a conflict."
-          },
           "action": {
             "type": "object",
             "additionalProperties": true,
@@ -458,8 +450,6 @@
           }
         },
         "required": [
-          "operationId",
-          "expectedRevision",
           "action"
         ]
       }
@@ -605,7 +595,7 @@
     },
     {
       "name": "security_environment",
-      "description": "Check tool versions and runtime health in one project environment. Checks leave installation settings unchanged. See security_capabilities for adapter configuration. Health is not sample evidence.",
+      "description": "Check tool versions and runtime health in one project environment. Health checks do not start containers: stopped means inactive, not unavailable. Checks leave installation settings unchanged. See security_capabilities for adapter configuration. Health is not sample evidence.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -709,24 +699,16 @@
     },
     {
       "name": "security_execute",
-      "description": "Execute one validation plan; returns a managed job. Collect it through job_output. Reuse operationId only when retrying the same execution. A pending plan asks the operator to approve it inside this call and returns their decision; an approved plan runs at once. A session the operator already placed in danger-full-access runs a pending plan without asking again.",
+      "description": "Execute one validation plan; returns a managed job. Collect it through job_output. The Host checks current dependencies, scope, module state, asset, attempt budget and single-use state before asking for approval, and supplies revision and execution identity. A pending plan asks the operator to approve it inside this call; an approved plan runs at once. A session the operator already placed in danger-full-access runs a pending plan without asking again.",
       "parameters": {
         "type": "object",
         "properties": {
           "planId": {
             "type": "string"
-          },
-          "operationId": {
-            "type": "string"
-          },
-          "expectedRevision": {
-            "type": "integer"
           }
         },
         "required": [
-          "planId",
-          "operationId",
-          "expectedRevision"
+          "planId"
         ]
       }
     },
@@ -763,24 +745,24 @@
     },
     {
       "name": "security_help",
-      "description": "Read a security_command schema or one optional experience note. Set action to the needed command kind, such as import-source, check or finding, to receive only its fields. For complete-task and finding, evidenceIds reference saved security observations. Citations can reference an existing native call with {kind:\"tool\",callId} or source lines with {kind:\"source\",path,startLine,endLine}. Add sessionId only for an accessible different session. Read the action schema before submitting. Paths and call IDs are not evidenceIds.",
+      "description": "Read one security_command or security_mining_process action schema, or one optional experience note. Set action to the needed action kind, such as import-source, check, finding or register-analyzer, to receive only its fields. Pass the returned action to the tool that owns that kind: mining-process actions use security_mining_process; all other returned action schemas use security_command. The Host supplies revision and operation identity. Use security_complete for task outcomes. For finding, evidenceIds reference saved security observations. Citations can reference an existing native call with {kind:\"tool\",callId} or source lines with {kind:\"source\",path,startLine,endLine}. Add sessionId only for an accessible different session. Paths and call IDs are not evidenceIds.",
       "parameters": {
         "type": "object",
         "properties": {
           "action": {
             "type": "string",
-            "description": "Command action kind to inspect. Omit both selectors for the full command schema."
+            "description": "Command or mining-process action kind to inspect. Omit both selectors for the full command schema."
           },
           "experience": {
             "type": "string",
-            "description": "Read one optional method by the key from a reminder. Omit action."
+            "description": "Read one optional method by the key from a reminder or a method note. Omit action."
           }
         }
       }
     },
     {
       "name": "security_progress",
-      "description": "Update one registered deliverable in one call. Saves the item and its research summary together. Use passed only with verified evidence. Use working or blocked for unresolved work. No separate checkpoint, capture, finish or revision lookup is needed.",
+      "description": "Save one registered item and its summary together. Use working or blocked for unresolved work. To pass, cite verified evidence explicitly. No separate checkpoint, capture, finish or revision lookup needed.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -810,14 +792,14 @@
           },
           "evidenceIds": {
             "type": "array",
-            "description": "Existing evidence for this asset.",
+            "description": "Saved evidence for this asset. Workspace items also accept directly imported files.",
             "items": {
               "type": "string"
             }
           },
           "toolCallIds": {
             "type": "array",
-            "description": "Committed native calls in this Session. The Host saves the original observations.",
+            "description": "Committed calls in this Session. Reuses unique saved evidence or captures native observations.",
             "items": {
               "type": "string"
             }
@@ -1597,18 +1579,10 @@
       },
       {
         "name": "security_command",
-        "description": "Submit one project update. Pass the object described by security_help directly. Use judge to record an interpretation, its sources, dependencies and optional test comparison independently of a checkpoint. Correct it with replaces or use withdraw-judgment. Both mark dependent judgments stale. Read kind judgment with security_scope. Reserve check and finish for planned criteria. Actions: requirements, progress, delegation-disposition, modules, import, import-source, import-member, checkpoint, judge, withdraw-judgment, template, check, finish, reopen, reconcile, finding, revise-finding, finding-http-reference, conclude, plan, stop, revoke, remember, complete-task, report. Use complete-task only when the requested objective is achieved: submit verdict (plain-sentence answer to the objective), results with title, exact result and evidenceIds, limitations describing the validation actually performed, and noFindingReason when a vulnerability-oriented task records no finding. It saves outcomes only. Report generation is a separate user-triggered action. Use report to generate or retry the same official report when asked; do not use write for a report unless the user explicitly requests an additional file. Use conclude with reviewId to apply a persisted independent review to its finding. Use reconcile only for interrupted checks. Use import-source for an absolute source file or directory; import only the selection authorized by the user. For a member already captured in a source asset, use import-member with source assetId, exact relative path and label. This reuses the immutable snapshot without Host import permissions. Returns committed revision and changed record IDs; read full records with security_scope. Use remember for concise structured retrospectives or reusable experience without reasoning traces or evidence. Plans require checkId, operation, hypothesis, expectedObservation, impact, cleanup and durationMs. Operator approval is separate.",
+        "description": "Submit one project update. Pass only the action object described by security_help; the Host supplies revision and operation identity. Use judge to record an interpretation, its sources, dependencies and optional test comparison independently of a checkpoint. Correct it with replaces or use withdraw-judgment. Both mark dependent judgments stale. Read kind judgment with security_scope. Reserve check and finish for planned criteria. Use security_complete, not a complete-task action, when the requested objective is achieved. Report generation is a separate user-triggered action. Use conclude with reviewId to apply a persisted independent review to its finding. Use reconcile for blocked or interrupted checks; use reopen only for completed checks whose acceptance must change. Use import-source for an absolute source file or directory; import only the selection authorized by the user. For a member already captured in a source asset, use import-member with source assetId, exact relative path and label. Returns committed revision and changed record IDs; read full records with security_scope. Use remember for concise structured retrospectives or reusable experience without reasoning traces or evidence. Operator approval is separate.",
         "parameters": {
           "type": "object",
           "properties": {
-            "operationId": {
-              "type": "string",
-              "description": "Unique ID for this update. Reuse only for an identical retry."
-            },
-            "expectedRevision": {
-              "type": "integer",
-              "description": "Latest project revision. Refresh security_scope after a conflict."
-            },
             "action": {
               "type": "object",
               "additionalProperties": true,
@@ -1624,8 +1598,6 @@
             }
           },
           "required": [
-            "operationId",
-            "expectedRevision",
             "action"
           ]
         }
@@ -1771,7 +1743,7 @@
       },
       {
         "name": "security_environment",
-        "description": "Check tool versions and runtime health in one project environment. Checks leave installation settings unchanged. See security_capabilities for adapter configuration. Health is not sample evidence.",
+        "description": "Check tool versions and runtime health in one project environment. Health checks do not start containers: stopped means inactive, not unavailable. Checks leave installation settings unchanged. See security_capabilities for adapter configuration. Health is not sample evidence.",
         "parameters": {
           "type": "object",
           "properties": {
@@ -1875,24 +1847,16 @@
       },
       {
         "name": "security_execute",
-        "description": "Execute one validation plan; returns a managed job. Collect it through job_output. Reuse operationId only when retrying the same execution. A pending plan asks the operator to approve it inside this call and returns their decision; an approved plan runs at once. A session the operator already placed in danger-full-access runs a pending plan without asking again.",
+        "description": "Execute one validation plan; returns a managed job. Collect it through job_output. The Host checks current dependencies, scope, module state, asset, attempt budget and single-use state before asking for approval, and supplies revision and execution identity. A pending plan asks the operator to approve it inside this call; an approved plan runs at once. A session the operator already placed in danger-full-access runs a pending plan without asking again.",
         "parameters": {
           "type": "object",
           "properties": {
             "planId": {
               "type": "string"
-            },
-            "operationId": {
-              "type": "string"
-            },
-            "expectedRevision": {
-              "type": "integer"
             }
           },
           "required": [
-            "planId",
-            "operationId",
-            "expectedRevision"
+            "planId"
           ]
         }
       },
@@ -1929,17 +1893,17 @@
       },
       {
         "name": "security_help",
-        "description": "Read a security_command schema or one optional experience note. Set action to the needed command kind, such as import-source, check or finding, to receive only its fields. For complete-task and finding, evidenceIds reference saved security observations. Citations can reference an existing native call with {kind:\"tool\",callId} or source lines with {kind:\"source\",path,startLine,endLine}. Add sessionId only for an accessible different session. Read the action schema before submitting. Paths and call IDs are not evidenceIds.",
+        "description": "Read one security_command or security_mining_process action schema, or one optional experience note. Set action to the needed action kind, such as import-source, check, finding or register-analyzer, to receive only its fields. Pass the returned action to the tool that owns that kind: mining-process actions use security_mining_process; all other returned action schemas use security_command. The Host supplies revision and operation identity. Use security_complete for task outcomes. For finding, evidenceIds reference saved security observations. Citations can reference an existing native call with {kind:\"tool\",callId} or source lines with {kind:\"source\",path,startLine,endLine}. Add sessionId only for an accessible different session. Paths and call IDs are not evidenceIds.",
         "parameters": {
           "type": "object",
           "properties": {
             "action": {
               "type": "string",
-              "description": "Command action kind to inspect. Omit both selectors for the full command schema."
+              "description": "Command or mining-process action kind to inspect. Omit both selectors for the full command schema."
             },
             "experience": {
               "type": "string",
-              "description": "Read one optional method by the key from a reminder. Omit action."
+              "description": "Read one optional method by the key from a reminder or a method note. Omit action."
             }
           }
         }
@@ -1992,7 +1956,7 @@
       },
       {
         "name": "security_progress",
-        "description": "Update one registered deliverable in one call. Saves the item and its research summary together. Use passed only with verified evidence. Use working or blocked for unresolved work. No separate checkpoint, capture, finish or revision lookup is needed.",
+        "description": "Save one registered item and its summary together. Use working or blocked for unresolved work. To pass, cite verified evidence explicitly. No separate checkpoint, capture, finish or revision lookup needed.",
         "parameters": {
           "type": "object",
           "properties": {
@@ -2022,14 +1986,14 @@
             },
             "evidenceIds": {
               "type": "array",
-              "description": "Existing evidence for this asset.",
+              "description": "Saved evidence for this asset. Workspace items also accept directly imported files.",
               "items": {
                 "type": "string"
               }
             },
             "toolCallIds": {
               "type": "array",
-              "description": "Committed native calls in this Session. The Host saves the original observations.",
+              "description": "Committed calls in this Session. Reuses unique saved evidence or captures native observations.",
               "items": {
                 "type": "string"
               }

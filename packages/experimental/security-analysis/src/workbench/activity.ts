@@ -13,6 +13,9 @@ const activitySchema = z.object({
   id: z.string().transform(brandString<SecurityActivityId>),
   projectId: z.string(), sessionId: z.string(), callId: z.string(), checkpointId: z.string(),
   tools: z.array(z.string()).min(1), verified: z.boolean(),
+  shell: z.enum(['pwsh', 'bash']).optional(),
+  outputIssue: z.enum(['request-error', 'truncated']).optional(),
+  hasStderr: z.boolean().optional(),
   status: z.enum(['running', 'completed', 'failed', 'cancelled', 'unknown']),
   incomplete: z.boolean(), parameters: z.string(), detail: z.string(), evidenceIds: z.array(z.string()),
   startedAt: z.number(), finishedAt: z.number().optional(), cursor: z.number().int().nonnegative(),
@@ -22,6 +25,7 @@ const activitySchema = z.object({
 export type SecurityActivity = z.infer<typeof activitySchema>
 const briefSchema = z.object({
   projectId: z.string(), checkpointId: z.string(), text: z.string().max(300), next: z.string().max(300).default(''), updatedAt: z.number(),
+  budget: z.object({ used: z.number(), limit: z.number().positive(), countCacheReads: z.boolean() }).strict().optional(),
 }).strict()
 /** Latest visible coordinator response for one direction; it never establishes a finding. */
 export type SecurityActivityBrief = z.infer<typeof briefSchema>
@@ -30,6 +34,8 @@ export interface SecurityToolUsage {
   checkpointId: string
   /** Confirmed tool names for the request, or an empty string when attribution is unverified. */
   tool: string
+  /** Requested interpreter, independent of any tool names mentioned in the command. */
+  shell?: SecurityActivity['shell']
   verified: boolean
   total: number
   running: number
@@ -38,6 +44,12 @@ export interface SecurityToolUsage {
   cancelled: number
   unknown: number
   incomplete: number
+  /** Failed requests with no observed execution result. Included in failed and incomplete. */
+  requestErrors?: number
+  /** Confirmed stream truncations included in incomplete. */
+  truncated?: number
+  /** Successful outer calls that wrote to standard error. */
+  withStderr?: number
 }
 /** Distinct invocations in one direction. Settlements and evidence links advance the change cursor only. */
 export interface SecurityDirectionUsage {
@@ -231,7 +243,7 @@ export class SecurityActivityStore {
    * @param input - Host-observed ownership and requested tool identities.
    * @returns persisted record; retries keep their original stage and count.
    */
-  start(input: Pick<SecurityActivity, 'projectId' | 'sessionId' | 'callId' | 'checkpointId' | 'tools' | 'verified' | 'parameters'>): Promise<SecurityActivity> {
+  start(input: Pick<SecurityActivity, 'projectId' | 'sessionId' | 'callId' | 'checkpointId' | 'tools' | 'verified' | 'parameters' | 'shell'>): Promise<SecurityActivity> {
     return this.enqueue(async () => {
       const id = brandString<SecurityActivityId>(JSON.stringify([input.sessionId, input.callId]))
       const previous = this.records.get(id)
@@ -252,7 +264,7 @@ export class SecurityActivityStore {
    * @param result - observed terminal facts and optional saved evidence references.
    * @returns completion after persistence and notification.
    */
-  finish(id: SecurityActivityId, result: Pick<SecurityActivity, 'status' | 'incomplete' | 'detail'> & { evidenceIds?: string[] }): Promise<void> {
+  finish(id: SecurityActivityId, result: Pick<SecurityActivity, 'status' | 'incomplete' | 'detail' | 'outputIssue' | 'hasStderr'> & { evidenceIds?: string[] }): Promise<void> {
     return this.enqueue(async () => {
       const previous = this.records.get(id)
       if (!previous) throw new Error('Unknown security activity')
@@ -327,11 +339,15 @@ export class SecurityActivityStore {
       direction.latestChange = Math.max(direction.latestChange, row.cursor)
       directions.set(row.checkpointId, direction)
       const tool = row.verified ? row.tools.join(', ') : ''
-      const key = JSON.stringify([row.checkpointId, tool, row.verified])
-      const group = groups.get(key) ?? { checkpointId: row.checkpointId, tool, verified: row.verified,
+      const key = JSON.stringify([row.checkpointId, tool, row.verified, row.shell])
+      const group: SecurityToolUsage = groups.get(key) ?? { checkpointId: row.checkpointId, tool, verified: row.verified,
+        ...(row.shell && { shell: row.shell }),
         total: 0, running: 0, completed: 0, failed: 0, cancelled: 0, unknown: 0, incomplete: 0 }
       group.total++; group[row.status]++
       if (row.incomplete) group.incomplete++
+      if (row.outputIssue === 'request-error') group.requestErrors = (group.requestErrors ?? 0) + 1
+      if (row.outputIssue === 'truncated') group.truncated = (group.truncated ?? 0) + 1
+      if (row.hasStderr && row.status === 'completed') group.withStderr = (group.withStderr ?? 0) + 1
       groups.set(key, group)
     }
     return { usage: [...groups.values()], calls: [...directions.values()] }

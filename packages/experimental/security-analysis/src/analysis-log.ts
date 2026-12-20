@@ -16,18 +16,33 @@ function jobOutputId(call: Call) {
   return z.object({ job_id: z.string().min(1) }).parse(JSON.parse(call.data.arguments)).job_id
 }
 
-function startedJob(call: Call, result: Result | undefined): string | undefined {
-  if (call.data.name !== 'pwsh' && call.data.name !== 'bash') return undefined
-  const blocks = result?.data.message.content
-  if (blocks?.length !== 1 || blocks[0]?.type !== 'text') return undefined
-  const text = blocks[0].text.trim()
-  const prefix = 'started background job '
-  return text.startsWith(prefix) ? text.slice(prefix.length) : undefined
+function jobLookup(events: readonly SessionEvent[], inherited: number) {
+  const registrations = new Map<ToolCallId, SessionEvent<'job/registered'> | undefined>()
+  for (const event of events) {
+    if (event.seq < inherited || event.type !== 'job/registered' || !event.data.toolCall) continue
+    const id = event.data.toolCall.callId
+    registrations.set(id, registrations.has(id) ? undefined : event)
+  }
+  return (call: Call, result: Result | undefined): string | undefined => {
+    if ((call.data.name !== 'pwsh' && call.data.name !== 'bash') || !result || result.data.message.isError) return undefined
+    const blocks = result.data.message.content
+    if (blocks.length !== 1 || blocks[0]?.type !== 'text') return undefined
+    const text = blocks[0].text.trim()
+    const prefix = 'started background job '
+    const id = call.data.callId
+    // Older explicit background starts have no registration. A promotion always needs a matching runtime record.
+    if (!registrations.has(id)) return text.startsWith(prefix) ? text.slice(prefix.length) : undefined
+    const job = registrations.get(id)
+    if (!job || job.seq <= call.seq || job.seq >= result.seq || job.data.kind !== call.data.name) return undefined
+    const promoted = /(?:^|\n)\[still running after \d+ms; moved to background job ([^\]\r\n]+)\]$/u.exec(text)
+    if (text === prefix + job.data.jobId || promoted?.[1] === job.data.jobId) return job.data.jobId
+  }
 }
 
 function* recordedResults(events: readonly SessionEvent[], inherited: number, checkpointProjectId?: string):
 Generator<AnalysisResult & { supported: boolean }> {
   const results = new Map<ToolCallId, Result | undefined>()
+  const startedJob = jobLookup(events, inherited)
   const calls = new Set<ToolCallId>()
   for (const event of events) {
     if (event.seq < inherited) continue
@@ -166,6 +181,7 @@ export function analysisCallPage(events: readonly SessionEvent[], inherited: num
  * @returns original events in log order; spill paths are never dereferenced.
  */
 export function analysisLog(events: readonly SessionEvent[], inherited: number, callIds: readonly string[]): SessionEvent[] {
+  const startedJob = jobLookup(events, inherited)
   const calls = events.filter(event => event.type === 'tool/call').filter(event => event.seq >= inherited)
   const results = events.filter(event => event.type === 'tool/result').filter(event => event.seq >= inherited)
   const selected = new Set<number>()

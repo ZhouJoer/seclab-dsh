@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { z } from 'zod'
-import { engagementSchema, checkSchema, type Engagement, type SecurityDelegation, type SecurityRecord, type WorkbenchView } from './model.ts'
+import { engagementSchema, checkSchema, type CheckStep, type Citation, type Engagement, type SecurityDelegation, type SecurityRecord, type WorkbenchView } from './model.ts'
 import type { SecurityCommand } from './commands.ts'
 import type { SecurityActivityStore } from './activity.ts'
 import type { ArtifactStore } from './artifacts.ts'
@@ -31,6 +31,68 @@ export function createRequirements(project: Engagement, action: Action<'requirem
   const items = action.items.map(({ key, required }) => ({ key, required, checkId: ids.get(key) }))
   return [{ kind: 'engagement', value: engagementSchema.parse({ ...project, requirements: { version: 1, items } }) },
     ...checks.map(value => ({ kind: 'check' as const, value }))]
+}
+
+/** Check the asset of a same-project observation for a registered item, including during recovery.
+ * @param view - records at the current revision.
+ * @param project - project that owns the item.
+ * @param target - registered asset.
+ * @param source - asset of the cited observation.
+ * @returns whether the source matches or is a measured file imported directly from the primary workspace.
+ */
+export function matchesRequirementAsset(view: WorkbenchView, project: Engagement, target: string, source: string): boolean {
+  if (target === source) return true
+  return project.workspaceMaterials?.assetId === target && view.records.some(row =>
+    row.kind === 'asset' && row.value.engagementId === project.id && row.value.id === target &&
+    'kind' in row.value && row.value.kind === 'workspace') && view.records.some(record =>
+    record.kind === 'asset' && record.value.id === source && record.value.engagementId === project.id &&
+    !('kind' in record.value) && record.value.identity === 'measured' && record.value.parentId === target &&
+    record.value.inputSource?.kind === 'path')
+}
+
+/** Check explicit references against the registered target. Only the project's workspace includes its directly imported files.
+ * @param view - authoritative transaction snapshot.
+ * @param project - coordinator's project.
+ * @param check - registered deliverable.
+ * @param ids - saved observations to use for progress or the final result.
+ */
+export function assertRequirementSources(view: WorkbenchView, project: Engagement, check: CheckStep, ids: readonly string[]): void {
+  for (const id of ids) {
+    const row = view.records.find(record => record.kind === 'evidence' && record.value.id === id &&
+      record.value.engagementId === project.id)
+    if (row?.kind !== 'evidence')
+      throw new HarnessError('Unknown or foreign project record. Use saved evidenceIds or cite a native call in toolCallIds.', 'UNKNOWN_EVIDENCE')
+    const source = row.value.assetId
+    if (matchesRequirementAsset(view, project, check.assetId, source)) continue
+    throw new HarnessError(`Evidence ${id} belongs to another asset (${source}). Use evidence for ${check.assetId}.`, 'EVIDENCE_ASSET_MISMATCH')
+  }
+}
+
+/** Reuse unambiguous provider records for explicitly cited coordinator calls. Native citations still require the Session reader.
+ * @param view - records visible at commit.
+ * @param projectId - current project.
+ * @param sessionId - submitting coordinator.
+ * @param action - submitted progress or completion references.
+ * @returns saved IDs and remaining citations for validation.
+ */
+export function progressSources(view: WorkbenchView, projectId: string, sessionId: string,
+  action: Action<'progress' | 'finish'>): { ids: string[]; citations: Citation[] } {
+  const ids = new Set(action.evidenceIds)
+  const citations: Citation[] = []
+  for (const citation of action.citations ?? []) {
+    if (citation.kind !== 'tool' || (citation.sessionId ?? sessionId) !== sessionId) {
+      citations.push(citation)
+      continue
+    }
+    const matches = view.records.flatMap(row => row.kind === 'evidence' && row.value.engagementId === projectId &&
+      row.value.source.sessionId === sessionId && row.value.source.callId === citation.callId && row.value.source.channel === 'tool' &&
+      row.value.provider !== 'session-tool' && row.value.provider !== 'source-citation' ? [row.value.id] : [])
+    if (matches.length > 1)
+      throw new HarnessError('This call saved multiple observations. Select the relevant evidenceIds instead of its toolCallIds entry.', 'AMBIGUOUS_EVIDENCE')
+    if (matches[0]) ids.add(matches[0])
+    else citations.push(citation)
+  }
+  return { ids: [...ids], citations }
 }
 
 /** Preserve child-owned evidence references independently of the presence of a final report.

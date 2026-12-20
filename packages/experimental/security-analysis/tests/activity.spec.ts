@@ -107,6 +107,25 @@ it('counts a recovered call once while retaining every candidate in its details'
   expect(recovered.usage('foreign')).toEqual([])
 })
 
+it('keeps interpreters and output diagnostics distinct after recovery without counting candidates', async () => {
+  const { activity, reopen } = await harness()
+  const start = (id: string, shell: 'pwsh' | 'bash') => activity.start({
+    ...invocation(id), tools: ['reader', 'writer'], verified: false, shell,
+  })
+  const complete = await start('ran', 'pwsh')
+  await activity.finish(complete.id, { status: 'completed', incomplete: true, detail: '', outputIssue: 'truncated', hasStderr: true })
+  const failure = await start('failed', 'pwsh')
+  await activity.finish(failure.id, { status: 'failed', incomplete: false, detail: '', hasStderr: true })
+  const rejected = await start('rejected', 'bash')
+  await activity.finish(rejected.id, { status: 'failed', incomplete: true, detail: '', outputIssue: 'request-error' })
+  const recovered = await reopen()
+  expect(recovered.usage('project')).toMatchObject([
+    { shell: 'pwsh', tool: '', verified: false, total: 2, completed: 1, failed: 1, incomplete: 1, truncated: 1, withStderr: 1 },
+    { shell: 'bash', tool: '', verified: false, total: 1, failed: 1, requestErrors: 1, incomplete: 1 },
+  ])
+  expect(recovered.invocation('session', 'ran')?.tools).toEqual(['reader', 'writer'])
+})
+
 it('keeps failed mentions out of confirmed tool totals across assignments and reloads', async () => {
   const { activity, reopen } = await harness()
   const mention = await activity.start({ ...invocation('mention'), tools: ['reader', 'writer', 'exporter'], verified: false })

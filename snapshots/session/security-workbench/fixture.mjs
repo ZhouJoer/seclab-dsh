@@ -349,6 +349,7 @@ export async function apply(ctx) {
       await securityCtx.securityWorkbench.command(exec.agent, JSON.stringify({ operationId: 'fixture-create-report-project',
         expectedRevision: before.revision, action: { kind: 'create', title: '静态安全简报',
           objective: '仅静态检查提供的源码。没有独立复核时保持待复核状态。', environmentIds: [], maxAttempts: 1,
+          moduleSelection: { mode: 'manual', modules: [], reason: 'The operator limited this task to reporting.' },
           taskContext: { background: '仅整理本任务提供的材料，不运行样本。授权声明未填写。' } } }))
       return next()
     })

@@ -557,10 +557,12 @@ describe('web e2e: Security workbench', () => {
     await panel.getByText(/Evidence references 0/).waitFor()
     const activity = controller.activity!
     const request = await activity.start({ projectId: controller.binding(agent.id)!.engagementId, sessionId: agent.id,
-      checkpointId: '', callId: 'inventory-tools', tools: ['reader', 'writer'], verified: false, parameters: 'Get-Command reader, writer' })
-    await activity.finish(request.id, { status: 'failed', incomplete: false, detail: 'exit code: 1' })
-    const other = panel.getByRole('group', { name: 'Other calls ×1' })
-    await other.getByText('Failed', { exact: false }).waitFor()
+      checkpointId: '', callId: 'inventory-tools', shell: 'pwsh', tools: ['reader', 'writer'], verified: false, parameters: 'Get-Command reader, writer' })
+    await activity.finish(request.id, { status: 'failed', incomplete: true, outputIssue: 'truncated', detail: 'exit code: 1' })
+    const shell = panel.getByRole('group', { name: 'PowerShell ×1' })
+    await shell.getByText('Failed', { exact: false }).waitFor()
+    await shell.getByText('Output truncated', { exact: false }).waitFor()
+    expect(await shell.getByText('Full output unverified', { exact: false }).count()).toBe(0)
     expect(await panel.getByRole('group', { name: /^(reader|writer) ×/ }).count()).toBe(0)
     await panel.getByText('Inspect calls and evidence', { exact: true }).click()
     await panel.getByText('Tools mentioned (execution unconfirmed) · reader, writer', { exact: true }).waitFor()

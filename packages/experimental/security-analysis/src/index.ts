@@ -767,15 +767,15 @@ export default class SecurityWorkbench extends TypertRemoteService {
     ctx.tools.register(
       defineTool({
         name: 'security_progress',
-        description: 'Update one registered deliverable in one call. Saves the item and its research summary together. Use passed only with verified evidence. Use working or blocked for unresolved work. No separate checkpoint, capture, finish or revision lookup is needed.',
+        description: 'Save one registered item and its summary together. Use working or blocked for unresolved work. To pass, cite verified evidence explicitly. No separate checkpoint, capture, finish or revision lookup needed.',
         parameters: {
           requirement: { type: 'string', required: true, description: 'Exact key from the checklist.' },
           status: { type: 'string', required: true, enum: ['working', 'blocked', 'passed'] },
           summary: { type: 'string', required: true, description: 'What changed and why it does or does not meet this criterion. At most 300 characters.' },
           next: { type: 'string', description: 'Required unless passed. Give the remaining uncertainty and the check that would resolve it, or what unblocks work. At most 300 characters.' },
           reassessment: { type: 'string', description: 'Required to continue working without new evidence. State the prior assumption, possible counterevidence and when to change course. Revise next. At most 300 characters.' },
-          evidenceIds: { type: 'array', items: { type: 'string' }, description: 'Existing evidence for this asset.' },
-          toolCallIds: { type: 'array', items: { type: 'string' }, description: 'Committed native calls in this Session. The Host saves the original observations.' },
+          evidenceIds: { type: 'array', items: { type: 'string' }, description: 'Saved evidence for this asset. Workspace items also accept directly imported files.' },
+          toolCallIds: { type: 'array', items: { type: 'string' }, description: 'Committed calls in this Session. Reuses unique saved evidence or captures native observations.' },
           coverage: { type: 'string', description: 'For passed with native or partial evidence, state exactly what the observation establishes and its limits. At most 600 characters.' },
         },
         output,
@@ -1396,7 +1396,8 @@ export default class SecurityWorkbench extends TypertRemoteService {
         const binding = controller?.binding(session.id)
         if (text && binding?.role === 'coordinator' && controller && this.activity && event.data.reason.kind === 'completed') {
           const pending = this.activity.updateBrief({ projectId: binding.engagementId,
-            checkpointId: controller.checkpointId(session.id), ...closingBrief(text), updatedAt: Date.now() })
+            checkpointId: controller.checkpointId(session.id), ...closingBrief(text), updatedAt: Date.now(),
+            budget: this.analysisBudget.snapshot(session.id) })
             .catch((error: unknown) => { ctx.logger.error('Security turn brief could not be saved: %s', String(error)) })
             .finally(() => { this.pending.delete(pending) })
           this.pending.add(pending)

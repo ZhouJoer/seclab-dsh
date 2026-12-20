@@ -1,6 +1,6 @@
 /** Observe native analysis execution without treating command text as proof of inner tools. @module */
 import type { Context } from '@deepseek-ai/cordis'
-import { JobId, type JobView } from '@deepseek-ai/dsh-jobs'
+import type { JobView } from '@deepseek-ai/dsh-jobs'
 import { z } from 'zod'
 import { toolboxCatalog } from './toolbox.ts'
 import type { ToolDefinition } from './tool-definitions.ts'
@@ -8,12 +8,12 @@ import type { SecurityController } from './workbench/controller.ts'
 import type { SecurityActivity, SecurityActivityStore } from './workbench/activity.ts'
 import { adapterToolId } from './tool-adapter-catalog.ts'
 import { isSecurityBrowserTool } from './browser-tools.ts'
+import { nativeJobId } from './native-analysis.ts'
 
 const foreground = z.object({ kind: z.literal('foreground'), exitCode: z.number().nullable(),
   signal: z.string().nullable(), timedOut: z.boolean(), aborted: z.boolean(),
-  stdout: z.object({ truncated: z.boolean() }), stderr: z.object({ truncated: z.boolean() }),
+  stdout: z.object({ truncated: z.boolean() }), stderr: z.object({ truncated: z.boolean(), text: z.string().optional() }),
 })
-const background = z.object({ kind: z.literal('background'), jobId: z.string() })
 
 /** Extract only candidate identities; quotes, dead code and imports cannot prove execution.
  * @param command - submitted Shell program.
@@ -85,6 +85,7 @@ export function installActivityObserver(ctx: Context, ready: Promise<SecurityCon
           verified: adapterToolId(exec.name) !== undefined,
           parameters: JSON.stringify(exec.arguments).slice(0, controller.options.maxOutputBytes) })
         await store.finish(record.id, { status: exec.signal.aborted ? 'cancelled' : 'failed', incomplete: true,
+          ...(!exec.signal.aborted && { outputIssue: 'request-error' }),
           detail: JSON.stringify(result).slice(0, controller.options.maxOutputBytes) })
       }
     }
@@ -92,7 +93,8 @@ export function installActivityObserver(ctx: Context, ready: Promise<SecurityCon
   })
   ctx.on('tools/execute', async (exec, next) => {
     const browser = isSecurityBrowserTool(exec.name)
-    if (!exec.agent || !(['bash', 'pwsh'].includes(exec.name) || browser)) return next()
+    const shell = exec.name === 'pwsh' || exec.name === 'bash' ? exec.name : undefined
+    if (!exec.agent || !(shell || browser)) return next()
     const controller = await ready
     const projectId = controller.analysisProject(exec.agent.id)
     const store = controller.activity
@@ -101,7 +103,7 @@ export function installActivityObserver(ctx: Context, ready: Promise<SecurityCon
     if (!browser && /^(?:&\s+)?(?:"[^"]+"|'[^']+'|[^\s;|&]+)\s+(?:--version|-version|-v|version)\s*$/u.test(command.trim())) return next()
     const record = await store.start({ projectId, sessionId: exec.agent.id, callId: exec.callId,
       checkpointId: controller.checkpointId(exec.agent.id, true), tools: browser ? ['playwright-mcp'] : analysisToolCandidates(command, catalog()),
-      verified: browser, parameters: command.slice(0, controller.options.maxOutputBytes) })
+      shell, verified: browser, parameters: command.slice(0, controller.options.maxOutputBytes) })
     try {
       const result = await next()
       if (browser) {
@@ -109,18 +111,22 @@ export function installActivityObserver(ctx: Context, ready: Promise<SecurityCon
           incomplete: true, detail: exec.name + (result.isError ? ': ' + result.error.message : '') })
         return result
       }
-      const job = background.safeParse(result.value)
-      if (!result.isError && job.success) {
-        const snapshot = ctx.jobs.get(JobId(job.data.jobId), exec.agent.id)
+      const job = result.isError ? undefined : nativeJobId(result.value)
+      if (job) {
+        const snapshot = ctx.jobs.get(job, exec.agent.id)
         jobs.set(JSON.stringify([exec.agent.id, snapshot.id]), { record, store })
         await settled(snapshot)
       } else {
         const parsed = foreground.safeParse(result.value)
         const value = parsed.success ? parsed.data : undefined
+        const truncated = value && (value.stdout.truncated || value.stderr.truncated)
         await store.finish(record.id, {
           status: exec.signal.aborted || value?.aborted ? 'cancelled' : result.isError || value?.timedOut
             || (value && (value.exitCode !== 0 || value.signal !== null)) ? 'failed' : value ? 'completed' : 'unknown',
-          incomplete: !value || value.stdout.truncated || value.stderr.truncated || value.timedOut || value.aborted,
+          incomplete: !value || !!truncated || value.timedOut || value.aborted,
+          ...(truncated && { outputIssue: 'truncated' }),
+          ...(!value && result.isError && !exec.signal.aborted && { outputIssue: 'request-error' }),
+          ...(value?.stderr.text && { hasStderr: true }),
           detail: value ? JSON.stringify({ exitCode: value.exitCode, signal: value.signal, timedOut: value.timedOut,
             aborted: value.aborted }) : JSON.stringify(result).slice(0, controller.options.maxOutputBytes),
         })

@@ -14,6 +14,7 @@ import { createUserMessage, type MessageId, type UserMessage } from '@deepseek-a
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { WorkbenchConfig } from './index.ts'
 import type { SecurityController } from './workbench/controller.ts'
+import type { SecurityActivityBrief } from './workbench/activity.ts'
 import { JobId } from '@deepseek-ai/dsh-jobs'
 
 /** Current exploration permission for a user-requested analysis and its internal continuations. */
@@ -23,6 +24,7 @@ type BudgetConfig = Pick<WorkbenchConfig, 'analysisTurnTokens' | 'analysisCountC
   | 'analysisReviewFailures' | 'analysisWrapUpSteps' | 'analysisRecallEntries' | 'analysisRecallMinUnitless' | 'analysisRecallTolerance'>
 interface AnalysisBudget {
   installRecall: () => Promise<void>
+  snapshot: (id: SessionId) => SecurityActivityBrief['budget']
   phase: (agent: Agent) => AnalysisPhase
   stalledReviews: (agent: Agent) => number
   prepareDelivery: (agent: Agent, message: UserMessage) => boolean
@@ -59,7 +61,8 @@ interface TurnBudget {
 
 const fileArgument = z.object({ file_path: z.string() })
 const invalidInputs = new Set(['INVALID_ARGS', 'INVALID_REQUIREMENTS', 'INVALID_REQUIREMENT_RESULT', 'INVALID_CHECKPOINT', 'INVALID_JUDGMENT',
-  'REQUIREMENTS_NEEDED', 'PROGRESS_STALLED'])
+  'REQUIREMENTS_NEEDED', 'PROGRESS_STALLED', 'INVALID_PROGRESS', 'MISSING_EVIDENCE', 'UNKNOWN_EVIDENCE',
+  'EVIDENCE_ASSET_MISMATCH', 'AMBIGUOUS_EVIDENCE'])
 
 function inputFingerprint(name: string, args: unknown): string {
   return createHash('sha256').update(JSON.stringify([name, args])).digest('hex')
@@ -349,7 +352,7 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig,
       if (action === 'progress' || action === 'finish') state.progressSaved = true
       if (action === 'checkpoint' || action === 'complete-task' || action === 'report') state.saved = true
     } else if (action !== 'report') {
-      projectFor(exec.agent)?.changed(action === 'checkpoint' ? 'checkpoint' : 'update')
+      projectFor(exec.agent)?.changed(action === 'checkpoint' || action === 'progress' ? action : 'update')
     }
   })
   // Keep one declaration set inside the turn. Separate recovery deliveries still start without tools.
@@ -493,6 +496,11 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig,
         }
         return action
       }, { prepend: true })
+    },
+    snapshot(id) {
+      const state = turns.get(id)
+      if (!state || config.analysisTurnTokens === 0 || roleOf(id) !== 'coordinator') return undefined
+      return { used: state.used, limit: config.analysisTurnTokens, countCacheReads: config.analysisCountCacheReads }
     },
     phase(agent: Agent): AnalysisPhase {
       const state = closingState(agent)

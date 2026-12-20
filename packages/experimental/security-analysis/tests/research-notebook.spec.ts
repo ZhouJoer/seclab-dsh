@@ -198,6 +198,26 @@ it('keeps scope with a saved result when its check is omitted and rejects a subs
   expect(other).not.toContain('"result":"Printed"')
 })
 
+it('keeps covered member evidence local to its accepted workspace item and flags inventory alone', () => {
+  const registered = checklist('edition', 'contents')
+  const workspace = recordSchema.parse({ kind: 'engagement', value: { ...registered.value,
+    workspaceMaterials: { root: '/catalogue', assetId: 'index' } } })
+  const records = [workspace, recordSchema.parse({ kind: 'asset', value: {
+    kind: 'workspace', id: 'index', engagementId: 'catalogue', label: 'Catalogue', root: '/catalogue' } }),
+  recordSchema.parse({ kind: 'asset', value: {
+    id: 'file', engagementId: 'catalogue', label: 'Cover', identity: 'measured', format: 'other',
+    parentId: 'index', inputSource: { kind: 'path', path: '/catalogue/cover' },
+    artifact: { sha256: 'a'.repeat(64), mediaType: 'text/plain', size: 10 } } }),
+  evidence('scan', { assetId: 'file', incomplete: true }),
+  evidence('list', { assetId: 'file', incomplete: true, observationKind: 'inventory' }),
+  check('edition', { status: 'completed', coverage: 'First line', evidenceIds: ['scan'] }),
+  check('contents', { status: 'completed', coverage: 'File names', evidenceIds: ['list'] })]
+  const progress = investigationProgress({ revision: 1, records })
+  expect(progress.classifyEvidence(['scan'], 'edition').scopedIds).toEqual(['scan'])
+  expect(progress.classifyEvidence(['scan'], 'contents').reviewIds).toEqual(['scan'])
+  expect([...progress.needsReview]).toEqual(['contents'])
+})
+
 it('does not transfer a coverage statement to another check, source, or failed observation', () => {
   const completed = { status: 'completed', evidenceIds: ['copy'], coverage: 'Cover only' }
   const records = [
@@ -360,6 +380,35 @@ it('counts only scheduled idle reviews of a recorded pending objective and clear
   review.afterBatch(batch)
   expect(review.stalledReviews).toBe(1)
   review.changed('update')
+  expect(review.stalledReviews).toBe(0)
+})
+
+it('keeps the stall count across rewritten checklist notes until a new source or state is recorded', () => {
+  const records = [checklist('edition')]
+  const review = new ProjectReview(brandString<EngagementId>('catalogue'), SessionId('reader'), {
+    view: () => ({ revision: 1, records }),
+  })
+  const batch = { scheduled: true, busy: false, restoring: false }
+  const write = (next: string, evidenceIds: string[], blocked = false) => {
+    const summary = 'Preliminary reading ' + next
+    records[1] = check('edition', { progress: { summary, next, blocked } })
+    records[2] = recordSchema.parse({ kind: 'checkpoint', value: { ...direction('edition', summary, next).value, evidenceIds } })
+    review.changed('progress')
+    review.afterBatch({ ...batch, scheduled: false })
+    return review.afterBatch(batch).join(' ')
+  }
+  write('Check the title', [])
+  expect(write('Read the cover', [])).toContain('no cited evidence')
+  expect(review.stalledReviews).toBe(1)
+  expect(write('Revisit the cover', [])).not.toContain('no cited evidence')
+  expect(review.stalledReviews).toBe(2)
+  records.push(evidence('copy'))
+  write('Compare the index', ['copy'])
+  expect(review.stalledReviews).toBe(0)
+  records.push(evidence('alias', { source: { sessionId: 'session', callId: 'copy' } }))
+  write('Repeat the comparison', ['alias'])
+  expect(review.stalledReviews).toBe(1)
+  write('Request the missing pages', ['copy'], true)
   expect(review.stalledReviews).toBe(0)
 })
 

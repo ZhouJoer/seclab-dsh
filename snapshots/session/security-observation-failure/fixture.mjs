@@ -53,6 +53,7 @@ export function apply(ctx) {
         assert.equal(evidence.value.provider, 'binary')
         const controller = await service.ready
         assert.equal((await controller.artifacts.read(evidence.value.artifact)).toString(), 'Offset exceeds sample size')
+        assert.equal(controller.activity.invocation(exec.agent.id, exec.callId).outputIssue, undefined)
       }
       if (exec.callId === 'adapter-pe-batch') {
         assert.notEqual(result.isError, true)
@@ -73,6 +74,8 @@ export function apply(ctx) {
         assert.equal(controller.activity.usage(projectId).find(row => row.tool === 'radare2').total, 2)
         const rejectedAttempt = controller.activity.invocation(exec.agent.id, 'adapter-invalid-queries')
         assert.equal(rejectedAttempt.status, 'failed')
+        assert.equal(rejectedAttempt.outputIssue, 'request-error')
+        assert.equal(controller.activity.usage(projectId).find(row => row.tool === 'radare2').requestErrors, 1)
         assert.deepEqual(rejectedAttempt.evidenceIds, [])
       }
       if (exec.callId === 'adapter-invalid-queries') {

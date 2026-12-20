@@ -2105,8 +2105,8 @@ else if (args.includes('--output')) {
     const args = { provider: 'source', operation: 'read', assetId: 'missing', environmentId: 'local', parameters: '{}' }
     expect((await execute(ctx, agent, 'security_static', args)).isError).toBe(true)
     expect((await execute(ctx, agent, 'security_static', args)).isError).toBe(true)
-    expect(controller.activity!.usage(project)).toMatchObject([{ tool: '', verified: false, total: 1, failed: 1 }])
-    expect(controller.activity!.page(project, '', 0, 10).items).toMatchObject([{ tools: ['source'], verified: false }])
+    expect(controller.activity!.usage(project)).toMatchObject([{ tool: '', verified: false, total: 1, failed: 1, requestErrors: 1 }])
+    expect(controller.activity!.page(project, '', 0, 10).items).toMatchObject([{ tools: ['source'], verified: false, outputIssue: 'request-error' }])
     expect(controller.view(agent.id).revision).toBe(revision)
   })
   it('discovers newly imported tool guides without expanding the fixed system instructions', async () => {
@@ -2633,7 +2633,7 @@ else if (args.includes('--output')) {
     }
   })
 
-  it.each(['stop', 'archive', 'plugin', 'root'] as const)('cancels native processes on %s disposal', async (target) => {
+  it.each(['stop', 'archive', 'promoted', 'plugin', 'root'] as const)('cancels native processes on %s disposal', async (target) => {
     const background = target !== 'stop'
     const { ctx, agent, controller } = await load(false, 0, { native: true })
     ctx.jobs.attachController('native-test')
@@ -2646,10 +2646,12 @@ else if (args.includes('--output')) {
     const quote = (value: string) => "'" + value.replaceAll("'", process.platform === 'win32' ? "''" : "'\\''") + "'"
     const name = process.platform === 'win32' ? 'pwsh' : 'bash'
     const running = execute(ctx, agent, name, { command: (process.platform === 'win32' ? '& ' : '') + quote(process.execPath) + ' ' + quote(script),
-      description: 'Wait in the owned fixture', run_in_background: background })
+      description: 'Wait in the owned fixture', run_in_background: background && target !== 'promoted',
+      ...(target === 'promoted' && { timeoutMs: 100 }) })
     await vi.waitFor(async () => { expect(await readFile(ready, 'utf8')).toBe('ready') }, { timeout: 10_000 })
+    if (target === 'promoted') expect((await running).value).toMatchObject({ kind: 'promoted' })
     const projectId = controller.binding(agent.id)!.engagementId
-    expect(controller.activity!.usage(projectId)).toMatchObject([{ total: 1, running: 1, completed: 0 }])
+    expect(controller.activity!.usage(projectId)).toMatchObject([{ shell: name, total: 1, running: 1, completed: 0 }])
     if (target === 'plugin' || target === 'root') {
       expect((await running).isError).toBe(false)
       const terminal = ctx.jobs.wait(ctx.jobs.list(agent.id)[0]!.id, 10_000, agent.id)
@@ -4220,6 +4222,14 @@ it.each([false, true])('continues a cold resumed investigation until accrued usa
   expect(search, JSON.stringify(agent.session.snapshotEvents().filter(event => event.type === 'tool/result'))).toHaveBeenCalledTimes(2)
   expect(JSON.stringify(model.requests[2]!.messages)).not.toContain('Analysis exploration is ending')
   expect(JSON.stringify(model.requests[4]!.messages)).toContain('360000 / 360000 tokens (excluding cache reads)')
+  const activity = controller.activity!
+  await activity.flush()
+  const stream = activity.follow(controller.binding(agent.id)!.engagementId, () => controller.view(agent.id),
+    () => () => {}, new AbortController().signal)
+  try {
+    expect((await stream.next()).value).toMatchObject({ type: 'snapshot',
+      briefs: [{ budget: { used: 360000, limit: 360000, countCacheReads: false } }] })
+  } finally { await stream.return(undefined) }
   for (const request of model.requests) expect(request.tools).toEqual(model.requests[0]!.tools)
 })
 

@@ -305,8 +305,14 @@ it('keeps failures of unattributed calls off the confirmed tool card', async () 
   const usage = { checkpointId: 'first', tool: 'radare2', verified: true, total: 1, running: 0,
     completed: 1, failed: 0, cancelled: 0, unknown: 0, incomplete: 0 }
   const followActivity = async function* () {
-    yield { type: 'snapshot' as const, briefs: [], view, cursor: 1, calls: [{ checkpointId: 'first', total: 3, latestStart: 3, latestChange: 3 }], usage: [usage,
-      { ...usage, tool: '', verified: false, total: 2, completed: 1, failed: 1 }] }
+    const brief = { projectId: 'project', checkpointId: 'first', text: 'Review the log',
+      next: '', updatedAt: 5, budget: { used: 101, limit: 100, countCacheReads: false } }
+    yield { type: 'snapshot' as const, briefs: [brief], view, cursor: 1,
+      calls: [{ checkpointId: 'first', total: 7, latestStart: 7, latestChange: 7 }], usage: [usage,
+        { ...usage, tool: '', verified: false, total: 2, completed: 1, failed: 1 },
+        { ...usage, tool: '', shell: 'pwsh' as const, verified: false, total: 3, completed: 1, failed: 2, incomplete: 2,
+          requestErrors: 1, truncated: 1, withStderr: 1 },
+        { ...usage, tool: '', shell: 'bash' as const, verified: false, incomplete: 1 }] }
   }
   render(<ActivityPanel project="project" view={view} changed={() => {}} followActivity={followActivity}
     openChild={vi.fn()}
@@ -321,7 +327,15 @@ it('keeps failures of unattributed calls off the confirmed tool card', async () 
   expect(other.textContent).toContain('Completed 1')
   expect(other.textContent).toContain('Failed 1')
   expect(within(other).getByText(en.activityCandidates)).toBeTruthy()
-  expect(screen.getByText('Calls · 3')).toBeTruthy()
+  const shell = screen.getByRole('group', { name: 'PowerShell ×3' })
+  for (const label of ['Completed', 'Failed', en.activityRequestError, en.activityTruncated, en.activityStderr])
+    expect(shell.textContent).toContain(label + ' 1')
+  expect(shell.textContent).not.toContain(en.activityPartial)
+  const bash = screen.getByRole('group', { name: 'Bash ×1' })
+  expect(bash.textContent).toContain(en.activityPartial)
+  expect(bash.textContent).not.toContain(en.activityTruncated)
+  expect(screen.getByText(en.activityBudgetReached).parentElement?.textContent).toContain('101 / 100 · Excludes cache reads')
+  expect(screen.getByText('Calls · 7')).toBeTruthy()
 })
 
 it('aborts an old project stream and ignores its late frames', async () => {
