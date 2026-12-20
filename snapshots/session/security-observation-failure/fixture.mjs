@@ -126,6 +126,13 @@ export function apply(ctx) {
         assert.equal(assigned.length, 2)
         assert.equal(unassigned.length, 5)
         assert.equal(new Set([...assigned, ...unassigned].map(row => row.callId)).size, 7)
+        const usage = controller.activity.usage(checkpoint.value.engagementId)
+        for (const [direction, rows] of [[checkpoint.value.id, assigned], ['', unassigned]]) {
+          const groups = usage.filter(group => group.checkpointId === direction)
+          assert.equal(groups.reduce((total, group) => total + group.total, 0), rows.length)
+          assert.equal(groups.reduce((total, group) => total + group.failed, 0), rows.filter(row => row.status === 'failed').length)
+          assert.deepEqual(groups.filter(group => !group.verified).map(group => group.tool), rows.some(row => !row.verified) ? [''] : [])
+        }
       }
       if (exec.callId === 'continue-without-checkpoint') assert.notEqual(result.isError, true)
       if (exec.callId === 'resume-after-progress') {

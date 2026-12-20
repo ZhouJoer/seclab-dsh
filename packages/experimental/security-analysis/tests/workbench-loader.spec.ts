@@ -2066,7 +2066,8 @@ else if (args.includes('--output')) {
     const args = { provider: 'source', operation: 'read', assetId: 'missing', environmentId: 'local', parameters: '{}' }
     expect((await execute(ctx, agent, 'security_static', args)).isError).toBe(true)
     expect((await execute(ctx, agent, 'security_static', args)).isError).toBe(true)
-    expect(controller.activity!.usage(project)).toMatchObject([{ tool: 'source', verified: false, total: 1, failed: 1 }])
+    expect(controller.activity!.usage(project)).toMatchObject([{ tool: '', verified: false, total: 1, failed: 1 }])
+    expect(controller.activity!.page(project, '', 0, 10).items).toMatchObject([{ tools: ['source'], verified: false }])
     expect(controller.view(agent.id).revision).toBe(revision)
   })
   it('discovers newly imported tool guides without expanding the fixed system instructions', async () => {
@@ -2468,7 +2469,7 @@ else if (args.includes('--output')) {
     expect(await readFile(join(directory, 'outputs', 'result.txt'), 'utf8')).toBe('42')
     const activityProject = controller.binding(agent.id)!.engagementId
     expect(controller.activity!.usage(activityProject)).toEqual([
-      expect.objectContaining({ tool: 'script', verified: false, total: 1, completed: 1 }),
+      expect.objectContaining({ tool: '', verified: false, total: 1, completed: 1 }),
     ])
     expect(controller.activity!.page(activityProject, '', 0, 10).items[0]?.evidenceIds).toEqual([evidence.value.id])
     const checkpoint = { kind: 'checkpoint' as const, phase: 'recon' as const, title: 'Script result',

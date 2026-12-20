@@ -3,7 +3,7 @@ import { requirementProgress } from '@deepseek-ai/dsh-experimental-security-anal
 import { useState } from 'react'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { MarkdownText } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import type { SecuritySkillUsagePage, SecurityActivityFrame, SecurityActivityPage, SecurityDelegation, SecurityToolUsage, WorkbenchView } from '@deepseek-ai/dsh-experimental-security-analysis/client'
+import type { SecuritySkillUsagePage, SecurityActivityFrame, SecurityActivityPage, SecurityDelegation, WorkbenchView } from '@deepseek-ai/dsh-experimental-security-analysis/client'
 import type { NS } from './locales.ts'
 import { DelegationList } from './DelegationList.tsx'
 import { SkillUsage } from './SkillUsage.tsx'
@@ -76,30 +76,29 @@ export function ActivityTimeline(props: TimelineProps & { activity: ProjectActiv
         updatedAt: 0, reason: '', summary: '', next: '', evidenceIds: [] as string[], findings: [] as (typeof checkpoints)[number]['findings'] }] : []),
     ...checkpoints,
   ]
-  const latest = new Map(checkpoints.flatMap(direction => direction.checkId ? [[direction.checkId, direction] as const] : []))
+  const latest = new Map<string, (typeof checkpoints)[number]>()
+  for (const direction of checkpoints) {
+    if (!direction.checkId) continue
+    const previous = latest.get(direction.checkId)
+    latest.set(direction.checkId, previous ? latestDirection(previous, direction) : direction)
+  }
+  const acceptedSources = new Map(props.view.records.flatMap(item =>
+    item.kind === 'check' && item.value.status === 'completed' ? [[item.value.id, item.value.evidenceIds] as const] : []))
   const embedded = new Set<string>()
   const rows = requirements.map((row) => {
     const direction = latest.get(row.checkId)
+    const sources = acceptedSources.get(row.checkId) ?? direction?.evidenceIds
+    const cited = sources && new Set(sources).size
     if (direction && direction.title === row.title.slice(0, 100).trim() && direction.reason === row.criterion.slice(0, 300) &&
       direction.summary === row.rationale.slice(0, 300) && direction.next === (row.next ?? '')) {
       embedded.add(direction.id)
-      return { row, direction }
+      return { row, direction, cited }
     }
-    return { row, direction: undefined }
+    return { row, direction: undefined, cited }
   })
 
   function renderDirection(direction: (typeof directions)[number], criterion?: string) {
-    const tools = new Map<string, SecurityToolUsage & { confirmed: number; unverified: number }>()
-    for (const item of usage.filter(item => item.checkpointId === direction.id)) {
-      const previous = tools.get(item.tool)
-      tools.set(item.tool, previous ? { ...previous, total: previous.total + item.total,
-        confirmed: previous.confirmed + (item.verified ? item.total : 0),
-        unverified: previous.unverified + (item.verified ? 0 : item.total),
-        running: previous.running + item.running, completed: previous.completed + item.completed,
-        failed: previous.failed + item.failed, cancelled: previous.cancelled + item.cancelled,
-        unknown: previous.unknown + item.unknown, incomplete: previous.incomplete + item.incomplete }
-        : { ...item, confirmed: item.verified ? item.total : 0, unverified: item.verified ? 0 : item.total })
-    }
+    const tools = usage.filter(item => item.checkpointId === direction.id)
     const calls = totals.find(item => item.checkpointId === direction.id)
     const children = byDirection.filter(item => item.checkpointId === direction.id)
     const brief = briefs.find(item => item.checkpointId === direction.id)
@@ -114,11 +113,12 @@ export function ActivityTimeline(props: TimelineProps & { activity: ProjectActiv
     const content = <>
       {criterion ? <p><span>{t('criterion')}</span> {criterion}</p>
         : direction.reason && <p><span className={css.briefLabel}>{t('activityReason')}</span> {direction.reason}</p>}
-      {tools.size > 0 && <div className={css.toolGrid} aria-label={t('activityTools')}>
-        {[...tools.values()].map(item => <div className={css.toolCard} key={item.tool} role="group"
-          aria-label={`${item.tool === 'script' ? t('activityScriptShort') : item.tool} ×${item.total}`}>
-          <div className={css.toolName}><strong>{item.tool === 'script' ? t('activityScriptShort') : item.tool}</strong><span className={css.toolCount}>×{item.total}</span></div>
-          <p>{t('activityConfirmedTool')} {item.confirmed} · {t('activityUnverifiedTool')} {item.unverified}</p>
+      {!direction.id && calls && requirements.length > 0 && <p className={css.muted}>{t('activityUnlinkedHint')}</p>}
+      {tools.length > 0 && <div className={css.toolGrid} aria-label={t('activityTools')}>
+        {tools.map(item => <div className={css.toolCard} key={item.tool} role="group"
+          aria-label={`${item.verified ? item.tool : t('activityUnattributed')} ×${item.total}`}>
+          <div className={css.toolName}><strong>{item.verified ? item.tool : t('activityUnattributed')}</strong><span className={css.toolCount}>×{item.total}</span></div>
+          {!item.verified && <p className={css.muted}>{t('activityCandidates')}</p>}
           <div className={css.toolStates}>
             {item.running > 0 && <span data-state="running">{t('running')} <b>{item.running}</b></span>}
             {item.completed > 0 && <span data-state="completed">{t('completed')} <b>{item.completed}</b></span>}
@@ -147,7 +147,7 @@ export function ActivityTimeline(props: TimelineProps & { activity: ProjectActiv
       {next && <div className={css.nextAction}><span className={css.briefLabel}>{t('activityNext')}</span>
         <MarkdownText text={next} labels={markdownLabels} /></div>}
       {children.length > 0 && <DelegationList items={children} view={props.view} openChild={props.openChild} t={t} />}
-      {(calls || tools.size > 0 || direction.evidenceIds.length > 0) &&
+      {(calls || tools.length > 0 || direction.evidenceIds.length > 0) &&
         <DirectionDetails key={JSON.stringify([project, direction.id])} {...props} id={direction.id}
           evidenceIds={direction.evidenceIds} latestChange={calls?.latestChange ?? 0} />}
     </>
@@ -167,13 +167,14 @@ export function ActivityTimeline(props: TimelineProps & { activity: ProjectActiv
       {!!requirements.length && <details open>
         <summary>{t('requiredProgress')} {mandatory.filter(row => row.state === 'passed').length} / {mandatory.length}</summary>
         <ol className={css.deliverables} aria-label={t('requiredProgress')}>
-          {rows.map(({ row, direction }) => {
+          {rows.map(({ row, direction, cited }) => {
             const linked = delegations.filter(item => item.checkId === row.checkId)
             const waiting = requirements.filter(parent => row.waiting.includes(parent.checkId))
             return <li key={row.checkId}>
               <div>{row.title}{!row.required && <> · {t('itemOptional')}</>}</div>
               <div className={css.muted}>
                 <span>{t(requirementStates[row.state])}</span>
+                {cited !== undefined && <span> · {t('delegationEvidence')} {cited}</span>}
                 {waiting.length > 0 && <> · {waiting.map(parent => parent.title).join(', ')}</>}
               </div>
               {row.rationale && <div>{row.rationale}</div>}
@@ -247,8 +248,9 @@ function DirectionDetails(props: TimelineProps & { id: string; evidenceIds: read
     {page && props.latestChange > page.through && <p role="status">{t('activityStale')}</p>}
     <button disabled={loading} onClick={() => void read()}>{t('activityRefresh')}</button>
     {page?.items.map(item => <article className={css.record} key={item.id}>
-      <strong>{item.tools.join(', ')} · {t(item.status === 'cancelled' ? 'activityCancelled' : item.status === 'unknown' ? 'activityUnknown' : item.status)}</strong>
-      {!item.verified && <p className={css.muted}>{t('activityCandidates')}</p>}
+      <strong>{item.verified ? item.tools.join(', ') : t('activityUnattributed')} · {t(item.status === 'cancelled' ? 'activityCancelled' : item.status === 'unknown' ? 'activityUnknown' : item.status)}</strong>
+      {!item.verified && item.tools.some(name => name !== 'script') &&
+        <p className={css.muted}>{t('activityMentions')} · {item.tools.join(', ')}</p>}
       {item.requestEnvironmentId && <p>{t('activityRequestEnvironment')} · <code>{item.requestEnvironmentId}</code></p>}
       {item.finishedAt !== undefined && item.finishedAt >= item.startedAt &&
         <p className={css.muted}>{t('activityElapsed')} · {item.finishedAt - item.startedAt} {t('activityMillis')}</p>}

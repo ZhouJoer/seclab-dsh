@@ -95,16 +95,47 @@ it('counts retries once and keeps late completions in their original research di
   await expect(activity.start({ ...invocation('call'), projectId: 'foreign' })).rejects.toThrow('identity')
 })
 
-it('keeps unverified CLI candidates separate and recovers interrupted work without executing it', async () => {
+it('counts a recovered call once while retaining every candidate in its details', async () => {
   const { activity, reopen } = await harness()
   await activity.start({ ...invocation('script'), tools: ['radare2', 'unicorn'], verified: false })
   const recovered = await reopen()
   expect(recovered.usage('project')).toEqual([
-    expect.objectContaining({ tool: 'radare2', verified: false, unknown: 1, running: 0 }),
-    expect.objectContaining({ tool: 'unicorn', verified: false, unknown: 1, running: 0 }),
+    expect.objectContaining({ tool: '', verified: false, total: 1, unknown: 1, running: 0 }),
   ])
+  expect(recovered.page('project', 'recon', 0, 10).items[0]?.tools).toEqual(['radare2', 'unicorn'])
   expect(recovered.page('project', 'recon', 0, 10).items[0]?.detail).toContain('restarted')
   expect(recovered.usage('foreign')).toEqual([])
+})
+
+it('keeps failed mentions out of confirmed tool totals across assignments and reloads', async () => {
+  const { activity, reopen } = await harness()
+  const mention = await activity.start({ ...invocation('mention'), tools: ['reader', 'writer', 'exporter'], verified: false })
+  const script = await activity.start({ ...invocation('plain'), tools: ['script'], verified: false })
+  const direct = await activity.start({ ...invocation('direct'), tools: ['reader'] })
+  await activity.finish(mention.id, { status: 'failed', incomplete: true, detail: 'exit code: 1' })
+  await activity.finish(script.id, { status: 'completed', incomplete: false, detail: 'exit code: 0' })
+  await activity.finish(direct.id, { status: 'completed', incomplete: false, detail: 'ok' })
+  expect(activity.usage('project')).toEqual([
+    expect.objectContaining({ tool: '', verified: false, total: 2, completed: 1, failed: 1, incomplete: 1 }),
+    expect.objectContaining({ tool: 'reader', verified: true, total: 1, completed: 1, failed: 0 }),
+  ])
+  await activity.assignProgress('project', 'session', 'saved', 0, direct.startCursor, ['direct'])
+  const recovered = await reopen()
+  expect(recovered.usage('project')).toEqual([
+    expect.objectContaining({ checkpointId: 'recon', tool: '', total: 2, failed: 1 }),
+    expect.objectContaining({ checkpointId: 'saved', tool: 'reader', total: 1, failed: 0 }),
+  ])
+  expect(recovered.invocation('session', 'mention')?.tools).toEqual(['reader', 'writer', 'exporter'])
+})
+
+it('counts a confirmed multi-tool request once and keeps both names on the same outcome', async () => {
+  const { activity } = await harness()
+  const request = await activity.start({ ...invocation('batch'), tools: ['reader', 'writer'] })
+  await activity.finish(request.id, { status: 'cancelled', incomplete: true, detail: 'stopped' })
+  expect(activity.usage('project')).toEqual([
+    expect.objectContaining({ tool: 'reader, writer', verified: true, total: 1, cancelled: 1, incomplete: 1 }),
+  ])
+  expect(activity.page('project', 'recon', 0, 1).items[0]?.tools).toEqual(['reader', 'writer'])
 })
 
 it('shows the recorded environment only for complete verified provider requests', async () => {
@@ -208,15 +239,15 @@ it('streams committed starts and results, reconnects with a baseline and closes 
   await activity.start(invocation('foreign', 'other'))
   const row = await activity.start({ ...invocation('call'), tools: ['first', 'second'], verified: false })
   const start = { checkpointId: 'recon', total: 1, latestStart: row.startCursor, latestChange: row.cursor }
-  expect((await pending).value).toMatchObject({ type: 'activity', calls: [start], usage: [{ running: 1 }, { running: 1 }] })
+  expect((await pending).value).toMatchObject({ type: 'activity', calls: [start], usage: [{ running: 1, verified: false, tool: '' }] })
   await activity.finish(row.id, { status: 'completed', incomplete: false, detail: 'observed' })
   const settled = { ...start, latestChange: row.cursor + 1 }
-  expect((await stream.next()).value).toMatchObject({ type: 'activity', calls: [settled], usage: [{ completed: 1 }, { completed: 1 }] })
+  expect((await stream.next()).value).toMatchObject({ type: 'activity', calls: [settled], usage: [{ completed: 1, running: 0 }] })
   const closed = stream.next(); abort.abort()
   expect((await closed).done).toBe(true)
   const retry = new AbortController()
   const next = activity.follow('project', () => ({ revision: 0, records: [] }), () => () => {}, retry.signal)[Symbol.asyncIterator]()
-  expect((await next.next()).value).toMatchObject({ type: 'snapshot', calls: [settled], usage: [{ total: 1 }, { total: 1 }] })
+  expect((await next.next()).value).toMatchObject({ type: 'snapshot', calls: [settled], usage: [{ total: 1 }] })
   retry.abort(); await next.return?.()
 })
 

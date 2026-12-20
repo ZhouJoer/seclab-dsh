@@ -37,13 +37,13 @@ it('numbers deliverables independently of research directions and retains partia
     for (const { key } of items) view.records.push(recordSchema.parse({ kind: 'check', value: {
       id: key, engagementId: 'project', assetId: 'input', title: key, phase: 'recon', criterion: 'Count records',
       dependencies: key === 'compare' ? ['count'] : [], evidenceIds: [], attempts: 0, rationale: '', status: 'planned',
-      ...(key === 'count' && (accepted ? { status: 'completed', rationale: 'Both rows confirmed' }
+      ...(key === 'count' && (accepted ? { status: 'completed', rationale: 'Both rows confirmed', evidenceIds: ['left', 'right'] }
         : { progress: { summary: 'First row read', next: 'Check the second row', blocked: false } })),
       ...(key === 'notes' && { progress: { summary: 'File missing', next: 'Locate notes', blocked: true } }),
     } }))
     return <ActivityTimeline project="project" view={view} openChild={vi.fn()} activityDetails={vi.fn()}
       activity={{ connected: true, usage: [], briefs: [], error: '', retry: vi.fn(),
-        calls: [{ checkpointId: 'directory', total: 49, latestStart: 49, latestChange: 50 }] }}
+        calls: [{ checkpointId: '', total: 49, latestStart: 49, latestChange: 50 }] }}
       skillUsage={vi.fn()} t={makeTranslate(en, common)} />
   }
   const panel = render(renderProgress(false))
@@ -58,10 +58,13 @@ it('numbers deliverables independently of research directions and retains partia
   expect(within(list).getByText(en.itemWaiting)).toBeTruthy()
   expect(screen.getByText('Required items accepted 0 / 2')).toBeTruthy()
   expect(screen.getByText('Calls · 49')).toBeTruthy()
+  expect(screen.getByText(en.activityUnlinkedHint)).toBeTruthy()
+  expect(within(list).queryByText(/Evidence references/)).toBeNull()
   expect(screen.getAllByText('Read archive directory')).toHaveLength(1)
   panel.rerender(renderProgress(true))
   expect(screen.getByText('Required items accepted 1 / 2')).toBeTruthy()
   expect(within(list).getByText('Both rows confirmed')).toBeTruthy()
+  expect(within(list).getByText(/Evidence references 2/)).toBeTruthy()
   expect(within(list).queryByText(/Check the second row/)).toBeNull()
   expect(within(list).getByText(en.itemReady)).toBeTruthy()
 })
@@ -77,9 +80,9 @@ it('folds the matching checkpoint under its deliverable and keeps earlier direct
     recordSchema.parse({ kind: 'check', value: { id: 'count', engagementId: 'project', assetId: 'input', title: saved.title,
       phase: saved.phase, criterion: saved.reason, dependencies: [], evidenceIds: [], attempts: 0, status: 'planned', rationale: '',
       progress: { summary: saved.summary, next: saved.next, blocked: false } } }),
-    recordSchema.parse({ kind: 'checkpoint', value: { ...saved, id: 'previous', summary: 'Read the header',
-      next: 'Count the entries', createdAt: 1, updatedAt: 1 } }),
     recordSchema.parse({ kind: 'checkpoint', value: saved }),
+    recordSchema.parse({ kind: 'checkpoint', value: { ...saved, id: 'previous', summary: 'Read the header',
+      next: 'Count the entries', evidenceIds: ['earlier'], createdAt: 1, updatedAt: 1 } }),
   ] }
   const activityDetails = vi.fn(async () => ({ items: [], next: null, through: 3 }))
   render(<ActivityTimeline project="project" view={view} openChild={vi.fn()} activityDetails={activityDetails}
@@ -93,6 +96,7 @@ it('folds the matching checkpoint under its deliverable and keeps earlier direct
   expect(screen.getAllByText(/Read the second row/)).toHaveLength(1)
   expect(screen.getByRole('heading', { name: saved.title }).closest('article')?.textContent).toContain('Read the header')
   const row = within(screen.getByRole('listitem'))
+  expect(row.getByText(/Evidence references 0/)).toBeTruthy()
   const calls = row.getByText('Calls · 1').closest('summary')!
   expect(calls.closest('details')?.open).toBe(false)
   fireEvent.click(calls)
@@ -296,13 +300,13 @@ it('updates counts during a turn without adding a stage and preserves a return t
   expect(changed).toHaveBeenCalledTimes(1)
 })
 
-it('combines totals while retaining confirmed and unverified identities', async () => {
+it('keeps failures of unattributed calls off the confirmed tool card', async () => {
   const view: WorkbenchView = { revision: 1, records: [checkpoint('first', 'recon', 'Entry inventory')] }
   const usage = { checkpointId: 'first', tool: 'radare2', verified: true, total: 1, running: 0,
     completed: 1, failed: 0, cancelled: 0, unknown: 0, incomplete: 0 }
   const followActivity = async function* () {
     yield { type: 'snapshot' as const, briefs: [], view, cursor: 1, calls: [{ checkpointId: 'first', total: 3, latestStart: 3, latestChange: 3 }], usage: [usage,
-      { ...usage, verified: false, total: 2, completed: 1, failed: 1 }] }
+      { ...usage, tool: '', verified: false, total: 2, completed: 1, failed: 1 }] }
   }
   render(<ActivityPanel project="project" view={view} changed={() => {}} followActivity={followActivity}
     openChild={vi.fn()}
@@ -310,12 +314,14 @@ it('combines totals while retaining confirmed and unverified identities', async 
     skillUsage={async () => ({ items: [], unavailableSessions: [], unattributedReads: 0 })}
     activityDetails={async () => ({ items: [], next: null, through: 1 })}
     subscribeReset={() => () => {}} t={makeTranslate(en, common)} />)
-  const card = await screen.findByRole('group', { name: 'radare2 ×3' })
-  expect(card.textContent).toContain('Completed 2')
-  expect(card.textContent).toContain('Failed 1')
-  expect(card.textContent).toContain('Confirmed 1')
-  expect(card.textContent).toContain('Unverified 2')
-  expect(screen.queryByText('Observed call')).toBeNull()
+  const card = await screen.findByRole('group', { name: 'radare2 ×1' })
+  expect(card.textContent).toContain('Completed 1')
+  expect(card.textContent).not.toContain('Failed')
+  const other = screen.getByRole('group', { name: 'Other calls ×2' })
+  expect(other.textContent).toContain('Completed 1')
+  expect(other.textContent).toContain('Failed 1')
+  expect(within(other).getByText(en.activityCandidates)).toBeTruthy()
+  expect(screen.getByText('Calls · 3')).toBeTruthy()
 })
 
 it('aborts an old project stream and ignores its late frames', async () => {
@@ -362,6 +368,6 @@ it('keeps question-scoped child work in its captured direction and sorts it by d
     .toEqual(['Initial parser question', 'Later parser question'])
   expect(within(second).getByRole('article', { name: 'Caller question' })).toBeTruthy()
   expect(within(first).queryByText('Caller question')).toBeNull()
-  expect(screen.getByRole('heading', { name: 'Unclassified records' }).closest('article')?.textContent).toContain('Unclassified question')
+  expect(screen.getByRole('heading', { name: en.activityCurrent }).closest('article')?.textContent).toContain('Unclassified question')
   await waitFor(() => { expect(screen.getByText('Disconnected')).toBeTruthy() })
 })

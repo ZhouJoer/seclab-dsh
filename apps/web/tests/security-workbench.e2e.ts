@@ -554,6 +554,16 @@ describe('web e2e: Security workbench', () => {
     await panel.getByText('One line seen', { exact: false }).first().waitFor()
     await panel.getByText('Check the second line', { exact: false }).first().waitFor()
     await panel.getByText('Waiting for prerequisites', { exact: true }).waitFor()
+    await panel.getByText(/Evidence references 0/).waitFor()
+    const activity = controller.activity!
+    const request = await activity.start({ projectId: controller.binding(agent.id)!.engagementId, sessionId: agent.id,
+      checkpointId: '', callId: 'inventory-tools', tools: ['reader', 'writer'], verified: false, parameters: 'Get-Command reader, writer' })
+    await activity.finish(request.id, { status: 'failed', incomplete: false, detail: 'exit code: 1' })
+    const other = panel.getByRole('group', { name: 'Other calls ×1' })
+    await other.getByText('Failed', { exact: false }).waitFor()
+    expect(await panel.getByRole('group', { name: /^(reader|writer) ×/ }).count()).toBe(0)
+    await panel.getByText('Inspect calls and evidence', { exact: true }).click()
+    await panel.getByText('Tools mentioned (execution unconfirmed) · reader, writer', { exact: true }).waitFor()
     await page.screenshot({ path: '.artifacts/checklist-partial.png' })
     const evidence = await controller.observe(agent.id, { provider: 'source', operation: 'read', assetId,
       environmentId: 'local', impact: 'observe', parameters: { path: 'counts.txt' } }, 'read-counts', new AbortController().signal)
@@ -575,6 +585,7 @@ describe('web e2e: Security workbench', () => {
         results: [{ requirement: 'count', title: 'Entry count', result: 'Two entries', evidenceIds: [] },
           { requirement: 'compare', title: 'Entry comparison', result: 'Different entries', evidenceIds: [] }] } })
     await panel.getByText('Required items accepted 2 / 2').waitFor()
+    await expect.poll(() => panel.getByText(/Evidence references 1/).count()).toBe(2)
     await page.getByRole('button', { name: 'Security analysis', exact: true }).click()
     const dashboard = page.getByRole('region', { name: 'Security analysis', exact: true })
       .filter({ has: page.getByRole('heading', { name: 'Security analysis', exact: true }) })

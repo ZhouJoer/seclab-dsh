@@ -25,9 +25,10 @@ const briefSchema = z.object({
 }).strict()
 /** Latest visible coordinator response for one direction; it never establishes a finding. */
 export type SecurityActivityBrief = z.infer<typeof briefSchema>
-/** Tool counts overlap when one observed invocation names several tools. */
+/** Mutually exclusive call totals per direction. Candidate names stay in invocation details. */
 export interface SecurityToolUsage {
   checkpointId: string
+  /** Confirmed tool names for the request, or an empty string when attribution is unverified. */
   tool: string
   verified: boolean
   total: number
@@ -309,7 +310,7 @@ export class SecurityActivityStore {
 
   /** Aggregate only this project's observed invocations.
    * @param project - selected project.
-   * @returns separate counts for verified requests and unverified tool references.
+   * @returns each call counted once, independently of the number of tool names in its parameters.
    */
   usage(project: string): SecurityToolUsage[] {
     return this.summarize(project).usage
@@ -325,14 +326,13 @@ export class SecurityActivityStore {
       direction.latestStart = Math.max(direction.latestStart, row.startCursor)
       direction.latestChange = Math.max(direction.latestChange, row.cursor)
       directions.set(row.checkpointId, direction)
-      for (const tool of row.tools) {
-        const key = JSON.stringify([row.checkpointId, tool, row.verified])
-        const group = groups.get(key) ?? { checkpointId: row.checkpointId, tool, verified: row.verified,
-          total: 0, running: 0, completed: 0, failed: 0, cancelled: 0, unknown: 0, incomplete: 0 }
-        group.total++; group[row.status]++
-        if (row.incomplete) group.incomplete++
-        groups.set(key, group)
-      }
+      const tool = row.verified ? row.tools.join(', ') : ''
+      const key = JSON.stringify([row.checkpointId, tool, row.verified])
+      const group = groups.get(key) ?? { checkpointId: row.checkpointId, tool, verified: row.verified,
+        total: 0, running: 0, completed: 0, failed: 0, cancelled: 0, unknown: 0, incomplete: 0 }
+      group.total++; group[row.status]++
+      if (row.incomplete) group.incomplete++
+      groups.set(key, group)
     }
     return { usage: [...groups.values()], calls: [...directions.values()] }
   }
