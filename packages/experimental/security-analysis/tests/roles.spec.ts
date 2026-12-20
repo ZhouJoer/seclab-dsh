@@ -85,6 +85,7 @@ describe('security role assignments', () => {
     expect(prompt).toContain('Without a recorded finding, return the evidence assessment through structured_output')
     expect(prompt).toContain('Never invent finding IDs or hashes')
     expect(prompt).toContain('Choose basis runtime only when the task record holds a completed approved validation')
+    expect(prompt).toContain('evaluate that guard at the extreme value of every input it reads')
     expect(prompt).not.toContain('"finding"')
   })
   it('hands a bound review its exact finding version instead of leaving the hash to the child', () => {

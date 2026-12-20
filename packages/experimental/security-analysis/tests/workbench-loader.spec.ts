@@ -1271,6 +1271,36 @@ else throw new Error('Unexpected Docker operation: ' + op)
     ])
   })
 
+  it('offers the exclusion experience when the mining queue is registered', async () => {
+    const { ctx, agent, controller, model } = await load(false, 0, { skills: true })
+    const send = operator(controller, agent)
+    await send({ kind: 'create', title: 'Mining task', objective: 'Conduct an authorized vulnerability mining of the task source.',
+      environmentIds: ['local'], maxAttempts: 3, moduleSelection: { mode: 'manual', modules: ['mining'], reason: '' } })
+    const source = join(roots[roots.length - 1]!, 'mining-source')
+    await mkdir(source)
+    await writeFile(join(source, 'parse.c'), 'int parse(const char *s) { return s[0]; }\n')
+    await send({ kind: 'import-source', path: source, label: 'Mining source' })
+    const asset = controller.view(agent.id).records.find(item => item.kind === 'asset')
+    if (asset?.kind !== 'asset') throw new Error('Missing source asset')
+    await send({ kind: 'template', assetId: asset.value.id })
+    const stages = controller.view(agent.id).records.flatMap(item => item.kind === 'check'
+      && item.value.mining?.kind === 'stage' ? [item.value] : [])
+    const queueStage = stages.find(item => item.mining?.kind === 'stage' && item.mining.stage === 'queue')
+    if (!queueStage) throw new Error('Missing the mining queue stage check')
+    const register = { kind: 'register-queue' as const, checkId: queueStage.id,
+      items: [{ key: 'parser', category: 'general' as const, entryPoint: 'packet parser', untrustedInput: 'network bytes',
+        sensitiveOperation: 'offset read', exposure: 'remote', complexity: 'stateful', source: 'src/parser.c',
+        rankReason: 'remote parser', weaknessClasses: ['out-of-bounds'] }] }
+    model.nativeCalls = [{ name: 'security_mining_process', args: { action: register } }]
+    agent.followup(webPrompt('Register the ranked audit queue.'))
+    await agent.whenIdle()
+    const notices = budgetNotices(agent).filter(text => text.includes('exclusion-evidence'))
+    expect(notices).toHaveLength(1)
+    expect(notices[0]).toContain('An exclusion is a conclusion')
+    const detail = await execute(ctx, agent, 'security_help', { experience: 'exclusion-evidence' })
+    expect(JSON.stringify(detail)).toContain('delegated reviewer')
+  })
+
   it('delivers the mining process-document reminder on a later turn without saved notes', async () => {
     const { agent, controller } = await load(false, 0, { skills: true })
     const send = operator(controller, agent)

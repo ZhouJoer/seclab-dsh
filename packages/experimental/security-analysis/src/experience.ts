@@ -10,12 +10,15 @@ const lesson = knowledgeEntrySchema.pick({ summary: true, conditions: true, acti
   when: z.object({
     signals: z.array(signal).min(1).optional(),
     operations: literals.optional(),
+    /** Mining-process actions whose completion should surface the lesson; the triage decision follows them. */
+    miningActions: literals.optional(),
     linePrefixes: literals.optional(),
     lineContains: literals.optional(),
   }).strict().refine(value => Object.keys(value).length > 0, 'Specify at least one trigger.'),
 })
 type Lesson = z.infer<typeof lesson>
-type Observation = { signal: z.infer<typeof signal> } | { operation: string } | { text: string }
+type Observation = { signal: z.infer<typeof signal> } | { operation: string }
+  | { miningAction: string } | { text: string }
 
 interface ExperienceSelection {
   observe(observation: Observation): void
@@ -30,6 +33,7 @@ function containsAny(text: string, fragments: readonly string[] | undefined): bo
 function matches(when: Lesson['when'], observation: Observation) {
   if ('signal' in observation) return when.signals?.includes(observation.signal)
   if ('operation' in observation) return when.operations?.includes(observation.operation)
+  if ('miningAction' in observation) return when.miningActions?.includes(observation.miningAction)
   const prefixes = when.linePrefixes
   const fragments = when.lineContains
   if (!prefixes?.some(prefix => observation.text.includes(prefix))
@@ -81,7 +85,7 @@ export class ExperienceLibrary {
     const entries = this.lessons
     return {
       observe(observation: Observation) {
-        const priority = 'signal' in observation ? 2 : Number('operation' in observation)
+        const priority = 'signal' in observation ? 2 : Number('operation' in observation || 'miningAction' in observation)
         if (pending && pending.priority >= priority) return
         for (const [id, item] of entries) {
           if (shown.has(id) || !matches(item.when, observation)) continue

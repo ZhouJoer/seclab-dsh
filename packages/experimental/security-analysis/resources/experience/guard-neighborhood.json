@@ -1,0 +1,12 @@
+{
+  "when": { "lineContains": ["_max", "max_value", "maxint", "maxuint", "clamp", "clip"] },
+  "summary": "A guard marks where a defect was fixed before. The remaining ones sit beside it: neighboring values, sibling paths, and callers that miss the same check.",
+  "conditions": "A function already contains checks for one value or path, and the audit is deciding what remains reachable.",
+  "actions": [
+    "Enumerate the sibling cases the guard does not cover: the other sign, the other edge, the alternative entry to the same operation.",
+    "Check every caller of the guarded function for inputs that bypass the guarded precondition."
+  ],
+  "pitfalls": [
+    "Symmetry is the signal: when one side of a pair is guarded, ask why the other side is not."
+  ]
+}

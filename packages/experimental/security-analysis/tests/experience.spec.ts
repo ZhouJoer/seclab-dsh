@@ -27,10 +27,33 @@ it('adds a method with one data file and refuses unknown triggers or oversized r
   expect(catalog.read('book-edition')).toEqual(detail)
   expect(catalog.read('../book-edition')).toBeUndefined()
   expect(() => new ExperienceLibrary(limit - 1, directory)).toThrow('book-edition.json')
-  for (const when of [{}, { signals: ['other'] }, { linePrefixes: [' '] }, { lineContains: [' '] }, { run: 'anything' }]) {
+  for (const when of [{}, { signals: ['other'] }, { linePrefixes: [' '] }, { lineContains: [' '] }, { miningActions: [' '] }, { run: 'anything' }]) {
     writeFileSync(file, JSON.stringify({ ...detail, when }))
     expect(() => new ExperienceLibrary(1024, directory)).toThrow('book-edition.json')
   }
+})
+
+it('routes mining actions and guard text to the reviewed exclusion experiences', () => {
+  const catalog = new ExperienceLibrary(1024)
+  const triage = catalog.forRequest()
+  triage.observe({ miningAction: 'register-queue' })
+  triage.observe({ text: 'an ordinary line with no guard vocabulary' })
+  expect(triage.take(false)).toContain('exclusion-evidence')
+  triage.observe({ text: '12:  if (offset > UINT32_MAX - width) return;' })
+  expect(triage.take(false)).toContain('guard-coverage')
+  expect(triage.take(false)).toBeUndefined()
+  const neighbor = catalog.forRequest()
+  neighbor.observe({ text: '12:  value = clip(value, 0, len);' })
+  expect(neighbor.take(false)).toContain('guard-coverage')
+  // The shared guard vocabulary delivers the second lesson on the next observed guard line, one summary per batch.
+  neighbor.observe({ text: '13:  if (i > max_value) return;' })
+  expect(neighbor.take(false)).toContain('guard-neighborhood')
+  expect(neighbor.take(false)).toBeUndefined()
+  const laterBatch = catalog.forRequest()
+  laterBatch.observe({ miningAction: 'record-queue' })
+  expect(laterBatch.take(false)).toBeUndefined()
+  const detail = catalog.read('guard-coverage')
+  expect(detail?.actions.join(' ')).toContain('minimum, maximum and zero')
 })
 
 it('prefers scope limitations, repeats no tip in a request and offers no extra action during closing', () => {

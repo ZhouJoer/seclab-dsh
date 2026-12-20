@@ -1268,14 +1268,14 @@ export default class SecurityWorkbench extends TypertRemoteService {
         description: 'Read one security_command or security_mining_process action schema, or one optional experience note. Set action to the needed action kind, such as import-source, check, finding or register-analyzer, to receive only its fields. Pass the returned action to the tool that owns that kind: mining-process actions use security_mining_process; all other returned action schemas use security_command. The Host supplies revision and operation identity. Use security_complete for task outcomes. For finding, evidenceIds reference saved security observations. Citations can reference an existing native call with {kind:"tool",callId} or source lines with {kind:"source",path,startLine,endLine}. Add sessionId only for an accessible different session. Paths and call IDs are not evidenceIds.',
         parameters: {
           action: { type: 'string', description: 'Command or mining-process action kind to inspect. Omit both selectors for the full command schema.' },
-          experience: { type: 'string', description: 'Read one optional method by the key from a reminder. Omit action.' },
+          experience: { type: 'string', description: 'Read one optional method by the key from a reminder or a method note. Omit action.' },
         },
         output,
         execute: (args) => {
           if (args.experience !== undefined) {
             if (args.action !== undefined) throw new ToolArgsError(['Choose either action or experience.'])
             const detail = experience.read(args.experience)
-            if (!detail) throw new ToolArgsError(['Use the exact experience key from the reminder.'])
+            if (!detail) throw new ToolArgsError(['Use the exact experience key from the reminder or a method note.'])
             return Promise.resolve(json(detail))
           }
           if (args.action === 'review') return Promise.resolve(json({ note: 'Finding reviews use the dedicated security_review tool, not a security_command action. When your task data names the finding with its hash, use that identity directly; otherwise read the finding ID and its current hash with security_scope kind finding. Verify the cited source lines with the native read tool, then persist security_review with findingId, basis (static or runtime), verdict (confirmed, refuted or inconclusive), supporting and opposing evidence IDs, explanation and uncertainty; omit findingHash only when the task data carries the bound hash.' }))

@@ -1,0 +1,12 @@
+{
+  "when": { "miningActions": ["register-queue"] },
+  "summary": "An exclusion is a conclusion. Before excluding a queue item, record which lines exclude it, which inputs you evaluated, and what you did not.",
+  "conditions": "A queue item is about to receive its final status without a surviving candidate, or a candidate is being dropped because an existing check or guard looks sufficient.",
+  "actions": [
+    "Name the exact lines that exclude it and the inputs they were evaluated on; an analyzer that reported nothing is one input, not coverage.",
+    "Before finishing triage, ask a delegated reviewer to re-derive the highest-exposure exclusion from the source alone."
+  ],
+  "pitfalls": [
+    "A clean analyzer pass plus a complete read excludes nothing by itself: both inspect the code you already inspected."
+  ]
+}

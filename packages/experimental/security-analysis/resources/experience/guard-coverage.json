@@ -1,0 +1,12 @@
+{
+  "when": { "lineContains": ["_max", "max_value", "maxint", "maxuint", "clamp", "clip"] },
+  "summary": "A present check is not a holding check. Before an exclusion rests on it, re-evaluate it at the extreme value of every input it reads.",
+  "conditions": "A guard, bound or overflow check is the reason a candidate is considered impossible.",
+  "actions": [
+    "Recompute the guard with each input at its type's minimum, maximum and zero, and record the outcome in the queue conclusion.",
+    "Watch signed/unsigned conversions, sums that wrap before the comparison, and negating a type's minimum value."
+  ],
+  "pitfalls": [
+    "The guard passing on ordinary inputs says nothing about the values an attacker controls at the trust boundary."
+  ]
+}
