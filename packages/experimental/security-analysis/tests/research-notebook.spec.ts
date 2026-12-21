@@ -167,7 +167,8 @@ it('restores native evidence only within the accepted item and keeps the origina
   expect(text).toContain('"coverage":"Cover only"')
   expect(text).toContain('"completeEvidenceCount":0')
   expect(text).not.toMatch(/needsReview|checkpointNeedsReview|incompleteEvidence|"evidenceIds"/u)
-  expect(progress.recorded.has('copy')).toBe(true)
+  expect(progress.recorded.has('edition')).toBe(true)
+  expect(progress.recorded.size).toBe(2)
   expect(notes.read(progress)).toBe('')
   const withdrawn = investigationProgress({ revision: 3, records: [...records, judgment('old', {
     status: 'withdrawn', checkpoint: { id: 'saved-edition', updatedAt: 1 },
@@ -354,7 +355,7 @@ it('keeps pending review ahead of delivery when the affected result falls outsid
   expect(text).not.toContain('earlier')
 })
 
-it('counts only scheduled idle reviews of a recorded pending objective and clears the count on a save', () => {
+it('counts scheduled idle reviews, delays a blocked hint and preserves the count through busy or restore batches', () => {
   const records = [project]
   const review = new ProjectReview(brandString<EngagementId>('catalogue'), SessionId('reader'), {
     view: () => ({ revision: records.length, records }),
@@ -368,19 +369,21 @@ it('counts only scheduled idle reviews of a recorded pending objective and clear
     summary: 'Tentative date', next: 'Check the cover', evidenceIds: [], findings: [], createdAt: 1, updatedAt: 1,
   } }))
   review.changed('checkpoint')
-  review.afterBatch(batch)
-  review.afterBatch({ ...batch, scheduled: false })
-  review.afterBatch(batch)
+  const sourceWarning = review.afterBatch(batch).join(' ')
+  expect(sourceWarning).toContain('no linked usable source')
+  expect(sourceWarning).not.toContain('contradicts a premise')
+  expect(review.afterBatch({ ...batch, scheduled: false }).join(' ')).toContain('contradicts a premise')
+  expect(review.afterBatch(batch).join(' ')).not.toContain('contradicts a premise')
   expect(review.stalledReviews).toBe(2)
   review.afterBatch({ ...batch, busy: true })
-  expect(review.stalledReviews).toBe(0)
+  expect(review.stalledReviews).toBe(2)
   review.afterBatch(batch)
   review.afterBatch({ ...batch, restoring: true })
-  expect(review.stalledReviews).toBe(0)
+  expect(review.stalledReviews).toBe(3)
   review.afterBatch(batch)
-  expect(review.stalledReviews).toBe(1)
+  expect(review.stalledReviews).toBe(4)
   review.changed('update')
-  expect(review.stalledReviews).toBe(0)
+  expect(review.stalledReviews).toBe(4)
 })
 
 it('keeps the stall count across rewritten checklist notes until a new source or state is recorded', () => {
@@ -408,6 +411,12 @@ it('keeps the stall count across rewritten checklist notes until a new source or
   records.push(evidence('alias', { source: { sessionId: 'session', callId: 'copy' } }))
   write('Repeat the comparison', ['alias'])
   expect(review.stalledReviews).toBe(1)
+  records.push(evidence('repeat'))
+  write('Repeat with a new call', ['repeat'])
+  expect(review.stalledReviews).toBe(2)
+  records.push(evidence('new-content', { artifact: { sha256: 'b'.repeat(64), mediaType: 'text/plain', size: 11 } }))
+  write('Compare changed content', ['new-content'])
+  expect(review.stalledReviews).toBe(0)
   write('Request the missing pages', ['copy'], true)
   expect(review.stalledReviews).toBe(0)
 })

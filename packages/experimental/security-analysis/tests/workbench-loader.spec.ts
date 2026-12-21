@@ -1301,6 +1301,17 @@ else throw new Error('Unexpected Docker operation: ' + op)
     expect(JSON.stringify(detail)).toContain('delegated reviewer')
   })
 
+  it('does not expose mining experience to another task module', async () => {
+    const { ctx, agent, controller } = await load(false, 0, { skills: true })
+    await operator(controller, agent)({ kind: 'create', title: 'Native review', objective: 'Inspect an owned executable.',
+      environmentIds: ['local'], maxAttempts: 1,
+      moduleSelection: { mode: 'manual', modules: ['reverse.native'], reason: 'Native input' } })
+    for (const experience of ['exclusion-evidence', 'guard-coverage']) {
+      const result = await execute(ctx, agent, 'security_help', { experience })
+      expect(result).toMatchObject({ isError: true, error: { info: { name: 'ToolArgsError', code: 'INVALID_ARGS' } } })
+    }
+  })
+
   it('delivers the mining process-document reminder on a later turn without saved notes', async () => {
     const { agent, controller } = await load(false, 0, { skills: true })
     const send = operator(controller, agent)
@@ -4049,6 +4060,30 @@ it('warns once about incomplete observations without treating missing items as e
   agent.followup(webPrompt('Inspect the index.'))
   await agent.whenIdle()
   expect(agent.session.snapshotEvents().filter(e => e.type === 'tool/result' && e.data.message.isError)).toEqual([])
+  expect(budgetNotices(agent).filter(text => text.includes('Missing items cannot rule out alternatives'))).toHaveLength(1)
+})
+
+it('uses native read line truncation without treating an intact page window as incomplete', async () => {
+  const { agent, controller, model } = await load(false, 0, { analysisReviewSteps: 12 })
+  await operator(controller, agent)({ kind: 'create', title: 'Source', objective: 'Inspect returned source lines',
+    environmentIds: ['local'], maxAttempts: 1 })
+  const pages = [
+    { path: '/source.ts', offset: 1, lines: [{ number: 1, text: 'first' }], totalLines: 20, truncatedLines: [] },
+    { path: '/source.ts', offset: 2, lines: [{ number: 2, text: 'x…' }], totalLines: 20, truncatedLines: [2] },
+  ]
+  agent.ctx.tools.register(defineTool({
+    name: 'read', description: 'Read source lines.', parameters: {},
+    output: { schema: { type: 'object', additionalProperties: true, properties: {
+      truncatedLines: { type: 'array', items: { type: 'integer' } },
+    } }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
+    execute: async () => pages.shift()!,
+  }))
+  const page = { name: 'read', args: {} }
+  model.nativeCalls = [page, page]
+  agent.followup(webPrompt('Inspect both source windows.'))
+  await agent.whenIdle()
+  expect(JSON.stringify(model.requests[1]?.messages)).not.toContain('Missing items cannot rule out alternatives')
+  expect(JSON.stringify(model.requests[2]?.messages)).toContain('Missing items cannot rule out alternatives')
   expect(budgetNotices(agent).filter(text => text.includes('Missing items cannot rule out alternatives'))).toHaveLength(1)
 })
 

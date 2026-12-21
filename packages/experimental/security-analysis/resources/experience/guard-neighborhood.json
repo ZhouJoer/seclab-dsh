@@ -1,5 +1,10 @@
 {
-  "when": { "lineContains": ["_max", "max_value", "maxint", "maxuint", "clamp", "clip"] },
+  "deliveryGroup": "mining-guard",
+  "when": {
+    "modules": ["mining"],
+    "lineIdentifiers": ["max_value", "maxint", "maxuint", "clamp", "clip"],
+    "lineIdentifierSuffixes": ["_max"]
+  },
   "summary": "A guard marks where a defect was fixed before. The remaining ones sit beside it: neighboring values, sibling paths, and callers that miss the same check.",
   "conditions": "A function already contains checks for one value or path, and the audit is deciding what remains reachable.",
   "actions": [

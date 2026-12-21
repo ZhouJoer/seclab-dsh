@@ -28,6 +28,7 @@ function openCriterion(requirements: ReturnType<typeof requirementProgress>, che
 
 function evidenceIndex(view: WorkbenchView, project: Engagement | undefined, accepted: ReadonlyMap<string, CheckStep>) {
   const sources = new Map<string, string>()
+  const identities = new Map<string, string>()
   const partial = new Map<string, Evidence>()
   const inventories = new Set<string>()
   const failures: Evidence[] = []
@@ -38,6 +39,8 @@ function evidenceIndex(view: WorkbenchView, project: Engagement | undefined, acc
       failures.push(evidence)
       continue
     }
+    identities.set(evidence.id, JSON.stringify([evidence.assetId, evidence.provider, evidence.operation,
+      evidence.requestHash ?? evidence.request, evidence.artifact.sha256, evidence.incomplete]))
     if (evidence.observationKind === 'inventory') inventories.add(evidence.id)
     if (evidence.incomplete) {
       partial.set(evidence.id, evidence)
@@ -63,7 +66,11 @@ function evidenceIndex(view: WorkbenchView, project: Engagement | undefined, acc
     const cited = [...usable, ...scopedIds]
     return { usable, scopedIds, reviewIds, inventoryOnly: cited.length > 0 && cited.every(id => inventories.has(id)) }
   }
-  return { sources, inventories, failures, classifyEvidence }
+  return { sources, identities, inventories, failures, classifyEvidence }
+}
+
+function observationProgressIdentity(observation: NonNullable<SecurityCheckpoint['observations']>[number]): string {
+  return JSON.stringify([observation.quote, observation.scope, observation.unknown])
 }
 
 function checkpointVersion({ id, updatedAt }: NonNullable<Judgment['checkpoint']>) {
@@ -133,7 +140,10 @@ export function investigationProgress(view: WorkbenchView): InvestigationProgres
       needsReview.add(check.id)
       continue
     }
-    for (const id of check.evidenceIds) recorded.add(id)
+    for (const id of check.evidenceIds) {
+      const identity = evidence.identities.get(id)
+      if (identity) recorded.add(identity)
+    }
   }
   for (const row of view.records) {
     if (row.kind === 'finding' || row.kind === 'plan'
@@ -147,22 +157,28 @@ export function investigationProgress(view: WorkbenchView): InvestigationProgres
 
   const outdated = current && (invalid.has(checkpointVersion(current)) || (current.checkId && needsReview.has(current.checkId)))
   const linked = new Set<string>()
+  const direction = new Set<string>()
   for (const id of current?.evidenceIds ?? []) {
     const source = evidence.sources.get(id)
     if (source) linked.add(source)
+    const identity = evidence.identities.get(id)
+    if (identity) direction.add(identity)
   }
-  for (const note of current?.observations ?? []) linked.add(JSON.stringify([note.sessionId, note.callId]))
+  for (const note of current?.observations ?? []) {
+    linked.add(JSON.stringify([note.sessionId, note.callId]))
+    direction.add(observationProgressIdentity(note))
+  }
   for (const item of requirements) {
     if (item.state !== 'working' && item.state !== 'blocked') continue
     const saved = latest.get(item.checkId)
     if (!saved || !byId.get(item.checkId)?.progress || invalid.has(checkpointVersion(saved))) continue
     recorded.add(JSON.stringify([item.checkId, item.state]))
     for (const id of saved.evidenceIds) {
-      const source = evidence.sources.get(id)
-      if (source) recorded.add(source)
+      const identity = evidence.identities.get(id)
+      if (identity) recorded.add(identity)
     }
   }
-  if (!outdated) for (const source of linked) recorded.add(source)
+  if (!outdated) for (const identity of direction) recorded.add(identity)
   const inventoryOnly = !!current?.evidenceIds.length && !current.observations?.length
     && current.evidenceIds.every(id => evidence.inventories.has(id))
   return { projectId: project?.id, objective: project?.objective || project?.title, savedOutcome: project?.completion,

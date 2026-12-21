@@ -1865,17 +1865,23 @@ describe('headless recorded-session snapshots', () => {
               expect(results.map(result => result.toolCallId)).toEqual([
                 'read-managed-guidance', 'read-managed-guidance-details',
                 'read-reconstructed-guidance', 'read-reconstructed-guidance-details',
+                'read-web-guard-no-guidance', 'read-mining-guidance-from-web',
               ])
               const reminders = events.flatMap(event => event.type === 'user/message'
                 && event.data.source.kind === 'plugin:security-analysis-budget'
                 ? event.data.content.flatMap(block => block.type === 'text' ? [block.text] : []) : [])
               expect(reminders.some(text => text.includes('security_help(experience="managed-runtime")'))).toBe(true)
               expect(reminders.some(text => text.includes('security_help(experience="reconstructed-bytes")'))).toBe(true)
+              expect(reminders.some(text => text.includes('security_help(experience="guard-'))).toBe(false)
               expect(reminders.some(text => text.startsWith('Use existing results first.'))).toBe(false)
               expect(JSON.stringify(results.find(result => result.toolCallId === 'read-managed-guidance-details')?.content))
                 .toContain('unmanaged pointers')
               expect(JSON.stringify(results.find(result => result.toolCallId === 'read-reconstructed-guidance-details')?.content))
                 .toContain('copy-or-skip loops')
+              expect(results.find(result => result.toolCallId === 'read-mining-guidance-from-web')).toMatchObject({
+                isError: true,
+                content: [{ type: 'text', text: expect.stringContaining('Use the exact experience key') }],
+              })
             }
             if (scenario.name === 'team-tree-messages') verifyTeamTreeMessage(actualLogs)
             if (scenario.name === 'team-task-inbox') verifyTeamTaskInbox(actualLogs)

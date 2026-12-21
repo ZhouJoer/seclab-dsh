@@ -40,7 +40,9 @@ export class ProjectReview {
   private readonly notices = new Set<string>()
   private readonly recorded = new Set<string>()
   private readonly compared = new Set<string>()
-  private lastHint?: string
+  private lastHint: string | undefined
+  private deferredHint: string | undefined
+  private reviewed = false
   private stalled = 0
   private pending?: 'checkpoint' | 'progress' | 'update'
   private lastActivity?: string
@@ -48,14 +50,13 @@ export class ProjectReview {
   constructor(readonly projectId: EngagementId, private readonly id: SessionId,
     private readonly controller: Pick<SecurityController, 'view' | 'activity'>) {}
 
-  /** Consecutive scheduled reviews without progress on an unfinished, recorded objective. */
+  /** Scheduled idle reviews since recorded progress on an unfinished objective. */
   get stalledReviews(): number { return this.stalled }
 
   /** Schedule at most one review for the batch, retaining a checkpoint's citation check.
    * @param kind A checkpoint, checklist save or another recorded notebook change.
    */
   changed(kind: 'checkpoint' | 'progress' | 'update'): void {
-    if (kind !== 'progress') this.stalled = 0
     if (kind === 'checkpoint') this.pending = kind
     else if (kind === 'progress' && this.stalled && this.pending !== 'checkpoint') this.pending = kind
     else if (this.notebook.published) this.pending ??= kind
@@ -103,29 +104,50 @@ export class ProjectReview {
    */
   afterBatch(batch: { scheduled: boolean; busy: boolean; restoring: boolean }): string[] {
     const { scheduled, busy, restoring } = batch
-    if (!scheduled && !this.pending) return []
+    if (!scheduled && !this.pending && !this.deferredHint) return []
     const view = this.controller.view(this.id)
     const current = investigationProgress(view)
     const notices: string[] = []
     const source = this.pending === 'checkpoint' && sourceNotice(current)
-    if (this.pending === 'progress' && this.stalled && [...current.recorded].some(id => !this.recorded.has(id))) this.stalled = 0
+    const pendingObjective = !!((current.openCheckId || current.current) && !current.readyToSubmit && !current.savedOutcome)
+    const unseenRecorded = [...current.recorded].some(id => !this.recorded.has(id))
+    const unseenComparison = [...current.compared].some(id => !this.compared.has(id))
+    if (this.pending && (!pendingObjective || unseenRecorded || unseenComparison)) {
+      this.stalled = 0
+      this.lastHint = undefined
+      this.deferredHint = undefined
+    }
     delete this.pending
     if (source && !this.notices.has(source)) {
       this.notices.add(source)
       notices.push(source)
     }
+    if (!pendingObjective) this.deferredHint = undefined
+    if (!scheduled && this.deferredHint && !notices.length && !busy && !restoring) {
+      notices.push(this.deferredHint)
+      this.lastHint = this.deferredHint
+      this.deferredHint = undefined
+    }
     if (scheduled) {
-      const project = view.records.find(row => row.kind === 'engagement')?.value
-      if (project?.moduleSelection?.modules.includes('mining')) notices.unshift(MINING_PROCESS_REMINDER)
-      const initial = this.lastHint === undefined
+      const initial = !this.reviewed
       const comparison = recordNew(this.compared, current.compared)
       const advanced = recordNew(this.recorded, current.recorded)
-      const stalled = !initial && !busy && !advanced
-      const pending = (current.openCheckId || current.current) && !current.readyToSubmit && !current.savedOutcome
-      this.stalled = stalled && !comparison && !restoring && pending ? this.stalled + 1 : 0
-      const hint = reviewHint(current, !initial && comparison, stalled)
-      if (!notices.length && hint && hint !== this.lastHint) notices.push(hint)
-      this.lastHint = hint
+      const idleStalled = !initial && !busy && !restoring && pendingObjective && !advanced && !comparison
+      if (!pendingObjective || advanced || comparison) this.stalled = 0
+      else if (idleStalled) this.stalled++
+      const hint = reviewHint(current, !initial && comparison, idleStalled)
+      if (hint && hint !== this.lastHint) {
+        if (!notices.length) {
+          notices.push(hint)
+          this.lastHint = hint
+          this.deferredHint = undefined
+        } else this.deferredHint = hint
+      } else if (!hint && (!pendingObjective || advanced || comparison)) {
+        this.deferredHint = undefined
+      }
+      this.reviewed = true
+      const project = view.records.find(row => row.kind === 'engagement')?.value
+      if (project?.moduleSelection?.modules.includes('mining')) notices.unshift(MINING_PROCESS_REMINDER)
     }
     if (!restoring && (scheduled || this.notebook.published)) {
       const notes = this.assessment(current)

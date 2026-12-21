@@ -1,2 +1,3 @@
 TargetFrameworkAttribute
 candidate 3 printable ratio: 0.41
+const clipped = clip(value, 0, value_max);

@@ -1,5 +1,10 @@
 {
-  "when": { "lineContains": ["_max", "max_value", "maxint", "maxuint", "clamp", "clip"] },
+  "deliveryGroup": "mining-guard",
+  "when": {
+    "modules": ["mining"],
+    "lineIdentifiers": ["max_value", "maxint", "maxuint", "clamp", "clip"],
+    "lineIdentifierSuffixes": ["_max"]
+  },
   "summary": "A present check is not a holding check. Before an exclusion rests on it, re-evaluate it at the extreme value of every input it reads.",
   "conditions": "A guard, bound or overflow check is the reason a candidate is considered impossible.",
   "actions": [

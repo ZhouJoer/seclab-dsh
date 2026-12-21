@@ -1,5 +1,5 @@
 {
-  "when": { "miningActions": ["register-queue"] },
+  "when": { "modules": ["mining"], "miningActions": ["register-queue"] },
   "summary": "An exclusion is a conclusion. Before excluding a queue item, record which lines exclude it, which inputs you evaluated, and what you did not.",
   "conditions": "A queue item is about to receive its final status without a surviving candidate, or a candidate is being dropped because an existing check or guard looks sufficient.",
   "actions": [

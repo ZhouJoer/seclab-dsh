@@ -16,6 +16,7 @@ import type { WorkbenchConfig } from './index.ts'
 import type { SecurityController } from './workbench/controller.ts'
 import type { SecurityActivityBrief } from './workbench/activity.ts'
 import { JobId } from '@deepseek-ai/dsh-jobs'
+import type { AnalysisModuleId } from './analysis-modules.ts'
 
 /** Current exploration permission for a user-requested analysis and its internal continuations. */
 export type AnalysisPhase = 'exploring' | 'closing' | 'finalizing'
@@ -88,21 +89,22 @@ const observation = z.object({ evidenceId: z.string(), operation: z.string().opt
 const foregroundShell = z.object({ kind: z.literal('foreground'), exitCode: z.number().nullable(),
   signal: z.string().nullable(), timedOut: z.boolean(), aborted: z.boolean(),
   stdout: z.object({ text: z.string(), truncated: z.boolean() }).optional() })
+const readResult = z.object({ truncatedLines: z.array(z.number().int()) })
 
 /** Deliver pending reviews once, including when the latest result crosses the exploration allowance. */
-function resultReviews(state: TurnBudget): string[] {
+function resultReviews(state: TurnBudget, activeModules: readonly AnalysisModuleId[]): string[] {
   const notices: string[] = []
   if (state.differingRows) {
     const [first, second] = state.differingRows
-    notices.push('The same input label has different output on stdout lines ' + String(first) + ' and ' + String(second)
-      + '. Compare the changed fields and check whether conditions matched. If comparable, withdraw stability claims for those fields and conclusions that depend on them. Otherwise keep the cause unresolved and isolate one variable.')
+    notices.push('The same comparison context and input label have different output on stdout lines ' + String(first) + ' and ' + String(second)
+      + '. Compare the changed fields and verify that all relevant conditions matched. If comparable, withdraw stability claims for those fields and conclusions that depend on them. Otherwise keep the cause unresolved and isolate one variable. Use explicit group headings or a JSON context field in later measurement output.')
     delete state.differingRows
   }
   if (state.counterevidence) {
     notices.push('A recorded check contradicts a premise. Withdraw dependent conclusions before proceeding. Keep independent results. If an earlier claim was saved, cite the conflict and set replaces on the revised judgment or correction on the new checkpoint.')
     delete state.counterevidence
   }
-  const hint = state.experience.take(state.closing)
+  const hint = state.experience.take(state.closing, activeModules)
   if (hint) notices.push(hint)
   return notices
 }
@@ -150,6 +152,7 @@ function allowsClosingCall(name: string, args: unknown): boolean {
 export function installAnalysisBudget(ctx: Context, config: BudgetConfig,
   getController: () => SecurityController | undefined, experience: ExperienceLibrary): AnalysisBudget {
   const roleOf = (id: SessionId) => getController()?.binding(id)?.role
+  const modulesFor = (id: SessionId): readonly AnalysisModuleId[] => getController()?.moduleSelection(id)?.modules ?? []
   const turns = new Map<SessionId, TurnBudget>()
   const toolRestrictions = new Map<Agent, () => void>()
   const hideTools = (agent: Agent): void => {
@@ -179,7 +182,7 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig,
     return measurementReminder(recall, notes)
   }
   function closingNotes(agent: Agent, state: TurnBudget): string {
-    const review = resultReviews(state).map(text => '\n' + text).join('')
+    const review = resultReviews(state, modulesFor(agent.id)).map(text => '\n' + text).join('')
     const project = projectFor(agent)
     if (!project || recallFor?.(agent, project.projectId)?.recap != null) return review
     return review + project.read('closing')
@@ -286,16 +289,17 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig,
       const shell = foregroundShell.safeParse(result.value)
       if (shell.success) {
         const state = stateFor(exec.agent.id)
+        const activeModules = modulesFor(exec.agent.id)
         const recovery = shellRecovery(shell.data)
         if (recovery) state.shellFailures = { count: (state.shellFailures?.count ?? 0) + 1,
           recovery, notified: state.shellFailures?.notified ?? false }
         else {
           delete state.shellFailures
           const { stdout } = shell.data
-          if (stdout?.truncated) state.experience.observe({ signal: 'incomplete' })
+          if (stdout?.truncated) state.experience.observe({ signal: 'incomplete' }, activeModules)
           else if (stdout) {
-            if (selectsWindow(exec.arguments)) state.experience.observe({ signal: 'sampled' })
-            state.experience.observe({ text: stdout.text })
+            if (selectsWindow(exec.arguments)) state.experience.observe({ signal: 'sampled' }, activeModules)
+            state.experience.observe({ text: stdout.text }, activeModules)
             if (!state.differingRows) {
               const rows = differingRows(stdout.text)
               if (rows) state.differingRows = rows
@@ -306,17 +310,21 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig,
     }
     if (exec.agent && !result.isError && roleOf(exec.agent.id) === 'coordinator') {
       const hints = stateFor(exec.agent.id).experience
+      const activeModules = modulesFor(exec.agent.id)
       const record = result.value && typeof result.value === 'object' && 'evidenceId' in result.value
         ? observation.safeParse(result.value).data : undefined
-      if (record?.incomplete || record?.status === 'incomplete') hints.observe({ signal: 'incomplete' })
-      else if (record?.operation) hints.observe({ operation: record.operation.slice(record.operation.lastIndexOf('.') + 1) })
+      if (record?.incomplete || record?.status === 'incomplete') hints.observe({ signal: 'incomplete' }, activeModules)
+      else if (record?.operation) hints.observe({ operation: record.operation.slice(record.operation.lastIndexOf('.') + 1) }, activeModules)
       else if (exec.name === 'read') {
-        for (const block of result.content) if (block.type === 'text') hints.observe({ text: block.text })
+        const nativeRead = readResult.safeParse(result.value)
+        if (nativeRead.success && nativeRead.data.truncatedLines.length)
+          hints.observe({ signal: 'incomplete' }, activeModules)
+        for (const block of result.content) if (block.type === 'text') hints.observe({ text: block.text }, activeModules)
       }
       else if (exec.name === 'security_mining_process') {
         // The action kind names the mining step that just settled; triage decisions follow register-queue.
         const args = z.object({ action: miningProcessActionSchema }).safeParse(exec.arguments)
-        if (args.success) hints.observe({ miningAction: args.data.action.kind })
+        if (args.success) hints.observe({ miningAction: args.data.action.kind }, activeModules)
       }
       if ((exec.name === 'security_command' && contradictedJudgment.safeParse(exec.arguments).success)
         || (exec.name === 'premise_check' && contradictedPremise.safeParse(result.value).success))
@@ -381,7 +389,7 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig,
       review.failedBatches = review.batchFailed ? review.failedBatches + 1 : 0
       delete review.batchFailed
       const scheduled = ++review.stepsSinceReview >= config.analysisReviewSteps
-      const notices = resultReviews(review)
+      const notices = resultReviews(review, modulesFor(agent.id))
       const shell = review.shellFailures
       if (shell && !shell.notified && shell.count >= config.analysisReviewFailures) {
         notices.push('Repeated foreground shell failures. ' + shell.recovery)
@@ -391,7 +399,7 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig,
         notices.push('Repeated tool failures. Use the returned parameter or status detail. Retry only when the input or blocking condition changes.')
       }
       if (project) {
-        const busy = scheduled && ctx.jobs.list(agent.id).some(job => job.owner === agent.id
+        const busy = ctx.jobs.list(agent.id).some(job => job.owner === agent.id
           && (job.status === 'running' || job.status === 'stopping'))
         notices.push(...project.afterBatch({ scheduled, busy, restoring }))
       }

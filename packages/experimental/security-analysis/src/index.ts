@@ -1271,12 +1271,14 @@ export default class SecurityWorkbench extends TypertRemoteService {
           experience: { type: 'string', description: 'Read one optional method by the key from a reminder or a method note. Omit action.' },
         },
         output,
-        execute: (args) => {
+        execute: async (args, exec) => {
           if (args.experience !== undefined) {
             if (args.action !== undefined) throw new ToolArgsError(['Choose either action or experience.'])
-            const detail = experience.read(args.experience)
+            if (!exec.agent) throw new Error('Security tools require a session')
+            const controller = await this.ready
+            const detail = experience.read(args.experience, controller.moduleSelection(exec.agent.id)?.modules ?? [])
             if (!detail) throw new ToolArgsError(['Use the exact experience key from the reminder or a method note.'])
-            return Promise.resolve(json(detail))
+            return json(detail)
           }
           if (args.action === 'review') return Promise.resolve(json({ note: 'Finding reviews use the dedicated security_review tool, not a security_command action. When your task data names the finding with its hash, use that identity directly; otherwise read the finding ID and its current hash with security_scope kind finding. Verify the cited source lines with the native read tool, then persist security_review with findingId, basis (static or runtime), verdict (confirmed, refuted or inconclusive), supporting and opposing evidence IDs, explanation and uncertainty; omit findingHash only when the task data carries the bound hash.' }))
           if (args.action === 'complete-task') return Promise.resolve(json({ note: 'Use the dedicated security_complete tool. It accepts verdict, summary, optional noFindingReason, results and limitations; do not submit complete-task through security_command.' }))
