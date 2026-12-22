@@ -36,6 +36,8 @@ export interface SecurityToolUsage {
   tool: string
   /** Requested interpreter, independent of any tool names mentioned in the command. */
   shell?: SecurityActivity['shell']
+  /** Recognized command head, separate from the confirmed provider identity. */
+  requestedProgram?: 'node' | 'python' | 'wsl'
   verified: boolean
   total: number
   running: number
@@ -60,7 +62,7 @@ export interface SecurityDirectionUsage {
 }
 /** Bounded details selected from the activity cursor visible to a client. */
 export interface SecurityActivityPage {
-  items: (SecurityActivity & { requestEnvironmentId?: string })[]
+  items: (SecurityActivity & { requestEnvironmentId?: string; requestedProgram?: SecurityToolUsage['requestedProgram'] })[]
   next: number | null
   through: number
 }
@@ -75,9 +77,32 @@ export type SecurityActivityFrame =
   | { type: 'activity'; cursor: number; calls: SecurityDirectionUsage[]; usage: SecurityToolUsage[]; briefs: SecurityActivityBrief[] }
   | { type: 'project'; view: WorkbenchView; coverage?: ProjectCoverage; placement?: SecurityPlacement }
 
+/** Only literal command heads qualify. Arguments, imports and later statements can name unrelated programs. */
+function requestedProgram(row: SecurityActivity): SecurityToolUsage['requestedProgram'] {
+  if (row.verified || !row.shell) return
+  let command = row.parameters.trimStart()
+  if (row.shell === 'pwsh') {
+    const setting = /^\$env:\w+[ \t]*=[ \t]*(?:'[^'\r\n]*'|"[^"$\x60\r\n]*"|\$env:\w+)[ \t]*;\s*/iu
+    while (setting.test(command)) command = command.replace(setting, '')
+    if (/^['"]/u.test(command)) return
+    command = command.replace(/^&[ \t]+/u, '')
+  }
+  const head = /^(?:'([^'\r\n]+)'|"([^"$\x60\r\n]+)"|([^\s;|&'"$\x60#=<>*?()]+))(?=\s|$)/u.exec(command)
+  const path = head?.[1] ?? head?.[2] ?? head?.[3]
+  if (!path) return
+  const name = row.shell === 'pwsh' ? path.split(/[\\/]/u).at(-1)?.toLowerCase() : path.split('/').at(-1)
+  if (!name) return
+  if (/^node(?:js)?(?:\.exe)?$/u.test(name)) return 'node'
+  if (/^(?:py|python(?:\d+(?:\.\d+)?)?)(?:\.exe)?$/u.test(name)) return 'python'
+  if (/^wsl(?:\.exe)?$/u.test(name)) return 'wsl'
+}
+
 /** Only a complete provider request identifies its environment. Other records may contain clipped command text. */
 function invocationDetail(row: SecurityActivity): SecurityActivityPage['items'][number] {
-  if (!row.verified) return row
+  if (!row.verified) {
+    const program = requestedProgram(row)
+    return program ? { ...row, requestedProgram: program } : row
+  }
   let parameters: unknown
   try { parameters = JSON.parse(row.parameters) }
   catch (error) {
@@ -339,9 +364,11 @@ export class SecurityActivityStore {
       direction.latestChange = Math.max(direction.latestChange, row.cursor)
       directions.set(row.checkpointId, direction)
       const tool = row.verified ? row.tools.join(', ') : ''
-      const key = JSON.stringify([row.checkpointId, tool, row.verified, row.shell])
+      const program = requestedProgram(row)
+      const key = JSON.stringify([row.checkpointId, tool, row.verified, row.shell, program])
       const group: SecurityToolUsage = groups.get(key) ?? { checkpointId: row.checkpointId, tool, verified: row.verified,
         ...(row.shell && { shell: row.shell }),
+        ...(program && { requestedProgram: program }),
         total: 0, running: 0, completed: 0, failed: 0, cancelled: 0, unknown: 0, incomplete: 0 }
       group.total++; group[row.status]++
       if (row.incomplete) group.incomplete++

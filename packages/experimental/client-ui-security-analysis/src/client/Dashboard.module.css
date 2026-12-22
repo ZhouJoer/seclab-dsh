@@ -157,7 +157,8 @@
 .toolCard { border: 0.5px solid var(--dsw-alias-border-l2); border-radius: 9px; padding: 10px; background: var(--dsw-alias-bg-module-platform); }
 .toolName { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .toolName strong { font-size: 12px; }
-.toolCount { font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.toolCount { flex: none; white-space: nowrap; font-size: 17px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.toolShell { margin-bottom: 4px; color: var(--dsw-alias-label-secondary); }
 .toolStates { display: flex; flex-wrap: wrap; gap: 4px; }
 .toolStates span { display: inline-flex; gap: 4px; border-radius: 4px; padding: 2px 5px; font-size: 10px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-secondary); }
 .toolStates [data-state="failed"] { color: var(--dsw-alias-state-error-primary); }

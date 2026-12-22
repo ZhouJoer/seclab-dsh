@@ -399,7 +399,7 @@
           },
           "summary": {
             "type": "string",
-            "description": "One short sentence: established result and uncertainty, at most 300 characters. Keep detailed traces in artifacts."
+            "description": "Separate direct observations from hypotheses in at most 300 characters. State which part of the objective remains unverified. Keep detailed traces in artifacts."
           },
           "next": {
             "type": "string",
@@ -530,7 +530,7 @@
     },
     {
       "name": "security_complete",
-      "description": "Submit a verified task outcome without generating a report. For a checklist, every results entry must include its exact requirement key. Set evidenceIds and toolCallIds to [] to reuse that item’s verified sources. The Host supplies revision and operation identity. A single objective needs no prior checkpoint. The user generates the report manually from Reports, or explicitly asks for security_command report. This declares the objective achieved; use security_checkpoint for unfinished work.",
+      "description": "Submit a fully verified task outcome without generating a report. A successful command, saved checkpoint or assertion that assumes the candidate does not establish correctness. If any required part remains unexplained, save progress with security_checkpoint. For a checklist, include the exact requirement key in every result and set evidenceIds and toolCallIds to [] to reuse accepted sources. The Host supplies revision and operation identity. A single objective needs no prior checkpoint. Reports are generated only on user request.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -562,7 +562,7 @@
                 },
                 "result": {
                   "type": "string",
-                  "description": "Exact result and verification, at most 3000 characters."
+                  "description": "Give the exact result, the expected scope and a check that could reject a wrong or partial answer. For indexed outputs account for every required position in order. At most 3000 characters."
                 },
                 "toolCallIds": {
                   "type": "array",
@@ -1621,7 +1621,7 @@
             },
             "summary": {
               "type": "string",
-              "description": "One short sentence: established result and uncertainty, at most 300 characters. Keep detailed traces in artifacts."
+              "description": "Separate direct observations from hypotheses in at most 300 characters. State which part of the objective remains unverified. Keep detailed traces in artifacts."
             },
             "next": {
               "type": "string",
@@ -1752,7 +1752,7 @@
       },
       {
         "name": "security_complete",
-        "description": "Submit a verified task outcome without generating a report. For a checklist, every results entry must include its exact requirement key. Set evidenceIds and toolCallIds to [] to reuse that item’s verified sources. The Host supplies revision and operation identity. A single objective needs no prior checkpoint. The user generates the report manually from Reports, or explicitly asks for security_command report. This declares the objective achieved; use security_checkpoint for unfinished work.",
+        "description": "Submit a fully verified task outcome without generating a report. A successful command, saved checkpoint or assertion that assumes the candidate does not establish correctness. If any required part remains unexplained, save progress with security_checkpoint. For a checklist, include the exact requirement key in every result and set evidenceIds and toolCallIds to [] to reuse accepted sources. The Host supplies revision and operation identity. A single objective needs no prior checkpoint. Reports are generated only on user request.",
         "parameters": {
           "type": "object",
           "properties": {
@@ -1784,7 +1784,7 @@
                   },
                   "result": {
                     "type": "string",
-                    "description": "Exact result and verification, at most 3000 characters."
+                    "description": "Give the exact result, the expected scope and a check that could reject a wrong or partial answer. For indexed outputs account for every required position in order. At most 3000 characters."
                   },
                   "toolCallIds": {
                     "type": "array",

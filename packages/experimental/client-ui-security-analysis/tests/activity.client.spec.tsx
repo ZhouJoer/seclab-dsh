@@ -2,9 +2,10 @@
 /** Real-time research briefs stay concise and isolate subscription generations. @module */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
+import { brandString } from '@deepseek-ai/dsh-brand'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import { en as common } from '@deepseek-ai/dsh-client-locale/src/locales/en.ts'
-import type { SecurityActivityFrame, WorkbenchView } from '@deepseek-ai/dsh-experimental-security-analysis/client'
+import type { SecurityActivity, SecurityActivityFrame, SecurityActivityPage, WorkbenchView } from '@deepseek-ai/dsh-experimental-security-analysis/client'
 import { recordSchema } from '@deepseek-ai/dsh-experimental-security-analysis/src/workbench/model.ts'
 import { ActivityPanel, ActivityTimeline } from '../src/client/ActivityPanel.tsx'
 import { en } from '../src/client/locales.ts'
@@ -135,9 +136,11 @@ it('shows linked assignments once and keeps legacy check milestones visible with
   expect(screen.queryByText(en.activityNoConclusion)).toBeNull()
   expect(screen.queryByRole('list', { name: en.requiredProgress })).toBeNull()
   panel.rerender(timeline({ revision: 3, records: [recordSchema.parse({ kind: 'engagement', value: { ...task,
-    completion: { status: 'saved', updatedAt: 1, detail: '', verdict: 'The totals agree', limitations: '',
+    completion: { status: 'saved', updatedAt: 1, detail: '', verdict: 'The totals agree', limitations: 'Sample rows only',
       results: [{ title: 'Total', result: 'Two', evidenceIds: ['row-count'] }] } } })] }))
   expect(screen.getByText(/The totals agree/)).toBeTruthy()
+  fireEvent.click(screen.getByText(en.activityVerificationScope))
+  expect(screen.getByText('Sample rows only').closest('details')?.open).toBe(true)
   expect(screen.queryByText(en.activityNoConclusion)).toBeNull()
 })
 
@@ -336,6 +339,37 @@ it('keeps failures of unattributed calls off the confirmed tool card', async () 
   expect(bash.textContent).not.toContain(en.activityTruncated)
   expect(screen.getByText(en.activityBudgetReached).parentElement?.textContent).toContain('101 / 100 · Excludes cache reads')
   expect(screen.getByText('Calls · 7')).toBeTruthy()
+})
+
+it('shows requested programs with their shell and keeps the same label in call details', async () => {
+  const view: WorkbenchView = { revision: 1, records: [checkpoint('first', 'recon', 'Counts')] }
+  const shell = { checkpointId: 'first', tool: '', verified: false, shell: 'pwsh' as const, total: 1,
+    running: 0, completed: 1, failed: 0, cancelled: 0, unknown: 0, incomplete: 0 }
+  const details = async (): Promise<SecurityActivityPage> => ({ through: 46, next: null, items: [{
+    id: brandString<SecurityActivity['id']>('job'), projectId: 'project', sessionId: 'session', callId: 'call', checkpointId: 'first',
+    shell: 'pwsh', requestedProgram: 'node', verified: false, tools: ['script'], parameters: 'node report.js',
+    detail: '', status: 'cancelled', incomplete: true, evidenceIds: [], startedAt: 1, startCursor: 1, cursor: 2,
+  }] })
+  render(<ActivityTimeline project="project" view={view} openChild={vi.fn()} activityDetails={details}
+    skillUsage={vi.fn()} t={makeTranslate(en, common)} activity={{ connected: true, briefs: [], error: '', retry: vi.fn(),
+      calls: [{ checkpointId: 'first', total: 46, latestStart: 46, latestChange: 46 }],
+      usage: [
+        { ...shell, requestedProgram: 'node', total: 35, completed: 31, failed: 3, cancelled: 1, incomplete: 1 },
+        { ...shell, requestedProgram: 'python', total: 6, failed: 5 }, shell,
+        { ...shell, shell: undefined, tool: 'reader', verified: true, total: 3, completed: 3 },
+        { ...shell, shell: undefined, tool: 'writer', verified: true, completed: 0, failed: 1, incomplete: 1 },
+      ] }} />)
+  expect(screen.getByText('Calls · 46')).toBeTruthy()
+  const node = screen.getByRole('group', { name: 'Node.js · PowerShell ×35' })
+  expect(node.textContent).toContain('Completed 31')
+  expect(node.textContent).toContain(en.activityCancelled + ' 1')
+  expect(within(node).getByText('Node.js')).toBeTruthy()
+  expect(within(node).getByText('PowerShell')).toBeTruthy()
+  expect(screen.getAllByText(en.activityShellHint)).toHaveLength(1)
+  expect(screen.getByRole('group', { name: 'Python · PowerShell ×6' }).textContent).toContain('Failed 5')
+  expect(screen.getByRole('group', { name: 'PowerShell ×1' })).toBeTruthy()
+  fireEvent.click(screen.getByText(en.activityDetails))
+  expect(await screen.findByText('Node.js · PowerShell · ' + en.activityCancelled)).toBeTruthy()
 })
 
 it('aborts an old project stream and ignores its late frames', async () => {

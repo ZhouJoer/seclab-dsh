@@ -16,6 +16,8 @@ function sourceNotice({ current, linked, checklist, inventoryOnly }: Investigati
   }
 }
 
+const reviewEvidence = 'Use existing results first. If a result contradicts a premise, withdraw the claim and its dependent conclusions before continuing. Check coverage and compare an independent explanation. Name the observation that would distinguish them.'
+
 function reviewHint(current: InvestigationProgress, comparison: boolean, stalled: boolean) {
   if (comparison) return 'A recorded comparison cites an additional source. Apply its result to the judgments that depend on it.'
   if (!stalled) return ''
@@ -24,8 +26,7 @@ function reviewHint(current: InvestigationProgress, comparison: boolean, stalled
     !checkpoint.evidenceIds.length)
     return 'This item has no cited evidence. In the next security_progress update, cite existing evidenceIds or a committed toolCallIds entry. Rewording the summary does not advance the item. If blocked, explain what is missing and continue only with independent work.'
   if (current.checklist) return 'Review the last result against its criterion. If verified, use security_progress now. If it only repeats an observation, identify an alternative explanation and what would distinguish it, or mark the item blocked and switch.'
-  return 'Use existing results first. If a result contradicts a premise, withdraw the claim and its dependent conclusions before continuing. Check coverage and compare an independent explanation. Name the observation that would distinguish them.'
-    + (current.openCheckId ? ' Open criterion: ' + current.openCheckId + '.' : '')
+  return reviewEvidence + (current.openCheckId ? ' Open criterion: ' + current.openCheckId + '.' : '')
 }
 
 function recordNew(seen: Set<string>, items: Set<string>) {
@@ -99,10 +100,10 @@ export class ProjectReview {
   }
 
   /** Combine one batch's source and progress notices without repeating restored notes.
-   * @param batch Review interval, active job and notebook recovery state for the request.
+   * @param batch Review interval, repeated failures, active jobs and notebook recovery for this request.
    * @returns Ordered reminders to include in the ordinary model request.
    */
-  afterBatch(batch: { scheduled: boolean; busy: boolean; restoring: boolean }): string[] {
+  afterBatch(batch: { scheduled: boolean; busy: boolean; restoring: boolean; repeatedFailure?: boolean }): string[] {
     const { scheduled, busy, restoring } = batch
     if (!scheduled && !this.pending && !this.deferredHint) return []
     const view = this.controller.view(this.id)
@@ -118,10 +119,12 @@ export class ProjectReview {
       this.deferredHint = undefined
     }
     delete this.pending
-    if (source && !this.notices.has(source)) {
-      this.notices.add(source)
-      notices.push(source)
+    const firstNotice = (text: string) => {
+      if (this.notices.has(text)) return
+      this.notices.add(text)
+      notices.push(text)
     }
+    if (source) firstNotice(source)
     if (!pendingObjective) this.deferredHint = undefined
     if (!scheduled && this.deferredHint && !notices.length && !busy && !restoring) {
       notices.push(this.deferredHint)
@@ -132,9 +135,12 @@ export class ProjectReview {
       const initial = !this.reviewed
       const comparison = recordNew(this.compared, current.compared)
       const advanced = recordNew(this.recorded, current.recorded)
-      const idleStalled = !initial && !busy && !restoring && pendingObjective && !advanced && !comparison
+      const idle = !initial && !busy && !restoring && !advanced && !comparison
+      const idleStalled = idle && pendingObjective
       if (!pendingObjective || advanced || comparison) this.stalled = 0
       else if (idleStalled) this.stalled++
+      if (idle && batch.repeatedFailure && !current.current && !current.checklist && !current.openCheckId && !current.savedOutcome)
+        firstNotice(reviewEvidence)
       const hint = reviewHint(current, !initial && comparison, idleStalled)
       if (hint && hint !== this.lastHint) {
         if (!notices.length) {

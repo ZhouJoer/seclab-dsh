@@ -738,7 +738,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
           singleObjective: { type: 'boolean', description: 'Set true once for a single deliverable before continuing long research. For multiple deliverables register requirements instead.' },
           title: { type: 'string', required: true, description: 'Research direction, at most 100 characters.' },
           reason: { type: 'string', required: true, description: 'Why this direction is warranted, at most 300 characters.' },
-          summary: { type: 'string', required: true, description: 'One short sentence: established result and uncertainty, at most 300 characters. Keep detailed traces in artifacts.' },
+          summary: { type: 'string', required: true, description: 'Separate direct observations from hypotheses in at most 300 characters. State which part of the objective remains unverified. Keep detailed traces in artifacts.' },
           next: { type: 'string', required: true, description: 'Next distinguishing experiment or blocker, at most 300 characters.' },
           correction: { description: 'When evidence changes a saved interpretation, identify it here. Give the conflict in reason and the revised interpretation or uncertainty in summary. Use the checkpointUpdatedAt from its receipt or handoff.',
             oneOf: [
@@ -795,7 +795,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
     ctx.tools.register(
       defineTool({
         name: 'security_complete',
-        description: 'Submit a verified task outcome without generating a report. For a checklist, every results entry must include its exact requirement key. Set evidenceIds and toolCallIds to [] to reuse that item’s verified sources. The Host supplies revision and operation identity. A single objective needs no prior checkpoint. The user generates the report manually from Reports, or explicitly asks for security_command report. This declares the objective achieved; use security_checkpoint for unfinished work.',
+        description: 'Submit a fully verified task outcome without generating a report. A successful command, saved checkpoint or assertion that assumes the candidate does not establish correctness. If any required part remains unexplained, save progress with security_checkpoint. For a checklist, include the exact requirement key in every result and set evidenceIds and toolCallIds to [] to reuse accepted sources. The Host supplies revision and operation identity. A single objective needs no prior checkpoint. Reports are generated only on user request.',
         parameters: {
           verdict: { type: 'string', description: 'One or two plain sentences answering the objective: the vulnerability and its impact, or that none was found. Leads the report; no process narration or stacked hedges.' },
           summary: { type: 'string', required: true, description: 'Verified outcome and its scope, at most 4000 characters.' },
@@ -803,7 +803,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
           results: { type: 'array', required: true, items: { type: 'object', properties: {
             requirement: { type: 'string', description: 'Required for every checklist result. Use each required key exactly once.' },
             title: { type: 'string', required: true, description: 'Result title, at most 160 characters.' },
-            result: { type: 'string', required: true, description: 'Exact result and verification, at most 3000 characters.' },
+            result: { type: 'string', required: true, description: 'Give the exact result, the expected scope and a check that could reject a wrong or partial answer. For indexed outputs account for every required position in order. At most 3000 characters.' },
             toolCallIds: { type: 'array', required: true, items: { type: 'string' }, description: 'Use [] for an accepted checklist item. Otherwise cite the successful verification calls for this result.' },
             evidenceIds: { type: 'array', required: true, items: { type: 'string' }, description: 'Use [] for accepted item evidence or when citing tool calls. Supply specific saved IDs only to narrow the selection.' },
           }, additionalProperties: false } },

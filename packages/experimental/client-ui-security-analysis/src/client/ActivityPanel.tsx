@@ -33,18 +33,31 @@ type TimelineProps = Pick<ActivityActions, 'skillUsage' | 'openChild' | 'activit
   openPlans?: () => void
 }
 
+const programLabels = { node: 'activityNode', python: 'activityPython', wsl: 'activityWsl' } as const
+
 function interpreterLabel(shell: SecurityToolUsage['shell'], t: TimelineProps['t']) {
-  return t(shell === 'pwsh' ? 'activityPowerShell' : shell === 'bash' ? 'activityBash' : 'activityUnattributed')
+  if (!shell) return t('activityUnattributed')
+  return t(shell === 'pwsh' ? 'activityPowerShell' : 'activityBash')
+}
+
+function shellLabel(item: Pick<SecurityActivityPage['items'][number], 'shell' | 'requestedProgram'>, t: TimelineProps['t']) {
+  const shell = interpreterLabel(item.shell, t)
+  if (!item.requestedProgram) return shell
+  return t(programLabels[item.requestedProgram]) + ' · ' + shell
 }
 
 function ToolCard({ item, t }: { item: SecurityToolUsage; t: TimelineProps['t'] }) {
-  const label = item.verified ? item.tool : interpreterLabel(item.shell, t)
+  const label = item.verified ? item.tool : shellLabel(item, t)
+  const program = item.requestedProgram && t(programLabels[item.requestedProgram])
   const { requestErrors = 0, truncated = 0, withStderr = 0 } = item
   const failed = item.failed - requestErrors
   const unverified = item.incomplete - requestErrors - truncated
   return <div className={css.toolCard} role="group" aria-label={`${label} ×${item.total}`}>
-    <div className={css.toolName}><strong>{label}</strong><span className={css.toolCount}>×{item.total}</span></div>
-    {!item.verified && <p className={css.muted}>{t(item.shell ? 'activityShellHint' : 'activityCandidates')}</p>}
+    <div className={css.toolName}>
+      <strong>{program ?? label}</strong><span className={css.toolCount}>×{item.total}</span>
+    </div>
+    {program && <div className={css.toolShell}>{interpreterLabel(item.shell, t)}</div>}
+    {!item.verified && !item.shell && <p className={css.muted}>{t('activityCandidates')}</p>}
     <div className={css.toolStates}>
       {item.running > 0 && <span data-state="running">{t('running')} <b>{item.running}</b></span>}
       {item.completed > 0 && <span data-state="completed">{t('completed')} <b>{item.completed}</b></span>}
@@ -142,8 +155,10 @@ export function ActivityTimeline(props: TimelineProps & { activity: ProjectActiv
       {criterion ? <p><span>{t('criterion')}</span> {criterion}</p>
         : direction.reason && <p><span className={css.briefLabel}>{t('activityReason')}</span> {direction.reason}</p>}
       {!direction.id && calls && requirements.length > 0 && <p className={css.muted}>{t('activityUnlinkedHint')}</p>}
+      {tools.some(item => item.shell) && <p className={css.muted}>{t('activityShellHint')}</p>}
       {tools.length > 0 && <div className={css.toolGrid} aria-label={t('activityTools')}>
-        {tools.map(item => <ToolCard item={item} key={JSON.stringify([item.tool, item.shell, item.verified])} t={t} />)}
+        {tools.map(item => <ToolCard key={JSON.stringify([item.tool, item.shell, item.requestedProgram, item.verified])}
+          item={item} t={t} />)}
       </div>}
       {(direction.findings.length > 0 || summary) && <div className={css.brief}>
         <span className={css.briefLabel}>{t(hasJudgments ? 'judgmentStage' : 'activityConclusion')}</span>
@@ -183,6 +198,10 @@ export function ActivityTimeline(props: TimelineProps & { activity: ProjectActiv
       {task.objective && <p><span>{t('objective')}</span> {task.objective}</p>}
       {outcome && !requirements.length && <p><span>{t('graphOutcome')}</span>
         {' '}{outcome.verdict ?? outcome.summary ?? outcome.results.map(result => result.title).join(', ')}</p>}
+      {outcome?.limitations && <details>
+        <summary>{t('activityVerificationScope')}</summary>
+        <p>{outcome.limitations}</p>
+      </details>}
       {!!requirements.length && <details open>
         <summary>{t('requiredProgress')} {mandatory.filter(row => row.state === 'passed').length} / {mandatory.length}</summary>
         <ol className={css.deliverables} aria-label={t('requiredProgress')}>
@@ -267,7 +286,7 @@ function DirectionDetails(props: TimelineProps & { id: string; evidenceIds: read
     {page && props.latestChange > page.through && <p role="status">{t('activityStale')}</p>}
     <button disabled={loading} onClick={() => void read()}>{t('activityRefresh')}</button>
     {page?.items.map(item => <article className={css.record} key={item.id}>
-      <strong>{item.verified ? item.tools.join(', ') : interpreterLabel(item.shell, t)} · {t(item.outputIssue === 'request-error'
+      <strong>{item.verified ? item.tools.join(', ') : shellLabel(item, t)} · {t(item.outputIssue === 'request-error'
         ? 'activityRequestError' : item.status === 'cancelled' ? 'activityCancelled' : item.status === 'unknown' ? 'activityUnknown' : item.status)}</strong>
       {!item.verified && item.tools.some(name => name !== 'script') &&
         <p className={css.muted}>{t('activityMentions')} · {item.tools.join(', ')}</p>}

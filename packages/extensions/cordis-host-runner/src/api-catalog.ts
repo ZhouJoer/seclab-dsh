@@ -13103,7 +13103,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SecurityActivityPage',
-    declaration: 'export interface SecurityActivityPage {\n    items: (SecurityActivity & {\n        requestEnvironmentId?: string;\n    })[];\n    next: number | null;\n    through: number;\n}',
+    declaration: 'export interface SecurityActivityPage {\n    items: (SecurityActivity & {\n        requestEnvironmentId?: string;\n        requestedProgram?: SecurityToolUsage[\'requestedProgram\'];\n    })[];\n    next: number | null;\n    through: number;\n}',
   },
   {
     name: 'SecurityActivityStore',
@@ -13159,7 +13159,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SecurityToolUsage',
-    declaration: 'export interface SecurityToolUsage {\n    checkpointId: string;\n    tool: string;\n    shell?: SecurityActivity[\'shell\'];\n    verified: boolean;\n    total: number;\n    running: number;\n    completed: number;\n    failed: number;\n    cancelled: number;\n    unknown: number;\n    incomplete: number;\n    requestErrors?: number;\n    truncated?: number;\n    withStderr?: number;\n}',
+    declaration: 'export interface SecurityToolUsage {\n    checkpointId: string;\n    tool: string;\n    shell?: SecurityActivity[\'shell\'];\n    requestedProgram?: \'node\' | \'python\' | \'wsl\';\n    verified: boolean;\n    total: number;\n    running: number;\n    completed: number;\n    failed: number;\n    cancelled: number;\n    unknown: number;\n    incomplete: number;\n    requestErrors?: number;\n    truncated?: number;\n    withStderr?: number;\n}',
   },
   {
     name: 'SegmentRequest',

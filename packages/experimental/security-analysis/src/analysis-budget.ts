@@ -401,7 +401,8 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig,
       if (project) {
         const busy = ctx.jobs.list(agent.id).some(job => job.owner === agent.id
           && (job.status === 'running' || job.status === 'stopping'))
-        notices.push(...project.afterBatch({ scheduled, busy, restoring }))
+        notices.push(...project.afterBatch({ scheduled, busy, restoring,
+          repeatedFailure: review.failedBatches >= config.analysisReviewFailures }))
       }
       if (scheduled) review.stepsSinceReview = 0
       if (!notices.length) return decision

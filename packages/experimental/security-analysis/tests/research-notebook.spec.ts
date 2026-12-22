@@ -355,6 +355,20 @@ it('keeps pending review ahead of delivery when the affected result falls outsid
   expect(text).not.toContain('earlier')
 })
 
+it('reminds once about repeated failures before a checkpoint without counting stalled reviews', () => {
+  const review = new ProjectReview(brandString<EngagementId>('catalogue'), SessionId('reader'), {
+    view: () => ({ revision: 1, records: [project] }),
+  })
+  const batch = { scheduled: true, busy: false, restoring: false, repeatedFailure: true }
+  expect(review.afterBatch(batch)).toEqual([])
+  expect(review.afterBatch({ ...batch, repeatedFailure: false })).toEqual([])
+  expect(review.afterBatch({ ...batch, busy: true })).toEqual([])
+  expect(review.afterBatch({ ...batch, restoring: true })).toEqual([])
+  expect(review.afterBatch(batch).join(' ')).toContain('contradicts a premise')
+  expect(review.afterBatch(batch)).toEqual([])
+  expect(review.stalledReviews).toBe(0)
+})
+
 it('counts scheduled idle reviews, delays a blocked hint and preserves the count through busy or restore batches', () => {
   const records = [project]
   const review = new ProjectReview(brandString<EngagementId>('catalogue'), SessionId('reader'), {

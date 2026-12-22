@@ -126,6 +126,45 @@ it('keeps interpreters and output diagnostics distinct after recovery without co
   expect(recovered.invocation('session', 'ran')?.tools).toEqual(['reader', 'writer'])
 })
 
+it('groups literal shell requests on read and keeps one outer status per call after recovery', async () => {
+  const { activity, reopen } = await harness()
+  const requests = [
+    ['pwsh', 'node report.js', 'node'],
+    ['pwsh', '& "C:\\Program Files\\nodejs\\node.exe" report.js', 'node'],
+    ['pwsh', ' $env:TMP="C:\\tmp"; $env:TEMP=$env:TMP; python -m example', 'python'],
+    ['pwsh', 'PY.EXE -3 check.py', 'python'],
+    ['pwsh', 'wsl.exe --list', 'wsl'],
+    ['bash', '/usr/bin/python3.12 report.py', 'python'],
+    ['bash', 'node report.js', 'node'],
+    ['pwsh', 'Write-Output "node report.js"', undefined],
+    ['pwsh', '"python" -eq $name', undefined],
+    ['pwsh', '$env:TMP=$(work); python report.py', undefined],
+    ['pwsh', '$f = "report.js"; node $f', undefined],
+    ['pwsh', 'node-helper.exe report.js', undefined],
+    ['bash', 'echo hello && python check.py', undefined],
+  ] as const
+  for (const [shell, parameters] of requests) {
+    const call = await activity.start({ ...invocation(shell + parameters), verified: false, tools: ['reader', 'writer'], shell, parameters })
+    await activity.finish(call.id, { status: parameters.startsWith('&') ? 'failed' : 'completed', incomplete: false, detail: '' })
+  }
+  const recovered = await reopen()
+  const rows = recovered.usage('project')
+  expect(rows.reduce((total, row) => total + row.total, 0)).toBe(requests.length)
+  expect(rows.every(row => !row.verified && !row.tool)).toBe(true)
+  expect(rows).toMatchObject([
+    { shell: 'pwsh', requestedProgram: 'node', total: 2, completed: 1, failed: 1 },
+    { shell: 'pwsh', requestedProgram: 'python', total: 2 },
+    { shell: 'pwsh', requestedProgram: 'wsl', total: 1 },
+    { shell: 'bash', requestedProgram: 'python', total: 1 },
+    { shell: 'bash', requestedProgram: 'node', total: 1 },
+    { shell: 'pwsh', total: 5 },
+    { shell: 'bash', total: 1 },
+  ])
+  const { items } = recovered.page('project', 'recon', 0, requests.length)
+  expect(items.map(row => row.requestedProgram)).toEqual(requests.map(row => row[2]).reverse())
+  expect(items.every(row => row.tools.join() === 'reader,writer')).toBe(true)
+})
+
 it('keeps failed mentions out of confirmed tool totals across assignments and reloads', async () => {
   const { activity, reopen } = await harness()
   const mention = await activity.start({ ...invocation('mention'), tools: ['reader', 'writer', 'exporter'], verified: false })
