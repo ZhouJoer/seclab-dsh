@@ -1,0 +1,25 @@
+# Bilingual-pair consistency record for 2026-12-23-security-analysis-mining-v2-boundaries.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/proposed/architecture/2026-12-23-security-analysis-mining-v2-boundaries.md
+/agent-note-security-analysis-and-mining-v2-keep-separate-ownership-and-extension-contracts:
+  en: 7b9c17654a9945a5
+  zh: da79579d9ad5b6d6
+/agent-note-security-analysis-and-mining-v2-keep-separate-ownership-and-extension-contracts/problem:
+  en: 472630f74c03ca81
+  zh: d8e77b0c506509f9
+/agent-note-security-analysis-and-mining-v2-keep-separate-ownership-and-extension-contracts/proposal:
+  en: 6fb893f216909019
+  zh: 2048bddd98715c18
+/agent-note-security-analysis-and-mining-v2-keep-separate-ownership-and-extension-contracts/proposal/scope-boundary:
+  en: a7dc96f40da2da8c
+  zh: 6fb48673ac651800
+/agent-note-security-analysis-and-mining-v2-keep-separate-ownership-and-extension-contracts/alternatives-considered:
+  en: 6ff2d73c9cbc3124
+  zh: e363d5bdbff40ee4
+/agent-note-security-analysis-and-mining-v2-keep-separate-ownership-and-extension-contracts/acceptance-criteria:
+  en: 403802bafe5315b7
+  zh: 967e180a1599a659
+/agent-note-security-analysis-and-mining-v2-keep-separate-ownership-and-extension-contracts/risks:
+  en: 34a8a4ed4d50457c
+  zh: e1093db375750f90
