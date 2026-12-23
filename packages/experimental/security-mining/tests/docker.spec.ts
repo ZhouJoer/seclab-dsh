@@ -168,6 +168,8 @@ async function dockerHarness(overrides: Partial<Config>): Promise<DockerHarness>
     clangReportedSourceRoot: '',
     processOutputBytes: 1_000_000,
     processGraceMs: 2_000,
+    validationInputBytes: 262_144,
+    reviewConcurrency: 4,
     ...overrides,
   }
   const fiber = ctx.plugin(SecurityMining, config)

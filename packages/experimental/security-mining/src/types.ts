@@ -57,6 +57,17 @@ export interface MiningSnapshot {
   readonly createdAt: number
 }
 
+/** Snapshot metadata supplied to review workers without the durable storage path. */
+export interface MiningReviewSnapshot {
+  readonly id: MiningSnapshotId
+  readonly source: MiningSource
+  readonly files: readonly MiningSnapshotFile[]
+  readonly coverageGaps: readonly MiningCoverageGap[]
+  readonly totalBytes: number
+  readonly git?: MiningSnapshotGitState
+  readonly createdAt: number
+}
+
 /** Request to copy one declared source into immutable snapshot storage. */
 export interface CaptureMiningSnapshotRequest {
   readonly source: MiningSource
@@ -83,6 +94,12 @@ export type MiningAnalyzerId = Branded<'MiningAnalyzerId'>
 
 /** Opaque identity of one durable analyzer execution. */
 export type MiningAnalyzerRunId = Branded<'MiningAnalyzerRunId'>
+
+/** Opaque identity of one registered dynamic validator. */
+export type MiningDynamicValidatorId = Branded<'MiningDynamicValidatorId'>
+
+/** Opaque identity of one registered machine-review worker. */
+export type MiningReviewWorkerId = Branded<'MiningReviewWorkerId'>
 
 /** Source languages a mining analyzer can inspect. */
 export type MiningAnalyzerLanguage = 'c' | 'cpp'
@@ -181,6 +198,116 @@ export interface MiningStaticEvidence {
 /** Evidence sufficient for a candidate to enter independent review. */
 export type MiningFindingEvidence = MiningDynamicEvidence | MiningStaticEvidence
 
+/** Security hypothesis supplied to one registered dynamic validator. */
+export interface MiningDynamicValidationSubject {
+  readonly findingKind: MiningFindingKind
+  readonly hypothesis: string
+  readonly locations: readonly MiningSourceLocation[]
+}
+
+/** One direct command executed in a verified disposable source copy. */
+export interface MiningDynamicValidationCommand {
+  /** Executable name or absolute path resolved in the subprocess execution world. */
+  readonly command: string
+  /** Arguments passed directly after the executable without shell interpretation. */
+  readonly arguments: readonly string[]
+  /** Deadline for this command in milliseconds. */
+  readonly timeoutMs: number
+  /** Complete standard input; omission connects the command to a null input stream. */
+  readonly input?: string
+}
+
+/** Complete bounded process facts returned to a dynamic validator. */
+export interface MiningDynamicValidationCommandResult {
+  readonly exitCode: number | null
+  readonly signal: string | null
+  readonly timedOut: boolean
+  readonly stdout: string
+  readonly stderr: string
+}
+
+/** Core-owned resources available to one dynamic validator invocation. */
+export interface MiningDynamicValidatorContext {
+  readonly runId: MiningMachineRunId
+  readonly snapshotId: MiningSnapshotId
+  readonly files: readonly MiningSnapshotFile[]
+  readonly directory: string
+  readonly subject: MiningDynamicValidationSubject
+  readonly signal: AbortSignal
+  /**
+   * Execute one direct bounded command in the verified disposable source copy.
+   * @param command - Executable, arguments, deadline and optional complete standard input.
+   * @returns independent exit, signal, timeout and retained stream facts.
+   */
+  execute(command: MiningDynamicValidationCommand): Promise<MiningDynamicValidationCommandResult>
+}
+
+/** Dynamic validator result before the runtime stamps the evidence producer identity. */
+export type MiningDynamicValidatorOutput =
+  | {
+    readonly kind: 'confirmed'
+    readonly environment: string
+    readonly reproduction: readonly [string, ...string[]]
+    readonly observedImpact: string
+    readonly artifactRefs: readonly [string, ...string[]]
+  }
+  | {
+    readonly kind: 'not-confirmed'
+    readonly environment: string
+    readonly reproduction: readonly string[]
+    readonly reason: string
+    readonly artifactRefs: readonly string[]
+  }
+
+/** Reversible implementation registered for one dynamic validation identity. */
+export interface MiningDynamicValidatorAdapter {
+  readonly id: MiningDynamicValidatorId
+  readonly title: string
+  readonly findingKinds: readonly MiningFindingKind[]
+  /**
+   * Test one hypothesis in the core-owned verified disposable copy.
+   * The implementation must stop its work when `context.signal` aborts and settle before returning.
+   * @param context - Snapshot copy, hypothesis, cancellation and bounded process runtime.
+   * @returns confirmed evidence fields or an explicit non-confirmation.
+   */
+  validate(context: MiningDynamicValidatorContext): Promise<MiningDynamicValidatorOutput>
+}
+
+/** Public catalog entry for a registered dynamic validator. */
+export interface MiningDynamicValidatorDescriptor {
+  readonly id: MiningDynamicValidatorId
+  readonly title: string
+  readonly findingKinds: readonly MiningFindingKind[]
+}
+
+/** Input for one operation-scoped dynamic validation run. */
+export interface RunMiningDynamicValidationRequest {
+  readonly snapshotId: MiningSnapshotId
+  readonly validatorId: MiningDynamicValidatorId
+  readonly subject: MiningDynamicValidationSubject
+  readonly signal?: AbortSignal
+}
+
+/** Dynamic validation outcome returned after the verified source copy has been removed. */
+export type MiningDynamicValidationResult =
+  | {
+    readonly kind: 'confirmed'
+    readonly runId: MiningMachineRunId
+    readonly validatorId: MiningDynamicValidatorId
+    readonly snapshotId: MiningSnapshotId
+    readonly evidence: MiningDynamicEvidence
+  }
+  | {
+    readonly kind: 'not-confirmed'
+    readonly runId: MiningMachineRunId
+    readonly validatorId: MiningDynamicValidatorId
+    readonly snapshotId: MiningSnapshotId
+    readonly environment: string
+    readonly reproduction: readonly string[]
+    readonly reason: string
+    readonly artifactRefs: readonly string[]
+  }
+
 /** Machine and human decisions retained with a finding. */
 export type MiningFindingDisposition =
   | { readonly kind: 'awaiting-machine-review' }
@@ -234,6 +361,82 @@ export interface ReviewMiningFindingRequest {
   readonly reviewerRunId: MiningMachineRunId
   readonly decision: 'accept' | 'reject'
   readonly rationale: string
+}
+
+/** Machine-review decision returned by one registered review worker. */
+export interface MiningReviewWorkerDecision {
+  readonly decision: 'accept' | 'reject'
+  readonly rationale: string
+}
+
+/** Immutable project, snapshot and finding supplied to one machine-review worker. */
+export interface MiningReviewWorkerContext {
+  readonly reviewerRunId: MiningMachineRunId
+  readonly project: MiningProject
+  readonly snapshot: MiningReviewSnapshot
+  readonly finding: MiningFinding
+  readonly signal: AbortSignal
+}
+
+/** Reversible implementation registered for one machine-review worker identity. */
+export interface MiningReviewWorkerAdapter {
+  readonly id: MiningReviewWorkerId
+  readonly title: string
+  /**
+   * Review one evidence-complete finding independently of its producer.
+   * The implementation must stop its work when `context.signal` aborts and settle before returning.
+   * @param context - Fixed project, snapshot, finding, reviewer identity and cancellation.
+   * @returns the worker's accept or reject decision and rationale.
+   */
+  review(context: MiningReviewWorkerContext): Promise<MiningReviewWorkerDecision>
+}
+
+/** Public catalog entry for one registered machine-review worker. */
+export interface MiningReviewWorkerDescriptor {
+  readonly id: MiningReviewWorkerId
+  readonly title: string
+}
+
+/** Request to review pending findings with bounded service-wide concurrency. */
+export interface ReviewMiningFindingsRequest {
+  readonly projectId: MiningProjectId
+  readonly workerId: MiningReviewWorkerId
+  /** Exact ordered targets; omission selects every finding awaiting machine review when execution starts. */
+  readonly findingIds?: readonly MiningFindingId[]
+  readonly signal?: AbortSignal
+}
+
+/** Whether cancellation happened before or after one review worker started. */
+export type MiningReviewCancellation =
+  | { readonly kind: 'not-started' }
+  | { readonly kind: 'started'; readonly reviewerRunId: MiningMachineRunId }
+
+/** Settled result of one finding in a bounded concurrent review batch. */
+export type MiningReviewTaskResult =
+  | {
+    readonly kind: 'reviewed'
+    readonly findingId: MiningFindingId
+    readonly reviewerRunId: MiningMachineRunId
+    readonly finding: MiningFinding
+  }
+  | {
+    readonly kind: 'failed'
+    readonly findingId: MiningFindingId
+    readonly reviewerRunId: MiningMachineRunId
+    readonly code: string
+    readonly message: string
+  }
+  | {
+    readonly kind: 'cancelled'
+    readonly findingId: MiningFindingId
+    readonly execution: MiningReviewCancellation
+  }
+
+/** Stable input-order results from one bounded concurrent machine-review batch. */
+export interface MiningReviewBatchResult {
+  readonly projectId: MiningProjectId
+  readonly workerId: MiningReviewWorkerId
+  readonly results: readonly MiningReviewTaskResult[]
 }
 
 /** Authenticated human decision for one machine-accepted finding. */

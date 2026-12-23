@@ -90,6 +90,28 @@ proposeFinding(request: ProposeMiningFindingRequest): Promise<MiningFinding>
 reviewFinding(request: ReviewMiningFindingRequest): Promise<MiningFinding>
 
 /**
+ * Register one independent machine-review worker for the caller's activation.
+ * Callers place this method inside `ctx.effect()` so plugin disposal removes the contribution.
+ * @param adapter - Unique review implementation.
+ * @returns disposer removing exactly this worker.
+ */
+registerReviewWorker(adapter: MiningReviewWorkerAdapter): () => void
+
+/**
+ * List the currently registered machine-review workers.
+ * @returns stable detached descriptors sorted by worker identity.
+ */
+reviewWorkerCatalog(): MiningReviewWorkerDescriptor[]
+
+/**
+ * Review pending findings with the configured service-wide concurrency limit.
+ * Batches execute in request order; worker or commit failures settle only their own task.
+ * @param request - Project, worker, optional exact finding order and cancellation.
+ * @returns one input-order reviewed, failed or cancelled result per selected finding.
+ */
+reviewFindings(request: ReviewMiningFindingsRequest): Promise<MiningReviewBatchResult>
+
+/**
  * Record an authenticated human decision after machine acceptance.
  * @param request - Human reviewer identity, decision and rationale.
  * @returns the durable confirmed or rejected finding.
@@ -146,6 +168,28 @@ registerAnalyzer(adapter: MiningAnalyzerAdapter): () => void
 analyzers(): MiningAnalyzerDescriptor[]
 
 /**
+ * Register one dynamic validator for the caller's activation.
+ * Callers place this method inside `ctx.effect()` so plugin disposal removes the contribution.
+ * @param adapter - Unique validator using the shared verified-copy process runtime.
+ * @returns disposer removing exactly this validator.
+ */
+registerDynamicValidator(adapter: MiningDynamicValidatorAdapter): () => void
+
+/**
+ * List the currently registered dynamic validators.
+ * @returns stable detached descriptors sorted by validator identity.
+ */
+dynamicValidators(): MiningDynamicValidatorDescriptor[]
+
+/**
+ * Run one dynamic validator over a verified disposable snapshot copy.
+ * The returned confirmation is report-grade evidence only after the adapter settles and cleanup succeeds.
+ * @param request - Snapshot, validator, hypothesis and optional caller cancellation.
+ * @returns confirmed dynamic evidence or an explicit non-confirmation.
+ */
+runDynamicValidation(request: RunMiningDynamicValidationRequest): Promise<MiningDynamicValidationResult>
+
+/**
  * Run one analyzer with an idempotent durable terminal record.
  * Analyzer, timeout, parse and cleanup failures return a `failed` record; cancellation returns `cancelled`.
  * @param request - Operation key, immutable snapshot, analyzer identity and optional caller cancellation.
@@ -195,7 +239,7 @@ project(id: MiningProjectId): MiningProject | undefined
 projects(): MiningProject[]
 ```
 
-Types: [CaptureMiningSnapshotRequest](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [CreateMiningProjectRequest](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [InspectCcppMemorySafetyRequest](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [InspectPythonCommandInjectionRequest](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningAnalyzerAdapter](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningAnalyzerDescriptor](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningAnalyzerRun](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningAnalyzerRunId](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningCcppMemorySafetyInspection](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningFinding](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningProject](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningProjectId](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningPythonCommandInjectionInspection](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningReport](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningSnapshot](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningSnapshotId](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [ProposeMiningFindingRequest](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [ReviewMiningFindingRequest](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [RunMiningAnalyzerRequest](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [SignoffMiningFindingRequest](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [TransitionMiningProjectRequest](../../packages/experimental/security-mining/README.zh.md#use-this-package)
+Types: [CaptureMiningSnapshotRequest](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [CreateMiningProjectRequest](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [InspectCcppMemorySafetyRequest](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [InspectPythonCommandInjectionRequest](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningAnalyzerAdapter](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningAnalyzerDescriptor](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningAnalyzerRun](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningAnalyzerRunId](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningCcppMemorySafetyInspection](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningDynamicValidationResult](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningDynamicValidatorAdapter](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningDynamicValidatorDescriptor](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningFinding](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningProject](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningProjectId](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningPythonCommandInjectionInspection](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningReport](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningReviewBatchResult](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningReviewWorkerAdapter](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningReviewWorkerDescriptor](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningSnapshot](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningSnapshotId](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [ProposeMiningFindingRequest](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [ReviewMiningFindingRequest](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [ReviewMiningFindingsRequest](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [RunMiningAnalyzerRequest](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [RunMiningDynamicValidationRequest](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [SignoffMiningFindingRequest](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [TransitionMiningProjectRequest](../../packages/experimental/security-mining/README.zh.md#use-this-package)
 
 Source: [`packages/experimental/security-mining/src/index.ts`](../../packages/experimental/security-mining/src/index.ts)
 

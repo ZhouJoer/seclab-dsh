@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
@@ -14,12 +14,17 @@ import SecurityMining, {
   MINING_CHECKS,
   type MiningAnalyzerAdapter,
   type MiningAnalyzerId,
+  type MiningDynamicValidatorAdapter,
+  type MiningDynamicValidatorId,
+  type MiningFinding,
   type MiningHumanReviewerId,
   type MiningMachineReviewId,
   type MiningMachineRunId,
   type MiningOperationId,
   type MiningProjectId,
   type MiningReportId,
+  type MiningReviewWorkerAdapter,
+  type MiningReviewWorkerId,
   type MiningSnapshotId,
 } from '../src/index.ts'
 import { analyzerArtifactSourceLocation } from '../src/analyzer-normalization.ts'
@@ -39,6 +44,8 @@ const reportId = (value: string): MiningReportId => brandString<MiningReportId>(
 const machineReviewId = (value: string): MiningMachineReviewId => brandString<MiningMachineReviewId>(value)
 const reviewerId = (value: string): MiningHumanReviewerId => brandString<MiningHumanReviewerId>(value)
 const machineRunId = (value: string): MiningMachineRunId => brandString<MiningMachineRunId>(value)
+const dynamicValidatorId = (value: string): MiningDynamicValidatorId => brandString<MiningDynamicValidatorId>(value)
+const reviewWorkerId = (value: string): MiningReviewWorkerId => brandString<MiningReviewWorkerId>(value)
 
 /** Mount the real service over an in-memory storage backend. */
 async function harness(
@@ -55,6 +62,8 @@ async function harness(
     clangArguments?: string[]
     clangMaxTranslationUnits?: number
     clangReportedSourceRoot?: string
+    validationInputBytes?: number
+    reviewConcurrency?: number
   } = {},
 ): Promise<{ ctx: Context; pool: MemoryMediaPool; snapshotRoot: string }> {
   const ctx = new Context()
@@ -95,6 +104,8 @@ async function harness(
     clangReportedSourceRoot: options.clangReportedSourceRoot ?? '/workspace',
     processOutputBytes: 100_000,
     processGraceMs: 1_000,
+    validationInputBytes: options.validationInputBytes ?? 100_000,
+    reviewConcurrency: options.reviewConcurrency ?? 4,
   })
   await fiber.await()
   return { ctx, pool, snapshotRoot }
@@ -717,6 +728,203 @@ describe('SecurityMining project journal', () => {
 
     await dispose()
     expect(ctx.securityMining.analyzers()).not.toContainEqual(expect.objectContaining({ id }))
+  })
+
+  it('runs registered dynamic validation in a verified disposable copy and returns proposal-ready evidence', async () => {
+    const { ctx, snapshotRoot } = await harness(new MemoryMediaPool(), { validationInputBytes: 32 })
+    const project = await validatingProject(ctx, 'dynamic-validator')
+    if (project.snapshotId === undefined) throw new Error('expected a bound validation snapshot')
+    const id = dynamicValidatorId('fixture-dynamic-validator')
+    const adapter: MiningDynamicValidatorAdapter = {
+      id,
+      title: 'Fixture dynamic validator',
+      findingKinds: ['command-injection'],
+      validate: async (context) => {
+        expect(await readFile(join(context.directory, 'audit.c'), 'utf8'))
+          .toBe('int audit_fixture(void) { return 0; }\n')
+        const process = await context.execute({
+          command: 'python',
+          arguments: ['-c', 'import sys; sys.stdout.write(sys.stdin.read().upper())'],
+          timeoutMs: 10_000,
+          input: 'confirmed',
+        })
+        expect(process).toMatchObject({ exitCode: 0, signal: null, timedOut: false, stdout: 'CONFIRMED' })
+        await writeFile(join(context.directory, 'validator-output.txt'), process.stdout)
+        return {
+          kind: 'confirmed',
+          environment: 'fixture subprocess world',
+          reproduction: ['run the isolated fixture'],
+          observedImpact: 'the fixture process accepted the crafted input',
+          artifactRefs: ['artifact://fixture/dynamic-validation'],
+        }
+      },
+    }
+    const dispose = ctx.effect(() => ctx.securityMining.registerDynamicValidator(adapter), 'fixture dynamic validator')
+
+    expect(ctx.securityMining.dynamicValidators()).toEqual([{
+      id,
+      title: 'Fixture dynamic validator',
+      findingKinds: ['command-injection'],
+    }])
+    const result = await ctx.securityMining.runDynamicValidation({
+      snapshotId: project.snapshotId,
+      validatorId: id,
+      subject: {
+        findingKind: 'command-injection',
+        hypothesis: 'A crafted value reaches a shell command.',
+        locations: [{ path: 'audit.c', line: 1 }],
+      },
+    })
+
+    expect(result).toMatchObject({
+      kind: 'confirmed',
+      validatorId: id,
+      snapshotId: project.snapshotId,
+      evidence: {
+        kind: 'dynamic-confirmation',
+        environment: 'fixture subprocess world',
+        reproduction: ['run the isolated fixture'],
+        artifactRefs: ['artifact://fixture/dynamic-validation'],
+      },
+    })
+    if (result.kind !== 'confirmed') throw new Error('expected confirmed dynamic validation')
+    expect(result.evidence.producerRunId).toBe(result.runId)
+    await expect(ctx.securityMining.proposeFinding({
+      operationId: operationId('dynamic-validator-finding'),
+      projectId: project.id,
+      kind: 'command-injection',
+      severity: 'critical',
+      title: 'Fixture command injection',
+      summary: 'The registered validator reproduced the hypothesized command flow.',
+      locations: [{ path: 'audit.c', line: 1 }],
+      evidence: result.evidence,
+    })).resolves.toMatchObject({ disposition: { kind: 'awaiting-machine-review' } })
+    expect((await readdir(snapshotRoot)).filter(name => name.startsWith('.analysis-'))).toEqual([])
+
+    await dispose()
+    expect(ctx.securityMining.dynamicValidators()).toEqual([])
+    await expect(ctx.securityMining.runDynamicValidation({
+      snapshotId: project.snapshotId,
+      validatorId: id,
+      subject: { findingKind: 'command-injection', hypothesis: 'retry', locations: [] },
+    })).rejects.toMatchObject({ name: 'MiningError', code: 'MINING_VALIDATOR_NOT_FOUND' })
+  })
+
+  it('bounds dynamic-validation standard input and removes the verified copy after refusal', async () => {
+    const { ctx, snapshotRoot } = await harness(new MemoryMediaPool(), { validationInputBytes: 4 })
+    const captured = await capturedSource(ctx, 'dynamic-input-limit')
+    const id = dynamicValidatorId('input-limit-validator')
+    const dispose = ctx.effect(() => ctx.securityMining.registerDynamicValidator({
+      id,
+      title: 'Input limit validator',
+      findingKinds: ['remote-denial-of-service'],
+      validate: async (context) => {
+        await context.execute({ command: 'python', arguments: ['-c', 'pass'], timeoutMs: 10_000, input: '12345' })
+        return {
+          kind: 'not-confirmed',
+          environment: 'fixture subprocess world',
+          reproduction: [],
+          reason: 'not reached',
+          artifactRefs: [],
+        }
+      },
+    }), 'input limit validator')
+
+    await expect(ctx.securityMining.runDynamicValidation({
+      snapshotId: captured.snapshot.id,
+      validatorId: id,
+      subject: { findingKind: 'remote-denial-of-service', hypothesis: 'large input', locations: [] },
+    })).rejects.toMatchObject({ name: 'MiningError', code: 'MINING_VALIDATION_INPUT_LIMIT' })
+    expect((await readdir(snapshotRoot)).filter(name => name.startsWith('.analysis-'))).toEqual([])
+    await dispose()
+  })
+
+  it('reviews findings concurrently within the configured limit and contains per-finding worker failures', async () => {
+    const { ctx } = await harness(new MemoryMediaPool(), { reviewConcurrency: 4 })
+    const project = await validatingProject(ctx, 'parallel-review')
+    const findings: MiningFinding[] = []
+    for (const index of [0, 1, 2, 3, 4, 5]) {
+      findings.push(await ctx.securityMining.proposeFinding({
+        operationId: operationId(`parallel-review-finding-${index}`),
+        projectId: project.id,
+        kind: 'out-of-bounds',
+        severity: 'high',
+        title: `Parallel finding ${index}`,
+        summary: `Fixture finding ${index} has reproducible evidence.`,
+        locations: [{ path: 'audit.c', line: index + 1 }],
+        evidence: {
+          kind: 'dynamic-confirmation',
+          producerRunId: machineRunId(`parallel-review-producer-${index}`),
+          environment: 'fixture',
+          reproduction: ['run fixture'],
+          observedImpact: 'fixture impact',
+          artifactRefs: [`artifact://parallel-review/${index}`],
+        },
+      }))
+    }
+    const id = reviewWorkerId('fixture-review-worker')
+    const fourStarted = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    let active = 0
+    let maximumActive = 0
+    let started = 0
+    const adapter: MiningReviewWorkerAdapter = {
+      id,
+      title: 'Fixture review worker',
+      review: async ({ finding, snapshot }) => {
+        expect(snapshot).not.toHaveProperty('directory')
+        active += 1
+        maximumActive = Math.max(maximumActive, active)
+        started += 1
+        if (started === 4) fourStarted.resolve(undefined)
+        await release.promise
+        active -= 1
+        if (finding.id === findings[1]?.id) throw new Error('fixture reviewer failed')
+        return { decision: 'accept', rationale: `independently reviewed ${finding.title}` }
+      },
+    }
+    const dispose = ctx.effect(() => ctx.securityMining.registerReviewWorker(adapter), 'fixture review worker')
+
+    expect(ctx.securityMining.reviewWorkerCatalog()).toEqual([{ id, title: 'Fixture review worker' }])
+    const pending = ctx.securityMining.reviewFindings({
+      projectId: project.id,
+      workerId: id,
+      findingIds: findings.map(finding => finding.id),
+    })
+    await fourStarted.promise
+    expect(maximumActive).toBe(4)
+    release.resolve(undefined)
+    const batch = await pending
+
+    expect(batch.results.map(result => result.kind)).toEqual([
+      'reviewed', 'failed', 'reviewed', 'reviewed', 'reviewed', 'reviewed',
+    ])
+    expect(batch.results[1]).toMatchObject({
+      kind: 'failed',
+      findingId: findings[1]?.id,
+      code: 'MINING_REVIEW_WORKER_FAILED',
+      message: 'fixture reviewer failed',
+    })
+    expect(maximumActive).toBe(4)
+    const dispositions = new Map(ctx.securityMining.findings(project.id)
+      .map(finding => [finding.id, finding.disposition.kind]))
+    expect(findings.map(finding => dispositions.get(finding.id)))
+      .toEqual([
+        'awaiting-human-signoff',
+        'awaiting-machine-review',
+        'awaiting-human-signoff',
+        'awaiting-human-signoff',
+        'awaiting-human-signoff',
+        'awaiting-human-signoff',
+      ])
+    for (const result of batch.results) {
+      if (result.kind !== 'reviewed') continue
+      const source = findings.find(finding => finding.id === result.findingId)
+      expect(result.reviewerRunId).not.toBe(source?.evidence.producerRunId)
+    }
+
+    await dispose()
+    expect(ctx.securityMining.reviewWorkerCatalog()).toEqual([])
   })
 
   it('records GCC C-only SARIF leads and coverage failures as one durable run', async () => {

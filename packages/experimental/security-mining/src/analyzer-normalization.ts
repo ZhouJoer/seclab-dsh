@@ -2,7 +2,7 @@
 
 import { fileURLToPath } from 'node:url'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
-import { containsPath } from './analyzer.ts'
+import { containsPath } from './execution-runtime.ts'
 import type { ParsedSarifLocation } from './sarif.ts'
 import type {
   MiningAnalyzerCoverageDiagnostic, MiningAnalyzerLead, MiningSourceLocation,

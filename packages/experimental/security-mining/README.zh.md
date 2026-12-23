@@ -1,5 +1,5 @@
 ---
-description: "捕获不可变源码快照，并创建可从重启恢复、由证据准入的重大安全审查项目。"
+description: "捕获不可变源码快照，运行已注册的静态与动态验证，并使用有界并发机器复核 worker 协调由证据准入的安全审查。"
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-从本地目录或允许的 HTTPS Git revision 捕获有界、内容寻址的源码快照。在不执行项目代码的前提下检查 Python shell 命令流，并通过 Cppcheck、Clang Static Analyzer 与 GCC `-fanalyzer` 收集选定的 C/C++ 释放后使用和越界线索。持久保存分析器结果、覆盖缺口与审查状态，并且只接纳证据完整的重大问题。当固定快照的全量审查需要可从重启恢复的源码与审查记录，以及独立机器复核与人工签核时使用本包；工具安装与动态验证仍由部署方负责。
+从本地目录或允许的 HTTPS Git revision 捕获有界、内容寻址的源码快照。运行保守的静态检查器、已注册的动态验证器，以及有界并发的机器复核 worker，同时不放宽证据与人工签核规则。持久保存分析器结果、覆盖缺口、问题和复核决定；已确认的动态验证在作为问题证据提交后持久化。当固定快照的全量审查需要源码与复核记录从重启中恢复时，使用本包。运维人员仍负责工具安装、隔离执行提供方、验证器与复核器实现，以及人工身份认证。
 
 ## 目录
 
@@ -36,7 +36,7 @@ kind: "package-reference"
       - github.com
 ```
 
-该行等待 `ctx.storageDomain` 与 `ctx.subprocess`。挂载它的组合还必须配置 storage hub、键值后端、`@deepseek-ai/dsh-storage-domain` 和 subprocess provider。`snapshotRoot` 必填且必须为绝对路径。`allowedGitHosts` 默认为空，因此只有运维人员逐个列出允许的 HTTPS hostname 后才启用远程捕获。每个实际调用的 Python、Cppcheck、GCC 或 Clang 可执行文件都必须已经存在于 subprocess 执行环境中，否则对应 command 字段必须指定已安装的替代项；本包不会下载工具，也不会修改全局可执行程序搜索路径。原生安装通常只需设置 `cppcheckCommand` 或 `clangCommand`。容器启动器使用对应的 `*LauncherArguments`；当诊断给出容器内绝对路径时，把 `cppcheckReportedSourceRoot` 或 `clangReportedSourceRoot` 设置为 `/workspace` 之类的容器源码绝对路径。生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-security-mining)负责记录全部资源、Git 命令与分析器限制。
+该行等待 `ctx.storageDomain` 与 `ctx.subprocess`。挂载它的组合还必须配置 storage hub、键值后端、`@deepseek-ai/dsh-storage-domain` 和 subprocess provider。`snapshotRoot` 必填且必须为绝对路径。`allowedGitHosts` 默认为空，因此只有运维人员逐个列出允许的 HTTPS hostname 后才启用远程捕获。每个实际调用的 Python、Cppcheck、GCC、Clang 或动态验证器可执行文件都必须已经存在于 subprocess 执行环境中，否则其适配器必须指定已安装的替代项；本包不会下载工具，也不会修改全局可执行程序搜索路径。原生安装通常只需设置 `cppcheckCommand` 或 `clangCommand`。容器启动器使用对应的 `*LauncherArguments`；当诊断给出容器内绝对路径时，把 `cppcheckReportedSourceRoot` 或 `clangReportedSourceRoot` 设置为 `/workspace` 之类的容器源码绝对路径。生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-security-mining)负责记录全部资源、Git 命令、验证输入与复核并发限制。
 
 实验性安全 profile 为 `linux/amd64` 提供 GCC 容器启动配置。它把 Docker Official Image `docker.io/library/gcc` 固定到 OCI index digest `sha256:5c2f83335c97e233c80d2bc754bd5c46b2d9c32f236a765a4ac40a59f216c064`；该选择记录经过测试的 GCC 16.2.0 部署，不表示认证或背书。使用 `docker pull --platform=linux/amd64 docker.io/library/gcc@sha256:5c2f83335c97e233c80d2bc754bd5c46b2d9c32f236a765a4ac40a59f216c064` 预载镜像。运行时使用 `--pull=never`，缺少镜像会直接失败，不会访问 registry。镜像层不得写入系统盘时，应在拉取前配置 Docker 数据目录。profile 的容器启动参数包括关闭网络、只读根文件系统、非 root 执行、移除 capabilities、资源限制，以及短于 Host 命令超时的容器内截止时间。Cppcheck 与 Clang 保持为独立适配器，该 GCC 镜像不提供它们。
 
@@ -52,11 +52,17 @@ kind: "package-reference"
 
 适配器实现 `MiningAnalyzerAdapter`，只能获得经校验副本、其 manifest、取消信号和共享的无 shell 命令执行器。插件通过 `ctx.effect(() => ctx.securityMining.registerAnalyzer(adapter))` 注册适配器；重复 id 会在注册时失败，插件卸载会只移除自身贡献。`analyzers()` 公开当前语言目录。分析器输出仍只是验证线索，不是报告级证据：`proposeFinding` 仍要求每条保留线索具备可复现动态确认（ASan 可作为一种方式）或完整静态证明。
 
+动态验证器插件实现 `MiningDynamicValidatorAdapter`，并通过 `registerDynamicValidator` 注册。`runDynamicValidation` 校验新的一次性副本，向适配器提供直接的无 shell 命令执行器及有界标准输入与输出，分别报告退出、信号和超时事实，并在返回前删除副本。已确认结果带有服务标记的机器运行身份，以及可直接交给 `proposeFinding` 的 `MiningDynamicEvidence`；未确认结果会明确表示。验证运行只限于单次操作，不是 journal 记录，因此只有随问题提交的证据能从重启中恢复。本包默认不提供执行不受信任项目代码的验证器；部署只有在其环境具备所需隔离、审批和持久产物存储时才注册适配器。
+
+复核 worker 插件实现 `MiningReviewWorkerAdapter`，并通过 `registerReviewWorker` 注册。`reviewFindings` 选择指定的待复核问题；当 `findingIds` 缺省时，它选择所有等待机器复核的问题，并且最多同时运行 `reviewConcurrency` 个 worker。各批次依次排队，任务结果保持输入顺序，一个 worker 或提交失败不会阻止后续任务。每个成功决定都会获得服务标记的身份，并通过现有幂等问题 journal 提交；失败和取消作为可见的批次结果返回，不修改问题。
+
+两个扩展注册表默认均为空，仅注册适配器不会执行任何操作。显式调用 `runDynamicValidation` 时，所选验证器与已配置 subprocess provider 可访问经校验的源码副本、其 manifest 及提供的假设。显式调用 `reviewFindings` 时，所选复核适配器会收到脱离内部状态的项目数据、快照 manifest，以及含证据的完整已选问题。本包不配置远程接收方；把这些输入发送到其他位置的集成必须自行负责目标与运维控制。不注册这些适配器即可关闭相应执行路径，不影响静态分析或直接的受保护复核决定。
+
 调用方为每次创建或状态转换提供稳定的 `operationId`。状态转换还要提供 `expectedRevision`；过期 revision 以 `MINING_STALE_REVISION` 失败，把一个 operation id 用于不同输入则以 `MINING_OPERATION_REUSED` 失败。`source-ready` 只接受从项目所选来源捕获的已持久化快照，并把快照 id 绑定到项目的所有后续状态。成功的重试会返回首次调用产生的项目快照，即使后续操作已推进当前项目。
 
 生命周期为 `draft` → `acquiring` → `reviewing` → `validating` → `awaiting-machine-review` → `awaiting-signoff` → `completed`。失败与取消是显式终态。重启恢复把活跃工作改为 `interrupted`；只有显式 `resume` 转换才恢复此前的活跃状态。完成态记录独立机器复核 id，以及调用访问层提供的已认证人工评审人 id。
 
-`proposeFinding` 仅在项目处于验证阶段时接纳 `high` 或 `critical` 的释放后使用、越界、命令注入和远程拒绝服务问题。其证据必须是带产物引用的可复现动态确认，或包含入口点、危险操作、有序轨迹、必要前置条件及已排除替代解释的静态证明。`reviewFinding` 拒绝由证据生产运行自审。`signoffFinding` 记录已认证人工决定，`report` 派生出包含已绑定快照且仅含两个复核阶段均接受问题的视图；未复核和已拒绝问题只计入 `omittedFindings`。`renderReport` 为人工评审生成稳定 Markdown，其中包含源码身份、快照覆盖缺口、证据细节、独立机器复核理由和已认证人工理由。
+`proposeFinding` 仅在项目处于验证阶段时接纳 `high` 或 `critical` 的释放后使用、越界、命令注入和远程拒绝服务问题。其证据必须是带产物引用的可复现动态确认，或包含入口点、危险操作、有序轨迹、必要前置条件及已排除替代解释的静态证明。直接 `reviewFinding` 调用和已调度的复核 worker 都拒绝由证据生产运行自审。`signoffFinding` 记录已认证人工决定，`report` 派生出包含已绑定快照且仅含两个复核阶段均接受问题的视图；未复核和已拒绝问题只计入 `omittedFindings`。`renderReport` 为人工评审生成稳定 Markdown，其中包含源码身份、快照覆盖缺口、证据细节、独立机器复核理由和已认证人工理由。
 
 -----
 
@@ -66,7 +72,7 @@ kind: "package-reference"
 <details>
 <summary>实现细节——点击展开</summary>
 
-该服务是 `security_mining_v2` storage domain 的唯一写入者。其 journal 串行执行变更，并保存每个操作的指纹与精确项目、问题或分析器运行结果；预期 revision 防止独立项目操作静默覆盖彼此。持久化记录使用带标签的状态联合，启动过程会在服务可用之前把每个活跃项目或分析器运行转换为已中断记录。报告从持久化问题派生，不作为第二份事实来源存储。
+该服务是 `security_mining_v2` storage domain 的唯一写入者。其 journal 串行执行变更，并保存每个操作的指纹与精确项目、问题或分析器运行结果；预期 revision 防止独立项目操作静默覆盖彼此。持久化记录使用带标签的状态联合，启动过程会在服务可用之前把每个活跃项目或分析器运行转换为已中断记录。动态验证拥有一次经校验副本的生命周期；排队复核控制器拥有有界并发 worker 调用。报告从持久化问题派生，不作为第二份事实来源存储。
 
 | 文件 | 职责 |
 |---|---|
@@ -77,7 +83,10 @@ kind: "package-reference"
 | [`src/error.ts`](src/error.ts) | 稳定失败码 |
 | [`src/snapshot.ts`](src/snapshot.ts) | 有界本地复制与惰性 HTTPS Git checkout |
 | [`src/python-command-injection.ts`](src/python-command-injection.ts) | 有界调用并验证随包提供的 Python AST 分析器 |
-| [`src/analyzer.ts`](src/analyzer.ts) | 可逆分析器注册表、经校验的一次性副本与有界命令 |
+| [`src/execution-runtime.ts`](src/execution-runtime.ts) | 适配器共享的经校验一次性副本与有界无 shell 命令 |
+| [`src/analyzer.ts`](src/analyzer.ts) | 可逆分析器注册表与归一化分析器执行 |
+| [`src/dynamic-validation.ts`](src/dynamic-validation.ts) | 可逆动态验证器与单次操作证据生产 |
+| [`src/review-worker.ts`](src/review-worker.ts) | 可逆复核 worker 与顺序稳定的有界并发调度 |
 | [`src/analyzer-normalization.ts`](src/analyzer-normalization.ts) | 结构化分析器共享的 manifest 路径映射与重复项移除 |
 | [`src/clang-static-analyzer.ts`](src/clang-static-analyzer.ts) | Clang C/C++ 路径敏感分析与重大诊断筛选 |
 | [`src/cppcheck.ts`](src/cppcheck.ts) | 选定 C/C++ 内存安全线索的 cppcheck 适配器 |
@@ -107,10 +116,11 @@ kind: "package-reference"
 
 - **C/C++ 分析器警告是线索，不是问题结论。** Cppcheck、Clang 与 GCC 都不会建立可利用性或完整路径可行性。每条保留的释放后使用或越界警告都要在提交前获得动态确认或完整静态证明；存在编译、include、解析、路径无法映射或复杂度诊断的项目明确保持为未完整覆盖。
 - **C/C++ 构建配置由运维人员负责。** Cppcheck 默认分析原始源码树，Clang 与 GCC 则把每个选定源码文件作为独立 translation unit 分析。运维人员可以通过安全的 `cppcheckArguments`、`clangArguments` 或 `gccArguments` 提供定义与 include 路径；不能覆盖受管证据输出、checker 选择和编译模式选项。compile database 与构建系统接入已经延期。
-- **工具安装与执行环境由部署方负责。** 本包不会自举 Python、Cppcheck、Clang、GCC、Docker 或 Kali。工具实际在哪里执行由所选 subprocess provider 决定，本包尚未实现动态验证。
-- **机器复核与人工认证仍由外部能力负责。** 此处尚未实现机器复核运行、认证和签核 UI；可信调用方通过受保护的服务方法提交这些决定。
+- **工具安装与执行隔离由部署方负责。** 本包不会自举 Python、Cppcheck、Clang、GCC、Docker、Kali、验证器或复核 worker。命令实际在哪里执行由所选 subprocess provider 决定。只有当执行环境能隔离不受信任项目代码，并且保留验证器返回的每个产物引用时，才注册动态验证器。
+- **动态验证运行不是持久化记录。** 成功运行只有在返回证据通过 `proposeFinding` 准入后才能从重启中恢复；未确认、失败与命令流仍只存在于调用方的操作结果中。本包没有后台重试或验证运行查询 API。
+- **复核器实现与人工认证仍由外部能力负责。** 本包为已注册机器复核 worker 设定上限并调度它们，但不提供模型复核器、不验证人工身份，也不提供签核 UI。可信集成注册 worker，并通过受保护的服务方法提交已认证的人工决定。
 - **Python 检查刻意采用狭窄的证明语言。** 它不推断别名、跨过程调用、框架特有输入源或穿过未建模控制语句的数据流。这些路径不会降级为低置信度报告项，而是保持为无候选状态。
-- **证据完整性是结构性的。** 服务要求每个证明字段并强制使用独立运行身份，但无法确定提交的事实或身份是否真实。沙箱验证器、复核 worker 和已认证 Remote 调用方必须提供这些事实。
+- **证据完整性是结构性的。** 服务要求每个证明字段，并标记独立验证器与复核器运行身份，但无法确定适配器结论或产物引用是否真实。隔离验证器、复核 worker 和已认证 Remote 调用方必须提供它们。
 - **该服务未进入默认 profile 或 bundle。** 运维人员必须显式把它与存储基础设施组合，目前没有 Web 界面消费它。
 - **操作回执随项目保留。** 当前 journal 不压缩旧的幂等记录，因此含有大量状态转换的项目会保留这些结果快照。
 - **在快照绑定功能之前创建的项目仍可读取。** 其报告会标记快照不可用，不会虚构源码覆盖情况。旧版 `security-analysis` 报告路径保持独立且不变。

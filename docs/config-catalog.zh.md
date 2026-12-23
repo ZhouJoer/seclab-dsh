@@ -4800,6 +4800,10 @@ export interface Config {
   readonly processOutputBytes: number
   /** Subprocess termination and pipe-drain grace period in milliseconds. */
   readonly processGraceMs: number
+  /** Most UTF-8 bytes supplied to one dynamic-validation command on standard input. */
+  readonly validationInputBytes: number
+  /** Most machine-review workers active at once across one queued batch. */
+  readonly reviewConcurrency: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-security-mining -->

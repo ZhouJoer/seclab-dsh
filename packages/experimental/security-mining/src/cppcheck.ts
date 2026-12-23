@@ -4,7 +4,7 @@ import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { XMLParser } from 'fast-xml-parser'
 import { z } from 'zod'
-import { containsPath } from './analyzer.ts'
+import { containsPath } from './execution-runtime.ts'
 import {
   analyzerArtifactSourceLocation, distinctAnalyzerCoverageDiagnostics, distinctAnalyzerLeads,
   isAbsoluteAnalyzerSourceRoot,
