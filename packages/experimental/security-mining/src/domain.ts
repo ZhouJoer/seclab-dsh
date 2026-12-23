@@ -3,12 +3,16 @@
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
 import { z } from 'zod'
+import { MINING_ERROR_CODES } from './error.ts'
 import type {
   MiningActiveProjectState, MiningAnalyzerId, MiningAnalyzerRun, MiningAnalyzerRunId, MiningAnalyzerRunState,
-  MiningCheck, MiningCcppMemorySafetyInspection, MiningFinding, MiningFindingDisposition, MiningFindingEvidence,
-  MiningFindingId, MiningHumanReviewerId, MiningMachineReviewId, MiningMachineRunId, MiningOperationId,
-  MiningProject, MiningProjectId, MiningProjectState, MiningReportId, MiningSnapshot, MiningSnapshotId,
-  MiningSourceLocation,
+  MiningCheck, MiningConfirmedFinding, MiningCcppMemorySafetyInspection, MiningDynamicEvidence, MiningFinding,
+  MiningFindingDisposition, MiningFindingEvidence, MiningStaticEvidence,
+  MiningDynamicValidationResult, MiningDynamicValidationRun, MiningDynamicValidationRunState,
+  MiningDynamicValidatorId, MiningFindingId, MiningHumanReviewerId, MiningMachineReviewId, MiningMachineRunId,
+  MiningOperationId, MiningProject, MiningProjectId, MiningProjectState, MiningReport, MiningReportId,
+  MiningReviewBatch, MiningReviewBatchId, MiningReviewBatchState, MiningReviewRun, MiningReviewRunState,
+  MiningReviewTaskResult, MiningReviewWorkerId, MiningSnapshot, MiningSnapshotId, MiningSourceLocation,
 } from './types.ts'
 
 const sourceSchema = z.discriminatedUnion('kind', [
@@ -80,6 +84,7 @@ const miningProjectObjectSchema = z.object({
   source: sourceSchema,
   mode: z.literal('full'),
   checks: z.array(checkSchema).readonly(),
+  lifecycleVersion: z.literal(2).exactOptional(),
   snapshotId: z.string().transform(brandString<MiningSnapshotId>).exactOptional(),
   revision: z.number().int().nonnegative(),
   state: stateSchema,
@@ -120,24 +125,26 @@ const proofStepSchema = z.object({
   fact: z.string(),
 }).strict()
 
-const evidenceSchema: z.ZodType<MiningFindingEvidence> = z.discriminatedUnion('kind', [
-  z.object({
-    kind: z.literal('dynamic-confirmation'),
-    producerRunId: z.string().transform(brandString<MiningMachineRunId>),
-    environment: z.string(),
-    reproduction: z.array(z.string()).readonly(),
-    observedImpact: z.string(),
-    artifactRefs: z.array(z.string()).readonly(),
-  }).strict(),
-  z.object({
-    kind: z.literal('complete-static-proof'),
-    producerRunId: z.string().transform(brandString<MiningMachineRunId>),
-    entryPoint: sourceLocationSchema,
-    dangerousOperation: sourceLocationSchema,
-    trace: z.array(proofStepSchema).readonly(),
-    requiredPreconditions: z.array(z.string()).readonly(),
-    eliminatedAlternatives: z.array(z.string()).readonly(),
-  }).strict(),
+const dynamicEvidenceSchema: z.ZodType<MiningDynamicEvidence> = z.object({
+  kind: z.literal('dynamic-confirmation'),
+  producerRunId: z.string().transform(brandString<MiningMachineRunId>),
+  environment: z.string(),
+  reproduction: z.array(z.string()).readonly(),
+  observedImpact: z.string(),
+  artifactRefs: z.array(z.string()).readonly(),
+}).strict()
+const staticEvidenceSchema: z.ZodType<MiningStaticEvidence> = z.object({
+  kind: z.literal('complete-static-proof'),
+  producerRunId: z.string().transform(brandString<MiningMachineRunId>),
+  entryPoint: sourceLocationSchema,
+  dangerousOperation: sourceLocationSchema,
+  trace: z.array(proofStepSchema).readonly(),
+  requiredPreconditions: z.array(z.string()).readonly(),
+  eliminatedAlternatives: z.array(z.string()).readonly(),
+}).strict()
+const evidenceSchema: z.ZodType<MiningFindingEvidence> = z.union([
+  dynamicEvidenceSchema,
+  staticEvidenceSchema,
 ])
 
 const machineReviewSchema = z.object({
@@ -182,6 +189,12 @@ const findingObjectSchema = z.object({
 
 /** Schema for the public portion of a stored finding. */
 export const miningFindingSchema: z.ZodType<MiningFinding> = findingObjectSchema
+
+const confirmedFindingSchema: z.ZodType<MiningConfirmedFinding> = miningFindingSchema.transform((finding, context) => {
+  if (finding.disposition.kind === 'confirmed') return { ...finding, disposition: finding.disposition }
+  context.addIssue({ code: 'custom', message: 'Report findings must carry confirmed disposition records.' })
+  return z.NEVER
+})
 
 /** Exact finding result retained for an idempotent mutation. */
 export interface MiningFindingOperationReceipt {
@@ -269,8 +282,10 @@ const analyzerRunStateSchema: z.ZodType<MiningAnalyzerRunState> = z.discriminate
 
 const analyzerRunObjectSchema = z.object({
   id: z.string().transform(brandString<MiningAnalyzerRunId>),
+  projectId: z.string().transform(brandString<MiningProjectId>).exactOptional(),
   analyzerId: z.string().transform(brandString<MiningAnalyzerId>),
   snapshotId: z.string().transform(brandString<MiningSnapshotId>),
+  retryOf: z.string().transform(brandString<MiningAnalyzerRunId>).exactOptional(),
   state: analyzerRunStateSchema,
 }).strict()
 
@@ -285,14 +300,199 @@ const storedAnalyzerRunSchema: z.ZodType<StoredMiningAnalyzerRun> = analyzerRunO
   fingerprint: z.string(),
 }).strict()
 
-/** Version-one mining-v2 journal. This domain is independent of the legacy security workbench. */
+const dynamicValidationSubjectSchema = z.object({
+  findingKind: z.enum(['use-after-free', 'out-of-bounds', 'command-injection', 'remote-denial-of-service']),
+  hypothesis: z.string(),
+  locations: z.array(sourceLocationSchema).readonly(),
+}).strict()
+
+const dynamicValidationResultSchema: z.ZodType<MiningDynamicValidationResult> = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('confirmed'),
+    runId: z.string().transform(brandString<MiningMachineRunId>),
+    validatorId: z.string().transform(brandString<MiningDynamicValidatorId>),
+    snapshotId: z.string().transform(brandString<MiningSnapshotId>),
+    evidence: dynamicEvidenceSchema,
+  }).strict(),
+  z.object({
+    kind: z.literal('not-confirmed'),
+    runId: z.string().transform(brandString<MiningMachineRunId>),
+    validatorId: z.string().transform(brandString<MiningDynamicValidatorId>),
+    snapshotId: z.string().transform(brandString<MiningSnapshotId>),
+    environment: z.string(),
+    reproduction: z.array(z.string()).readonly(),
+    reason: z.string(),
+    artifactRefs: z.array(z.string()).readonly(),
+  }).strict(),
+])
+
+const dynamicValidationRunStateSchema: z.ZodType<MiningDynamicValidationRunState> = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('running'), startedAt: z.number() }).strict(),
+  z.object({
+    kind: z.literal('completed'),
+    startedAt: z.number(),
+    completedAt: z.number(),
+    result: dynamicValidationResultSchema,
+  }).strict(),
+  z.object({
+    kind: z.literal('failed'),
+    startedAt: z.number(),
+    failedAt: z.number(),
+    code: z.enum(MINING_ERROR_CODES),
+    message: z.string(),
+    outcome: z.enum(['not-committed', 'partial', 'unknown']),
+  }).strict(),
+  z.object({ kind: z.literal('cancelled'), startedAt: z.number(), cancelledAt: z.number() }).strict(),
+  z.object({ kind: z.literal('interrupted'), startedAt: z.number(), interruptedAt: z.number() }).strict(),
+])
+
+const dynamicValidationRunObjectSchema = z.object({
+  id: z.string().transform(brandString<MiningMachineRunId>),
+  projectId: z.string().transform(brandString<MiningProjectId>),
+  snapshotId: z.string().transform(brandString<MiningSnapshotId>),
+  validatorId: z.string().transform(brandString<MiningDynamicValidatorId>),
+  subject: dynamicValidationSubjectSchema,
+  retryOf: z.string().transform(brandString<MiningMachineRunId>).exactOptional(),
+  state: dynamicValidationRunStateSchema,
+}).strict()
+
+/** Internal persisted dynamic-validation run plus its idempotency input. */
+export interface StoredMiningDynamicValidationRun extends MiningDynamicValidationRun {
+  readonly operationId: MiningOperationId
+  readonly fingerprint: string
+}
+
+const storedDynamicValidationRunSchema: z.ZodType<StoredMiningDynamicValidationRun> = dynamicValidationRunObjectSchema.extend({
+  operationId: z.string().transform(brandString<MiningOperationId>),
+  fingerprint: z.string(),
+}).strict()
+
+const reviewTaskResultSchema: z.ZodType<MiningReviewTaskResult> = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('reviewed'),
+    findingId: z.string().transform(brandString<MiningFindingId>),
+    reviewerRunId: z.string().transform(brandString<MiningMachineRunId>),
+    finding: miningFindingSchema,
+  }).strict(),
+  z.object({
+    kind: z.literal('failed'),
+    findingId: z.string().transform(brandString<MiningFindingId>),
+    reviewerRunId: z.string().transform(brandString<MiningMachineRunId>),
+    code: z.enum(MINING_ERROR_CODES),
+    message: z.string(),
+  }).strict(),
+  z.object({
+    kind: z.literal('cancelled'),
+    findingId: z.string().transform(brandString<MiningFindingId>),
+    execution: z.discriminatedUnion('kind', [
+      z.object({ kind: z.literal('not-started') }).strict(),
+      z.object({
+        kind: z.literal('started'),
+        reviewerRunId: z.string().transform(brandString<MiningMachineRunId>),
+      }).strict(),
+    ]),
+  }).strict(),
+])
+
+const reviewRunStateSchema: z.ZodType<MiningReviewRunState> = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('running'), startedAt: z.number() }).strict(),
+  z.object({
+    kind: z.literal('completed'),
+    startedAt: z.number(),
+    completedAt: z.number(),
+    decision: z.enum(['accept', 'reject']),
+    rationale: z.string(),
+    appliedAt: z.number().exactOptional(),
+  }).strict(),
+  z.object({
+    kind: z.literal('failed'),
+    startedAt: z.number(),
+    failedAt: z.number(),
+    code: z.enum(MINING_ERROR_CODES),
+    message: z.string(),
+  }).strict(),
+  z.object({ kind: z.literal('cancelled'), startedAt: z.number(), cancelledAt: z.number() }).strict(),
+  z.object({ kind: z.literal('interrupted'), startedAt: z.number(), interruptedAt: z.number() }).strict(),
+])
+
+const reviewRunSchema: z.ZodType<MiningReviewRun> = z.object({
+  id: z.string().transform(brandString<MiningMachineRunId>),
+  batchId: z.string().transform(brandString<MiningReviewBatchId>),
+  projectId: z.string().transform(brandString<MiningProjectId>),
+  findingId: z.string().transform(brandString<MiningFindingId>),
+  workerId: z.string().transform(brandString<MiningReviewWorkerId>),
+  state: reviewRunStateSchema,
+}).strict()
+
+const reviewBatchStateSchema: z.ZodType<MiningReviewBatchState> = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('running'), startedAt: z.number() }).strict(),
+  z.object({
+    kind: z.literal('completed'),
+    startedAt: z.number(),
+    completedAt: z.number(),
+    results: z.array(reviewTaskResultSchema).readonly(),
+  }).strict(),
+  z.object({
+    kind: z.literal('cancelled'),
+    startedAt: z.number(),
+    cancelledAt: z.number(),
+    results: z.array(reviewTaskResultSchema).readonly(),
+  }).strict(),
+  z.object({ kind: z.literal('interrupted'), startedAt: z.number(), interruptedAt: z.number() }).strict(),
+])
+
+const reviewBatchObjectSchema = z.object({
+  id: z.string().transform(brandString<MiningReviewBatchId>),
+  operationId: z.string().transform(brandString<MiningOperationId>),
+  projectId: z.string().transform(brandString<MiningProjectId>),
+  workerId: z.string().transform(brandString<MiningReviewWorkerId>),
+  findingIds: z.array(z.string().transform(brandString<MiningFindingId>)).readonly(),
+  state: reviewBatchStateSchema,
+}).strict()
+
+/** Internal persisted review batch plus its idempotency fingerprint. */
+export interface StoredMiningReviewBatch extends MiningReviewBatch {
+  readonly fingerprint: string
+}
+
+const storedReviewBatchSchema: z.ZodType<StoredMiningReviewBatch> = reviewBatchObjectSchema.extend({
+  fingerprint: z.string(),
+}).strict()
+
+const reportSchema: z.ZodType<MiningReport> = z.object({
+  id: z.string().transform(brandString<MiningReportId>),
+  project: miningProjectSchema,
+  snapshot: snapshotSchema.exactOptional(),
+  findings: z.array(confirmedFindingSchema).readonly(),
+  includedFindingIds: z.array(z.string().transform(brandString<MiningFindingId>)).readonly(),
+  omittedFindingIds: z.array(z.string().transform(brandString<MiningFindingId>)).readonly(),
+  omittedFindings: z.number().int().nonnegative(),
+  contentDigest: z.string().regex(/^[0-9a-f]{64}$/),
+  generatedAt: z.number(),
+  basis: z.object({
+    projectRevision: z.number().int().positive(),
+    findingVersions: z.array(z.object({
+      findingId: z.string().transform(brandString<MiningFindingId>),
+      updatedAt: z.number(),
+    }).strict()).readonly(),
+    machineReviewId: z.string().transform(brandString<MiningReviewBatchId>).exactOptional(),
+    signedBy: z.string().transform(brandString<MiningHumanReviewerId>).exactOptional(),
+  }).strict(),
+}).strict()
+
+/** Version-two mining-v2 journal. Version-one rows remain readable without startup rewriting. */
 export const miningDomain = defineDomain({
   name: 'security_mining_v2',
-  version: 1,
+  version: 2,
+  compatibleVersions: [1],
   tables: {
     projects: domainTable<MiningProjectId, StoredMiningProject>(storedProjectSchema),
     findings: domainTable<MiningFindingId, StoredMiningFinding>(storedFindingSchema),
     snapshots: domainTable<MiningSnapshotId, MiningSnapshot>(snapshotSchema),
     analyzer_runs: domainTable<MiningAnalyzerRunId, StoredMiningAnalyzerRun>(storedAnalyzerRunSchema),
+    dynamic_validation_runs: domainTable<MiningMachineRunId, StoredMiningDynamicValidationRun>(storedDynamicValidationRunSchema),
+    review_runs: domainTable<MiningMachineRunId, MiningReviewRun>(reviewRunSchema),
+    review_batches: domainTable<MiningReviewBatchId, StoredMiningReviewBatch>(storedReviewBatchSchema),
+    reports: domainTable<MiningReportId, MiningReport>(reportSchema),
   },
 })

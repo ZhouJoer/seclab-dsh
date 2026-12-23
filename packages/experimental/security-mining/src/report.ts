@@ -13,6 +13,9 @@ export function renderMiningReport(report: MiningReport): string {
   const lines = [
     `# Security review: ${text(report.project.title)}`,
     '',
+    `- Report: ${text(report.id)}`,
+    `- Generated at: ${timestamp(report.generatedAt)}`,
+    `- Content digest: ${text(report.contentDigest)}`,
     `- Project: ${text(report.project.id)}`,
     `- State: ${text(report.project.state.kind)}`,
     `- Source: ${source(report.project.source)}`,
@@ -39,7 +42,9 @@ export function renderMiningReport(report: MiningReport): string {
   lines.push('', `## Confirmed findings (${report.findings.length})`, '')
   if (report.findings.length === 0) lines.push('No finding passed both independent machine review and human signoff.')
   else for (const finding of report.findings) renderFinding(lines, finding)
-  lines.push('', '## Excluded candidates', '', `${report.omittedFindings} candidate(s) were unconfirmed or rejected and are not included above.`, '')
+  lines.push('', '## Excluded candidates', '', `${report.omittedFindings} candidate(s) were unconfirmed or rejected and are not included above.`)
+  for (const findingId of report.omittedFindingIds) lines.push(`- ${text(findingId)}`)
+  lines.push('')
   return lines.join('\n')
 }
 

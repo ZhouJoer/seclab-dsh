@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.3.0-rc.2/security-mining-durable-lifecycle/guide.md
+/:
+  en: fd0a0aa6bb89127f
+  zh: 8e4abff861c90f4d
+/security-mining-persists-the-complete-review-lifecycle:
+  en: 69b079ed867d72fe
+  zh: 4471b24792dbea6f
+/security-mining-persists-the-complete-review-lifecycle/change:
+  en: 233060ec9c15e7f0
+  zh: 0dd6b3b15dd386ef
+/security-mining-persists-the-complete-review-lifecycle/migration:
+  en: b8d6890b3fb0e8d5
+  zh: 94958ae8b16be41a

@@ -51,10 +51,11 @@ export class MiningReviewWorkerRegistry {
 
 /**
  * Run review tasks with a fixed worker count and preserve input order.
+ * A rejected task stops the batch because only adapter failures are converted to task results by the caller.
  * @param findings - Exact ordered review targets.
  * @param concurrency - Maximum tasks in flight.
  * @param signal - Batch cancellation.
- * @param run - One contained review operation that always returns a task result.
+ * @param run - One review operation; rejection interrupts the batch.
  * @returns one settled result for every target in input order.
  */
 export async function runMiningReviewPool(
@@ -64,9 +65,10 @@ export async function runMiningReviewPool(
   run: (finding: MiningFinding) => Promise<MiningReviewTaskResult>,
 ): Promise<MiningReviewTaskResult[]> {
   let next = 0
+  let firstFailure: { readonly cause: unknown } | undefined
   const settled: { readonly index: number; readonly result: MiningReviewTaskResult }[] = []
   const worker = async (): Promise<void> => {
-    while (next < findings.length) {
+    while (next < findings.length && firstFailure === undefined) {
       const index = next
       next += 1
       const finding = findings[index]
@@ -75,10 +77,15 @@ export async function runMiningReviewPool(
         settled.push({ index, result: { kind: 'cancelled', findingId: finding.id, execution: { kind: 'not-started' } } })
         continue
       }
-      settled.push({ index, result: await run(finding) })
+      try {
+        settled.push({ index, result: await run(finding) })
+      } catch (cause) {
+        firstFailure ??= { cause }
+      }
     }
   }
   const workerCount = Math.min(concurrency, findings.length)
   await Promise.all(Array.from({ length: workerCount }, worker))
+  if (firstFailure !== undefined) throw firstFailure.cause
   return settled.sort((left, right) => left.index - right.index).map(entry => entry.result)
 }

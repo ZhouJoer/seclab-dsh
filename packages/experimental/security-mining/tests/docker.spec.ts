@@ -13,6 +13,8 @@ import SecurityMining, {
   GCC_FANALYZER_ID,
   type Config,
   type MiningOperationId,
+  type MiningProjectId,
+  type MiningSnapshotId,
 } from '../src/index.ts'
 import { MemoryStorageBackend } from '../../../storage/storage-domain/tests/helpers/memory-backend.ts'
 
@@ -30,8 +32,10 @@ it.skipIf(!gccImage)('runs the durable GCC analyzer through an isolated containe
   const snapshot = await harness.ctx.securityMining.captureSnapshot({
     source: { kind: 'local-directory', path: harness.source },
   })
+  const projectId = await bindProject(harness.ctx, harness.source, snapshot.id, 'docker-gcc')
   const run = await harness.ctx.securityMining.runAnalyzer({
     operationId: operationId('docker-gcc-use-after-free'),
+    projectId,
     snapshotId: snapshot.id,
     analyzerId: GCC_FANALYZER_ID,
     signal,
@@ -63,8 +67,10 @@ it.skipIf(!clangImage)('runs the durable Clang analyzer through an isolated cont
   const snapshot = await harness.ctx.securityMining.captureSnapshot({
     source: { kind: 'local-directory', path: harness.source },
   })
+  const projectId = await bindProject(harness.ctx, harness.source, snapshot.id, 'docker-clang')
   const run = await harness.ctx.securityMining.runAnalyzer({
     operationId: operationId('docker-clang-use-after-free'),
+    projectId,
     snapshotId: snapshot.id,
     analyzerId: CLANG_STATIC_ANALYZER_ID,
     signal,
@@ -99,8 +105,10 @@ it.skipIf(!cppcheckImage)('runs the durable Cppcheck analyzer through an isolate
   const snapshot = await harness.ctx.securityMining.captureSnapshot({
     source: { kind: 'local-directory', path: harness.source },
   })
+  const projectId = await bindProject(harness.ctx, harness.source, snapshot.id, 'docker-cppcheck')
   const run = await harness.ctx.securityMining.runAnalyzer({
     operationId: operationId('docker-cppcheck-use-after-free'),
+    projectId,
     snapshotId: snapshot.id,
     analyzerId: CPPCHECK_ANALYZER_ID,
     signal,
@@ -120,6 +128,31 @@ interface DockerHarness {
   readonly ctx: Context
   readonly source: string
   readonly snapshotRoot: string
+}
+
+async function bindProject(
+  ctx: Context,
+  source: string,
+  snapshotId: MiningSnapshotId,
+  suffix: string,
+): Promise<MiningProjectId> {
+  let project = await ctx.securityMining.createProject({
+    operationId: operationId(`create-${suffix}`),
+    title: `Container analyzer ${suffix}`,
+    source: { kind: 'local-directory', path: source },
+  })
+  project = await ctx.securityMining.startAcquisition({
+    operationId: operationId(`start-${suffix}`),
+    projectId: project.id,
+    expectedRevision: project.revision,
+  })
+  project = await ctx.securityMining.completeAcquisition({
+    operationId: operationId(`bind-${suffix}`),
+    projectId: project.id,
+    expectedRevision: project.revision,
+    snapshotId,
+  })
+  return project.id
 }
 
 async function dockerHarness(overrides: Partial<Config>): Promise<DockerHarness> {

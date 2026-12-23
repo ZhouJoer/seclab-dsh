@@ -1,6 +1,7 @@
 /** Public project and request types for restart-safe source security review. */
 
 import type { Branded } from '@deepseek-ai/dsh-brand'
+import type { MiningErrorCode } from './error.ts'
 
 /** Opaque identifier of one mining project. */
 export type MiningProjectId = Branded<'MiningProjectId'>
@@ -79,6 +80,9 @@ export type MiningReportId = Branded<'MiningReportId'>
 
 /** Opaque identifier of an independent machine review. */
 export type MiningMachineReviewId = Branded<'MiningMachineReviewId'>
+
+/** Opaque identifier of one durable machine-review batch. */
+export type MiningReviewBatchId = MiningMachineReviewId
 
 /** Authenticated human identity recorded on final signoff. */
 export type MiningHumanReviewerId = Branded<'MiningHumanReviewerId'>
@@ -280,11 +284,14 @@ export interface MiningDynamicValidatorDescriptor {
   readonly findingKinds: readonly MiningFindingKind[]
 }
 
-/** Input for one operation-scoped dynamic validation run. */
+/** Input for one idempotent durable dynamic-validation run. */
 export interface RunMiningDynamicValidationRequest {
-  readonly snapshotId: MiningSnapshotId
+  readonly operationId: MiningOperationId
+  readonly projectId: MiningProjectId
   readonly validatorId: MiningDynamicValidatorId
   readonly subject: MiningDynamicValidationSubject
+  /** Earlier terminal run whose hypothesis is being attempted again. */
+  readonly retryOf?: MiningMachineRunId
   readonly signal?: AbortSignal
 }
 
@@ -307,6 +314,37 @@ export type MiningDynamicValidationResult =
     readonly reason: string
     readonly artifactRefs: readonly string[]
   }
+
+/** Durable state of one dynamic-validation attempt. */
+export type MiningDynamicValidationRunState =
+  | { readonly kind: 'running'; readonly startedAt: number }
+  | {
+    readonly kind: 'completed'
+    readonly startedAt: number
+    readonly completedAt: number
+    readonly result: MiningDynamicValidationResult
+  }
+  | {
+    readonly kind: 'failed'
+    readonly startedAt: number
+    readonly failedAt: number
+    readonly code: MiningErrorCode
+    readonly message: string
+    readonly outcome: 'not-committed' | 'partial' | 'unknown'
+  }
+  | { readonly kind: 'cancelled'; readonly startedAt: number; readonly cancelledAt: number }
+  | { readonly kind: 'interrupted'; readonly startedAt: number; readonly interruptedAt: number }
+
+/** Durable dynamic-validation attempt bound to one project and immutable snapshot. */
+export interface MiningDynamicValidationRun {
+  readonly id: MiningMachineRunId
+  readonly projectId: MiningProjectId
+  readonly snapshotId: MiningSnapshotId
+  readonly validatorId: MiningDynamicValidatorId
+  readonly subject: MiningDynamicValidationSubject
+  readonly retryOf?: MiningMachineRunId
+  readonly state: MiningDynamicValidationRunState
+}
 
 /** Machine and human decisions retained with a finding. */
 export type MiningFindingDisposition =
@@ -354,15 +392,6 @@ export interface ProposeMiningFindingRequest {
   readonly evidence: MiningFindingEvidence
 }
 
-/** Independent machine-review decision for one evidence-complete finding. */
-export interface ReviewMiningFindingRequest {
-  readonly operationId: MiningOperationId
-  readonly findingId: MiningFindingId
-  readonly reviewerRunId: MiningMachineRunId
-  readonly decision: 'accept' | 'reject'
-  readonly rationale: string
-}
-
 /** Machine-review decision returned by one registered review worker. */
 export interface MiningReviewWorkerDecision {
   readonly decision: 'accept' | 'reject'
@@ -399,6 +428,7 @@ export interface MiningReviewWorkerDescriptor {
 
 /** Request to review pending findings with bounded service-wide concurrency. */
 export interface ReviewMiningFindingsRequest {
+  readonly operationId: MiningOperationId
   readonly projectId: MiningProjectId
   readonly workerId: MiningReviewWorkerId
   /** Exact ordered targets; omission selects every finding awaiting machine review when execution starts. */
@@ -423,7 +453,7 @@ export type MiningReviewTaskResult =
     readonly kind: 'failed'
     readonly findingId: MiningFindingId
     readonly reviewerRunId: MiningMachineRunId
-    readonly code: string
+    readonly code: MiningErrorCode
     readonly message: string
   }
   | {
@@ -432,11 +462,62 @@ export type MiningReviewTaskResult =
     readonly execution: MiningReviewCancellation
   }
 
-/** Stable input-order results from one bounded concurrent machine-review batch. */
-export interface MiningReviewBatchResult {
+/** Durable state of one machine-review worker attempt. */
+export type MiningReviewRunState =
+  | { readonly kind: 'running'; readonly startedAt: number }
+  | {
+    readonly kind: 'completed'
+    readonly startedAt: number
+    readonly completedAt: number
+    readonly decision: 'accept' | 'reject'
+    readonly rationale: string
+    readonly appliedAt?: number
+  }
+  | {
+    readonly kind: 'failed'
+    readonly startedAt: number
+    readonly failedAt: number
+    readonly code: MiningErrorCode
+    readonly message: string
+  }
+  | { readonly kind: 'cancelled'; readonly startedAt: number; readonly cancelledAt: number }
+  | { readonly kind: 'interrupted'; readonly startedAt: number; readonly interruptedAt: number }
+
+/** Durable review-worker attempt for one finding in one batch. */
+export interface MiningReviewRun {
+  readonly id: MiningMachineRunId
+  readonly batchId: MiningReviewBatchId
+  readonly projectId: MiningProjectId
+  readonly findingId: MiningFindingId
+  readonly workerId: MiningReviewWorkerId
+  readonly state: MiningReviewRunState
+}
+
+/** Durable state of one bounded machine-review batch. */
+export type MiningReviewBatchState =
+  | { readonly kind: 'running'; readonly startedAt: number }
+  | {
+    readonly kind: 'completed'
+    readonly startedAt: number
+    readonly completedAt: number
+    readonly results: readonly MiningReviewTaskResult[]
+  }
+  | {
+    readonly kind: 'cancelled'
+    readonly startedAt: number
+    readonly cancelledAt: number
+    readonly results: readonly MiningReviewTaskResult[]
+  }
+  | { readonly kind: 'interrupted'; readonly startedAt: number; readonly interruptedAt: number }
+
+/** Durable machine-review batch and its fixed input order. */
+export interface MiningReviewBatch {
+  readonly id: MiningReviewBatchId
+  readonly operationId: MiningOperationId
   readonly projectId: MiningProjectId
   readonly workerId: MiningReviewWorkerId
-  readonly results: readonly MiningReviewTaskResult[]
+  readonly findingIds: readonly MiningFindingId[]
+  readonly state: MiningReviewBatchState
 }
 
 /** Authenticated human decision for one machine-accepted finding. */
@@ -450,10 +531,27 @@ export interface SignoffMiningFindingRequest {
 
 /** Human-review report containing only findings that passed both reviews. */
 export interface MiningReport {
+  readonly id: MiningReportId
   readonly project: MiningProject
   readonly snapshot?: MiningSnapshot
   readonly findings: readonly MiningConfirmedFinding[]
+  readonly includedFindingIds: readonly MiningFindingId[]
+  readonly omittedFindingIds: readonly MiningFindingId[]
   readonly omittedFindings: number
+  readonly contentDigest: string
+  readonly generatedAt: number
+  readonly basis: MiningReportBasis
+}
+
+/** Durable inputs that produced one report projection. */
+export interface MiningReportBasis {
+  readonly projectRevision: number
+  readonly findingVersions: readonly {
+    readonly findingId: MiningFindingId
+    readonly updatedAt: number
+  }[]
+  readonly machineReviewId?: MiningReviewBatchId
+  readonly signedBy?: MiningHumanReviewerId
 }
 
 /** Finding accepted by both the independent machine reviewer and authenticated human reviewer. */
@@ -598,8 +696,11 @@ export interface InspectCcppMemorySafetyRequest {
 /** Input for one idempotent durable analyzer execution. */
 export interface RunMiningAnalyzerRequest {
   readonly operationId: MiningOperationId
+  readonly projectId: MiningProjectId
   readonly snapshotId: MiningSnapshotId
   readonly analyzerId: MiningAnalyzerId
+  /** Earlier terminal run whose analyzer input is being attempted again. */
+  readonly retryOf?: MiningAnalyzerRunId
   readonly signal?: AbortSignal
 }
 
@@ -625,8 +726,11 @@ export type MiningAnalyzerRunState =
 /** Durable analyzer execution bound to one immutable source snapshot. */
 export interface MiningAnalyzerRun {
   readonly id: MiningAnalyzerRunId
+  /** Absent only on released version-one rows. */
+  readonly projectId?: MiningProjectId
   readonly analyzerId: MiningAnalyzerId
   readonly snapshotId: MiningSnapshotId
+  readonly retryOf?: MiningAnalyzerRunId
   readonly state: MiningAnalyzerRunState
 }
 
@@ -637,6 +741,8 @@ export interface MiningProject {
   readonly source: MiningSource
   readonly mode: 'full'
   readonly checks: readonly MiningCheck[]
+  /** Absent only on released version-one rows. */
+  readonly lifecycleVersion?: 2
   readonly snapshotId?: MiningSnapshotId
   readonly revision: number
   readonly state: MiningProjectState
@@ -651,22 +757,45 @@ export interface CreateMiningProjectRequest {
   readonly source: MiningSource
 }
 
-/** State-machine actions accepted by the project controller. */
-export type MiningProjectTransition =
-  | { readonly kind: 'start-acquisition' }
-  | { readonly kind: 'source-ready'; readonly snapshotId: MiningSnapshotId }
-  | { readonly kind: 'review-complete' }
-  | { readonly kind: 'validation-complete'; readonly reportId: MiningReportId }
-  | { readonly kind: 'machine-review-complete'; readonly reviewId: MiningMachineReviewId }
-  | { readonly kind: 'signoff-complete'; readonly reviewerId: MiningHumanReviewerId }
-  | { readonly kind: 'fail'; readonly phase: MiningFailurePhase; readonly code: string }
-  | { readonly kind: 'cancel' }
-  | { readonly kind: 'resume' }
-
-/** Revision-guarded state transition of one project. */
-export interface TransitionMiningProjectRequest {
+/** Common revision and retry identity for one project lifecycle intent. */
+export interface MiningProjectIntentRequest {
   readonly operationId: MiningOperationId
   readonly projectId: MiningProjectId
   readonly expectedRevision: number
-  readonly transition: MiningProjectTransition
 }
+
+/** Intent to capture and bind the project's declared source. */
+export type StartMiningAcquisitionRequest = MiningProjectIntentRequest
+
+/** Intent to bind one already captured immutable snapshot. */
+export interface CompleteMiningAcquisitionRequest extends MiningProjectIntentRequest {
+  readonly snapshotId: MiningSnapshotId
+}
+
+/** Intent to finish source analysis and begin finding validation. */
+export type CompleteMiningAnalysisRequest = MiningProjectIntentRequest
+
+/** Intent to lock validation inputs and create the project's durable report. */
+export type CompleteMiningValidationRequest = MiningProjectIntentRequest
+
+/** Intent to advance after one durable machine-review batch settles successfully. */
+export interface CompleteMiningMachineReviewRequest extends MiningProjectIntentRequest {
+  readonly reviewBatchId: MiningReviewBatchId
+}
+
+/** Intent to finalize a report under one authenticated human identity. */
+export interface CompleteMiningSignoffRequest extends MiningProjectIntentRequest {
+  readonly reviewerId: MiningHumanReviewerId
+}
+
+/** Intent to stop one nonterminal project with a classified failure. */
+export interface FailMiningProjectRequest extends MiningProjectIntentRequest {
+  readonly phase: MiningFailurePhase
+  readonly code: MiningErrorCode
+}
+
+/** Intent to cancel one nonterminal project. */
+export type CancelMiningProjectRequest = MiningProjectIntentRequest
+
+/** Intent to resume the exact active state retained by restart recovery. */
+export type ResumeMiningProjectRequest = MiningProjectIntentRequest

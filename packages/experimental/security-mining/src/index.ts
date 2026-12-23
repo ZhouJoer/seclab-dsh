@@ -3,18 +3,15 @@
  * @module @deepseek-ai/dsh-security-mining
  */
 
-import { randomUUID } from 'node:crypto'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
-import { brandString } from '@deepseek-ai/dsh-brand'
-import { HarnessError } from '@deepseek-ai/dsh-error'
 import type {} from '@deepseek-ai/dsh-storage-domain'
 import type {} from '@deepseek-ai/dsh-subprocess'
 import { MiningAnalyzerRunner } from './analyzer.ts'
 import { CLANG_STATIC_ANALYZER_ID, ClangStaticAnalyzer } from './clang-static-analyzer.ts'
 import { CPPCHECK_ANALYZER_ID, CppcheckAnalyzer } from './cppcheck.ts'
 import { MiningDynamicValidationRunner } from './dynamic-validation.ts'
-import { MiningError } from './error.ts'
+import { MiningError, type MiningErrorCode } from './error.ts'
 import { GCC_FANALYZER_ID, GccFanalyzer } from './gcc-fanalyzer.ts'
 import { MiningProjectJournal } from './journal.ts'
 import { PythonCommandInjectionInspector } from './python-command-injection.ts'
@@ -22,29 +19,38 @@ import { renderMiningReport } from './report.ts'
 import { MiningReviewWorkerRegistry, runMiningReviewPool } from './review-worker.ts'
 import { MiningSnapshotter } from './snapshot.ts'
 import type {
-  CaptureMiningSnapshotRequest, CreateMiningProjectRequest, InspectCcppMemorySafetyRequest,
-  InspectPythonCommandInjectionRequest, MiningCcppMemorySafetyInspection, MiningFinding,
+  CancelMiningProjectRequest, CaptureMiningSnapshotRequest, CompleteMiningAcquisitionRequest,
+  CompleteMiningAnalysisRequest, CompleteMiningMachineReviewRequest, CompleteMiningSignoffRequest,
+  CompleteMiningValidationRequest, CreateMiningProjectRequest, FailMiningProjectRequest,
+  InspectCcppMemorySafetyRequest, InspectPythonCommandInjectionRequest, MiningCcppMemorySafetyInspection, MiningFinding,
   MiningAnalyzerAdapter, MiningAnalyzerDescriptor, MiningAnalyzerRun, MiningAnalyzerRunId,
-  MiningDynamicValidationResult, MiningDynamicValidatorAdapter, MiningDynamicValidatorDescriptor,
+  MiningDynamicValidationRun, MiningDynamicValidatorAdapter, MiningDynamicValidatorDescriptor,
   MiningMachineRunId, MiningOperationId, MiningProject, MiningProjectId, MiningPythonCommandInjectionInspection,
-  MiningReport, MiningReviewSnapshot, MiningSnapshot, MiningSnapshotId, RunMiningAnalyzerRequest,
-  MiningReviewBatchResult, MiningReviewTaskResult, MiningReviewWorkerAdapter, MiningReviewWorkerDescriptor,
-  ReviewMiningFindingsRequest, RunMiningDynamicValidationRequest,
-  ProposeMiningFindingRequest, ReviewMiningFindingRequest, SignoffMiningFindingRequest,
-  TransitionMiningProjectRequest,
+  MiningReport, MiningReviewBatch, MiningReviewBatchId, MiningReviewRun, MiningReviewSnapshot, MiningSnapshot,
+  MiningSnapshotId, ResumeMiningProjectRequest, ReviewMiningFindingsRequest, RunMiningAnalyzerRequest,
+  MiningReviewTaskResult, MiningReviewWorkerAdapter, MiningReviewWorkerDescriptor,
+  RunMiningDynamicValidationRequest, ProposeMiningFindingRequest, SignoffMiningFindingRequest,
+  StartMiningAcquisitionRequest,
 } from './types.ts'
 
 export { MiningError }
 export { renderMiningReport }
 export { CLANG_STATIC_ANALYZER_ID, CPPCHECK_ANALYZER_ID, GCC_FANALYZER_ID }
-export type { MiningErrorCode } from './error.ts'
+export { MINING_ERROR_CODES, MINING_FAILURE_SEMANTICS } from './error.ts'
+export type {
+  MiningErrorCode, MiningFailureOutcome, MiningFailureOwner, MiningFailureSemantics, MiningRetryDisposition,
+} from './error.ts'
 export { MINING_CHECKS } from './types.ts'
 export type {
-  CaptureMiningSnapshotRequest, CreateMiningProjectRequest, MiningActiveProjectState, MiningAnalyzerAdapter,
+  CancelMiningProjectRequest, CaptureMiningSnapshotRequest, CompleteMiningAcquisitionRequest,
+  CompleteMiningAnalysisRequest, CompleteMiningMachineReviewRequest, CompleteMiningSignoffRequest,
+  CompleteMiningValidationRequest, CreateMiningProjectRequest, FailMiningProjectRequest,
+  MiningActiveProjectState, MiningAnalyzerAdapter,
   MiningAnalyzerCommand, MiningAnalyzerCommandResult, MiningAnalyzerContext, MiningAnalyzerCoverageDiagnostic,
   MiningAnalyzerDescriptor, MiningAnalyzerId, MiningAnalyzerLanguage, MiningAnalyzerLead, MiningAnalyzerOutput,
   MiningAnalyzerRun, MiningAnalyzerRunId, MiningAnalyzerRunState, MiningCheck,
   MiningDynamicValidationCommand, MiningDynamicValidationCommandResult, MiningDynamicValidationResult,
+  MiningDynamicValidationRun, MiningDynamicValidationRunState,
   MiningDynamicValidationSubject, MiningDynamicValidatorAdapter, MiningDynamicValidatorContext,
   MiningDynamicValidatorDescriptor, MiningDynamicValidatorId, MiningDynamicValidatorOutput,
   InspectCcppMemorySafetyRequest, InspectPythonCommandInjectionRequest, MiningCcppCoverageDiagnostic,
@@ -52,16 +58,18 @@ export type {
   MiningCoverageGap, MiningCoverageGapKind, MiningFailurePhase,
   MiningDynamicEvidence, MiningFinding, MiningFindingDisposition, MiningFindingEvidence, MiningFindingId,
   MiningFindingKind, MiningHumanReviewerId, MiningMachineReviewId, MiningMachineRunId, MiningOperationId,
-  MiningProject, MiningProjectId, MiningProjectState, MiningProjectTransition, MiningProofStep, MiningReport,
+  MiningProject, MiningProjectId, MiningProjectIntentRequest, MiningProjectState, MiningProofStep, MiningReport,
+  MiningReportBasis,
   MiningPythonCommandInjectionCandidate, MiningPythonCommandInjectionInspection, MiningReportId,
-  MiningReviewBatchResult, MiningReviewCancellation, MiningReviewSnapshot, MiningReviewTaskResult,
+  MiningReviewBatch, MiningReviewBatchId, MiningReviewBatchState,
+  MiningReviewCancellation, MiningReviewRun, MiningReviewRunState, MiningReviewSnapshot, MiningReviewTaskResult,
   MiningReviewWorkerAdapter, MiningReviewWorkerContext, MiningReviewWorkerDecision, MiningReviewWorkerDescriptor,
   MiningReviewWorkerId,
   MiningSnapshot, MiningSnapshotFile, MiningSnapshotGitState, MiningSnapshotId, MiningSource,
   MiningSourceLocation, MiningStaticEvidence,
-  ProposeMiningFindingRequest, ReviewMiningFindingRequest, ReviewMiningFindingsRequest,
+  ProposeMiningFindingRequest, ResumeMiningProjectRequest, ReviewMiningFindingsRequest,
   RunMiningAnalyzerRequest, RunMiningDynamicValidationRequest, SignoffMiningFindingRequest,
-  TransitionMiningProjectRequest,
+  StartMiningAcquisitionRequest,
 } from './types.ts'
 
 /** Source-capture locations, tool commands and analyzer resource limits. */
@@ -193,10 +201,14 @@ export class SecurityMining extends Service {
   private readonly reviewWorkers = new MiningReviewWorkerRegistry()
   private readonly reviewConcurrency: number
   private readonly analysisLifetime = new AbortController()
-  private readonly activeInspections = new Set<Promise<unknown>>()
+  private readonly activeWork = new Set<Promise<unknown>>()
   private readonly activeAnalyzerRuns = new Map<MiningOperationId, {
     readonly fingerprint: string
     readonly promise: Promise<MiningAnalyzerRun>
+  }>()
+  private readonly activeDynamicValidationRuns = new Map<MiningOperationId, {
+    readonly fingerprint: string
+    readonly promise: Promise<MiningDynamicValidationRun>
   }>()
   private reviewTail: Promise<void> = Promise.resolve()
 
@@ -224,12 +236,8 @@ export class SecurityMining extends Service {
     await this.journal.open()
     await this.journal.recoverInterrupted(Date.now())
     yield async () => {
-      this.analysisLifetime.abort(new MiningError('MINING_NOT_READY', 'The security mining service is stopping.'))
-      await Promise.allSettled([
-        ...[...this.activeAnalyzerRuns.values()].map(active => active.promise),
-        ...this.activeInspections,
-        this.reviewTail,
-      ])
+      this.analysisLifetime.abort(new MiningError('MINING_SERVICE_STOPPING', 'The security mining service is stopping.'))
+      while (this.activeWork.size > 0) await Promise.allSettled([...this.activeWork])
       await this.journal.close()
     }
   }
@@ -244,12 +252,84 @@ export class SecurityMining extends Service {
   }
 
   /**
-   * Apply one allowed lifecycle transition at an expected revision.
-   * @param request - Revision guard, operation key and transition.
-   * @returns the durable project snapshot produced by the operation.
+   * Start immutable source acquisition for one draft project.
+   * @param request - Revision guard and operation key.
+   * @returns the durable acquiring project.
    */
-  transitionProject(request: TransitionMiningProjectRequest): Promise<MiningProject> {
-    return this.journal.transition(request, Date.now())
+  startAcquisition(request: StartMiningAcquisitionRequest): Promise<MiningProject> {
+    return this.journal.startAcquisition(request, Date.now())
+  }
+
+  /**
+   * Bind one captured immutable snapshot and enter source analysis.
+   * @param request - Revision guard, operation key and snapshot identity.
+   * @returns the durable reviewing project.
+   */
+  completeAcquisition(request: CompleteMiningAcquisitionRequest): Promise<MiningProject> {
+    return this.journal.completeAcquisition(request, Date.now())
+  }
+
+  /**
+   * Finish source analysis and enter finding validation.
+   * @param request - Revision guard and operation key.
+   * @returns the durable validating project.
+   */
+  completeAnalysis(request: CompleteMiningAnalysisRequest): Promise<MiningProject> {
+    return this.journal.completeAnalysis(request, Date.now())
+  }
+
+  /**
+   * Lock validation inputs and create a service-owned durable report.
+   * @param request - Revision guard and operation key.
+   * @returns the project awaiting machine review.
+   */
+  completeValidation(request: CompleteMiningValidationRequest): Promise<MiningProject> {
+    return this.journal.completeValidation(request, Date.now())
+  }
+
+  /**
+   * Advance after a durable machine-review batch and every candidate review have settled.
+   * @param request - Revision guard, operation key and review batch identity.
+   * @returns the project awaiting human signoff.
+   */
+  completeMachineReview(request: CompleteMiningMachineReviewRequest): Promise<MiningProject> {
+    return this.journal.completeMachineReview(request, Date.now())
+  }
+
+  /**
+   * Finalize the durable report under an authenticated human identity.
+   * @param request - Revision guard, operation key and reviewer identity.
+   * @returns the completed project.
+   */
+  completeSignoff(request: CompleteMiningSignoffRequest): Promise<MiningProject> {
+    return this.journal.completeSignoff(request, Date.now())
+  }
+
+  /**
+   * Stop one nonterminal project with a classified failure.
+   * @param request - Revision guard, operation key and failure class.
+   * @returns the failed project.
+   */
+  failProject(request: FailMiningProjectRequest): Promise<MiningProject> {
+    return this.journal.failProject(request, Date.now())
+  }
+
+  /**
+   * Cancel one nonterminal project.
+   * @param request - Revision guard and operation key.
+   * @returns the cancelled project.
+   */
+  cancelProject(request: CancelMiningProjectRequest): Promise<MiningProject> {
+    return this.journal.cancelProject(request, Date.now())
+  }
+
+  /**
+   * Resume the exact active state retained by restart recovery.
+   * @param request - Revision guard and operation key.
+   * @returns the resumed project.
+   */
+  resumeProject(request: ResumeMiningProjectRequest): Promise<MiningProject> {
+    return this.journal.resumeProject(request, Date.now())
   }
 
   /**
@@ -259,15 +339,6 @@ export class SecurityMining extends Service {
    */
   proposeFinding(request: ProposeMiningFindingRequest): Promise<MiningFinding> {
     return this.journal.proposeFinding(request, Date.now())
-  }
-
-  /**
-   * Record an independent machine-review decision.
-   * @param request - Reviewer run, decision and rationale.
-   * @returns the durable finding after machine review.
-   */
-  reviewFinding(request: ReviewMiningFindingRequest): Promise<MiningFinding> {
-    return this.journal.reviewFinding(request, Date.now())
   }
 
   /**
@@ -290,14 +361,50 @@ export class SecurityMining extends Service {
 
   /**
    * Review pending findings with the configured service-wide concurrency limit.
-   * Batches execute in request order; worker or commit failures settle only their own task.
+   * Batches execute in request order; worker failures settle one task and storage failures interrupt the batch.
    * @param request - Project, worker, optional exact finding order and cancellation.
-   * @returns one input-order reviewed, failed or cancelled result per selected finding.
+   * @returns the durable batch with input-order reviewed, failed or cancelled results.
    */
-  reviewFindings(request: ReviewMiningFindingsRequest): Promise<MiningReviewBatchResult> {
+  reviewFindings(request: ReviewMiningFindingsRequest): Promise<MiningReviewBatch> {
     const result = this.reviewTail.then(async () => await this.reviewFindingsOnce(request))
     this.reviewTail = result.then(() => {}, () => {})
-    return result
+    return this.trackWork(result)
+  }
+
+  /**
+   * Read one durable machine-review batch.
+   * @param id - Service-generated batch identity.
+   * @returns detached batch record, or `undefined` when absent.
+   */
+  reviewBatch(id: MiningReviewBatchId): MiningReviewBatch | undefined {
+    return this.journal.reviewBatch(id)
+  }
+
+  /**
+   * List durable machine-review batches.
+   * @param projectId - Optional owning project.
+   * @returns batches ordered by start time and identity.
+   */
+  reviewBatches(projectId?: MiningProjectId): MiningReviewBatch[] {
+    return this.journal.reviewBatches(projectId)
+  }
+
+  /**
+   * Read one durable machine-review worker run.
+   * @param id - Service-generated worker run identity.
+   * @returns detached run record, or `undefined` when absent.
+   */
+  reviewRun(id: MiningMachineRunId): MiningReviewRun | undefined {
+    return this.journal.reviewRun(id)
+  }
+
+  /**
+   * List durable worker runs in one review batch.
+   * @param batchId - Optional owning batch.
+   * @returns runs ordered by start time and identity.
+   */
+  reviewRuns(batchId?: MiningReviewBatchId): MiningReviewRun[] {
+    return this.journal.reviewRuns(batchId)
   }
 
   /**
@@ -319,12 +426,21 @@ export class SecurityMining extends Service {
   }
 
   /**
-   * Build the human-review report from findings accepted by both reviewers.
+   * Read the current durable report generation.
    * @param projectId - Owning project.
-   * @returns current project, confirmed findings and the count omitted by the evidence/review rules.
+   * @returns persisted project stage, exact finding membership and generation basis.
    */
   report(projectId: MiningProjectId): MiningReport {
     return this.journal.report(projectId)
+  }
+
+  /**
+   * Read one durable report by service-generated identity.
+   * @param id - Report identity.
+   * @returns detached report projection, or `undefined` when absent.
+   */
+  reportById(id: MiningReport['id']): MiningReport | undefined {
+    return this.journal.reportById(id)
   }
 
   /**
@@ -342,8 +458,13 @@ export class SecurityMining extends Service {
    * @returns persisted content-addressed snapshot manifest.
    */
   async captureSnapshot(request: CaptureMiningSnapshotRequest): Promise<MiningSnapshot> {
-    const snapshot = await this.snapshotter.capture(request.source, request.signal)
-    return this.journal.saveSnapshot(snapshot)
+    const signal = request.signal === undefined
+      ? this.analysisLifetime.signal
+      : AbortSignal.any([request.signal, this.analysisLifetime.signal])
+    return await this.trackWork((async () => {
+      const snapshot = await this.snapshotter.capture(request.source, signal)
+      return this.journal.saveSnapshot(snapshot)
+    })())
   }
 
   /**
@@ -392,30 +513,74 @@ export class SecurityMining extends Service {
   }
 
   /**
-   * Run one dynamic validator over a verified disposable snapshot copy.
-   * The returned confirmation is report-grade evidence only after the adapter settles and cleanup succeeds.
-   * @param request - Snapshot, validator, hypothesis and optional caller cancellation.
-   * @returns confirmed dynamic evidence or an explicit non-confirmation.
+   * Run one dynamic validator as an idempotent durable project attempt.
+   * Confirmation becomes report-grade evidence only after adapter work and cleanup settle.
+   * @param request - Operation, project, validator, hypothesis, optional retry link and cancellation.
+   * @returns completed, failed, cancelled, interrupted or currently running durable record.
    */
-  runDynamicValidation(request: RunMiningDynamicValidationRequest): Promise<MiningDynamicValidationResult> {
-    const snapshot = this.journal.snapshot(request.snapshotId)
-    if (snapshot === undefined) {
-      throw new MiningError('MINING_SNAPSHOT_NOT_FOUND', `Mining snapshot ${request.snapshotId} does not exist.`)
+  runDynamicValidation(request: RunMiningDynamicValidationRequest): Promise<MiningDynamicValidationRun> {
+    const fingerprint = JSON.stringify([
+      request.projectId,
+      request.validatorId,
+      request.subject,
+      request.retryOf ?? null,
+    ])
+    const active = this.activeDynamicValidationRuns.get(request.operationId)
+    if (active !== undefined) {
+      if (active.fingerprint !== fingerprint) {
+        throw new MiningError(
+          'MINING_OPERATION_REUSED',
+          `Mining operation '${request.operationId}' is already running with different input.`,
+        )
+      }
+      return active.promise
     }
     const signal = request.signal === undefined
       ? this.analysisLifetime.signal
       : AbortSignal.any([request.signal, this.analysisLifetime.signal])
-    return this.trackInspection(this.dynamicValidation.validate(request, snapshot, signal))
+    const promise = this.trackWork(this.runDynamicValidationOnce({ ...request, signal }))
+    const entry = { fingerprint, promise }
+    this.activeDynamicValidationRuns.set(request.operationId, entry)
+    const removeActive = (): void => {
+      if (this.activeDynamicValidationRuns.get(request.operationId) === entry) {
+        this.activeDynamicValidationRuns.delete(request.operationId)
+      }
+    }
+    void promise.then(removeActive, removeActive)
+    return promise
+  }
+
+  /**
+   * Read one durable dynamic-validation attempt.
+   * @param id - Service-generated run identity.
+   * @returns detached run record, or `undefined` when absent.
+   */
+  dynamicValidationRun(id: MiningMachineRunId): MiningDynamicValidationRun | undefined {
+    return this.journal.dynamicValidationRun(id)
+  }
+
+  /**
+   * List durable dynamic-validation attempts.
+   * @param projectId - Optional owning project.
+   * @returns runs ordered by start time and identity.
+   */
+  dynamicValidationRuns(projectId?: MiningProjectId): MiningDynamicValidationRun[] {
+    return this.journal.dynamicValidationRuns(projectId)
   }
 
   /**
    * Run one analyzer with an idempotent durable terminal record.
    * Analyzer, timeout, parse and cleanup failures return a `failed` record; cancellation returns `cancelled`.
-   * @param request - Operation key, immutable snapshot, analyzer identity and optional caller cancellation.
+   * @param request - Operation, project, snapshot, analyzer, optional retry link and cancellation.
    * @returns completed, failed, cancelled, interrupted or currently running record.
    */
   runAnalyzer(request: RunMiningAnalyzerRequest): Promise<MiningAnalyzerRun> {
-    const fingerprint = JSON.stringify([request.snapshotId, request.analyzerId])
+    const fingerprint = JSON.stringify([
+      request.projectId,
+      request.snapshotId,
+      request.analyzerId,
+      request.retryOf ?? null,
+    ])
     const active = this.activeAnalyzerRuns.get(request.operationId)
     if (active !== undefined) {
       if (active.fingerprint !== fingerprint) {
@@ -429,7 +594,7 @@ export class SecurityMining extends Service {
     const signal = request.signal === undefined
       ? this.analysisLifetime.signal
       : AbortSignal.any([request.signal, this.analysisLifetime.signal])
-    const promise = this.runAnalyzerOnce({ ...request, signal })
+    const promise = this.trackWork(this.runAnalyzerOnce({ ...request, signal }))
     const entry = { fingerprint, promise }
     this.activeAnalyzerRuns.set(request.operationId, entry)
     const removeActive = (): void => {
@@ -474,7 +639,7 @@ export class SecurityMining extends Service {
     const signal = request.signal === undefined
       ? this.analysisLifetime.signal
       : AbortSignal.any([request.signal, this.analysisLifetime.signal])
-    return await this.trackInspection(this.pythonCommandInjection.inspect(snapshot, request.producerRunId, signal))
+    return await this.trackWork(this.pythonCommandInjection.inspect(snapshot, request.producerRunId, signal))
   }
 
   /**
@@ -490,7 +655,56 @@ export class SecurityMining extends Service {
     const signal = request.signal === undefined
       ? this.analysisLifetime.signal
       : AbortSignal.any([request.signal, this.analysisLifetime.signal])
-    return await this.trackInspection(this.analyzerRunner.inspect(CPPCHECK_ANALYZER_ID, snapshot, signal))
+    return await this.trackWork(this.analyzerRunner.inspect(CPPCHECK_ANALYZER_ID, snapshot, signal))
+  }
+
+  private async runDynamicValidationOnce(
+    request: RunMiningDynamicValidationRequest,
+  ): Promise<MiningDynamicValidationRun> {
+    const project = this.journal.get(request.projectId)
+    if (project === undefined) {
+      throw new MiningError('MINING_PROJECT_NOT_FOUND', `Mining project '${request.projectId}' does not exist.`)
+    }
+    if (project.snapshotId === undefined) {
+      throw new MiningError('MINING_SOURCE_INVALID', `Mining project '${request.projectId}' has no bound snapshot.`)
+    }
+    const snapshot = this.journal.snapshot(project.snapshotId)
+    if (snapshot === undefined) {
+      throw new MiningError('MINING_SNAPSHOT_NOT_FOUND', `Mining snapshot '${project.snapshotId}' does not exist.`)
+    }
+    const started = await this.journal.beginDynamicValidationRun(request, snapshot.id, Date.now())
+    if (!started.execute || started.run.state.kind !== 'running') return started.run
+    const startedAt = started.run.state.startedAt
+    try {
+      const result = await this.dynamicValidation.validate(request, snapshot, started.run.id, request.signal)
+      return await this.journal.finishDynamicValidationRun(started.run.id, {
+        kind: 'completed',
+        startedAt,
+        completedAt: Date.now(),
+        result,
+      })
+    } catch (cause) {
+      if (request.signal?.aborted) {
+        return await this.journal.finishDynamicValidationRun(started.run.id, {
+          kind: 'cancelled',
+          startedAt,
+          cancelledAt: Date.now(),
+        })
+      }
+      const code = cause instanceof MiningError ? cause.code : 'MINING_VALIDATION_FAILED'
+      const message = cause instanceof Error ? cause.message : 'The mining dynamic validator failed unexpectedly.'
+      const outcome = cause instanceof MiningError && cause.semantics.outcome !== 'committed'
+        ? cause.semantics.outcome
+        : 'unknown'
+      return await this.journal.finishDynamicValidationRun(started.run.id, {
+        kind: 'failed',
+        startedAt,
+        failedAt: Date.now(),
+        code,
+        message,
+        outcome,
+      })
+    }
   }
 
   private async runAnalyzerOnce(request: RunMiningAnalyzerRequest): Promise<MiningAnalyzerRun> {
@@ -498,13 +712,8 @@ export class SecurityMining extends Service {
     if (snapshot === undefined) {
       throw new MiningError('MINING_SNAPSHOT_NOT_FOUND', `Mining snapshot ${request.snapshotId} does not exist.`)
     }
-    const started = await this.journal.beginAnalyzerRun(
-      request.operationId,
-      request.snapshotId,
-      request.analyzerId,
-      Date.now(),
-    )
-    if (!started.created || started.run.state.kind !== 'running') return started.run
+    const started = await this.journal.beginAnalyzerRun(request, Date.now())
+    if (!started.execute || started.run.state.kind !== 'running') return started.run
     const startedAt = started.run.state.startedAt
     try {
       const inspection = await this.analyzerRunner.inspect(request.analyzerId, snapshot, request.signal)
@@ -534,7 +743,7 @@ export class SecurityMining extends Service {
     }
   }
 
-  private async reviewFindingsOnce(request: ReviewMiningFindingsRequest): Promise<MiningReviewBatchResult> {
+  private async reviewFindingsOnce(request: ReviewMiningFindingsRequest): Promise<MiningReviewBatch> {
     const project = this.journal.get(request.projectId)
     if (project === undefined) {
       throw new MiningError('MINING_PROJECT_NOT_FOUND', `Mining project '${request.projectId}' does not exist.`)
@@ -547,31 +756,63 @@ export class SecurityMining extends Service {
       throw new MiningError('MINING_SNAPSHOT_NOT_FOUND', `Mining snapshot '${project.snapshotId}' does not exist.`)
     }
     const adapter = this.reviewWorkers.get(request.workerId)
-    const findings = this.selectReviewFindings(request, this.journal.findings(project.id))
+    const prior = this.journal.reviewBatchForOperation(request.operationId)
+    if (prior !== undefined && (prior.projectId !== request.projectId || prior.workerId !== request.workerId
+      || (request.findingIds !== undefined && !sameIds(request.findingIds, prior.findingIds)))) {
+      throw new MiningError(
+        'MINING_OPERATION_REUSED',
+        `Mining operation '${request.operationId}' was already used for a different review batch.`,
+      )
+    }
+    const findings = this.selectReviewFindings(
+      request,
+      this.journal.findings(project.id),
+      prior?.findingIds,
+    )
     const reviewSnapshot = detachedReviewSnapshot(snapshot)
     const signal = request.signal === undefined
       ? this.analysisLifetime.signal
       : AbortSignal.any([request.signal, this.analysisLifetime.signal])
-    const results = await runMiningReviewPool(
-      findings,
-      this.reviewConcurrency,
-      signal,
-      async finding => await this.reviewOne(adapter, project, reviewSnapshot, finding, signal),
-    )
-    return { projectId: project.id, workerId: adapter.id, results }
+    const started = await this.journal.beginReviewBatch({
+      operationId: request.operationId,
+      projectId: project.id,
+      workerId: adapter.id,
+      findingIds: findings.map(finding => finding.id),
+    }, Date.now())
+    if (!started.execute || started.batch.state.kind !== 'running') return started.batch
+    const startedAt = started.batch.state.startedAt
+    try {
+      const results = await runMiningReviewPool(
+        findings,
+        this.reviewConcurrency,
+        signal,
+        async finding => await this.reviewOne(started.batch.id, adapter, project, reviewSnapshot, finding, signal),
+      )
+      return await this.journal.finishReviewBatch(started.batch.id, signal.aborted
+        ? { kind: 'cancelled', startedAt, cancelledAt: Date.now(), results }
+        : { kind: 'completed', startedAt, completedAt: Date.now(), results })
+    } catch (cause) {
+      await this.journal.finishReviewBatch(started.batch.id, {
+        kind: 'interrupted',
+        startedAt,
+        interruptedAt: Date.now(),
+      })
+      throw cause
+    }
   }
 
   private selectReviewFindings(
     request: ReviewMiningFindingsRequest,
     findings: readonly MiningFinding[],
+    retryFindingIds?: readonly MiningFinding['id'][],
   ): MiningFinding[] {
-    if (request.findingIds === undefined) {
+    if (request.findingIds === undefined && retryFindingIds === undefined) {
       return findings.filter(finding => finding.disposition.kind === 'awaiting-machine-review')
     }
     const byId = new Map(findings.map(finding => [finding.id, finding]))
     const selected: MiningFinding[] = []
     const seen = new Set<string>()
-    for (const id of request.findingIds) {
+    for (const id of retryFindingIds ?? request.findingIds ?? []) {
       if (seen.has(id)) {
         throw new MiningError('MINING_REVIEW_TARGET_INVALID', `Mining finding '${id}' appears more than once in the review batch.`)
       }
@@ -583,7 +824,7 @@ export class SecurityMining extends Service {
           `Mining finding '${id}' does not belong to project '${request.projectId}'.`,
         )
       }
-      if (finding.disposition.kind !== 'awaiting-machine-review') {
+      if (retryFindingIds === undefined && finding.disposition.kind !== 'awaiting-machine-review') {
         throw new MiningError(
           'MINING_FINDING_NOT_REVIEWABLE',
           `Mining finding '${id}' cannot be reviewed while '${finding.disposition.kind}'.`,
@@ -595,38 +836,67 @@ export class SecurityMining extends Service {
   }
 
   private async reviewOne(
+    batchId: MiningReviewBatchId,
     adapter: MiningReviewWorkerAdapter,
     project: MiningProject,
     snapshot: MiningReviewSnapshot,
     finding: MiningFinding,
     signal: AbortSignal,
   ): Promise<MiningReviewTaskResult> {
-    const reviewerRunId = brandString<MiningMachineRunId>(`review_${randomUUID()}`)
-    try {
-      const decision = await adapter.review({ reviewerRunId, project, snapshot, finding, signal })
-      signal.throwIfAborted()
-      const reviewed = await this.journal.reviewFinding({
-        operationId: brandString<MiningOperationId>(`review-operation_${randomUUID()}`),
+    const run = await this.journal.beginReviewRun(batchId, finding.id, Date.now())
+    const reviewerRunId = run.id
+    const startedAt = run.state.startedAt
+    if (run.state.kind === 'completed') {
+      const reviewed = await this.journal.applyReviewRun(reviewerRunId, Date.now())
+      return { kind: 'reviewed', findingId: finding.id, reviewerRunId, finding: reviewed }
+    }
+    if (run.state.kind === 'failed') {
+      return {
+        kind: 'failed',
         findingId: finding.id,
         reviewerRunId,
-        decision: decision.decision,
-        rationale: decision.rationale,
-      }, Date.now())
-      return { kind: 'reviewed', findingId: finding.id, reviewerRunId, finding: reviewed }
+        code: run.state.code,
+        message: run.state.message,
+      }
+    }
+    if (run.state.kind === 'cancelled') {
+      return { kind: 'cancelled', findingId: finding.id, execution: { kind: 'started', reviewerRunId } }
+    }
+    if (run.state.kind === 'interrupted') {
+      throw new MiningError('MINING_REVIEW_BATCH_INCOMPLETE', `Mining review run '${reviewerRunId}' did not resume.`)
+    }
+    let decision: Awaited<ReturnType<MiningReviewWorkerAdapter['review']>>
+    try {
+      decision = await adapter.review({ reviewerRunId, project, snapshot, finding, signal })
+      signal.throwIfAborted()
     } catch (cause) {
       if (signal.aborted) {
+        await this.journal.finishReviewRun(reviewerRunId, {
+          kind: 'cancelled',
+          startedAt,
+          cancelledAt: Date.now(),
+        })
         return { kind: 'cancelled', findingId: finding.id, execution: { kind: 'started', reviewerRunId } }
       }
       const failure = reviewFailure(cause)
+      await this.journal.finishReviewRun(reviewerRunId, {
+        kind: 'failed',
+        startedAt,
+        failedAt: Date.now(),
+        ...failure,
+      })
       return { kind: 'failed', findingId: finding.id, reviewerRunId, ...failure }
     }
+    await this.journal.recordReviewDecision(reviewerRunId, decision, Date.now())
+    const reviewed = await this.journal.applyReviewRun(reviewerRunId, Date.now())
+    return { kind: 'reviewed', findingId: finding.id, reviewerRunId, finding: reviewed }
   }
 
-  private trackInspection<T>(inspection: Promise<T>): Promise<T> {
-    this.activeInspections.add(inspection)
-    const remove = (): void => { this.activeInspections.delete(inspection) }
-    void inspection.then(remove, remove)
-    return inspection
+  private trackWork<T>(work: Promise<T>): Promise<T> {
+    this.activeWork.add(work)
+    const remove = (): void => { this.activeWork.delete(work) }
+    void work.then(remove, remove)
+    return work
   }
 
   /**
@@ -649,10 +919,14 @@ export class SecurityMining extends Service {
 
 export default SecurityMining
 
-function reviewFailure(cause: unknown): { readonly code: string; readonly message: string } {
-  if (cause instanceof HarnessError) return { code: cause.code, message: cause.message }
+function reviewFailure(cause: unknown): { readonly code: MiningErrorCode; readonly message: string } {
+  if (cause instanceof MiningError) return { code: cause.code, message: cause.message }
   if (cause instanceof Error) return { code: 'MINING_REVIEW_WORKER_FAILED', message: cause.message }
   return { code: 'MINING_REVIEW_WORKER_FAILED', message: 'The mining review worker failed unexpectedly.' }
+}
+
+function sameIds(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && left.every((id, index) => id === right[index])
 }
 
 function detachedReviewSnapshot(snapshot: MiningSnapshot): MiningReviewSnapshot {

@@ -4420,22 +4420,64 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the durable draft project.',
       },
       {
-        signature: 'transitionProject(request: TransitionMiningProjectRequest): Promise<MiningProject>',
-        description: 'Apply one allowed lifecycle transition at an expected revision.',
-        parameters: [{ name: 'request', description: 'Revision guard, operation key and transition.' }],
-        returns: 'the durable project snapshot produced by the operation.',
+        signature: 'startAcquisition(request: StartMiningAcquisitionRequest): Promise<MiningProject>',
+        description: 'Start immutable source acquisition for one draft project.',
+        parameters: [{ name: 'request', description: 'Revision guard and operation key.' }],
+        returns: 'the durable acquiring project.',
+      },
+      {
+        signature: 'completeAcquisition(request: CompleteMiningAcquisitionRequest): Promise<MiningProject>',
+        description: 'Bind one captured immutable snapshot and enter source analysis.',
+        parameters: [{ name: 'request', description: 'Revision guard, operation key and snapshot identity.' }],
+        returns: 'the durable reviewing project.',
+      },
+      {
+        signature: 'completeAnalysis(request: CompleteMiningAnalysisRequest): Promise<MiningProject>',
+        description: 'Finish source analysis and enter finding validation.',
+        parameters: [{ name: 'request', description: 'Revision guard and operation key.' }],
+        returns: 'the durable validating project.',
+      },
+      {
+        signature: 'completeValidation(request: CompleteMiningValidationRequest): Promise<MiningProject>',
+        description: 'Lock validation inputs and create a service-owned durable report.',
+        parameters: [{ name: 'request', description: 'Revision guard and operation key.' }],
+        returns: 'the project awaiting machine review.',
+      },
+      {
+        signature: 'completeMachineReview(request: CompleteMiningMachineReviewRequest): Promise<MiningProject>',
+        description: 'Advance after a durable machine-review batch and every candidate review have settled.',
+        parameters: [{ name: 'request', description: 'Revision guard, operation key and review batch identity.' }],
+        returns: 'the project awaiting human signoff.',
+      },
+      {
+        signature: 'completeSignoff(request: CompleteMiningSignoffRequest): Promise<MiningProject>',
+        description: 'Finalize the durable report under an authenticated human identity.',
+        parameters: [{ name: 'request', description: 'Revision guard, operation key and reviewer identity.' }],
+        returns: 'the completed project.',
+      },
+      {
+        signature: 'failProject(request: FailMiningProjectRequest): Promise<MiningProject>',
+        description: 'Stop one nonterminal project with a classified failure.',
+        parameters: [{ name: 'request', description: 'Revision guard, operation key and failure class.' }],
+        returns: 'the failed project.',
+      },
+      {
+        signature: 'cancelProject(request: CancelMiningProjectRequest): Promise<MiningProject>',
+        description: 'Cancel one nonterminal project.',
+        parameters: [{ name: 'request', description: 'Revision guard and operation key.' }],
+        returns: 'the cancelled project.',
+      },
+      {
+        signature: 'resumeProject(request: ResumeMiningProjectRequest): Promise<MiningProject>',
+        description: 'Resume the exact active state retained by restart recovery.',
+        parameters: [{ name: 'request', description: 'Revision guard and operation key.' }],
+        returns: 'the resumed project.',
       },
       {
         signature: 'proposeFinding(request: ProposeMiningFindingRequest): Promise<MiningFinding>',
         description: 'Submit one major finding with sufficient evidence for independent review.',
         parameters: [{ name: 'request', description: 'Finding content and dynamic confirmation or complete static proof.' }],
         returns: 'the durable finding awaiting machine review.',
-      },
-      {
-        signature: 'reviewFinding(request: ReviewMiningFindingRequest): Promise<MiningFinding>',
-        description: 'Record an independent machine-review decision.',
-        parameters: [{ name: 'request', description: 'Reviewer run, decision and rationale.' }],
-        returns: 'the durable finding after machine review.',
       },
       {
         signature: 'registerReviewWorker(adapter: MiningReviewWorkerAdapter): () => void',
@@ -4450,10 +4492,34 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'stable detached descriptors sorted by worker identity.',
       },
       {
-        signature: 'reviewFindings(request: ReviewMiningFindingsRequest): Promise<MiningReviewBatchResult>',
-        description: 'Review pending findings with the configured service-wide concurrency limit. Batches execute in request order; worker or commit failures settle only their own task.',
+        signature: 'reviewFindings(request: ReviewMiningFindingsRequest): Promise<MiningReviewBatch>',
+        description: 'Review pending findings with the configured service-wide concurrency limit. Batches execute in request order; worker failures settle one task and storage failures interrupt the batch.',
         parameters: [{ name: 'request', description: 'Project, worker, optional exact finding order and cancellation.' }],
-        returns: 'one input-order reviewed, failed or cancelled result per selected finding.',
+        returns: 'the durable batch with input-order reviewed, failed or cancelled results.',
+      },
+      {
+        signature: 'reviewBatch(id: MiningReviewBatchId): MiningReviewBatch | undefined',
+        description: 'Read one durable machine-review batch.',
+        parameters: [{ name: 'id', description: 'Service-generated batch identity.' }],
+        returns: 'detached batch record, or `undefined` when absent.',
+      },
+      {
+        signature: 'reviewBatches(projectId?: MiningProjectId): MiningReviewBatch[]',
+        description: 'List durable machine-review batches.',
+        parameters: [{ name: 'projectId', description: 'Optional owning project.' }],
+        returns: 'batches ordered by start time and identity.',
+      },
+      {
+        signature: 'reviewRun(id: MiningMachineRunId): MiningReviewRun | undefined',
+        description: 'Read one durable machine-review worker run.',
+        parameters: [{ name: 'id', description: 'Service-generated worker run identity.' }],
+        returns: 'detached run record, or `undefined` when absent.',
+      },
+      {
+        signature: 'reviewRuns(batchId?: MiningReviewBatchId): MiningReviewRun[]',
+        description: 'List durable worker runs in one review batch.',
+        parameters: [{ name: 'batchId', description: 'Optional owning batch.' }],
+        returns: 'runs ordered by start time and identity.',
       },
       {
         signature: 'signoffFinding(request: SignoffMiningFindingRequest): Promise<MiningFinding>',
@@ -4469,9 +4535,15 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'report(projectId: MiningProjectId): MiningReport',
-        description: 'Build the human-review report from findings accepted by both reviewers.',
+        description: 'Read the current durable report generation.',
         parameters: [{ name: 'projectId', description: 'Owning project.' }],
-        returns: 'current project, confirmed findings and the count omitted by the evidence/review rules.',
+        returns: 'persisted project stage, exact finding membership and generation basis.',
+      },
+      {
+        signature: 'reportById(id: MiningReport[\'id\']): MiningReport | undefined',
+        description: 'Read one durable report by service-generated identity.',
+        parameters: [{ name: 'id', description: 'Report identity.' }],
+        returns: 'detached report projection, or `undefined` when absent.',
       },
       {
         signature: 'renderReport(projectId: MiningProjectId): string',
@@ -4516,15 +4588,27 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'stable detached descriptors sorted by validator identity.',
       },
       {
-        signature: 'runDynamicValidation(request: RunMiningDynamicValidationRequest): Promise<MiningDynamicValidationResult>',
-        description: 'Run one dynamic validator over a verified disposable snapshot copy. The returned confirmation is report-grade evidence only after the adapter settles and cleanup succeeds.',
-        parameters: [{ name: 'request', description: 'Snapshot, validator, hypothesis and optional caller cancellation.' }],
-        returns: 'confirmed dynamic evidence or an explicit non-confirmation.',
+        signature: 'runDynamicValidation(request: RunMiningDynamicValidationRequest): Promise<MiningDynamicValidationRun>',
+        description: 'Run one dynamic validator as an idempotent durable project attempt. Confirmation becomes report-grade evidence only after adapter work and cleanup settle.',
+        parameters: [{ name: 'request', description: 'Operation, project, validator, hypothesis, optional retry link and cancellation.' }],
+        returns: 'completed, failed, cancelled, interrupted or currently running durable record.',
+      },
+      {
+        signature: 'dynamicValidationRun(id: MiningMachineRunId): MiningDynamicValidationRun | undefined',
+        description: 'Read one durable dynamic-validation attempt.',
+        parameters: [{ name: 'id', description: 'Service-generated run identity.' }],
+        returns: 'detached run record, or `undefined` when absent.',
+      },
+      {
+        signature: 'dynamicValidationRuns(projectId?: MiningProjectId): MiningDynamicValidationRun[]',
+        description: 'List durable dynamic-validation attempts.',
+        parameters: [{ name: 'projectId', description: 'Optional owning project.' }],
+        returns: 'runs ordered by start time and identity.',
       },
       {
         signature: 'runAnalyzer(request: RunMiningAnalyzerRequest): Promise<MiningAnalyzerRun>',
         description: 'Run one analyzer with an idempotent durable terminal record. Analyzer, timeout, parse and cleanup failures return a `failed` record; cancellation returns `cancelled`.',
-        parameters: [{ name: 'request', description: 'Operation key, immutable snapshot, analyzer identity and optional caller cancellation.' }],
+        parameters: [{ name: 'request', description: 'Operation, project, snapshot, analyzer, optional retry link and cancellation.' }],
         returns: 'completed, failed, cancelled, interrupted or currently running record.',
       },
       {
@@ -8848,6 +8932,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface CachedSnapshotOptions {\n    readonly acceptLowerFormatVersion?: boolean;\n}',
   },
   {
+    name: 'CancelMiningProjectRequest',
+    declaration: 'export type CancelMiningProjectRequest = MiningProjectIntentRequest;',
+  },
+  {
     name: 'CaptureMiningSnapshotRequest',
     declaration: 'export interface CaptureMiningSnapshotRequest {\n    readonly source: MiningSource;\n    readonly signal?: AbortSignal;\n}',
   },
@@ -9126,6 +9214,26 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'CompactionTrigger',
     declaration: 'export type CompactionTrigger = \'pressure\' | \'context-overflow\';',
+  },
+  {
+    name: 'CompleteMiningAcquisitionRequest',
+    declaration: 'export interface CompleteMiningAcquisitionRequest extends MiningProjectIntentRequest {\n    readonly snapshotId: MiningSnapshotId;\n}',
+  },
+  {
+    name: 'CompleteMiningAnalysisRequest',
+    declaration: 'export type CompleteMiningAnalysisRequest = MiningProjectIntentRequest;',
+  },
+  {
+    name: 'CompleteMiningMachineReviewRequest',
+    declaration: 'export interface CompleteMiningMachineReviewRequest extends MiningProjectIntentRequest {\n    readonly reviewBatchId: MiningReviewBatchId;\n}',
+  },
+  {
+    name: 'CompleteMiningSignoffRequest',
+    declaration: 'export interface CompleteMiningSignoffRequest extends MiningProjectIntentRequest {\n    readonly reviewerId: MiningHumanReviewerId;\n}',
+  },
+  {
+    name: 'CompleteMiningValidationRequest',
+    declaration: 'export type CompleteMiningValidationRequest = MiningProjectIntentRequest;',
   },
   {
     name: 'CompositionRowEnablement',
@@ -10038,6 +10146,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ExecutionEnvironmentSnapshot',
     declaration: 'export interface ExecutionEnvironmentSnapshot {\n    readonly shellImpl?: ShellImplementation;\n    readonly shellVersion?: string;\n    readonly sandboxMode?: SandboxMode;\n    readonly sandboxRunner?: SandboxRunner;\n    readonly sandboxEnforcement?: SandboxEnforcement;\n}',
+  },
+  {
+    name: 'FailMiningProjectRequest',
+    declaration: 'export interface FailMiningProjectRequest extends MiningProjectIntentRequest {\n    readonly phase: MiningFailurePhase;\n    readonly code: MiningErrorCode;\n}',
   },
   {
     name: 'FeedbackCategory',
@@ -11825,7 +11937,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'MiningAnalyzerRun',
-    declaration: 'export interface MiningAnalyzerRun {\n    readonly id: MiningAnalyzerRunId;\n    readonly analyzerId: MiningAnalyzerId;\n    readonly snapshotId: MiningSnapshotId;\n    readonly state: MiningAnalyzerRunState;\n}',
+    declaration: 'export interface MiningAnalyzerRun {\n    readonly id: MiningAnalyzerRunId;\n    readonly projectId?: MiningProjectId;\n    readonly analyzerId: MiningAnalyzerId;\n    readonly snapshotId: MiningSnapshotId;\n    readonly retryOf?: MiningAnalyzerRunId;\n    readonly state: MiningAnalyzerRunState;\n}',
   },
   {
     name: 'MiningAnalyzerRunId',
@@ -11880,6 +11992,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type MiningDynamicValidationResult = {\n    readonly kind: \'confirmed\';\n    readonly runId: MiningMachineRunId;\n    readonly validatorId: MiningDynamicValidatorId;\n    readonly snapshotId: MiningSnapshotId;\n    readonly evidence: MiningDynamicEvidence;\n} | {\n    readonly kind: \'not-confirmed\';\n    readonly runId: MiningMachineRunId;\n    readonly validatorId: MiningDynamicValidatorId;\n    readonly snapshotId: MiningSnapshotId;\n    readonly environment: string;\n    readonly reproduction: readonly string[];\n    readonly reason: string;\n    readonly artifactRefs: readonly string[];\n};',
   },
   {
+    name: 'MiningDynamicValidationRun',
+    declaration: 'export interface MiningDynamicValidationRun {\n    readonly id: MiningMachineRunId;\n    readonly projectId: MiningProjectId;\n    readonly snapshotId: MiningSnapshotId;\n    readonly validatorId: MiningDynamicValidatorId;\n    readonly subject: MiningDynamicValidationSubject;\n    readonly retryOf?: MiningMachineRunId;\n    readonly state: MiningDynamicValidationRunState;\n}',
+  },
+  {
+    name: 'MiningDynamicValidationRunState',
+    declaration: 'export type MiningDynamicValidationRunState = {\n    readonly kind: \'running\';\n    readonly startedAt: number;\n} | {\n    readonly kind: \'completed\';\n    readonly startedAt: number;\n    readonly completedAt: number;\n    readonly result: MiningDynamicValidationResult;\n} | {\n    readonly kind: \'failed\';\n    readonly startedAt: number;\n    readonly failedAt: number;\n    readonly code: MiningErrorCode;\n    readonly message: string;\n    readonly outcome: \'not-committed\' | \'partial\' | \'unknown\';\n} | {\n    readonly kind: \'cancelled\';\n    readonly startedAt: number;\n    readonly cancelledAt: number;\n} | {\n    readonly kind: \'interrupted\';\n    readonly startedAt: number;\n    readonly interruptedAt: number;\n};',
+  },
+  {
     name: 'MiningDynamicValidationSubject',
     declaration: 'export interface MiningDynamicValidationSubject {\n    readonly findingKind: MiningFindingKind;\n    readonly hypothesis: string;\n    readonly locations: readonly MiningSourceLocation[];\n}',
   },
@@ -11902,6 +12022,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'MiningDynamicValidatorOutput',
     declaration: 'export type MiningDynamicValidatorOutput = {\n    readonly kind: \'confirmed\';\n    readonly environment: string;\n    readonly reproduction: readonly [\n        string,\n        ...string[]\n    ];\n    readonly observedImpact: string;\n    readonly artifactRefs: readonly [\n        string,\n        ...string[]\n    ];\n} | {\n    readonly kind: \'not-confirmed\';\n    readonly environment: string;\n    readonly reproduction: readonly string[];\n    readonly reason: string;\n    readonly artifactRefs: readonly string[];\n};',
+  },
+  {
+    name: 'MiningErrorCode',
+    declaration: 'export type MiningErrorCode = typeof MINING_ERROR_CODES[number];',
   },
   {
     name: 'MiningFailurePhase',
@@ -11953,19 +12077,19 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'MiningProject',
-    declaration: 'export interface MiningProject {\n    readonly id: MiningProjectId;\n    readonly title: string;\n    readonly source: MiningSource;\n    readonly mode: \'full\';\n    readonly checks: readonly MiningCheck[];\n    readonly snapshotId?: MiningSnapshotId;\n    readonly revision: number;\n    readonly state: MiningProjectState;\n    readonly createdAt: number;\n    readonly updatedAt: number;\n}',
+    declaration: 'export interface MiningProject {\n    readonly id: MiningProjectId;\n    readonly title: string;\n    readonly source: MiningSource;\n    readonly mode: \'full\';\n    readonly checks: readonly MiningCheck[];\n    readonly lifecycleVersion?: 2;\n    readonly snapshotId?: MiningSnapshotId;\n    readonly revision: number;\n    readonly state: MiningProjectState;\n    readonly createdAt: number;\n    readonly updatedAt: number;\n}',
   },
   {
     name: 'MiningProjectId',
     declaration: 'export type MiningProjectId = Branded<\'MiningProjectId\'>;',
   },
   {
-    name: 'MiningProjectState',
-    declaration: 'export type MiningProjectState = {\n    readonly kind: \'draft\';\n} | MiningActiveProjectState | {\n    readonly kind: \'awaiting-machine-review\';\n    readonly reportId: MiningReportId;\n    readonly enteredAt: number;\n} | {\n    readonly kind: \'awaiting-signoff\';\n    readonly reportId: MiningReportId;\n    readonly machineReviewId: MiningMachineReviewId;\n    readonly enteredAt: number;\n} | {\n    readonly kind: \'completed\';\n    readonly reportId: MiningReportId;\n    readonly machineReviewId: MiningMachineReviewId;\n    readonly signedBy: MiningHumanReviewerId;\n    readonly completedAt: number;\n} | {\n    readonly kind: \'failed\';\n    readonly phase: MiningFailurePhase;\n    readonly code: string;\n    readonly failedAt: number;\n} | {\n    readonly kind: \'cancelled\';\n    readonly cancelledAt: number;\n} | {\n    readonly kind: \'interrupted\';\n    readonly previous: MiningActiveProjectState;\n    readonly interruptedAt: number;\n};',
+    name: 'MiningProjectIntentRequest',
+    declaration: 'export interface MiningProjectIntentRequest {\n    readonly operationId: MiningOperationId;\n    readonly projectId: MiningProjectId;\n    readonly expectedRevision: number;\n}',
   },
   {
-    name: 'MiningProjectTransition',
-    declaration: 'export type MiningProjectTransition = {\n    readonly kind: \'start-acquisition\';\n} | {\n    readonly kind: \'source-ready\';\n    readonly snapshotId: MiningSnapshotId;\n} | {\n    readonly kind: \'review-complete\';\n} | {\n    readonly kind: \'validation-complete\';\n    readonly reportId: MiningReportId;\n} | {\n    readonly kind: \'machine-review-complete\';\n    readonly reviewId: MiningMachineReviewId;\n} | {\n    readonly kind: \'signoff-complete\';\n    readonly reviewerId: MiningHumanReviewerId;\n} | {\n    readonly kind: \'fail\';\n    readonly phase: MiningFailurePhase;\n    readonly code: string;\n} | {\n    readonly kind: \'cancel\';\n} | {\n    readonly kind: \'resume\';\n};',
+    name: 'MiningProjectState',
+    declaration: 'export type MiningProjectState = {\n    readonly kind: \'draft\';\n} | MiningActiveProjectState | {\n    readonly kind: \'awaiting-machine-review\';\n    readonly reportId: MiningReportId;\n    readonly enteredAt: number;\n} | {\n    readonly kind: \'awaiting-signoff\';\n    readonly reportId: MiningReportId;\n    readonly machineReviewId: MiningMachineReviewId;\n    readonly enteredAt: number;\n} | {\n    readonly kind: \'completed\';\n    readonly reportId: MiningReportId;\n    readonly machineReviewId: MiningMachineReviewId;\n    readonly signedBy: MiningHumanReviewerId;\n    readonly completedAt: number;\n} | {\n    readonly kind: \'failed\';\n    readonly phase: MiningFailurePhase;\n    readonly code: string;\n    readonly failedAt: number;\n} | {\n    readonly kind: \'cancelled\';\n    readonly cancelledAt: number;\n} | {\n    readonly kind: \'interrupted\';\n    readonly previous: MiningActiveProjectState;\n    readonly interruptedAt: number;\n};',
   },
   {
     name: 'MiningProofStep',
@@ -11981,19 +12105,39 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'MiningReport',
-    declaration: 'export interface MiningReport {\n    readonly project: MiningProject;\n    readonly snapshot?: MiningSnapshot;\n    readonly findings: readonly MiningConfirmedFinding[];\n    readonly omittedFindings: number;\n}',
+    declaration: 'export interface MiningReport {\n    readonly id: MiningReportId;\n    readonly project: MiningProject;\n    readonly snapshot?: MiningSnapshot;\n    readonly findings: readonly MiningConfirmedFinding[];\n    readonly includedFindingIds: readonly MiningFindingId[];\n    readonly omittedFindingIds: readonly MiningFindingId[];\n    readonly omittedFindings: number;\n    readonly contentDigest: string;\n    readonly generatedAt: number;\n    readonly basis: MiningReportBasis;\n}',
+  },
+  {
+    name: 'MiningReportBasis',
+    declaration: 'export interface MiningReportBasis {\n    readonly projectRevision: number;\n    readonly findingVersions: readonly {\n        readonly findingId: MiningFindingId;\n        readonly updatedAt: number;\n    }[];\n    readonly machineReviewId?: MiningReviewBatchId;\n    readonly signedBy?: MiningHumanReviewerId;\n}',
   },
   {
     name: 'MiningReportId',
     declaration: 'export type MiningReportId = Branded<\'MiningReportId\'>;',
   },
   {
-    name: 'MiningReviewBatchResult',
-    declaration: 'export interface MiningReviewBatchResult {\n    readonly projectId: MiningProjectId;\n    readonly workerId: MiningReviewWorkerId;\n    readonly results: readonly MiningReviewTaskResult[];\n}',
+    name: 'MiningReviewBatch',
+    declaration: 'export interface MiningReviewBatch {\n    readonly id: MiningReviewBatchId;\n    readonly operationId: MiningOperationId;\n    readonly projectId: MiningProjectId;\n    readonly workerId: MiningReviewWorkerId;\n    readonly findingIds: readonly MiningFindingId[];\n    readonly state: MiningReviewBatchState;\n}',
+  },
+  {
+    name: 'MiningReviewBatchId',
+    declaration: 'export type MiningReviewBatchId = MiningMachineReviewId;',
+  },
+  {
+    name: 'MiningReviewBatchState',
+    declaration: 'export type MiningReviewBatchState = {\n    readonly kind: \'running\';\n    readonly startedAt: number;\n} | {\n    readonly kind: \'completed\';\n    readonly startedAt: number;\n    readonly completedAt: number;\n    readonly results: readonly MiningReviewTaskResult[];\n} | {\n    readonly kind: \'cancelled\';\n    readonly startedAt: number;\n    readonly cancelledAt: number;\n    readonly results: readonly MiningReviewTaskResult[];\n} | {\n    readonly kind: \'interrupted\';\n    readonly startedAt: number;\n    readonly interruptedAt: number;\n};',
   },
   {
     name: 'MiningReviewCancellation',
     declaration: 'export type MiningReviewCancellation = {\n    readonly kind: \'not-started\';\n} | {\n    readonly kind: \'started\';\n    readonly reviewerRunId: MiningMachineRunId;\n};',
+  },
+  {
+    name: 'MiningReviewRun',
+    declaration: 'export interface MiningReviewRun {\n    readonly id: MiningMachineRunId;\n    readonly batchId: MiningReviewBatchId;\n    readonly projectId: MiningProjectId;\n    readonly findingId: MiningFindingId;\n    readonly workerId: MiningReviewWorkerId;\n    readonly state: MiningReviewRunState;\n}',
+  },
+  {
+    name: 'MiningReviewRunState',
+    declaration: 'export type MiningReviewRunState = {\n    readonly kind: \'running\';\n    readonly startedAt: number;\n} | {\n    readonly kind: \'completed\';\n    readonly startedAt: number;\n    readonly completedAt: number;\n    readonly decision: \'accept\' | \'reject\';\n    readonly rationale: string;\n    readonly appliedAt?: number;\n} | {\n    readonly kind: \'failed\';\n    readonly startedAt: number;\n    readonly failedAt: number;\n    readonly code: MiningErrorCode;\n    readonly message: string;\n} | {\n    readonly kind: \'cancelled\';\n    readonly startedAt: number;\n    readonly cancelledAt: number;\n} | {\n    readonly kind: \'interrupted\';\n    readonly startedAt: number;\n    readonly interruptedAt: number;\n};',
   },
   {
     name: 'MiningReviewSnapshot',
@@ -12001,7 +12145,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'MiningReviewTaskResult',
-    declaration: 'export type MiningReviewTaskResult = {\n    readonly kind: \'reviewed\';\n    readonly findingId: MiningFindingId;\n    readonly reviewerRunId: MiningMachineRunId;\n    readonly finding: MiningFinding;\n} | {\n    readonly kind: \'failed\';\n    readonly findingId: MiningFindingId;\n    readonly reviewerRunId: MiningMachineRunId;\n    readonly code: string;\n    readonly message: string;\n} | {\n    readonly kind: \'cancelled\';\n    readonly findingId: MiningFindingId;\n    readonly execution: MiningReviewCancellation;\n};',
+    declaration: 'export type MiningReviewTaskResult = {\n    readonly kind: \'reviewed\';\n    readonly findingId: MiningFindingId;\n    readonly reviewerRunId: MiningMachineRunId;\n    readonly finding: MiningFinding;\n} | {\n    readonly kind: \'failed\';\n    readonly findingId: MiningFindingId;\n    readonly reviewerRunId: MiningMachineRunId;\n    readonly code: MiningErrorCode;\n    readonly message: string;\n} | {\n    readonly kind: \'cancelled\';\n    readonly findingId: MiningFindingId;\n    readonly execution: MiningReviewCancellation;\n};',
   },
   {
     name: 'MiningReviewWorkerAdapter',
@@ -13056,6 +13200,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ResumeAgentOptions {\n    readonly resumeSessionId: SessionId;\n    readonly agentOptions?: AgentOptions;\n    readonly signal?: AbortSignal;\n    readonly setup?: AgentSetup;\n}',
   },
   {
+    name: 'ResumeMiningProjectRequest',
+    declaration: 'export type ResumeMiningProjectRequest = MiningProjectIntentRequest;',
+  },
+  {
     name: 'RetryPolicyConfig',
     declaration: 'export type RetryPolicyConfig = NormalRetryPolicyConfig | AlwaysRetryPolicyConfig;',
   },
@@ -13068,12 +13216,8 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ReviewMethod = \'local\' | \'model\' | \'combined\';',
   },
   {
-    name: 'ReviewMiningFindingRequest',
-    declaration: 'export interface ReviewMiningFindingRequest {\n    readonly operationId: MiningOperationId;\n    readonly findingId: MiningFindingId;\n    readonly reviewerRunId: MiningMachineRunId;\n    readonly decision: \'accept\' | \'reject\';\n    readonly rationale: string;\n}',
-  },
-  {
     name: 'ReviewMiningFindingsRequest',
-    declaration: 'export interface ReviewMiningFindingsRequest {\n    readonly projectId: MiningProjectId;\n    readonly workerId: MiningReviewWorkerId;\n    readonly findingIds?: readonly MiningFindingId[];\n    readonly signal?: AbortSignal;\n}',
+    declaration: 'export interface ReviewMiningFindingsRequest {\n    readonly operationId: MiningOperationId;\n    readonly projectId: MiningProjectId;\n    readonly workerId: MiningReviewWorkerId;\n    readonly findingIds?: readonly MiningFindingId[];\n    readonly signal?: AbortSignal;\n}',
   },
   {
     name: 'ReviewVerdict',
@@ -13089,11 +13233,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'RunMiningAnalyzerRequest',
-    declaration: 'export interface RunMiningAnalyzerRequest {\n    readonly operationId: MiningOperationId;\n    readonly snapshotId: MiningSnapshotId;\n    readonly analyzerId: MiningAnalyzerId;\n    readonly signal?: AbortSignal;\n}',
+    declaration: 'export interface RunMiningAnalyzerRequest {\n    readonly operationId: MiningOperationId;\n    readonly projectId: MiningProjectId;\n    readonly snapshotId: MiningSnapshotId;\n    readonly analyzerId: MiningAnalyzerId;\n    readonly retryOf?: MiningAnalyzerRunId;\n    readonly signal?: AbortSignal;\n}',
   },
   {
     name: 'RunMiningDynamicValidationRequest',
-    declaration: 'export interface RunMiningDynamicValidationRequest {\n    readonly snapshotId: MiningSnapshotId;\n    readonly validatorId: MiningDynamicValidatorId;\n    readonly subject: MiningDynamicValidationSubject;\n    readonly signal?: AbortSignal;\n}',
+    declaration: 'export interface RunMiningDynamicValidationRequest {\n    readonly operationId: MiningOperationId;\n    readonly projectId: MiningProjectId;\n    readonly validatorId: MiningDynamicValidatorId;\n    readonly subject: MiningDynamicValidationSubject;\n    readonly retryOf?: MiningMachineRunId;\n    readonly signal?: AbortSignal;\n}',
   },
   {
     name: 'RunnerFailureRule',
@@ -14480,6 +14624,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface StallProfileSummary {\n    readonly id: InspectorId<\'StallProfileId\'>;\n    readonly capturedAt: number;\n    readonly durationMs: number;\n}',
   },
   {
+    name: 'StartMiningAcquisitionRequest',
+    declaration: 'export type StartMiningAcquisitionRequest = MiningProjectIntentRequest;',
+  },
+  {
     name: 'StopShareRequest',
     declaration: 'export interface StopShareRequest {\n    readonly shareId: string;\n}',
   },
@@ -15278,10 +15426,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'TranscriptionRequest',
     declaration: 'export interface TranscriptionRequest {\n    readonly audioBase64: string;\n    readonly providerId?: SpeechProviderId;\n    readonly language?: string;\n}',
-  },
-  {
-    name: 'TransitionMiningProjectRequest',
-    declaration: 'export interface TransitionMiningProjectRequest {\n    readonly operationId: MiningOperationId;\n    readonly projectId: MiningProjectId;\n    readonly expectedRevision: number;\n    readonly transition: MiningProjectTransition;\n}',
   },
   {
     name: 'TranslationProvider',

@@ -1,8 +1,6 @@
 /** Registered dynamic validation over verified disposable source copies. */
 
-import { randomUUID } from 'node:crypto'
 import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
-import { brandString } from '@deepseek-ai/dsh-brand'
 import { MiningError } from './error.ts'
 import {
   MiningCommandExecutor,
@@ -86,14 +84,16 @@ export class MiningDynamicValidationRunner {
 
   /**
    * Validate one hypothesis with one registered adapter.
-   * @param request - Snapshot, validator, hypothesis and optional caller cancellation.
+   * @param request - Project, validator, hypothesis, retry link and optional caller cancellation.
    * @param snapshot - Durable manifest whose bytes are verified during copying.
+   * @param runId - Service-generated durable run identity.
    * @param callerSignal - Caller and service-lifetime cancellation.
    * @returns confirmed report-grade evidence or an explicit non-confirmation after cleanup.
    */
   async validate(
     request: RunMiningDynamicValidationRequest,
     snapshot: MiningSnapshot,
+    runId: MiningMachineRunId,
     callerSignal?: AbortSignal,
   ): Promise<MiningDynamicValidationResult> {
     const adapter = this.registry.get(request.validatorId)
@@ -104,7 +104,6 @@ export class MiningDynamicValidationRunner {
       )
     }
     const signal = callerSignal ?? new AbortController().signal
-    const runId = brandString<MiningMachineRunId>(`validation_${randomUUID()}`)
     try {
       return await withVerifiedMiningCopy(snapshot, signal, 'MINING_VALIDATION_FAILED', adapter.id, async (copy) => {
         const executableCache = new Map<string, Promise<string>>()

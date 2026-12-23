@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
@@ -18,14 +19,16 @@ import SecurityMining, {
   type MiningDynamicValidatorId,
   type MiningFinding,
   type MiningHumanReviewerId,
-  type MiningMachineReviewId,
   type MiningMachineRunId,
   type MiningOperationId,
+  type MiningProject,
   type MiningProjectId,
-  type MiningReportId,
+  type MiningReviewBatchId,
   type MiningReviewWorkerAdapter,
   type MiningReviewWorkerId,
+  type MiningSnapshot,
   type MiningSnapshotId,
+  type MiningSource,
 } from '../src/index.ts'
 import { analyzerArtifactSourceLocation } from '../src/analyzer-normalization.ts'
 import { MemoryMediaPool, MemoryStorageBackend } from '../../../storage/storage-domain/tests/helpers/memory-backend.ts'
@@ -40,12 +43,62 @@ afterEach(async () => {
 
 const operationId = (value: string): MiningOperationId => brandString<MiningOperationId>(value)
 const snapshotId = (value: string): MiningSnapshotId => brandString<MiningSnapshotId>(value)
-const reportId = (value: string): MiningReportId => brandString<MiningReportId>(value)
-const machineReviewId = (value: string): MiningMachineReviewId => brandString<MiningMachineReviewId>(value)
 const reviewerId = (value: string): MiningHumanReviewerId => brandString<MiningHumanReviewerId>(value)
 const machineRunId = (value: string): MiningMachineRunId => brandString<MiningMachineRunId>(value)
+const reviewBatchId = (value: string): MiningReviewBatchId => brandString<MiningReviewBatchId>(value)
 const dynamicValidatorId = (value: string): MiningDynamicValidatorId => brandString<MiningDynamicValidatorId>(value)
 const reviewWorkerId = (value: string): MiningReviewWorkerId => brandString<MiningReviewWorkerId>(value)
+const reviewBatchIdForOperation = (id: MiningOperationId): MiningReviewBatchId => {
+  const digest = createHash('sha256').update(id).digest('hex').slice(0, 24)
+  return reviewBatchId(`review_${digest}`)
+}
+const reviewRunIdForFinding = (batchId: MiningReviewBatchId, findingId: MiningFinding['id']): MiningMachineRunId => {
+  const digest = createHash('sha256').update(`${batchId}\0${findingId}`).digest('hex').slice(0, 24)
+  return machineRunId(`review-run_${digest}`)
+}
+
+/** Memory media that can reject one selected mutation after earlier writes commit. */
+class FailSelectedWriteMediaPool extends MemoryMediaPool {
+  writeCount = 0
+  failAt = Number.POSITIVE_INFINITY
+
+  override consumeInjectedFailure(): void {
+    this.writeCount += 1
+    if (this.writeCount === this.failAt) throw new Error('injected selected write failure')
+    super.consumeInjectedFailure()
+  }
+}
+
+/** Seed one released version-one project row without upgrading its envelope. */
+function seedVersionOneProject(pool: MemoryMediaPool): MiningProject {
+  const id = brandString<MiningProjectId>('mining_released_v1')
+  const createOperation = operationId('released-v1-create')
+  const project: MiningProject = {
+    id,
+    title: 'Released v1 project',
+    source: { kind: 'git', url: 'https://example.test/released.git', revision: 'v1' },
+    mode: 'full',
+    checks: MINING_CHECKS,
+    revision: 1,
+    state: { kind: 'draft' },
+    createdAt: 1,
+    updatedAt: 1,
+  }
+  pool.media.set('security_mining_v2', {
+    global: null,
+    tables: new Map<string, Map<string, unknown>>([
+      ['projects', new Map<string, unknown>([[id, {
+        ...project,
+        operations: { [createOperation]: { fingerprint: 'released-v1', result: project } },
+      }]])],
+      ['findings', new Map<string, unknown>()],
+      ['snapshots', new Map<string, unknown>()],
+      ['analyzer_runs', new Map<string, unknown>()],
+    ]),
+  })
+  pool.versions.set('security_mining_v2', 1)
+  return project
+}
 
 /** Mount the real service over an in-memory storage backend. */
 async function harness(
@@ -119,19 +172,47 @@ async function validatingProject(ctx: Context, suffix: string) {
     title: `Validation ${suffix}`,
     source: captured.source,
   })
-  for (const transition of [
-    { kind: 'start-acquisition' } as const,
-    { kind: 'source-ready', snapshotId: captured.snapshot.id } as const,
-    { kind: 'review-complete' } as const,
-  ]) {
-    project = await ctx.securityMining.transitionProject({
-      operationId: operationId(`${transition.kind}-${suffix}`),
-      projectId: project.id,
-      expectedRevision: project.revision,
-      transition,
-    })
-  }
+  project = await ctx.securityMining.startAcquisition({
+    operationId: operationId(`start-acquisition-${suffix}`),
+    projectId: project.id,
+    expectedRevision: project.revision,
+  })
+  project = await ctx.securityMining.completeAcquisition({
+    operationId: operationId(`complete-acquisition-${suffix}`),
+    projectId: project.id,
+    expectedRevision: project.revision,
+    snapshotId: captured.snapshot.id,
+  })
+  project = await ctx.securityMining.completeAnalysis({
+    operationId: operationId(`complete-analysis-${suffix}`),
+    projectId: project.id,
+    expectedRevision: project.revision,
+  })
   return project
+}
+
+/** Bind an existing captured source to a project for analyzer tests. */
+async function projectForSnapshot(
+  ctx: Context,
+  suffix: string,
+  captured: { readonly source: MiningSource; readonly snapshot: MiningSnapshot },
+) {
+  let project = await ctx.securityMining.createProject({
+    operationId: operationId(`create-analyzer-${suffix}`),
+    title: `Analyzer ${suffix}`,
+    source: captured.source,
+  })
+  project = await ctx.securityMining.startAcquisition({
+    operationId: operationId(`start-analyzer-${suffix}`),
+    projectId: project.id,
+    expectedRevision: project.revision,
+  })
+  return await ctx.securityMining.completeAcquisition({
+    operationId: operationId(`bind-analyzer-${suffix}`),
+    projectId: project.id,
+    expectedRevision: project.revision,
+    snapshotId: captured.snapshot.id,
+  })
 }
 
 /** Capture a small local source tree for lifecycle tests that require a durable snapshot binding. */
@@ -181,6 +262,48 @@ describe('SecurityMining project journal', () => {
     expect(ctx.securityMining.projects()).toEqual([first])
   })
 
+  it('reads released v1 rows, writes mixed v2 rows, and refuses an older writer', async () => {
+    const pool = new MemoryMediaPool()
+    const released = seedVersionOneProject(pool)
+    const first = await harness(pool)
+
+    expect(first.ctx.securityMining.project(released.id)).toEqual(released)
+    expect(pool.versions.get('security_mining_v2')).toBe(1)
+    const current = await first.ctx.securityMining.createProject({
+      operationId: operationId('create-current-v2'),
+      title: 'Current v2 project',
+      source: { kind: 'git', url: 'https://example.test/current.git', revision: 'v2' },
+    })
+    expect(current.lifecycleVersion).toBe(2)
+    expect(pool.versions.get('security_mining_v2')).toBe(2)
+    await first.ctx.fiber.dispose()
+    contexts.splice(contexts.indexOf(first.ctx), 1)
+
+    const reopened = await harness(pool, { snapshotRoot: first.snapshotRoot })
+    expect(reopened.ctx.securityMining.projects()).toEqual([released, current])
+    await reopened.ctx.fiber.dispose()
+    contexts.splice(contexts.indexOf(reopened.ctx), 1)
+    const oldBackend = new MemoryStorageBackend(pool)
+    await expect(oldBackend.kv.open({
+      name: 'security_mining_v2',
+      version: 1,
+      tables: ['projects', 'findings', 'snapshots', 'analyzer_runs'],
+      hasGlobal: false,
+    })).rejects.toMatchObject({ code: 'version-mismatch' })
+    await oldBackend.close()
+  })
+
+  it('rejects an unknown mining domain version without changing its medium', async () => {
+    const pool = new MemoryMediaPool()
+    const released = seedVersionOneProject(pool)
+    pool.versions.set('security_mining_v2', 3)
+
+    await expect(harness(pool)).rejects.toMatchObject({ code: 'version-mismatch' })
+    expect(pool.versions.get('security_mining_v2')).toBe(3)
+    expect(pool.media.get('security_mining_v2')?.tables.get('projects')?.get(released.id))
+      .toMatchObject({ title: released.title, state: { kind: 'draft' } })
+  })
+
   it('rejects an operation id reused with different input', async () => {
     const { ctx } = await harness()
     const operation = operationId('create-conflict')
@@ -205,24 +328,22 @@ describe('SecurityMining project journal', () => {
       title: 'State machine',
       source: captured.source,
     })
-    const acquiring = await ctx.securityMining.transitionProject({
+    const acquiring = await ctx.securityMining.startAcquisition({
       operationId: operationId('start'),
       projectId: created.id,
       expectedRevision: created.revision,
-      transition: { kind: 'start-acquisition' },
     })
     const attempts = await Promise.allSettled([
-      ctx.securityMining.transitionProject({
+      ctx.securityMining.completeAcquisition({
         operationId: operationId('source-ready'),
         projectId: created.id,
         expectedRevision: acquiring.revision,
-        transition: { kind: 'source-ready', snapshotId: captured.snapshot.id },
+        snapshotId: captured.snapshot.id,
       }),
-      ctx.securityMining.transitionProject({
+      ctx.securityMining.cancelProject({
         operationId: operationId('cancel-race'),
         projectId: created.id,
         expectedRevision: acquiring.revision,
-        transition: { kind: 'cancel' },
       }),
     ])
 
@@ -232,11 +353,11 @@ describe('SecurityMining project journal', () => {
     const current = ctx.securityMining.project(created.id)
     expect(current?.revision).toBe(3)
 
-    await expect(ctx.securityMining.transitionProject({
+    await expect(ctx.securityMining.completeSignoff({
       operationId: operationId('skip-review'),
       projectId: created.id,
       expectedRevision: current!.revision,
-      transition: { kind: 'signoff-complete', reviewerId: reviewerId('reviewer-skip') },
+      reviewerId: reviewerId('reviewer-skip'),
     })).rejects.toMatchObject({ name: 'MiningError', code: 'MINING_INVALID_TRANSITION' })
   })
 
@@ -249,31 +370,30 @@ describe('SecurityMining project journal', () => {
       title: 'Snapshot binding',
       source: selected.source,
     })
-    const acquiring = await ctx.securityMining.transitionProject({
+    const acquiring = await ctx.securityMining.startAcquisition({
       operationId: operationId('start-snapshot-binding'),
       projectId: created.id,
       expectedRevision: created.revision,
-      transition: { kind: 'start-acquisition' },
     })
 
-    await expect(ctx.securityMining.transitionProject({
+    await expect(ctx.securityMining.completeAcquisition({
       operationId: operationId('missing-snapshot-binding'),
       projectId: created.id,
       expectedRevision: acquiring.revision,
-      transition: { kind: 'source-ready', snapshotId: snapshotId('missing-binding') },
+      snapshotId: snapshotId('missing-binding'),
     })).rejects.toMatchObject({ name: 'MiningError', code: 'MINING_SNAPSHOT_NOT_FOUND' })
-    await expect(ctx.securityMining.transitionProject({
+    await expect(ctx.securityMining.completeAcquisition({
       operationId: operationId('wrong-source-binding'),
       projectId: created.id,
       expectedRevision: acquiring.revision,
-      transition: { kind: 'source-ready', snapshotId: other.snapshot.id },
+      snapshotId: other.snapshot.id,
     })).rejects.toMatchObject({ name: 'MiningError', code: 'MINING_SOURCE_INVALID' })
 
-    await expect(ctx.securityMining.transitionProject({
+    await expect(ctx.securityMining.completeAcquisition({
       operationId: operationId('valid-snapshot-binding'),
       projectId: created.id,
       expectedRevision: acquiring.revision,
-      transition: { kind: 'source-ready', snapshotId: selected.snapshot.id },
+      snapshotId: selected.snapshot.id,
     })).resolves.toMatchObject({ snapshotId: selected.snapshot.id, state: { kind: 'reviewing' } })
   })
 
@@ -289,17 +409,16 @@ describe('SecurityMining project journal', () => {
       operationId: operationId('start-replay'),
       projectId: created.id,
       expectedRevision: created.revision,
-      transition: { kind: 'start-acquisition' } as const,
     }
-    const started = await ctx.securityMining.transitionProject(startRequest)
-    await ctx.securityMining.transitionProject({
+    const started = await ctx.securityMining.startAcquisition(startRequest)
+    await ctx.securityMining.completeAcquisition({
       operationId: operationId('ready-replay'),
       projectId: created.id,
       expectedRevision: started.revision,
-      transition: { kind: 'source-ready', snapshotId: captured.snapshot.id },
+      snapshotId: captured.snapshot.id,
     })
 
-    expect(await ctx.securityMining.transitionProject(startRequest)).toEqual(started)
+    expect(await ctx.securityMining.startAcquisition(startRequest)).toEqual(started)
     expect(ctx.securityMining.project(created.id)?.revision).toBe(3)
   })
 
@@ -310,11 +429,10 @@ describe('SecurityMining project journal', () => {
       title: 'Restart',
       source: { kind: 'git', url: 'https://example.test/repo.git', revision: 'deadbeef' },
     })
-    const active = await first.ctx.securityMining.transitionProject({
+    const active = await first.ctx.securityMining.startAcquisition({
       operationId: operationId('start-restart'),
       projectId: created.id,
       expectedRevision: created.revision,
-      transition: { kind: 'start-acquisition' },
     })
     await first.ctx.fiber.dispose()
     contexts.splice(contexts.indexOf(first.ctx), 1)
@@ -325,57 +443,324 @@ describe('SecurityMining project journal', () => {
       revision: active.revision + 1,
       state: { kind: 'interrupted', previous: { kind: 'acquiring' } },
     })
-    const resumed = await second.ctx.securityMining.transitionProject({
+    const resumed = await second.ctx.securityMining.resumeProject({
       operationId: operationId('resume-restart'),
       projectId: created.id,
       expectedRevision: interrupted!.revision,
-      transition: { kind: 'resume' },
     })
     expect(resumed.state).toMatchObject({ kind: 'acquiring' })
   })
 
+  it('interrupts durable validator and reviewer work on restart and permits only explicit retries', async () => {
+    const first = await harness()
+    const validationProject = await validatingProject(first.ctx, 'interrupted-validation')
+    if (validationProject.snapshotId === undefined) throw new Error('expected validation snapshot')
+    let reviewProject = await validatingProject(first.ctx, 'interrupted-review')
+    const finding = await first.ctx.securityMining.proposeFinding({
+      operationId: operationId('interrupted-review-finding'),
+      projectId: reviewProject.id,
+      kind: 'out-of-bounds',
+      severity: 'high',
+      title: 'Interrupted review fixture',
+      summary: 'A fixed fixture finding remains pending across restart.',
+      locations: [{ path: 'audit.c', line: 1 }],
+      evidence: {
+        kind: 'complete-static-proof',
+        producerRunId: machineRunId('interrupted-review-producer'),
+        entryPoint: { path: 'audit.c', line: 1 },
+        dangerousOperation: { path: 'audit.c', line: 2 },
+        trace: [
+          { location: { path: 'audit.c', line: 1 }, fact: 'the fixture value enters the function' },
+          { location: { path: 'audit.c', line: 2 }, fact: 'the value reaches an unchecked access' },
+        ],
+        requiredPreconditions: ['the fixture value is attacker controlled'],
+        eliminatedAlternatives: ['no bounds guard exists in the fixture'],
+      },
+    })
+    reviewProject = await first.ctx.securityMining.completeValidation({
+      operationId: operationId('lock-interrupted-review'),
+      projectId: reviewProject.id,
+      expectedRevision: reviewProject.revision,
+    })
+    await first.ctx.fiber.dispose()
+    contexts.splice(contexts.indexOf(first.ctx), 1)
+
+    const medium = first.pool.media.get('security_mining_v2')
+    if (medium === undefined) throw new Error('expected mining medium')
+    const dynamicRunId = machineRunId('validation_interrupted_fixture')
+    const validatorId = dynamicValidatorId('interrupted-validator')
+    const subject = {
+      findingKind: 'out-of-bounds' as const,
+      hypothesis: 'The fixture index reaches an unchecked access.',
+      locations: [{ path: 'audit.c', line: 2 }],
+    }
+    medium.tables.set('dynamic_validation_runs', new Map([[dynamicRunId, {
+      id: dynamicRunId,
+      operationId: operationId('interrupted-validation-operation'),
+      fingerprint: 'fixture-running-validation',
+      projectId: validationProject.id,
+      snapshotId: validationProject.snapshotId,
+      validatorId,
+      subject,
+      state: { kind: 'running', startedAt: 10 },
+    }]]))
+    const reviewOperationId = operationId('interrupted-review-operation')
+    const batchId = reviewBatchIdForOperation(reviewOperationId)
+    const workerId = reviewWorkerId('interrupted-review-worker')
+    const reviewRunId = reviewRunIdForFinding(batchId, finding.id)
+    medium.tables.set('review_batches', new Map([[batchId, {
+      id: batchId,
+      operationId: reviewOperationId,
+      fingerprint: JSON.stringify(['review-batch', reviewProject.id, workerId, [finding.id]]),
+      projectId: reviewProject.id,
+      workerId,
+      findingIds: [finding.id],
+      state: { kind: 'running', startedAt: 20 },
+    }]]))
+    medium.tables.set('review_runs', new Map([[reviewRunId, {
+      id: reviewRunId,
+      batchId,
+      projectId: reviewProject.id,
+      findingId: finding.id,
+      workerId,
+      state: { kind: 'running', startedAt: 21 },
+    }]]))
+
+    const second = await harness(first.pool, { snapshotRoot: first.snapshotRoot })
+    expect(second.ctx.securityMining.dynamicValidationRun(dynamicRunId)?.state.kind).toBe('interrupted')
+    expect(second.ctx.securityMining.reviewBatch(batchId)?.state.kind).toBe('interrupted')
+    expect(second.ctx.securityMining.reviewRun(reviewRunId)?.state.kind).toBe('interrupted')
+
+    const interruptedValidationProject = second.ctx.securityMining.project(validationProject.id)
+    if (interruptedValidationProject?.state.kind !== 'interrupted') {
+      throw new Error('expected interrupted validation project')
+    }
+    await second.ctx.securityMining.resumeProject({
+      operationId: operationId('resume-interrupted-validation-project'),
+      projectId: interruptedValidationProject.id,
+      expectedRevision: interruptedValidationProject.revision,
+    })
+    const interruptedReviewProject = second.ctx.securityMining.project(reviewProject.id)
+    expect(interruptedReviewProject?.state.kind).toBe('awaiting-machine-review')
+
+    const disposeValidator = second.ctx.effect(() => second.ctx.securityMining.registerDynamicValidator({
+      id: validatorId,
+      title: 'Interrupted validator',
+      findingKinds: ['out-of-bounds'],
+      validate: async () => ({
+        kind: 'not-confirmed',
+        environment: 'fixture',
+        reproduction: [],
+        reason: 'the retry settled normally',
+        artifactRefs: [],
+      }),
+    }), 'interrupted validator')
+    await expect(second.ctx.securityMining.runDynamicValidation({
+      operationId: operationId('retry-interrupted-validation'),
+      projectId: validationProject.id,
+      validatorId,
+      subject,
+      retryOf: dynamicRunId,
+    })).resolves.toMatchObject({ state: { kind: 'completed', result: { kind: 'not-confirmed' } } })
+
+    const disposeWorker = second.ctx.effect(() => second.ctx.securityMining.registerReviewWorker({
+      id: workerId,
+      title: 'Interrupted review worker',
+      review: async () => ({ decision: 'reject', rationale: 'the retry settled normally' }),
+    }), 'interrupted review worker')
+    await expect(second.ctx.securityMining.reviewFindings({
+      operationId: reviewOperationId,
+      projectId: reviewProject.id,
+      workerId,
+      findingIds: [finding.id],
+    })).resolves.toMatchObject({ state: { kind: 'completed', results: [{ kind: 'reviewed' }] } })
+    await disposeWorker()
+    await disposeValidator()
+  })
+
+  it('converges an exact lifecycle retry after the report commits but the project write fails', async () => {
+    const pool = new FailSelectedWriteMediaPool()
+    const { ctx } = await harness(pool)
+    const project = await validatingProject(ctx, 'partial-report-write')
+    const request = {
+      operationId: operationId('partial-report-transition'),
+      projectId: project.id,
+      expectedRevision: project.revision,
+    }
+    pool.failAt = pool.writeCount + 2
+
+    await expect(ctx.securityMining.completeValidation(request)).rejects.toMatchObject({
+      name: 'MiningError',
+      code: 'MINING_STORAGE_FAILED',
+      semantics: { owner: 'storage', outcome: 'partial', retry: 'same-operation' },
+    })
+    expect(ctx.securityMining.project(project.id)).toEqual(project)
+    const reports = pool.media.get('security_mining_v2')?.tables.get('reports')
+    expect(reports?.size).toBe(1)
+    await expect(ctx.securityMining.proposeFinding({
+      operationId: operationId('blocked-by-partial-report'),
+      projectId: project.id,
+      kind: 'out-of-bounds',
+      severity: 'high',
+      title: 'Blocked after partial report commit',
+      summary: 'The pending report freezes its exact finding set until the lifecycle retry converges.',
+      locations: [{ path: 'partial.c', line: 2 }],
+      evidence: {
+        kind: 'complete-static-proof',
+        producerRunId: machineRunId('partial-report-producer'),
+        entryPoint: { path: 'partial.c', line: 1 },
+        dangerousOperation: { path: 'partial.c', line: 2 },
+        trace: [
+          { location: { path: 'partial.c', line: 1 }, fact: 'the fixture reads the attacker-controlled index' },
+          { location: { path: 'partial.c', line: 2 }, fact: 'the unchecked index reaches the array access' },
+        ],
+        requiredPreconditions: ['the fixture value is attacker controlled'],
+        eliminatedAlternatives: ['no bounds guard exists in the fixture'],
+      },
+    })).rejects.toMatchObject({ name: 'MiningError', code: 'MINING_REPORT_INVALID' })
+    await expect(ctx.securityMining.completeValidation({
+      ...request,
+      operationId: operationId('different-partial-report-transition'),
+    })).rejects.toMatchObject({ name: 'MiningError', code: 'MINING_REPORT_INVALID' })
+    expect(reports?.size).toBe(1)
+
+    const completed = await ctx.securityMining.completeValidation(request)
+    expect(completed.state.kind).toBe('awaiting-machine-review')
+    expect(await ctx.securityMining.completeValidation(request)).toEqual(completed)
+    expect(reports?.size).toBe(1)
+    expect(ctx.securityMining.report(project.id).project).toEqual(completed)
+  })
+
+  it('resumes the same review batch when its finding commits before the run application marker', async () => {
+    const pool = new FailSelectedWriteMediaPool()
+    const { ctx } = await harness(pool)
+    let project = await validatingProject(ctx, 'partial-review-apply')
+    const finding = await ctx.securityMining.proposeFinding({
+      operationId: operationId('partial-review-finding'),
+      projectId: project.id,
+      kind: 'out-of-bounds',
+      severity: 'high',
+      title: 'Partial review application fixture',
+      summary: 'A fixed proof exercises recovery between the finding and review-run writes.',
+      locations: [{ path: 'partial-review.c', line: 2 }],
+      evidence: {
+        kind: 'complete-static-proof',
+        producerRunId: machineRunId('partial-review-producer'),
+        entryPoint: { path: 'partial-review.c', line: 1 },
+        dangerousOperation: { path: 'partial-review.c', line: 2 },
+        trace: [
+          { location: { path: 'partial-review.c', line: 1 }, fact: 'the fixture reads the attacker-controlled index' },
+          { location: { path: 'partial-review.c', line: 2 }, fact: 'the unchecked index reaches the array access' },
+        ],
+        requiredPreconditions: ['the fixture value is attacker controlled'],
+        eliminatedAlternatives: ['no bounds guard exists in the fixture'],
+      },
+    })
+    project = await ctx.securityMining.completeValidation({
+      operationId: operationId('partial-review-report'),
+      projectId: project.id,
+      expectedRevision: project.revision,
+    })
+    const workerId = reviewWorkerId('partial-review-worker')
+    let workerCalls = 0
+    const dispose = ctx.effect(() => ctx.securityMining.registerReviewWorker({
+      id: workerId,
+      title: 'Partial review worker',
+      review: async () => {
+        workerCalls += 1
+        return { decision: 'accept', rationale: 'the fixed proof is complete' }
+      },
+    }), 'partial review worker')
+    const request = {
+      operationId: operationId('partial-review-batch'),
+      projectId: project.id,
+      workerId,
+      findingIds: [finding.id],
+    }
+    pool.failAt = pool.writeCount + 5
+
+    await expect(ctx.securityMining.reviewFindings(request)).rejects.toMatchObject({
+      name: 'MiningError',
+      code: 'MINING_STORAGE_FAILED',
+      semantics: { owner: 'storage', outcome: 'unknown', retry: 'same-operation' },
+    })
+    expect(ctx.securityMining.findings(project.id)[0]?.disposition.kind).toBe('awaiting-human-signoff')
+    expect(ctx.securityMining.reviewBatches(project.id)[0]?.state.kind).toBe('interrupted')
+    const partialRun = ctx.securityMining.reviewRuns()[0]
+    expect(partialRun?.state.kind).toBe('completed')
+    if (partialRun?.state.kind !== 'completed') throw new Error('expected partial completed review run')
+    expect('appliedAt' in partialRun.state).toBe(false)
+    await expect(ctx.securityMining.reviewFindings({
+      operationId: operationId('different-partial-review-batch'),
+      projectId: request.projectId,
+      workerId: request.workerId,
+    })).rejects.toMatchObject({
+      name: 'MiningError',
+      code: 'MINING_REVIEW_BATCH_INCOMPLETE',
+      semantics: { retry: 'same-operation' },
+    })
+
+    const completed = await ctx.securityMining.reviewFindings(request)
+    expect(completed.state).toMatchObject({ kind: 'completed', results: [{ kind: 'reviewed' }] })
+    expect(workerCalls).toBe(1)
+    const resumedRun = ctx.securityMining.reviewRuns(completed.id)[0]
+    expect(resumedRun?.state.kind).toBe('completed')
+    if (resumedRun?.state.kind !== 'completed') throw new Error('expected completed resumed review run')
+    expect(typeof resumedRun.state.appliedAt).toBe('number')
+    await dispose()
+  })
+
   it('requires machine lifecycle completion before a report can be signed off', async () => {
     const { ctx } = await harness()
-    const captured = await capturedSource(ctx, 'complete')
-    let project = await ctx.securityMining.createProject({
-      operationId: operationId('create-complete'),
-      title: 'Complete path',
-      source: captured.source,
+    let project = await validatingProject(ctx, 'complete')
+    project = await ctx.securityMining.completeValidation({
+      operationId: operationId('lock-complete'),
+      projectId: project.id,
+      expectedRevision: project.revision,
     })
-    const transitions = [
-      { operationId: operationId('complete-1'), transition: { kind: 'start-acquisition' } as const },
-      { operationId: operationId('complete-2'), transition: { kind: 'source-ready', snapshotId: captured.snapshot.id } as const },
-      { operationId: operationId('complete-3'), transition: { kind: 'review-complete' } as const },
-      { operationId: operationId('complete-4'), transition: { kind: 'validation-complete', reportId: reportId('report-complete') } as const },
-      {
-        operationId: operationId('complete-5'),
-        transition: { kind: 'machine-review-complete', reviewId: machineReviewId('machine-review-complete') } as const,
-      },
-      {
-        operationId: operationId('complete-6'),
-        transition: { kind: 'signoff-complete', reviewerId: reviewerId('reviewer-alice') } as const,
-      },
-    ]
-    for (const entry of transitions) {
-      project = await ctx.securityMining.transitionProject({
-        ...entry,
-        projectId: project.id,
-        expectedRevision: project.revision,
-      })
-    }
+    if (project.state.kind !== 'awaiting-machine-review') throw new Error('expected a durable report')
+    const reportId = project.state.reportId
+    const workerId = reviewWorkerId('empty-review-worker')
+    const dispose = ctx.effect(() => ctx.securityMining.registerReviewWorker({
+      id: workerId,
+      title: 'Empty review worker',
+      review: async () => ({ decision: 'accept', rationale: 'no findings' }),
+    }), 'empty review worker')
+    const batch = await ctx.securityMining.reviewFindings({
+      operationId: operationId('complete-review-batch'),
+      projectId: project.id,
+      workerId,
+    })
+    expect(batch.state).toMatchObject({ kind: 'completed', results: [] })
+    project = await ctx.securityMining.completeMachineReview({
+      operationId: operationId('complete-machine-review'),
+      projectId: project.id,
+      expectedRevision: project.revision,
+      reviewBatchId: batch.id,
+    })
+    project = await ctx.securityMining.completeSignoff({
+      operationId: operationId('complete-signoff'),
+      projectId: project.id,
+      expectedRevision: project.revision,
+      reviewerId: reviewerId('reviewer-alice'),
+    })
     expect(project.state).toMatchObject({
       kind: 'completed',
-      reportId: 'report-complete',
-      machineReviewId: 'machine-review-complete',
+      reportId,
+      machineReviewId: batch.id,
       signedBy: 'reviewer-alice',
     })
-    expect(project.snapshotId).toBe(captured.snapshot.id)
+    expect(ctx.securityMining.reportById(reportId)).toMatchObject({
+      id: reportId,
+      project: { state: { kind: 'completed' } },
+      basis: { machineReviewId: batch.id, signedBy: 'reviewer-alice' },
+    })
+    await dispose()
   })
 
   it('admits only evidence-complete candidates and keeps them out of the report before both reviews', async () => {
     const { ctx, pool } = await harness()
-    const project = await validatingProject(ctx, 'dynamic')
-    const producer = machineRunId('validation-run')
+    let project = await validatingProject(ctx, 'dynamic')
 
     await expect(ctx.securityMining.proposeFinding({
       operationId: operationId('finding-incomplete'),
@@ -386,15 +771,42 @@ describe('SecurityMining project journal', () => {
       summary: 'A request field reaches a shell command.',
       locations: [{ path: 'server.py', line: 40 }],
       evidence: {
-        kind: 'dynamic-confirmation',
-        producerRunId: producer,
-        environment: 'isolated fixture',
-        reproduction: [],
-        observedImpact: 'created marker file',
-        artifactRefs: ['artifact://trace'],
+        kind: 'complete-static-proof',
+        producerRunId: machineRunId('incomplete-static-run'),
+        entryPoint: { path: 'server.py', line: 10 },
+        dangerousOperation: { path: 'server.py', line: 40 },
+        trace: [],
+        requiredPreconditions: ['crafted request'],
+        eliminatedAlternatives: ['none'],
       },
     })).rejects.toMatchObject({ name: 'MiningError', code: 'MINING_EVIDENCE_INCOMPLETE' })
 
+    const validatorId = dynamicValidatorId('admission-validator')
+    const disposeValidator = ctx.effect(() => ctx.securityMining.registerDynamicValidator({
+      id: validatorId,
+      title: 'Admission validator',
+      findingKinds: ['command-injection'],
+      validate: async () => ({
+        kind: 'confirmed',
+        environment: 'isolated Linux fixture',
+        reproduction: ['send the crafted job name', 'observe the marker file'],
+        observedImpact: 'the injected command created the marker file',
+        artifactRefs: ['artifact://request', 'artifact://process-trace'],
+      }),
+    }), 'admission validator')
+    const validation = await ctx.securityMining.runDynamicValidation({
+      operationId: operationId('validation-run'),
+      projectId: project.id,
+      validatorId,
+      subject: {
+        findingKind: 'command-injection',
+        hypothesis: 'A request field reaches a shell command.',
+        locations: [{ path: 'server.py', line: 40, symbol: 'run_job' }],
+      },
+    })
+    if (validation.state.kind !== 'completed' || validation.state.result.kind !== 'confirmed') {
+      throw new Error('expected durable confirmed validation')
+    }
     const finding = await ctx.securityMining.proposeFinding({
       operationId: operationId('finding-dynamic'),
       projectId: project.id,
@@ -403,34 +815,38 @@ describe('SecurityMining project journal', () => {
       title: 'Unquoted command argument',
       summary: 'A request field reaches a shell command and executes an injected separator.',
       locations: [{ path: 'server.py', line: 40, symbol: 'run_job' }],
-      evidence: {
-        kind: 'dynamic-confirmation',
-        producerRunId: producer,
-        environment: 'isolated Linux fixture',
-        reproduction: ['send the crafted job name', 'observe the marker file'],
-        observedImpact: 'the injected command created the marker file',
-        artifactRefs: ['artifact://request', 'artifact://process-trace'],
-      },
+      evidence: validation.state.result.evidence,
+    })
+    project = await ctx.securityMining.completeValidation({
+      operationId: operationId('lock-dynamic-report'),
+      projectId: project.id,
+      expectedRevision: project.revision,
     })
     expect(ctx.securityMining.report(project.id)).toMatchObject({ findings: [], omittedFindings: 1 })
 
-    await expect(ctx.securityMining.reviewFinding({
-      operationId: operationId('self-review'),
-      findingId: finding.id,
-      reviewerRunId: producer,
-      decision: 'accept',
-      rationale: 'same run',
-    })).rejects.toMatchObject({ name: 'MiningError', code: 'MINING_REVIEW_NOT_INDEPENDENT' })
-
-    const reviewed = await ctx.securityMining.reviewFinding({
+    const workerId = reviewWorkerId('admission-review-worker')
+    const disposeWorker = ctx.effect(() => ctx.securityMining.registerReviewWorker({
+      id: workerId,
+      title: 'Admission review worker',
+      review: async () => ({ decision: 'accept', rationale: 'reproduction artifacts match the source path' }),
+    }), 'admission review worker')
+    const batch = await ctx.securityMining.reviewFindings({
       operationId: operationId('independent-review'),
-      findingId: finding.id,
-      reviewerRunId: machineRunId('review-run'),
-      decision: 'accept',
-      rationale: 'reproduction artifacts match the source path',
+      projectId: project.id,
+      workerId,
+      findingIds: [finding.id],
     })
-    expect(reviewed.disposition.kind).toBe('awaiting-human-signoff')
-    expect(ctx.securityMining.report(project.id).findings).toEqual([])
+    if (batch.state.kind !== 'completed' || batch.state.results[0]?.kind !== 'reviewed') {
+      throw new Error('expected durable machine review')
+    }
+    const reviewerRunId = batch.state.results[0].reviewerRunId
+    expect(batch.state.results[0].finding.disposition.kind).toBe('awaiting-human-signoff')
+    project = await ctx.securityMining.completeMachineReview({
+      operationId: operationId('complete-dynamic-machine-review'),
+      projectId: project.id,
+      expectedRevision: project.revision,
+      reviewBatchId: batch.id,
+    })
 
     const confirmed = await ctx.securityMining.signoffFinding({
       operationId: operationId('human-signoff'),
@@ -440,6 +856,12 @@ describe('SecurityMining project journal', () => {
       rationale: 'impact and reproduction are suitable for the main report',
     })
     expect(confirmed.disposition.kind).toBe('confirmed')
+    project = await ctx.securityMining.completeSignoff({
+      operationId: operationId('complete-dynamic-signoff'),
+      projectId: project.id,
+      expectedRevision: project.revision,
+      reviewerId: reviewerId('reviewer-bob'),
+    })
     const report = ctx.securityMining.report(project.id)
     expect(report).toMatchObject({
       snapshot: { id: project.snapshotId },
@@ -453,8 +875,8 @@ describe('SecurityMining project journal', () => {
       '## Snapshot coverage',
       '### [CRITICAL] Unquoted command argument',
       '- Evidence: dynamic confirmation',
-      '- Evidence producer: validation-run',
-      '- Independent machine reviewer: review-run',
+      `- Evidence producer: ${validation.id.replaceAll('_', '\\_')}`,
+      `- Independent machine reviewer: ${reviewerRunId.replaceAll('_', '\\_')}`,
       '- Human reviewer: reviewer-bob',
     ]) expect(markdown).toContain(fragment)
     await ctx.fiber.dispose()
@@ -464,11 +886,13 @@ describe('SecurityMining project journal', () => {
       findings: [{ id: finding.id, disposition: { kind: 'confirmed' } }],
       omittedFindings: 0,
     })
+    await disposeWorker()
+    await disposeValidator()
   })
 
   it('accepts a complete static proof but omits a human-rejected finding', async () => {
     const { ctx } = await harness()
-    const project = await validatingProject(ctx, 'static')
+    let project = await validatingProject(ctx, 'static')
     const finding = await ctx.securityMining.proposeFinding({
       operationId: operationId('finding-static'),
       projectId: project.id,
@@ -490,12 +914,28 @@ describe('SecurityMining project journal', () => {
         eliminatedAlternatives: ['no upper-bound check dominates the indexed read'],
       },
     })
-    await ctx.securityMining.reviewFinding({
+    project = await ctx.securityMining.completeValidation({
+      operationId: operationId('lock-static-report'),
+      projectId: project.id,
+      expectedRevision: project.revision,
+    })
+    const workerId = reviewWorkerId('static-review-worker')
+    const dispose = ctx.effect(() => ctx.securityMining.registerReviewWorker({
+      id: workerId,
+      title: 'Static review worker',
+      review: async () => ({ decision: 'accept', rationale: 'the trace covers reachability and the missing bound' }),
+    }), 'static review worker')
+    const batch = await ctx.securityMining.reviewFindings({
       operationId: operationId('static-machine-review'),
-      findingId: finding.id,
-      reviewerRunId: machineRunId('static-review-run'),
-      decision: 'accept',
-      rationale: 'the trace covers reachability and the missing bound',
+      projectId: project.id,
+      workerId,
+      findingIds: [finding.id],
+    })
+    project = await ctx.securityMining.completeMachineReview({
+      operationId: operationId('complete-static-machine-review'),
+      projectId: project.id,
+      expectedRevision: project.revision,
+      reviewBatchId: batch.id,
     })
     await ctx.securityMining.signoffFinding({
       operationId: operationId('static-human-reject'),
@@ -504,8 +944,15 @@ describe('SecurityMining project journal', () => {
       decision: 'reject',
       rationale: 'the affected build disables the remote parser',
     })
+    project = await ctx.securityMining.completeSignoff({
+      operationId: operationId('complete-static-signoff'),
+      projectId: project.id,
+      expectedRevision: project.revision,
+      reviewerId: reviewerId('reviewer-carol'),
+    })
 
     expect(ctx.securityMining.report(project.id)).toMatchObject({ findings: [], omittedFindings: 1 })
+    await dispose()
   })
 
   it('returns undefined for an unknown project without manufacturing state', async () => {
@@ -767,7 +1214,8 @@ describe('SecurityMining project journal', () => {
       findingKinds: ['command-injection'],
     }])
     const result = await ctx.securityMining.runDynamicValidation({
-      snapshotId: project.snapshotId,
+      operationId: operationId('fixture-dynamic-validation'),
+      projectId: project.id,
       validatorId: id,
       subject: {
         findingKind: 'command-injection',
@@ -777,18 +1225,26 @@ describe('SecurityMining project journal', () => {
     })
 
     expect(result).toMatchObject({
-      kind: 'confirmed',
+      projectId: project.id,
       validatorId: id,
       snapshotId: project.snapshotId,
-      evidence: {
-        kind: 'dynamic-confirmation',
-        environment: 'fixture subprocess world',
-        reproduction: ['run the isolated fixture'],
-        artifactRefs: ['artifact://fixture/dynamic-validation'],
+      state: {
+        kind: 'completed',
+        result: {
+          kind: 'confirmed',
+          evidence: {
+            kind: 'dynamic-confirmation',
+            environment: 'fixture subprocess world',
+            reproduction: ['run the isolated fixture'],
+            artifactRefs: ['artifact://fixture/dynamic-validation'],
+          },
+        },
       },
     })
-    if (result.kind !== 'confirmed') throw new Error('expected confirmed dynamic validation')
-    expect(result.evidence.producerRunId).toBe(result.runId)
+    if (result.state.kind !== 'completed' || result.state.result.kind !== 'confirmed') {
+      throw new Error('expected confirmed dynamic validation')
+    }
+    expect(result.state.result.evidence.producerRunId).toBe(result.id)
     await expect(ctx.securityMining.proposeFinding({
       operationId: operationId('dynamic-validator-finding'),
       projectId: project.id,
@@ -797,22 +1253,23 @@ describe('SecurityMining project journal', () => {
       title: 'Fixture command injection',
       summary: 'The registered validator reproduced the hypothesized command flow.',
       locations: [{ path: 'audit.c', line: 1 }],
-      evidence: result.evidence,
+      evidence: result.state.result.evidence,
     })).resolves.toMatchObject({ disposition: { kind: 'awaiting-machine-review' } })
     expect((await readdir(snapshotRoot)).filter(name => name.startsWith('.analysis-'))).toEqual([])
 
     await dispose()
     expect(ctx.securityMining.dynamicValidators()).toEqual([])
     await expect(ctx.securityMining.runDynamicValidation({
-      snapshotId: project.snapshotId,
+      operationId: operationId('disposed-dynamic-validation'),
+      projectId: project.id,
       validatorId: id,
       subject: { findingKind: 'command-injection', hypothesis: 'retry', locations: [] },
-    })).rejects.toMatchObject({ name: 'MiningError', code: 'MINING_VALIDATOR_NOT_FOUND' })
+    })).resolves.toMatchObject({ state: { kind: 'failed', code: 'MINING_VALIDATOR_NOT_FOUND' } })
   })
 
   it('bounds dynamic-validation standard input and removes the verified copy after refusal', async () => {
     const { ctx, snapshotRoot } = await harness(new MemoryMediaPool(), { validationInputBytes: 4 })
-    const captured = await capturedSource(ctx, 'dynamic-input-limit')
+    const project = await validatingProject(ctx, 'dynamic-input-limit')
     const id = dynamicValidatorId('input-limit-validator')
     const dispose = ctx.effect(() => ctx.securityMining.registerDynamicValidator({
       id,
@@ -831,17 +1288,18 @@ describe('SecurityMining project journal', () => {
     }), 'input limit validator')
 
     await expect(ctx.securityMining.runDynamicValidation({
-      snapshotId: captured.snapshot.id,
+      operationId: operationId('input-limit-validation'),
+      projectId: project.id,
       validatorId: id,
       subject: { findingKind: 'remote-denial-of-service', hypothesis: 'large input', locations: [] },
-    })).rejects.toMatchObject({ name: 'MiningError', code: 'MINING_VALIDATION_INPUT_LIMIT' })
+    })).resolves.toMatchObject({ state: { kind: 'failed', code: 'MINING_VALIDATION_INPUT_LIMIT' } })
     expect((await readdir(snapshotRoot)).filter(name => name.startsWith('.analysis-'))).toEqual([])
     await dispose()
   })
 
   it('reviews findings concurrently within the configured limit and contains per-finding worker failures', async () => {
     const { ctx } = await harness(new MemoryMediaPool(), { reviewConcurrency: 4 })
-    const project = await validatingProject(ctx, 'parallel-review')
+    let project = await validatingProject(ctx, 'parallel-review')
     const findings: MiningFinding[] = []
     for (const index of [0, 1, 2, 3, 4, 5]) {
       findings.push(await ctx.securityMining.proposeFinding({
@@ -853,15 +1311,24 @@ describe('SecurityMining project journal', () => {
         summary: `Fixture finding ${index} has reproducible evidence.`,
         locations: [{ path: 'audit.c', line: index + 1 }],
         evidence: {
-          kind: 'dynamic-confirmation',
+          kind: 'complete-static-proof',
           producerRunId: machineRunId(`parallel-review-producer-${index}`),
-          environment: 'fixture',
-          reproduction: ['run fixture'],
-          observedImpact: 'fixture impact',
-          artifactRefs: [`artifact://parallel-review/${index}`],
+          entryPoint: { path: 'audit.c', line: index + 1 },
+          dangerousOperation: { path: 'audit.c', line: index + 2 },
+          trace: [
+            { location: { path: 'audit.c', line: index + 1 }, fact: 'untrusted index enters the function' },
+            { location: { path: 'audit.c', line: index + 2 }, fact: 'the index reaches an unchecked access' },
+          ],
+          requiredPreconditions: ['the fixture input is attacker controlled'],
+          eliminatedAlternatives: ['no dominating bounds check is present'],
         },
       }))
     }
+    project = await ctx.securityMining.completeValidation({
+      operationId: operationId('lock-parallel-review'),
+      projectId: project.id,
+      expectedRevision: project.revision,
+    })
     const id = reviewWorkerId('fixture-review-worker')
     const fourStarted = Promise.withResolvers<undefined>()
     const release = Promise.withResolvers<undefined>()
@@ -887,6 +1354,7 @@ describe('SecurityMining project journal', () => {
 
     expect(ctx.securityMining.reviewWorkerCatalog()).toEqual([{ id, title: 'Fixture review worker' }])
     const pending = ctx.securityMining.reviewFindings({
+      operationId: operationId('parallel-review-batch'),
       projectId: project.id,
       workerId: id,
       findingIds: findings.map(finding => finding.id),
@@ -896,10 +1364,11 @@ describe('SecurityMining project journal', () => {
     release.resolve(undefined)
     const batch = await pending
 
-    expect(batch.results.map(result => result.kind)).toEqual([
+    if (batch.state.kind !== 'completed') throw new Error('expected a completed review batch')
+    expect(batch.state.results.map(result => result.kind)).toEqual([
       'reviewed', 'failed', 'reviewed', 'reviewed', 'reviewed', 'reviewed',
     ])
-    expect(batch.results[1]).toMatchObject({
+    expect(batch.state.results[1]).toMatchObject({
       kind: 'failed',
       findingId: findings[1]?.id,
       code: 'MINING_REVIEW_WORKER_FAILED',
@@ -917,7 +1386,7 @@ describe('SecurityMining project journal', () => {
         'awaiting-human-signoff',
         'awaiting-human-signoff',
       ])
-    for (const result of batch.results) {
+    for (const result of batch.state.results) {
       if (result.kind !== 'reviewed') continue
       const source = findings.find(finding => finding.id === result.findingId)
       expect(result.reviewerRunId).not.toBe(source?.evidence.producerRunId)
@@ -939,8 +1408,10 @@ describe('SecurityMining project journal', () => {
     const first = await harness()
     const { ctx } = first
     const snapshot = await ctx.securityMining.captureSnapshot({ source: { kind: 'local-directory', path: source } })
+    const project = await projectForSnapshot(ctx, 'gcc-major', { source: snapshot.source, snapshot })
     const request = {
       operationId: operationId('gcc-major-leads'),
+      projectId: project.id,
       snapshotId: snapshot.id,
       analyzerId: GCC_FANALYZER_ID,
     }
@@ -1005,9 +1476,11 @@ describe('SecurityMining project journal', () => {
     await writeFile(join(source, 'ignored.m'), 'void ignored(void) {}\n')
     const { ctx } = await harness()
     const snapshot = await ctx.securityMining.captureSnapshot({ source: { kind: 'local-directory', path: source } })
+    const project = await projectForSnapshot(ctx, 'clang-major', { source: snapshot.source, snapshot })
 
     const run = await ctx.securityMining.runAnalyzer({
       operationId: operationId('clang-major-leads'),
+      projectId: project.id,
       snapshotId: snapshot.id,
       analyzerId: CLANG_STATIC_ANALYZER_ID,
     })
@@ -1048,9 +1521,11 @@ describe('SecurityMining project journal', () => {
     await writeFile(join(source, 'main.c'), 'int main(void) { return 0; }\n')
     const { ctx } = await harness()
     const snapshot = await ctx.securityMining.captureSnapshot({ source: { kind: 'local-directory', path: source } })
+    const project = await projectForSnapshot(ctx, 'missing-analyzer', { source: snapshot.source, snapshot })
 
     const run = await ctx.securityMining.runAnalyzer({
       operationId: operationId('missing-analyzer'),
+      projectId: project.id,
       snapshotId: snapshot.id,
       analyzerId: brandString<MiningAnalyzerId>('missing-analyzer'),
     })
@@ -1059,6 +1534,7 @@ describe('SecurityMining project journal', () => {
     expect(ctx.securityMining.analyzerRuns(snapshot.id)).toEqual([run])
     await expect(ctx.securityMining.runAnalyzer({
       operationId: operationId('missing-analyzer'),
+      projectId: project.id,
       snapshotId: snapshot.id,
       analyzerId: GCC_FANALYZER_ID,
     })).rejects.toMatchObject({ name: 'MiningError', code: 'MINING_OPERATION_REUSED' })
@@ -1071,9 +1547,11 @@ describe('SecurityMining project journal', () => {
     await writeFile(join(source, 'b.c'), 'int b(void) { return 0; }\n')
     const { ctx } = await harness(new MemoryMediaPool(), { gccMaxTranslationUnits: 1 })
     const snapshot = await ctx.securityMining.captureSnapshot({ source: { kind: 'local-directory', path: source } })
+    const project = await projectForSnapshot(ctx, 'gcc-limit', { source: snapshot.source, snapshot })
 
     const run = await ctx.securityMining.runAnalyzer({
       operationId: operationId('gcc-limit'),
+      projectId: project.id,
       snapshotId: snapshot.id,
       analyzerId: GCC_FANALYZER_ID,
     })
@@ -1093,9 +1571,11 @@ describe('SecurityMining project journal', () => {
     await writeFile(join(source, 'b.CPP'), 'int b() { return 0; }\n')
     const { ctx } = await harness(new MemoryMediaPool(), { clangMaxTranslationUnits: 1 })
     const snapshot = await ctx.securityMining.captureSnapshot({ source: { kind: 'local-directory', path: source } })
+    const project = await projectForSnapshot(ctx, 'clang-limit', { source: snapshot.source, snapshot })
 
     const run = await ctx.securityMining.runAnalyzer({
       operationId: operationId('clang-limit'),
+      projectId: project.id,
       snapshotId: snapshot.id,
       analyzerId: CLANG_STATIC_ANALYZER_ID,
     })
@@ -1114,9 +1594,11 @@ describe('SecurityMining project journal', () => {
     await writeFile(join(source, 'README.md'), '# fixture\n')
     const { ctx } = await harness()
     const snapshot = await ctx.securityMining.captureSnapshot({ source: { kind: 'local-directory', path: source } })
+    const project = await projectForSnapshot(ctx, 'clang-empty', { source: snapshot.source, snapshot })
 
     const run = await ctx.securityMining.runAnalyzer({
       operationId: operationId('clang-no-translation-units'),
+      projectId: project.id,
       snapshotId: snapshot.id,
       analyzerId: CLANG_STATIC_ANALYZER_ID,
     })
@@ -1134,9 +1616,11 @@ describe('SecurityMining project journal', () => {
     await writeFile(join(source, 'README.md'), '# fixture\n')
     const { ctx } = await harness()
     const snapshot = await ctx.securityMining.captureSnapshot({ source: { kind: 'local-directory', path: source } })
+    const project = await projectForSnapshot(ctx, 'gcc-empty', { source: snapshot.source, snapshot })
 
     const run = await ctx.securityMining.runAnalyzer({
       operationId: operationId('gcc-no-translation-units'),
+      projectId: project.id,
       snapshotId: snapshot.id,
       analyzerId: GCC_FANALYZER_ID,
     })

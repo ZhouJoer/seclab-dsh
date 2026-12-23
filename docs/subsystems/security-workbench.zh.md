@@ -71,11 +71,67 @@ Cordis service for durable mining project state and guarded mutations.
 createProject(request: CreateMiningProjectRequest): Promise<MiningProject>
 
 /**
- * Apply one allowed lifecycle transition at an expected revision.
- * @param request - Revision guard, operation key and transition.
- * @returns the durable project snapshot produced by the operation.
+ * Start immutable source acquisition for one draft project.
+ * @param request - Revision guard and operation key.
+ * @returns the durable acquiring project.
  */
-transitionProject(request: TransitionMiningProjectRequest): Promise<MiningProject>
+startAcquisition(request: StartMiningAcquisitionRequest): Promise<MiningProject>
+
+/**
+ * Bind one captured immutable snapshot and enter source analysis.
+ * @param request - Revision guard, operation key and snapshot identity.
+ * @returns the durable reviewing project.
+ */
+completeAcquisition(request: CompleteMiningAcquisitionRequest): Promise<MiningProject>
+
+/**
+ * Finish source analysis and enter finding validation.
+ * @param request - Revision guard and operation key.
+ * @returns the durable validating project.
+ */
+completeAnalysis(request: CompleteMiningAnalysisRequest): Promise<MiningProject>
+
+/**
+ * Lock validation inputs and create a service-owned durable report.
+ * @param request - Revision guard and operation key.
+ * @returns the project awaiting machine review.
+ */
+completeValidation(request: CompleteMiningValidationRequest): Promise<MiningProject>
+
+/**
+ * Advance after a durable machine-review batch and every candidate review have settled.
+ * @param request - Revision guard, operation key and review batch identity.
+ * @returns the project awaiting human signoff.
+ */
+completeMachineReview(request: CompleteMiningMachineReviewRequest): Promise<MiningProject>
+
+/**
+ * Finalize the durable report under an authenticated human identity.
+ * @param request - Revision guard, operation key and reviewer identity.
+ * @returns the completed project.
+ */
+completeSignoff(request: CompleteMiningSignoffRequest): Promise<MiningProject>
+
+/**
+ * Stop one nonterminal project with a classified failure.
+ * @param request - Revision guard, operation key and failure class.
+ * @returns the failed project.
+ */
+failProject(request: FailMiningProjectRequest): Promise<MiningProject>
+
+/**
+ * Cancel one nonterminal project.
+ * @param request - Revision guard and operation key.
+ * @returns the cancelled project.
+ */
+cancelProject(request: CancelMiningProjectRequest): Promise<MiningProject>
+
+/**
+ * Resume the exact active state retained by restart recovery.
+ * @param request - Revision guard and operation key.
+ * @returns the resumed project.
+ */
+resumeProject(request: ResumeMiningProjectRequest): Promise<MiningProject>
 
 /**
  * Submit one major finding with sufficient evidence for independent review.
@@ -83,13 +139,6 @@ transitionProject(request: TransitionMiningProjectRequest): Promise<MiningProjec
  * @returns the durable finding awaiting machine review.
  */
 proposeFinding(request: ProposeMiningFindingRequest): Promise<MiningFinding>
-
-/**
- * Record an independent machine-review decision.
- * @param request - Reviewer run, decision and rationale.
- * @returns the durable finding after machine review.
- */
-reviewFinding(request: ReviewMiningFindingRequest): Promise<MiningFinding>
 
 /**
  * Register one independent machine-review worker for the caller's activation.
@@ -107,11 +156,39 @@ reviewWorkerCatalog(): MiningReviewWorkerDescriptor[]
 
 /**
  * Review pending findings with the configured service-wide concurrency limit.
- * Batches execute in request order; worker or commit failures settle only their own task.
+ * Batches execute in request order; worker failures settle one task and storage failures interrupt the batch.
  * @param request - Project, worker, optional exact finding order and cancellation.
- * @returns one input-order reviewed, failed or cancelled result per selected finding.
+ * @returns the durable batch with input-order reviewed, failed or cancelled results.
  */
-reviewFindings(request: ReviewMiningFindingsRequest): Promise<MiningReviewBatchResult>
+reviewFindings(request: ReviewMiningFindingsRequest): Promise<MiningReviewBatch>
+
+/**
+ * Read one durable machine-review batch.
+ * @param id - Service-generated batch identity.
+ * @returns detached batch record, or `undefined` when absent.
+ */
+reviewBatch(id: MiningReviewBatchId): MiningReviewBatch | undefined
+
+/**
+ * List durable machine-review batches.
+ * @param projectId - Optional owning project.
+ * @returns batches ordered by start time and identity.
+ */
+reviewBatches(projectId?: MiningProjectId): MiningReviewBatch[]
+
+/**
+ * Read one durable machine-review worker run.
+ * @param id - Service-generated worker run identity.
+ * @returns detached run record, or `undefined` when absent.
+ */
+reviewRun(id: MiningMachineRunId): MiningReviewRun | undefined
+
+/**
+ * List durable worker runs in one review batch.
+ * @param batchId - Optional owning batch.
+ * @returns runs ordered by start time and identity.
+ */
+reviewRuns(batchId?: MiningReviewBatchId): MiningReviewRun[]
 
 /**
  * Record an authenticated human decision after machine acceptance.
@@ -128,11 +205,18 @@ signoffFinding(request: SignoffMiningFindingRequest): Promise<MiningFinding>
 findings(projectId: MiningProjectId): MiningFinding[]
 
 /**
- * Build the human-review report from findings accepted by both reviewers.
+ * Read the current durable report generation.
  * @param projectId - Owning project.
- * @returns current project, confirmed findings and the count omitted by the evidence/review rules.
+ * @returns persisted project stage, exact finding membership and generation basis.
  */
 report(projectId: MiningProjectId): MiningReport
+
+/**
+ * Read one durable report by service-generated identity.
+ * @param id - Report identity.
+ * @returns detached report projection, or `undefined` when absent.
+ */
+reportById(id: MiningReport['id']): MiningReport | undefined
 
 /**
  * Render the current confirmed-only project report for a human security reviewer.
@@ -184,17 +268,31 @@ registerDynamicValidator(adapter: MiningDynamicValidatorAdapter): () => void
 dynamicValidators(): MiningDynamicValidatorDescriptor[]
 
 /**
- * Run one dynamic validator over a verified disposable snapshot copy.
- * The returned confirmation is report-grade evidence only after the adapter settles and cleanup succeeds.
- * @param request - Snapshot, validator, hypothesis and optional caller cancellation.
- * @returns confirmed dynamic evidence or an explicit non-confirmation.
+ * Run one dynamic validator as an idempotent durable project attempt.
+ * Confirmation becomes report-grade evidence only after adapter work and cleanup settle.
+ * @param request - Operation, project, validator, hypothesis, optional retry link and cancellation.
+ * @returns completed, failed, cancelled, interrupted or currently running durable record.
  */
-runDynamicValidation(request: RunMiningDynamicValidationRequest): Promise<MiningDynamicValidationResult>
+runDynamicValidation(request: RunMiningDynamicValidationRequest): Promise<MiningDynamicValidationRun>
+
+/**
+ * Read one durable dynamic-validation attempt.
+ * @param id - Service-generated run identity.
+ * @returns detached run record, or `undefined` when absent.
+ */
+dynamicValidationRun(id: MiningMachineRunId): MiningDynamicValidationRun | undefined
+
+/**
+ * List durable dynamic-validation attempts.
+ * @param projectId - Optional owning project.
+ * @returns runs ordered by start time and identity.
+ */
+dynamicValidationRuns(projectId?: MiningProjectId): MiningDynamicValidationRun[]
 
 /**
  * Run one analyzer with an idempotent durable terminal record.
  * Analyzer, timeout, parse and cleanup failures return a `failed` record; cancellation returns `cancelled`.
- * @param request - Operation key, immutable snapshot, analyzer identity and optional caller cancellation.
+ * @param request - Operation, project, snapshot, analyzer, optional retry link and cancellation.
  * @returns completed, failed, cancelled, interrupted or currently running record.
  */
 runAnalyzer(request: RunMiningAnalyzerRequest): Promise<MiningAnalyzerRun>
@@ -241,7 +339,7 @@ project(id: MiningProjectId): MiningProject | undefined
 projects(): MiningProject[]
 ```
 
-Types: [CaptureMiningSnapshotRequest](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [CreateMiningProjectRequest](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [InspectCcppMemorySafetyRequest](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [InspectPythonCommandInjectionRequest](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningAnalyzerAdapter](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningAnalyzerDescriptor](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningAnalyzerRun](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningAnalyzerRunId](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningCcppMemorySafetyInspection](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningDynamicValidationResult](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningDynamicValidatorAdapter](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningDynamicValidatorDescriptor](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningFinding](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningProject](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningProjectId](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningPythonCommandInjectionInspection](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningReport](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningReviewBatchResult](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningReviewWorkerAdapter](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningReviewWorkerDescriptor](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningSnapshot](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningSnapshotId](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [ProposeMiningFindingRequest](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [ReviewMiningFindingRequest](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [ReviewMiningFindingsRequest](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [RunMiningAnalyzerRequest](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [RunMiningDynamicValidationRequest](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [SignoffMiningFindingRequest](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [TransitionMiningProjectRequest](../../packages/experimental/security-mining/README.zh.md#use-this-package)
+Types: [CancelMiningProjectRequest](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [CaptureMiningSnapshotRequest](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [CompleteMiningAcquisitionRequest](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [CompleteMiningAnalysisRequest](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [CompleteMiningMachineReviewRequest](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [CompleteMiningSignoffRequest](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [CompleteMiningValidationRequest](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [CreateMiningProjectRequest](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [FailMiningProjectRequest](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [InspectCcppMemorySafetyRequest](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [InspectPythonCommandInjectionRequest](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningAnalyzerAdapter](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningAnalyzerDescriptor](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningAnalyzerRun](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningAnalyzerRunId](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningCcppMemorySafetyInspection](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningDynamicValidationRun](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningDynamicValidatorAdapter](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningDynamicValidatorDescriptor](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningFinding](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningMachineRunId](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningProject](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningProjectId](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningPythonCommandInjectionInspection](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningReport](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningReviewBatch](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningReviewBatchId](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningReviewRun](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningReviewWorkerAdapter](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningReviewWorkerDescriptor](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningSnapshot](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningSnapshotId](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [ProposeMiningFindingRequest](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [ResumeMiningProjectRequest](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [ReviewMiningFindingsRequest](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [RunMiningAnalyzerRequest](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [RunMiningDynamicValidationRequest](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [SignoffMiningFindingRequest](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [StartMiningAcquisitionRequest](../../packages/experimental/security-mining/README.zh.md#use-this-package)
 
 Source: [`packages/experimental/security-mining/src/index.ts`](../../packages/experimental/security-mining/src/index.ts)
 
