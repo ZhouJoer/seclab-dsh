@@ -9,6 +9,7 @@ import {
   type StoredMiningAnalyzerRun,
   type StoredMiningDynamicValidationRun,
   type StoredMiningReviewBatch,
+  type StoredMiningStageRun,
   type MiningFindingOperationReceipt,
   type MiningOperationReceipt,
   type StoredMiningFinding,
@@ -23,11 +24,13 @@ import {
   type MiningConfirmedFinding, type MiningDynamicValidationResult, type MiningDynamicValidationRun,
   type MiningDynamicValidationRunState,
   type MiningFinding, type MiningFindingId, type MiningMachineRunId, type MiningOperationId, type MiningProject,
-  type MiningProjectId, type MiningProjectIntentRequest, type MiningReport, type MiningReportId,
+  type MiningExtensionPlan, type MiningExtensionPlanEntry, type MiningProjectId, type MiningProjectIntentRequest,
+  type MiningReport, type MiningReportId,
   type MiningReviewBatch, type MiningReviewBatchId, type MiningReviewBatchState, type MiningReviewRun,
   type MiningReviewRunState, type MiningReviewTaskResult, type MiningReviewWorkerId, type MiningSnapshot,
   type MiningSnapshotId, type ProposeMiningFindingRequest, type ResumeMiningProjectRequest,
   type RunMiningDynamicValidationRequest, type SignoffMiningFindingRequest, type StartMiningAcquisitionRequest,
+  type MiningStageRun, type MiningStageRunId, type MiningStageRunState,
 } from './types.ts'
 
 type MiningDomain = Domain<typeof miningDomain>
@@ -35,6 +38,11 @@ type MiningAnalyzerTerminalState = Exclude<MiningAnalyzerRunState, { kind: 'runn
 type MiningDynamicValidationTerminalState = Exclude<MiningDynamicValidationRunState, { kind: 'running' }>
 type MiningReviewRunTerminalState = Exclude<MiningReviewRunState, { kind: 'running' }>
 type MiningReviewBatchTerminalState = Exclude<MiningReviewBatchState, { kind: 'running' }>
+type MiningStageRunTerminalState = Exclude<MiningStageRunState, { kind: 'running' }>
+
+interface CreateStoredMiningProjectRequest extends CreateMiningProjectRequest {
+  readonly extensionPlan: MiningExtensionPlan
+}
 
 const retryOriginalOperationSemantics = {
   owner: 'caller',
@@ -79,6 +87,13 @@ export interface MiningReviewBatchStart {
   readonly execute: boolean
 }
 
+/** Result of idempotently opening one extension-stage attempt. */
+export interface MiningStageRunStart {
+  readonly run: MiningStageRun
+  /** Whether the caller must execute this attempt. */
+  readonly execute: boolean
+}
+
 /** Storage dependency required by the journal. */
 export interface MiningJournalContext {
   readonly storageDomain: {
@@ -113,6 +128,7 @@ export class MiningProjectJournal {
     dynamicValidationRuns: number
     reviewRuns: number
     reviewBatches: number
+    stageRuns: number
   }> {
     return this.enqueue(async () => {
       const projects = this.projectsTable()
@@ -172,14 +188,124 @@ export class MiningProjectJournal {
         })
         recoveredReviewBatches += 1
       }
+      const stageRuns = this.stageRunsTable()
+      let recoveredStageRuns = 0
+      for (const [id, stored] of stageRuns.entries()) {
+        if (stored.state.kind !== 'running') continue
+        await stageRuns.put(id, {
+          ...stored,
+          state: { kind: 'interrupted', startedAt: stored.state.startedAt, interruptedAt },
+        })
+        recoveredStageRuns += 1
+      }
       return {
         projects: recoveredProjects,
         analyzerRuns: recoveredAnalyzerRuns,
         dynamicValidationRuns: recoveredDynamicValidationRuns,
         reviewRuns: recoveredReviewRuns,
         reviewBatches: recoveredReviewBatches,
+        stageRuns: recoveredStageRuns,
       }
     })
+  }
+
+  /**
+   * Open one idempotent durable extension-stage attempt.
+   * @param request - Locked plan entry, input digest, retry link and caller operation.
+   * @param now - Timestamp owned by the service.
+   * @returns a terminal replay or a newly created running attempt.
+   */
+  beginStageRun(
+    request: {
+      readonly operationId: MiningOperationId
+      readonly projectId: MiningProjectId
+      readonly entry: MiningExtensionPlanEntry
+      readonly inputDigest: string
+      readonly retryOf?: MiningStageRunId
+    },
+    now: number,
+  ): Promise<MiningStageRunStart> {
+    return this.enqueue(async () => {
+      const project = this.requireProject(request.projectId)
+      const locked = project.extensionPlan?.entries.find(entry => entry.id === request.entry.id)
+      if (locked === undefined || locked.version !== request.entry.version || locked.slot !== request.entry.slot) {
+        throw new MiningError(
+          'MINING_EXTENSION_PLAN_INVALID',
+          `Mining extension '${request.entry.id}' is not locked for project '${request.projectId}'.`,
+        )
+      }
+      if (request.retryOf !== undefined) this.assertStageRetry(request, locked)
+      const id = stageRunIdFor(request.operationId)
+      const fingerprint = stageRunFingerprint(request)
+      const runs = this.stageRunsTable()
+      const existing = runs.get(id)
+      if (existing !== undefined) {
+        if (existing.fingerprint !== fingerprint) {
+          throw new MiningError(
+            'MINING_OPERATION_REUSED',
+            `Mining operation '${request.operationId}' was already used for different extension input.`,
+          )
+        }
+        return { run: publicStageRun(existing), execute: existing.state.kind === 'running' }
+      }
+      const run: StoredMiningStageRun = {
+        id,
+        operationId: request.operationId,
+        projectId: request.projectId,
+        extensionId: locked.id,
+        extensionVersion: locked.version,
+        slot: locked.slot,
+        inputDigest: request.inputDigest,
+        ...request.retryOf === undefined ? {} : { retryOf: request.retryOf },
+        state: { kind: 'running', startedAt: now },
+        fingerprint,
+      }
+      await runs.put(id, run)
+      return { run: publicStageRun(run), execute: true }
+    })
+  }
+
+  /**
+   * Settle one active extension-stage attempt.
+   * @param id - Durable attempt identity.
+   * @param state - Completed, failed, blocked or cancelled state.
+   * @returns detached settled attempt.
+   */
+  finishStageRun(id: MiningStageRunId, state: MiningStageRunTerminalState): Promise<MiningStageRun> {
+    return this.enqueue(async () => {
+      const runs = this.stageRunsTable()
+      const current = runs.get(id)
+      if (current === undefined) {
+        throw new MiningError('MINING_STAGE_RUN_NOT_FOUND', `Mining stage run '${id}' does not exist.`)
+      }
+      if (current.state.kind !== 'running') return publicStageRun(current)
+      const settled: StoredMiningStageRun = { ...current, state }
+      await runs.put(id, settled)
+      return publicStageRun(settled)
+    })
+  }
+
+  /**
+   * Read one durable extension-stage attempt.
+   * @param id - Attempt identity.
+   * @returns detached attempt, or `undefined` when absent.
+   */
+  stageRun(id: MiningStageRunId): MiningStageRun | undefined {
+    const run = this.stageRunsTable().get(id)
+    return run === undefined ? undefined : publicStageRun(run)
+  }
+
+  /**
+   * List durable extension attempts.
+   * @param projectId - Optional owning project.
+   * @returns attempts ordered by start time and identity.
+   */
+  stageRuns(projectId?: MiningProjectId): MiningStageRun[] {
+    return [...this.stageRunsTable().entries()]
+      .map(([, run]) => run)
+      .filter(run => projectId === undefined || run.projectId === projectId)
+      .map(publicStageRun)
+      .sort((left, right) => left.state.startedAt - right.state.startedAt || left.id.localeCompare(right.id))
   }
 
   /**
@@ -661,7 +787,7 @@ export class MiningProjectJournal {
    * @param now - Timestamp owned by the service.
    * @returns the created project snapshot.
    */
-  create(request: CreateMiningProjectRequest, now: number): Promise<MiningProject> {
+  create(request: CreateStoredMiningProjectRequest, now: number): Promise<MiningProject> {
     return this.enqueue(async () => {
       const projects = this.projectsTable()
       const id = projectIdFor(request.operationId)
@@ -674,7 +800,8 @@ export class MiningProjectJournal {
         source: request.source,
         mode: 'full',
         checks: MINING_CHECKS,
-        lifecycleVersion: 2,
+        lifecycleVersion: 3,
+        extensionPlan: request.extensionPlan,
         revision: 1,
         state: { kind: 'draft' },
         createdAt: now,
@@ -999,6 +1126,11 @@ export class MiningProjectJournal {
     return this.domain.table('reports')
   }
 
+  private stageRunsTable(): KvTable<MiningStageRunId, StoredMiningStageRun> {
+    if (this.domain === undefined) throw new MiningError('MINING_NOT_READY', 'The security mining journal is not open.')
+    return this.domain.table('stage_runs')
+  }
+
   private advance(
     request: MiningProjectIntentRequest,
     intent: MiningLifecycleIntent,
@@ -1035,7 +1167,7 @@ export class MiningProjectJournal {
         const state = nextState(stored, intent, now)
         let next = publicProject({
           ...stored,
-          lifecycleVersion: 2,
+          lifecycleVersion: stored.lifecycleVersion === 3 ? 3 : 2,
           ...snapshotId === undefined ? {} : { snapshotId },
           revision: stored.revision + 1,
           state,
@@ -1281,6 +1413,27 @@ export class MiningProjectJournal {
     return project
   }
 
+  private assertStageRetry(
+    request: {
+      readonly projectId: MiningProjectId
+      readonly entry: MiningExtensionPlanEntry
+      readonly inputDigest: string
+      readonly retryOf?: MiningStageRunId
+    },
+    entry: MiningExtensionPlanEntry,
+  ): void {
+    const retryOf = request.retryOf
+    if (retryOf === undefined) return
+    const prior = this.stageRunsTable().get(retryOf)
+    const retryable = prior?.state.kind === 'failed' || prior?.state.kind === 'cancelled'
+      || prior?.state.kind === 'interrupted' || prior?.state.kind === 'blocked'
+    if (!retryable || entry.retry === 'never' || prior.projectId !== request.projectId
+      || prior.extensionId !== entry.id || prior.extensionVersion !== entry.version || prior.slot !== entry.slot
+      || prior.inputDigest !== request.inputDigest) {
+      throw new MiningError('MINING_RUN_RETRY_INVALID', `Mining stage run '${retryOf}' cannot be retried with this input.`)
+    }
+  }
+
   private assertAnalyzerRetry(request: {
     readonly projectId: MiningProjectId
     readonly snapshotId: MiningSnapshotId
@@ -1371,11 +1524,25 @@ function publicProject(project: MiningProject): MiningProject {
     mode: project.mode,
     checks: [...project.checks],
     ...project.lifecycleVersion === undefined ? {} : { lifecycleVersion: project.lifecycleVersion },
+    ...project.extensionPlan === undefined ? {} : { extensionPlan: cloneExtensionPlan(project.extensionPlan) },
     ...project.snapshotId === undefined ? {} : { snapshotId: project.snapshotId },
     revision: project.revision,
     state: cloneProjectState(project.state),
     createdAt: project.createdAt,
     updatedAt: project.updatedAt,
+  }
+}
+
+function cloneExtensionPlan(plan: MiningExtensionPlan): MiningExtensionPlan {
+  return {
+    version: plan.version,
+    entries: plan.entries.map(entry => ({
+      ...entry,
+      dependencies: entry.dependencies.map(dependency => ({ ...dependency })),
+      authorities: [...entry.authorities],
+      config: structuredClone(entry.config),
+    })),
+    digest: plan.digest,
   }
 }
 
@@ -1430,6 +1597,36 @@ function publicDynamicValidationRun(run: MiningDynamicValidationRun): MiningDyna
     subject: cloneValidationSubject(run.subject),
     ...run.retryOf === undefined ? {} : { retryOf: run.retryOf },
     state: cloneDynamicValidationRunState(run.state),
+  }
+}
+
+function publicStageRun(run: MiningStageRun): MiningStageRun {
+  const state: MiningStageRunState = run.state.kind === 'completed'
+    ? { ...run.state, output: cloneStageOutput(run.state.output), cleanup: { ...run.state.cleanup } }
+    : run.state.kind === 'failed' || run.state.kind === 'cancelled'
+      ? { ...run.state, cleanup: { ...run.state.cleanup } }
+      : run.state.kind === 'blocked'
+        ? { ...run.state, cleanup: { kind: 'not-required' } }
+        : { ...run.state }
+  return {
+    id: run.id,
+    operationId: run.operationId,
+    projectId: run.projectId,
+    extensionId: run.extensionId,
+    extensionVersion: run.extensionVersion,
+    slot: run.slot,
+    inputDigest: run.inputDigest,
+    ...run.retryOf === undefined ? {} : { retryOf: run.retryOf },
+    state,
+  }
+}
+
+function cloneStageOutput(output: Extract<MiningStageRunState, { kind: 'completed' }>['output']): typeof output {
+  switch (output.kind) {
+    case 'analysis-lead': return { ...output, locations: output.locations.map(location => ({ ...location })) }
+    case 'validation-result': return { ...output, artifactRefs: [...output.artifactRefs] }
+    case 'review-decision':
+    case 'supplemental-artifact': return { ...output }
   }
 }
 
@@ -1600,6 +1797,11 @@ function reportIdFor(operationId: MiningOperationId): MiningReportId {
   return brandString<MiningReportId>(`report_${digest}`)
 }
 
+function stageRunIdFor(operationId: MiningOperationId): MiningStageRunId {
+  const digest = createHash('sha256').update(operationId).digest('hex').slice(0, 24)
+  return brandString<MiningStageRunId>(`stage_${digest}`)
+}
+
 function analyzerRunFingerprint(request: {
   readonly projectId: MiningProjectId
   readonly snapshotId: MiningSnapshotId
@@ -1609,11 +1811,28 @@ function analyzerRunFingerprint(request: {
   return JSON.stringify(['analyzer-run', request.projectId, request.snapshotId, request.analyzerId, request.retryOf ?? null])
 }
 
-function createFingerprint(request: CreateMiningProjectRequest): string {
+function createFingerprint(request: CreateStoredMiningProjectRequest): string {
   const source = request.source.kind === 'git'
     ? ['git', request.source.url, request.source.revision]
     : ['local-directory', request.source.path]
-  return JSON.stringify(['create', request.title, source])
+  return JSON.stringify(['create', request.title, source, request.extensionPlan.digest])
+}
+
+function stageRunFingerprint(request: {
+  readonly projectId: MiningProjectId
+  readonly entry: MiningExtensionPlanEntry
+  readonly inputDigest: string
+  readonly retryOf?: MiningStageRunId
+}): string {
+  return JSON.stringify([
+    'extension-stage',
+    request.projectId,
+    request.entry.id,
+    request.entry.version,
+    request.entry.slot,
+    request.inputDigest,
+    request.retryOf ?? null,
+  ])
 }
 
 function lifecycleFingerprint(intent: MiningLifecycleIntent): string {
@@ -1839,6 +2058,7 @@ function reportProjectFingerprint(project: MiningProject): string {
     project.mode,
     project.checks,
     project.lifecycleVersion ?? null,
+    project.extensionPlan?.digest ?? null,
     project.snapshotId ?? null,
     project.revision,
     state,

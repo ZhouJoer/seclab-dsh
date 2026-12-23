@@ -10,9 +10,11 @@ import type {
   MiningFindingDisposition, MiningFindingEvidence, MiningStaticEvidence,
   MiningDynamicValidationResult, MiningDynamicValidationRun, MiningDynamicValidationRunState,
   MiningDynamicValidatorId, MiningFindingId, MiningHumanReviewerId, MiningMachineReviewId, MiningMachineRunId,
-  MiningOperationId, MiningProject, MiningProjectId, MiningProjectState, MiningReport, MiningReportId,
+  MiningExtensionId, MiningExtensionPlan, MiningExtensionSlot, MiningOperationId, MiningProject, MiningProjectId,
+  MiningProjectState, MiningReport, MiningReportId,
   MiningReviewBatch, MiningReviewBatchId, MiningReviewBatchState, MiningReviewRun, MiningReviewRunState,
   MiningReviewTaskResult, MiningReviewWorkerId, MiningSnapshot, MiningSnapshotId, MiningSourceLocation,
+  MiningStageCleanup, MiningStageRun, MiningStageRunId, MiningStageRunState,
 } from './types.ts'
 
 const sourceSchema = z.discriminatedUnion('kind', [
@@ -77,6 +79,44 @@ const checkSchema: z.ZodType<MiningCheck> = z.enum([
   'python-command-injection',
 ])
 
+const extensionIdSchema = z.string().transform(brandString<MiningExtensionId>)
+const extensionSlotSchema: z.ZodType<MiningExtensionSlot> = z.enum([
+  'before-analysis',
+  'analysis',
+  'after-analysis',
+  'before-validation',
+  'validation',
+  'after-validation',
+  'before-review',
+  'after-review',
+  'after-report',
+])
+const contentDigestSchema = z.string().regex(/^[0-9a-f]{64}$/)
+const extensionPlanEntrySchema = z.object({
+  id: extensionIdSchema,
+  version: z.string(),
+  title: z.string(),
+  slot: extensionSlotSchema,
+  dependencies: z.array(z.object({ id: extensionIdSchema, version: z.string() }).strict()).readonly(),
+  mode: z.enum(['blocking', 'advisory']),
+  retry: z.enum(['same-operation', 'new-operation', 'never']),
+  recovery: z.enum(['retry', 'manual']),
+  authorities: z.array(z.enum(['snapshot:read', 'process:direct', 'artifact:write', 'evidence:write'])).readonly(),
+  maxParallel: z.number().int().positive(),
+  timeoutMs: z.number().int().positive(),
+  configSchemaId: z.string(),
+  inputSchemaId: z.string(),
+  outputSchemaId: z.string(),
+  order: z.number().int().nonnegative(),
+  config: z.json(),
+  configDigest: contentDigestSchema,
+}).strict()
+const extensionPlanSchema: z.ZodType<MiningExtensionPlan> = z.object({
+  version: z.literal(1),
+  entries: z.array(extensionPlanEntrySchema).readonly(),
+  digest: contentDigestSchema,
+}).strict()
+
 /** Concrete project schema retained for the internal stored-record extension. */
 const miningProjectObjectSchema = z.object({
   id: z.string().transform(brandString<MiningProjectId>),
@@ -84,7 +124,8 @@ const miningProjectObjectSchema = z.object({
   source: sourceSchema,
   mode: z.literal('full'),
   checks: z.array(checkSchema).readonly(),
-  lifecycleVersion: z.literal(2).exactOptional(),
+  lifecycleVersion: z.union([z.literal(2), z.literal(3)]).exactOptional(),
+  extensionPlan: extensionPlanSchema.exactOptional(),
   snapshotId: z.string().transform(brandString<MiningSnapshotId>).exactOptional(),
   revision: z.number().int().nonnegative(),
   state: stateSchema,
@@ -118,6 +159,96 @@ const sourceLocationSchema: z.ZodType<MiningSourceLocation> = z.object({
   line: z.number().int().positive(),
   column: z.number().int().positive().exactOptional(),
   symbol: z.string().exactOptional(),
+}).strict()
+
+const extensionOutputSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('supplemental-artifact'),
+    name: z.string(),
+    mediaType: z.string(),
+    reference: z.string(),
+    contentDigest: contentDigestSchema,
+  }).strict(),
+  z.object({
+    kind: z.literal('analysis-lead'),
+    findingKind: z.enum(['use-after-free', 'out-of-bounds', 'command-injection', 'remote-denial-of-service']),
+    severity: z.enum(['high', 'critical']),
+    summary: z.string(),
+    locations: z.array(sourceLocationSchema).readonly(),
+  }).strict(),
+  z.object({
+    kind: z.literal('validation-result'),
+    conclusion: z.enum(['confirmed', 'not-confirmed', 'inconclusive']),
+    rationale: z.string(),
+    artifactRefs: z.array(z.string()).readonly(),
+  }).strict(),
+  z.object({
+    kind: z.literal('review-decision'),
+    decision: z.enum(['accept', 'reject', 'abstain']),
+    rationale: z.string(),
+  }).strict(),
+])
+
+const stageCleanupSchema: z.ZodType<MiningStageCleanup> = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('not-required') }).strict(),
+  z.object({ kind: z.literal('completed'), completedAt: z.number() }).strict(),
+  z.object({ kind: z.literal('failed'), failedAt: z.number(), message: z.string() }).strict(),
+])
+
+const stageRunStateSchema: z.ZodType<MiningStageRunState> = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('running'), startedAt: z.number() }).strict(),
+  z.object({
+    kind: z.literal('completed'),
+    startedAt: z.number(),
+    completedAt: z.number(),
+    output: extensionOutputSchema,
+    outputDigest: contentDigestSchema,
+    cleanup: stageCleanupSchema,
+  }).strict(),
+  z.object({
+    kind: z.literal('failed'),
+    startedAt: z.number(),
+    failedAt: z.number(),
+    code: z.enum(MINING_ERROR_CODES),
+    message: z.string(),
+    cleanup: stageCleanupSchema,
+  }).strict(),
+  z.object({
+    kind: z.literal('blocked'),
+    startedAt: z.number(),
+    blockedAt: z.number(),
+    code: z.literal('MINING_EXTENSION_UNAVAILABLE'),
+    message: z.string(),
+    cleanup: z.object({ kind: z.literal('not-required') }).strict(),
+  }).strict(),
+  z.object({
+    kind: z.literal('cancelled'),
+    startedAt: z.number(),
+    cancelledAt: z.number(),
+    cleanup: stageCleanupSchema,
+  }).strict(),
+  z.object({ kind: z.literal('interrupted'), startedAt: z.number(), interruptedAt: z.number() }).strict(),
+])
+
+const stageRunObjectSchema = z.object({
+  id: z.string().transform(brandString<MiningStageRunId>),
+  operationId: z.string().transform(brandString<MiningOperationId>),
+  projectId: z.string().transform(brandString<MiningProjectId>),
+  extensionId: extensionIdSchema,
+  extensionVersion: z.string(),
+  slot: extensionSlotSchema,
+  inputDigest: contentDigestSchema,
+  retryOf: z.string().transform(brandString<MiningStageRunId>).exactOptional(),
+  state: stageRunStateSchema,
+}).strict()
+
+/** Internal persisted extension attempt plus its idempotency fingerprint. */
+export interface StoredMiningStageRun extends MiningStageRun {
+  readonly fingerprint: string
+}
+
+const storedStageRunSchema: z.ZodType<StoredMiningStageRun> = stageRunObjectSchema.extend({
+  fingerprint: z.string(),
 }).strict()
 
 const proofStepSchema = z.object({
@@ -480,11 +611,11 @@ const reportSchema: z.ZodType<MiningReport> = z.object({
   }).strict(),
 }).strict()
 
-/** Version-two mining-v2 journal. Version-one rows remain readable without startup rewriting. */
+/** Version-three mining-v2 journal. Version-one and version-two rows remain readable without startup rewriting. */
 export const miningDomain = defineDomain({
   name: 'security_mining_v2',
-  version: 2,
-  compatibleVersions: [1],
+  version: 3,
+  compatibleVersions: [1, 2],
   tables: {
     projects: domainTable<MiningProjectId, StoredMiningProject>(storedProjectSchema),
     findings: domainTable<MiningFindingId, StoredMiningFinding>(storedFindingSchema),
@@ -494,5 +625,6 @@ export const miningDomain = defineDomain({
     review_runs: domainTable<MiningMachineRunId, MiningReviewRun>(reviewRunSchema),
     review_batches: domainTable<MiningReviewBatchId, StoredMiningReviewBatch>(storedReviewBatchSchema),
     reports: domainTable<MiningReportId, MiningReport>(reportSchema),
+    stage_runs: domainTable<MiningStageRunId, StoredMiningStageRun>(storedStageRunSchema),
   },
 })

@@ -4480,6 +4480,36 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the durable finding awaiting machine review.',
       },
       {
+        signature: 'registerExtension(adapter: MiningExtensionAdapter): () => void',
+        description: 'Register one fixed-slot extension for the caller\'s Cordis effect lifetime.',
+        parameters: [{ name: 'adapter', description: 'Typed extension implementation and schemas.' }],
+        returns: 'disposer removing exactly this implementation.',
+      },
+      {
+        signature: 'extensionCatalog(): MiningExtensionDescriptor[]',
+        description: 'List currently available fixed-slot extensions.',
+        parameters: [],
+        returns: 'detached descriptors in execution order.',
+      },
+      {
+        signature: 'runExtensionStage(request: RunMiningExtensionStageRequest): Promise<MiningStageRun>',
+        description: 'Execute one exact extension version locked into a project plan.',
+        parameters: [{ name: 'request', description: 'Project, slot, extension, JSON input, retry link and cancellation.' }],
+        returns: 'durable completed, failed, blocked or cancelled attempt.',
+      },
+      {
+        signature: 'stageRun(id: MiningStageRunId): MiningStageRun | undefined',
+        description: 'Read one durable extension attempt.',
+        parameters: [{ name: 'id', description: 'Stage-run identity.' }],
+        returns: 'detached attempt, or `undefined` when absent.',
+      },
+      {
+        signature: 'stageRuns(projectId?: MiningProjectId): MiningStageRun[]',
+        description: 'List durable extension attempts.',
+        parameters: [{ name: 'projectId', description: 'Optional owning project.' }],
+        returns: 'attempts ordered by start time and identity.',
+      },
+      {
         signature: 'registerReviewWorker(adapter: MiningReviewWorkerAdapter): () => void',
         description: 'Register one independent machine-review worker for the caller\'s activation. Callers place this method inside `ctx.effect()` so plugin disposal removes the contribution.',
         parameters: [{ name: 'adapter', description: 'Unique review implementation.' }],
@@ -9509,7 +9539,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'CreateMiningProjectRequest',
-    declaration: 'export interface CreateMiningProjectRequest {\n    readonly operationId: MiningOperationId;\n    readonly title: string;\n    readonly source: MiningSource;\n}',
+    declaration: 'export interface CreateMiningProjectRequest {\n    readonly operationId: MiningOperationId;\n    readonly title: string;\n    readonly source: MiningSource;\n    readonly extensions?: readonly MiningExtensionActivation[];\n}',
   },
   {
     name: 'CreateShareRequest',
@@ -12028,6 +12058,78 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type MiningErrorCode = typeof MINING_ERROR_CODES[number];',
   },
   {
+    name: 'MiningExtensionActivation',
+    declaration: 'export interface MiningExtensionActivation {\n    readonly id: MiningExtensionId;\n    readonly config: JsonValue;\n}',
+  },
+  {
+    name: 'MiningExtensionAdapter',
+    declaration: 'export interface MiningExtensionAdapter extends MiningExtensionDescriptor {\n    readonly configSchema: ZodType<JsonValue>;\n    readonly inputSchema: ZodType<JsonValue>;\n    readonly outputSchema: ZodType<MiningExtensionOutput>;\n    run(context: MiningExtensionStageContext, input: JsonValue): Promise<MiningExtensionOutput>;\n    cleanup?(context: MiningExtensionStageContext): Promise<void>;\n}',
+  },
+  {
+    name: 'MiningExtensionArtifactOutput',
+    declaration: 'export interface MiningExtensionArtifactOutput {\n    readonly kind: \'supplemental-artifact\';\n    readonly name: string;\n    readonly mediaType: string;\n    readonly reference: string;\n    readonly contentDigest: string;\n}',
+  },
+  {
+    name: 'MiningExtensionAuthority',
+    declaration: 'export type MiningExtensionAuthority = \'snapshot:read\' | \'process:direct\' | \'artifact:write\' | \'evidence:write\';',
+  },
+  {
+    name: 'MiningExtensionCommand',
+    declaration: 'export interface MiningExtensionCommand {\n    readonly command: string;\n    readonly arguments: readonly string[];\n    readonly timeoutMs: number;\n    readonly input?: string;\n}',
+  },
+  {
+    name: 'MiningExtensionCommandResult',
+    declaration: 'export interface MiningExtensionCommandResult {\n    readonly exitCode: number | null;\n    readonly signal: string | null;\n    readonly timedOut: boolean;\n    readonly stdout: string;\n    readonly stderr: string;\n}',
+  },
+  {
+    name: 'MiningExtensionDependency',
+    declaration: 'export interface MiningExtensionDependency {\n    readonly id: MiningExtensionId;\n    readonly version: string;\n}',
+  },
+  {
+    name: 'MiningExtensionDescriptor',
+    declaration: 'export interface MiningExtensionDescriptor {\n    readonly id: MiningExtensionId;\n    readonly version: string;\n    readonly title: string;\n    readonly slot: MiningExtensionSlot;\n    readonly dependencies: readonly MiningExtensionDependency[];\n    readonly mode: \'blocking\' | \'advisory\';\n    readonly retry: \'same-operation\' | \'new-operation\' | \'never\';\n    readonly recovery: \'retry\' | \'manual\';\n    readonly authorities: readonly MiningExtensionAuthority[];\n    readonly maxParallel: number;\n    readonly timeoutMs: number;\n    readonly configSchemaId: string;\n    readonly inputSchemaId: string;\n    readonly outputSchemaId: string;\n}',
+  },
+  {
+    name: 'MiningExtensionId',
+    declaration: 'export type MiningExtensionId = Branded<\'MiningExtensionId\'>;',
+  },
+  {
+    name: 'MiningExtensionLeadOutput',
+    declaration: 'export interface MiningExtensionLeadOutput {\n    readonly kind: \'analysis-lead\';\n    readonly findingKind: MiningFindingKind;\n    readonly severity: \'high\' | \'critical\';\n    readonly summary: string;\n    readonly locations: readonly MiningSourceLocation[];\n}',
+  },
+  {
+    name: 'MiningExtensionOutput',
+    declaration: 'export type MiningExtensionOutput = MiningExtensionArtifactOutput | MiningExtensionLeadOutput | MiningExtensionValidationOutput | MiningExtensionReviewOutput;',
+  },
+  {
+    name: 'MiningExtensionPlan',
+    declaration: 'export interface MiningExtensionPlan {\n    readonly version: 1;\n    readonly entries: readonly MiningExtensionPlanEntry[];\n    readonly digest: string;\n}',
+  },
+  {
+    name: 'MiningExtensionPlanEntry',
+    declaration: 'export interface MiningExtensionPlanEntry extends MiningExtensionDescriptor {\n    readonly order: number;\n    readonly config: JsonValue;\n    readonly configDigest: string;\n}',
+  },
+  {
+    name: 'MiningExtensionReviewOutput',
+    declaration: 'export interface MiningExtensionReviewOutput {\n    readonly kind: \'review-decision\';\n    readonly decision: \'accept\' | \'reject\' | \'abstain\';\n    readonly rationale: string;\n}',
+  },
+  {
+    name: 'MiningExtensionSlot',
+    declaration: 'export type MiningExtensionSlot = \'before-analysis\' | \'analysis\' | \'after-analysis\' | \'before-validation\' | \'validation\' | \'after-validation\' | \'before-review\' | \'after-review\' | \'after-report\';',
+  },
+  {
+    name: 'MiningExtensionSnapshotReader',
+    declaration: 'export interface MiningExtensionSnapshotReader {\n    readonly id: MiningSnapshotId;\n    readonly files: readonly MiningSnapshotFile[];\n    read(path: string): Promise<Uint8Array>;\n}',
+  },
+  {
+    name: 'MiningExtensionStageContext',
+    declaration: 'export interface MiningExtensionStageContext<S extends MiningExtensionSlot = MiningExtensionSlot> {\n    readonly runId: MiningStageRunId;\n    readonly project: MiningProject;\n    readonly slot: S;\n    readonly config: JsonValue;\n    readonly signal: AbortSignal;\n    readonly snapshot?: MiningExtensionSnapshotReader;\n    readonly execute?: (command: MiningExtensionCommand) => Promise<MiningExtensionCommandResult>;\n}',
+  },
+  {
+    name: 'MiningExtensionValidationOutput',
+    declaration: 'export interface MiningExtensionValidationOutput {\n    readonly kind: \'validation-result\';\n    readonly conclusion: \'confirmed\' | \'not-confirmed\' | \'inconclusive\';\n    readonly rationale: string;\n    readonly artifactRefs: readonly string[];\n}',
+  },
+  {
     name: 'MiningFailurePhase',
     declaration: 'export type MiningFailurePhase = \'source\' | \'review\' | \'validation\' | \'report\';',
   },
@@ -12077,7 +12179,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'MiningProject',
-    declaration: 'export interface MiningProject {\n    readonly id: MiningProjectId;\n    readonly title: string;\n    readonly source: MiningSource;\n    readonly mode: \'full\';\n    readonly checks: readonly MiningCheck[];\n    readonly lifecycleVersion?: 2;\n    readonly snapshotId?: MiningSnapshotId;\n    readonly revision: number;\n    readonly state: MiningProjectState;\n    readonly createdAt: number;\n    readonly updatedAt: number;\n}',
+    declaration: 'export interface MiningProject {\n    readonly id: MiningProjectId;\n    readonly title: string;\n    readonly source: MiningSource;\n    readonly mode: \'full\';\n    readonly checks: readonly MiningCheck[];\n    readonly lifecycleVersion?: 2 | 3;\n    readonly extensionPlan?: MiningExtensionPlan;\n    readonly snapshotId?: MiningSnapshotId;\n    readonly revision: number;\n    readonly state: MiningProjectState;\n    readonly createdAt: number;\n    readonly updatedAt: number;\n}',
   },
   {
     name: 'MiningProjectId',
@@ -12190,6 +12292,22 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'MiningSourceLocation',
     declaration: 'export interface MiningSourceLocation {\n    readonly path: string;\n    readonly line: number;\n    readonly column?: number;\n    readonly symbol?: string;\n}',
+  },
+  {
+    name: 'MiningStageCleanup',
+    declaration: 'export type MiningStageCleanup = {\n    readonly kind: \'not-required\';\n} | {\n    readonly kind: \'completed\';\n    readonly completedAt: number;\n} | {\n    readonly kind: \'failed\';\n    readonly failedAt: number;\n    readonly message: string;\n};',
+  },
+  {
+    name: 'MiningStageRun',
+    declaration: 'export interface MiningStageRun {\n    readonly id: MiningStageRunId;\n    readonly operationId: MiningOperationId;\n    readonly projectId: MiningProjectId;\n    readonly extensionId: MiningExtensionId;\n    readonly extensionVersion: string;\n    readonly slot: MiningExtensionSlot;\n    readonly inputDigest: string;\n    readonly retryOf?: MiningStageRunId;\n    readonly state: MiningStageRunState;\n}',
+  },
+  {
+    name: 'MiningStageRunId',
+    declaration: 'export type MiningStageRunId = Branded<\'MiningStageRunId\'>;',
+  },
+  {
+    name: 'MiningStageRunState',
+    declaration: 'export type MiningStageRunState = {\n    readonly kind: \'running\';\n    readonly startedAt: number;\n} | {\n    readonly kind: \'completed\';\n    readonly startedAt: number;\n    readonly completedAt: number;\n    readonly output: MiningExtensionOutput;\n    readonly outputDigest: string;\n    readonly cleanup: MiningStageCleanup;\n} | {\n    readonly kind: \'failed\';\n    readonly startedAt: number;\n    readonly failedAt: number;\n    readonly code: MiningErrorCode;\n    readonly message: string;\n    readonly cleanup: MiningStageCleanup;\n} | {\n    readonly kind: \'blocked\';\n    readonly startedAt: number;\n    readonly blockedAt: number;\n    readonly code: \'MINING_EXTENSION_UNAVAILABLE\';\n    readonly message: string;\n    readonly cleanup: {\n        readonly kind: \'not-required\';\n    };\n} | {\n    readonly kind: \'cancelled\';\n    readonly startedAt: number;\n    readonly cancelledAt: number;\n    readonly cleanup: MiningStageCleanup;\n} | {\n    readonly kind: \'interrupted\';\n    readonly startedAt: number;\n    readonly interruptedAt: number;\n};',
   },
   {
     name: 'MiningStaticEvidence',
@@ -13238,6 +13356,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'RunMiningDynamicValidationRequest',
     declaration: 'export interface RunMiningDynamicValidationRequest {\n    readonly operationId: MiningOperationId;\n    readonly projectId: MiningProjectId;\n    readonly validatorId: MiningDynamicValidatorId;\n    readonly subject: MiningDynamicValidationSubject;\n    readonly retryOf?: MiningMachineRunId;\n    readonly signal?: AbortSignal;\n}',
+  },
+  {
+    name: 'RunMiningExtensionStageRequest',
+    declaration: 'export interface RunMiningExtensionStageRequest {\n    readonly operationId: MiningOperationId;\n    readonly projectId: MiningProjectId;\n    readonly extensionId: MiningExtensionId;\n    readonly slot: MiningExtensionSlot;\n    readonly input: JsonValue;\n    readonly retryOf?: MiningStageRunId;\n    readonly signal?: AbortSignal;\n}',
   },
   {
     name: 'RunnerFailureRule',

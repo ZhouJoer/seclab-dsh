@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { z } from 'zod'
 import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import Storage from '@deepseek-ai/dsh-storage'
@@ -13,10 +14,12 @@ import SecurityMining, {
   CLANG_STATIC_ANALYZER_ID,
   GCC_FANALYZER_ID,
   MINING_CHECKS,
+  defineMiningExtension,
   type MiningAnalyzerAdapter,
   type MiningAnalyzerId,
   type MiningDynamicValidatorAdapter,
   type MiningDynamicValidatorId,
+  type MiningExtensionId,
   type MiningFinding,
   type MiningHumanReviewerId,
   type MiningMachineRunId,
@@ -28,6 +31,7 @@ import SecurityMining, {
   type MiningReviewWorkerId,
   type MiningSnapshot,
   type MiningSnapshotId,
+  type MiningStageRunId,
   type MiningSource,
 } from '../src/index.ts'
 import { analyzerArtifactSourceLocation } from '../src/analyzer-normalization.ts'
@@ -48,6 +52,8 @@ const machineRunId = (value: string): MiningMachineRunId => brandString<MiningMa
 const reviewBatchId = (value: string): MiningReviewBatchId => brandString<MiningReviewBatchId>(value)
 const dynamicValidatorId = (value: string): MiningDynamicValidatorId => brandString<MiningDynamicValidatorId>(value)
 const reviewWorkerId = (value: string): MiningReviewWorkerId => brandString<MiningReviewWorkerId>(value)
+const extensionId = (value: string): MiningExtensionId => brandString<MiningExtensionId>(value)
+const stageRunId = (value: string): MiningStageRunId => brandString<MiningStageRunId>(value)
 const reviewBatchIdForOperation = (id: MiningOperationId): MiningReviewBatchId => {
   const digest = createHash('sha256').update(id).digest('hex').slice(0, 24)
   return reviewBatchId(`review_${digest}`)
@@ -262,7 +268,385 @@ describe('SecurityMining project journal', () => {
     expect(ctx.securityMining.projects()).toEqual([first])
   })
 
-  it('reads released v1 rows, writes mixed v2 rows, and refuses an older writer', async () => {
+  it('locks extension versions and blocks instead of replacing an unavailable implementation', async () => {
+    const { ctx } = await harness()
+    const baseId = extensionId('fixture.base')
+    const dependentId = extensionId('fixture.dependent')
+    const artifactSchema = z.object({
+      kind: z.literal('supplemental-artifact'),
+      name: z.string(),
+      mediaType: z.string(),
+      reference: z.string(),
+      contentDigest: z.string(),
+    }).strict()
+    const base = defineMiningExtension({
+      id: baseId,
+      version: '1.0.0',
+      title: 'Base fixture',
+      slot: 'before-analysis',
+      dependencies: [],
+      mode: 'blocking',
+      retry: 'new-operation',
+      recovery: 'retry',
+      authorities: [],
+      maxParallel: 1,
+      timeoutMs: 1_000,
+      configSchemaId: 'fixture.base.config.v1',
+      inputSchemaId: 'fixture.base.input.v1',
+      outputSchemaId: 'fixture.artifact.v1',
+      configSchema: z.object({ enabled: z.boolean() }).strict(),
+      inputSchema: z.object({ objective: z.string() }).strict(),
+      outputSchema: artifactSchema,
+      async run() {
+        return {
+          kind: 'supplemental-artifact',
+          name: 'base.json',
+          mediaType: 'application/json',
+          reference: 'artifact:base',
+          contentDigest: 'a'.repeat(64),
+        }
+      },
+    })
+    const dependent = defineMiningExtension({
+      ...base,
+      id: dependentId,
+      title: 'Dependent fixture',
+      slot: 'after-analysis',
+      dependencies: [{ id: baseId, version: '1.0.0' }],
+      configSchemaId: 'fixture.dependent.config.v1',
+      inputSchemaId: 'fixture.dependent.input.v1',
+      async run() {
+        return {
+          kind: 'supplemental-artifact',
+          name: 'dependent.json',
+          mediaType: 'application/json',
+          reference: 'artifact:dependent',
+          contentDigest: 'b'.repeat(64),
+        }
+      },
+    })
+
+    expect(() => ctx.securityMining.registerExtension(dependent))
+      .toThrow(expect.objectContaining({ code: 'MINING_EXTENSION_DEPENDENCY_MISSING' }))
+    const disposeBase = ctx.securityMining.registerExtension(base)
+    expect(() => ctx.securityMining.registerExtension(base))
+      .toThrow(expect.objectContaining({ code: 'MINING_EXTENSION_DUPLICATE' }))
+    const disposeDependent = ctx.securityMining.registerExtension(dependent)
+    const captured = await capturedSource(ctx, 'extension-plan')
+    let project = await ctx.securityMining.createProject({
+      operationId: operationId('extension-plan-create'),
+      title: 'Extension plan',
+      source: captured.source,
+      extensions: [
+        { id: dependentId, config: { enabled: true } },
+        { id: baseId, config: { enabled: true } },
+      ],
+    })
+    expect(project.extensionPlan?.entries.map(entry => [entry.id, entry.version, entry.order])).toEqual([
+      [baseId, '1.0.0', 0],
+      [dependentId, '1.0.0', 1],
+    ])
+    project = await ctx.securityMining.startAcquisition({
+      operationId: operationId('extension-plan-start'),
+      projectId: project.id,
+      expectedRevision: project.revision,
+    })
+    project = await ctx.securityMining.completeAcquisition({
+      operationId: operationId('extension-plan-bind'),
+      projectId: project.id,
+      expectedRevision: project.revision,
+      snapshotId: captured.snapshot.id,
+    })
+
+    disposeDependent()
+    const blocked = await ctx.securityMining.runExtensionStage({
+      operationId: operationId('extension-blocked'),
+      projectId: project.id,
+      extensionId: dependentId,
+      slot: 'after-analysis',
+      input: { objective: 'inspect' },
+    })
+    expect(blocked.state).toMatchObject({ kind: 'blocked', code: 'MINING_EXTENSION_UNAVAILABLE' })
+
+    const restoreDependent = ctx.securityMining.registerExtension(dependent)
+    const retried = await ctx.securityMining.runExtensionStage({
+      operationId: operationId('extension-retry'),
+      projectId: project.id,
+      extensionId: dependentId,
+      slot: 'after-analysis',
+      input: { objective: 'inspect' },
+      retryOf: blocked.id,
+    })
+    expect(retried.state).toMatchObject({
+      kind: 'completed',
+      output: { kind: 'supplemental-artifact', reference: 'artifact:dependent' },
+    })
+    expect(ctx.securityMining.stageRuns(project.id)).toEqual([blocked, retried])
+    restoreDependent()
+    disposeBase()
+  })
+
+  it('limits extension concurrency and records cancellation before a queued implementation starts', async () => {
+    const { ctx } = await harness()
+    const id = extensionId('fixture.serial')
+    let active = 0
+    let maximum = 0
+    let releaseFirst: (() => void) | undefined
+    let markEntered: (() => void) | undefined
+    const entered = new Promise<void>((resolve) => { markEntered = resolve })
+    const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve })
+    const extension = defineMiningExtension({
+      id,
+      version: '1.0.0',
+      title: 'Serial fixture',
+      slot: 'after-analysis',
+      dependencies: [],
+      mode: 'advisory',
+      retry: 'new-operation',
+      recovery: 'retry',
+      authorities: [],
+      maxParallel: 1,
+      timeoutMs: 5_000,
+      configSchemaId: 'fixture.serial.config.v1',
+      inputSchemaId: 'fixture.serial.input.v1',
+      outputSchemaId: 'fixture.serial.output.v1',
+      configSchema: z.object({}).strict(),
+      inputSchema: z.object({ sequence: z.number() }).strict(),
+      outputSchema: z.object({
+        kind: z.literal('supplemental-artifact'),
+        name: z.string(),
+        mediaType: z.string(),
+        reference: z.string(),
+        contentDigest: z.string(),
+      }).strict(),
+      async run(_context, input) {
+        active += 1
+        maximum = Math.max(maximum, active)
+        markEntered?.()
+        if (input.sequence === 1) await firstGate
+        active -= 1
+        return {
+          kind: 'supplemental-artifact',
+          name: `${input.sequence}.json`,
+          mediaType: 'application/json',
+          reference: `artifact:${input.sequence}`,
+          contentDigest: 'c'.repeat(64),
+        }
+      },
+    })
+    ctx.securityMining.registerExtension(extension)
+    const captured = await capturedSource(ctx, 'serial-extension')
+    let project = await ctx.securityMining.createProject({
+      operationId: operationId('serial-create'),
+      title: 'Serial stages',
+      source: captured.source,
+      extensions: [{ id, config: {} }],
+    })
+    project = await ctx.securityMining.startAcquisition({
+      operationId: operationId('serial-start'),
+      projectId: project.id,
+      expectedRevision: project.revision,
+    })
+    project = await ctx.securityMining.completeAcquisition({
+      operationId: operationId('serial-bind'),
+      projectId: project.id,
+      expectedRevision: project.revision,
+      snapshotId: captured.snapshot.id,
+    })
+    const first = ctx.securityMining.runExtensionStage({
+      operationId: operationId('serial-first'),
+      projectId: project.id,
+      extensionId: id,
+      slot: 'after-analysis',
+      input: { sequence: 1 },
+    })
+    await entered
+    const cancellation = new AbortController()
+    const second = ctx.securityMining.runExtensionStage({
+      operationId: operationId('serial-second'),
+      projectId: project.id,
+      extensionId: id,
+      slot: 'after-analysis',
+      input: { sequence: 2 },
+      signal: cancellation.signal,
+    })
+    cancellation.abort(new Error('fixture cancellation'))
+    if (releaseFirst === undefined) throw new Error('first extension attempt did not start')
+    releaseFirst()
+    const [firstRun, secondRun] = await Promise.all([first, second])
+
+    expect(firstRun.state.kind).toBe('completed')
+    expect(secondRun.state.kind).toBe('cancelled')
+    expect(maximum).toBe(1)
+  })
+
+  it('gives declared extensions verified snapshot reads and rejects a slot-incompatible output', async () => {
+    const { ctx } = await harness()
+    const readerId = extensionId('fixture.reader')
+    const reader = defineMiningExtension({
+      id: readerId,
+      version: '1.0.0',
+      title: 'Snapshot reader fixture',
+      slot: 'analysis',
+      dependencies: [],
+      mode: 'blocking',
+      retry: 'new-operation',
+      recovery: 'retry',
+      authorities: ['snapshot:read'],
+      maxParallel: 1,
+      timeoutMs: 2_000,
+      configSchemaId: 'fixture.reader.config.v1',
+      inputSchemaId: 'fixture.reader.input.v1',
+      outputSchemaId: 'fixture.reader.output.v1',
+      configSchema: z.object({}).strict(),
+      inputSchema: z.null(),
+      outputSchema: z.object({
+        kind: z.literal('analysis-lead'),
+        findingKind: z.literal('out-of-bounds'),
+        severity: z.literal('high'),
+        summary: z.string(),
+        locations: z.array(z.object({ path: z.string(), line: z.number() }).strict()).readonly(),
+      }).strict(),
+      async run(context) {
+        const source = await context.snapshot?.read('audit.c')
+        if (source === undefined) throw new Error('snapshot reader was not supplied')
+        return {
+          kind: 'analysis-lead',
+          findingKind: 'out-of-bounds',
+          severity: 'high',
+          summary: Buffer.from(source).toString('utf8'),
+          locations: [{ path: 'audit.c', line: 1 }],
+        }
+      },
+    })
+    ctx.securityMining.registerExtension(reader)
+    const captured = await capturedSource(ctx, 'extension-reader')
+    let project = await ctx.securityMining.createProject({
+      operationId: operationId('extension-reader-create'),
+      title: 'Snapshot extension',
+      source: captured.source,
+      extensions: [{ id: readerId, config: {} }],
+    })
+    project = await ctx.securityMining.startAcquisition({
+      operationId: operationId('extension-reader-start'),
+      projectId: project.id,
+      expectedRevision: project.revision,
+    })
+    project = await ctx.securityMining.completeAcquisition({
+      operationId: operationId('extension-reader-bind'),
+      projectId: project.id,
+      expectedRevision: project.revision,
+      snapshotId: captured.snapshot.id,
+    })
+    const run = await ctx.securityMining.runExtensionStage({
+      operationId: operationId('extension-reader-run'),
+      projectId: project.id,
+      extensionId: readerId,
+      slot: 'analysis',
+      input: null,
+    })
+    expect(run.state).toMatchObject({
+      kind: 'completed',
+      output: { kind: 'analysis-lead', summary: 'int audit_fixture(void) { return 0; }\n' },
+    })
+
+    const invalidId = extensionId('fixture.invalid-output')
+    const invalid = {
+      ...reader,
+      id: invalidId,
+      title: 'Invalid output fixture',
+      authorities: [],
+      async run() {
+        return {
+          kind: 'supplemental-artifact' as const,
+          name: 'invalid.json',
+          mediaType: 'application/json',
+          reference: 'artifact:invalid',
+          contentDigest: 'd'.repeat(64),
+        }
+      },
+    }
+    ctx.securityMining.registerExtension(invalid)
+    let invalidProject = await ctx.securityMining.createProject({
+      operationId: operationId('invalid-output-create'),
+      title: 'Invalid output',
+      source: captured.source,
+      extensions: [{ id: invalidId, config: {} }],
+    })
+    invalidProject = await ctx.securityMining.startAcquisition({
+      operationId: operationId('invalid-output-start'),
+      projectId: invalidProject.id,
+      expectedRevision: invalidProject.revision,
+    })
+    invalidProject = await ctx.securityMining.completeAcquisition({
+      operationId: operationId('invalid-output-bind'),
+      projectId: invalidProject.id,
+      expectedRevision: invalidProject.revision,
+      snapshotId: captured.snapshot.id,
+    })
+    const failed = await ctx.securityMining.runExtensionStage({
+      operationId: operationId('invalid-output-run'),
+      projectId: invalidProject.id,
+      extensionId: invalidId,
+      slot: 'analysis',
+      input: null,
+    })
+    expect(failed.state).toMatchObject({ kind: 'failed', code: 'MINING_EXTENSION_OUTPUT_INVALID' })
+  })
+
+  it('marks a running durable extension attempt interrupted on restart', async () => {
+    const first = await harness()
+    const project = await first.ctx.securityMining.createProject({
+      operationId: operationId('stage-restart-project'),
+      title: 'Stage restart',
+      source: { kind: 'local-directory', path: 'C:\\fixture' },
+    })
+    await first.ctx.fiber.dispose()
+    contexts.splice(contexts.indexOf(first.ctx), 1)
+    const medium = first.pool.media.get('security_mining_v2')
+    if (medium === undefined) throw new Error('expected mining medium')
+    const id = stageRunId('stage_restart_fixture')
+    let stageRuns = medium.tables.get('stage_runs')
+    if (stageRuns === undefined) {
+      stageRuns = new Map<string, unknown>()
+      medium.tables.set('stage_runs', stageRuns)
+    }
+    stageRuns.set(id, {
+      id,
+      operationId: operationId('stage-restart-operation'),
+      projectId: project.id,
+      extensionId: extensionId('fixture.restart'),
+      extensionVersion: '1.0.0',
+      slot: 'analysis',
+      inputDigest: 'e'.repeat(64),
+      state: { kind: 'running', startedAt: 10 },
+      fingerprint: 'restart-fixture',
+    })
+
+    const second = await harness(first.pool, { snapshotRoot: first.snapshotRoot })
+    expect(second.ctx.securityMining.stageRun(id)?.state).toMatchObject({
+      kind: 'interrupted',
+      startedAt: 10,
+    })
+  })
+
+  it('reads a released version-two medium before stamping version three', async () => {
+    const pool = new MemoryMediaPool()
+    const released = seedVersionOneProject(pool)
+    pool.versions.set('security_mining_v2', 2)
+    const { ctx } = await harness(pool)
+
+    expect(ctx.securityMining.project(released.id)).toEqual(released)
+    expect(pool.versions.get('security_mining_v2')).toBe(2)
+    await ctx.securityMining.createProject({
+      operationId: operationId('version-two-to-three'),
+      title: 'Version three project',
+      source: { kind: 'git', url: 'https://example.test/current.git', revision: 'v3' },
+    })
+    expect(pool.versions.get('security_mining_v2')).toBe(3)
+  })
+
+  it('reads released v1 rows, writes mixed v3 rows, and refuses an older writer', async () => {
     const pool = new MemoryMediaPool()
     const released = seedVersionOneProject(pool)
     const first = await harness(pool)
@@ -270,12 +654,12 @@ describe('SecurityMining project journal', () => {
     expect(first.ctx.securityMining.project(released.id)).toEqual(released)
     expect(pool.versions.get('security_mining_v2')).toBe(1)
     const current = await first.ctx.securityMining.createProject({
-      operationId: operationId('create-current-v2'),
-      title: 'Current v2 project',
-      source: { kind: 'git', url: 'https://example.test/current.git', revision: 'v2' },
+      operationId: operationId('create-current-v3'),
+      title: 'Current v3 project',
+      source: { kind: 'git', url: 'https://example.test/current.git', revision: 'v3' },
     })
-    expect(current.lifecycleVersion).toBe(2)
-    expect(pool.versions.get('security_mining_v2')).toBe(2)
+    expect(current.lifecycleVersion).toBe(3)
+    expect(pool.versions.get('security_mining_v2')).toBe(3)
     await first.ctx.fiber.dispose()
     contexts.splice(contexts.indexOf(first.ctx), 1)
 
@@ -296,10 +680,10 @@ describe('SecurityMining project journal', () => {
   it('rejects an unknown mining domain version without changing its medium', async () => {
     const pool = new MemoryMediaPool()
     const released = seedVersionOneProject(pool)
-    pool.versions.set('security_mining_v2', 3)
+    pool.versions.set('security_mining_v2', 4)
 
     await expect(harness(pool)).rejects.toMatchObject({ code: 'version-mismatch' })
-    expect(pool.versions.get('security_mining_v2')).toBe(3)
+    expect(pool.versions.get('security_mining_v2')).toBe(4)
     expect(pool.media.get('security_mining_v2')?.tables.get('projects')?.get(released.id))
       .toMatchObject({ title: released.title, state: { kind: 'draft' } })
   })

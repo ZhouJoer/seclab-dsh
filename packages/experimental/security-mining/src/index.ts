@@ -12,8 +12,10 @@ import { CLANG_STATIC_ANALYZER_ID, ClangStaticAnalyzer } from './clang-static-an
 import { CPPCHECK_ANALYZER_ID, CppcheckAnalyzer } from './cppcheck.ts'
 import { MiningDynamicValidationRunner } from './dynamic-validation.ts'
 import { MiningError, type MiningErrorCode } from './error.ts'
+import { defineMiningExtension, digestJson, MiningExtensionRegistry } from './extension-registry.ts'
 import { GCC_FANALYZER_ID, GccFanalyzer } from './gcc-fanalyzer.ts'
 import { MiningProjectJournal } from './journal.ts'
+import { MiningExtensionPipeline } from './pipeline.ts'
 import { PythonCommandInjectionInspector } from './python-command-injection.ts'
 import { renderMiningReport } from './report.ts'
 import { MiningReviewWorkerRegistry, runMiningReviewPool } from './review-worker.ts'
@@ -30,17 +32,19 @@ import type {
   MiningSnapshotId, ResumeMiningProjectRequest, ReviewMiningFindingsRequest, RunMiningAnalyzerRequest,
   MiningReviewTaskResult, MiningReviewWorkerAdapter, MiningReviewWorkerDescriptor,
   RunMiningDynamicValidationRequest, ProposeMiningFindingRequest, SignoffMiningFindingRequest,
-  StartMiningAcquisitionRequest,
+  StartMiningAcquisitionRequest, MiningExtensionAdapter, MiningExtensionDescriptor, MiningStageRun,
+  MiningStageRunId, RunMiningExtensionStageRequest,
 } from './types.ts'
 
 export { MiningError }
 export { renderMiningReport }
 export { CLANG_STATIC_ANALYZER_ID, CPPCHECK_ANALYZER_ID, GCC_FANALYZER_ID }
+export { defineMiningExtension }
 export { MINING_ERROR_CODES, MINING_FAILURE_SEMANTICS } from './error.ts'
 export type {
   MiningErrorCode, MiningFailureOutcome, MiningFailureOwner, MiningFailureSemantics, MiningRetryDisposition,
 } from './error.ts'
-export { MINING_CHECKS } from './types.ts'
+export { MINING_CHECKS, MINING_EXTENSION_SLOTS } from './types.ts'
 export type {
   CancelMiningProjectRequest, CaptureMiningSnapshotRequest, CompleteMiningAcquisitionRequest,
   CompleteMiningAnalysisRequest, CompleteMiningMachineReviewRequest, CompleteMiningSignoffRequest,
@@ -65,6 +69,12 @@ export type {
   MiningReviewCancellation, MiningReviewRun, MiningReviewRunState, MiningReviewSnapshot, MiningReviewTaskResult,
   MiningReviewWorkerAdapter, MiningReviewWorkerContext, MiningReviewWorkerDecision, MiningReviewWorkerDescriptor,
   MiningReviewWorkerId,
+  MiningExtensionActivation, MiningExtensionAdapter, MiningExtensionArtifactOutput, MiningExtensionAuthority,
+  MiningExtensionCommand, MiningExtensionCommandResult, MiningExtensionDefinition, MiningExtensionDependency,
+  MiningExtensionDescriptor, MiningExtensionId, MiningExtensionLeadOutput, MiningExtensionOutput,
+  MiningExtensionOutputForSlot, MiningExtensionPlan, MiningExtensionPlanEntry, MiningExtensionReviewOutput,
+  MiningExtensionSlot, MiningExtensionSnapshotReader, MiningExtensionStageContext, MiningExtensionValidationOutput,
+  MiningStageCleanup, MiningStageRun, MiningStageRunId, MiningStageRunState, RunMiningExtensionStageRequest,
   MiningSnapshot, MiningSnapshotFile, MiningSnapshotGitState, MiningSnapshotId, MiningSource,
   MiningSourceLocation, MiningStaticEvidence,
   ProposeMiningFindingRequest, ResumeMiningProjectRequest, ReviewMiningFindingsRequest,
@@ -198,6 +208,8 @@ export class SecurityMining extends Service {
   private readonly pythonCommandInjection: PythonCommandInjectionInspector
   private readonly analyzerRunner: MiningAnalyzerRunner
   private readonly dynamicValidation: MiningDynamicValidationRunner
+  private readonly extensions = new MiningExtensionRegistry()
+  private readonly extensionPipeline: MiningExtensionPipeline
   private readonly reviewWorkers = new MiningReviewWorkerRegistry()
   private readonly reviewConcurrency: number
   private readonly analysisLifetime = new AbortController()
@@ -209,6 +221,10 @@ export class SecurityMining extends Service {
   private readonly activeDynamicValidationRuns = new Map<MiningOperationId, {
     readonly fingerprint: string
     readonly promise: Promise<MiningDynamicValidationRun>
+  }>()
+  private readonly activeStageRuns = new Map<MiningOperationId, {
+    readonly fingerprint: string
+    readonly promise: Promise<MiningStageRun>
   }>()
   private reviewTail: Promise<void> = Promise.resolve()
 
@@ -223,6 +239,7 @@ export class SecurityMining extends Service {
     this.pythonCommandInjection = new PythonCommandInjectionInspector(ctx, config)
     this.analyzerRunner = new MiningAnalyzerRunner(ctx, config)
     this.dynamicValidation = new MiningDynamicValidationRunner(ctx, config)
+    this.extensionPipeline = new MiningExtensionPipeline(ctx, config)
     this.reviewConcurrency = config.reviewConcurrency
     const clang = new ClangStaticAnalyzer(config)
     const cppcheck = new CppcheckAnalyzer(config)
@@ -248,7 +265,8 @@ export class SecurityMining extends Service {
    * @returns the durable draft project.
    */
   createProject(request: CreateMiningProjectRequest): Promise<MiningProject> {
-    return this.journal.create(request, Date.now())
+    const extensionPlan = this.extensions.resolve(request.extensions ?? [])
+    return this.journal.create({ ...request, extensionPlan }, Date.now())
   }
 
   /**
@@ -339,6 +357,74 @@ export class SecurityMining extends Service {
    */
   proposeFinding(request: ProposeMiningFindingRequest): Promise<MiningFinding> {
     return this.journal.proposeFinding(request, Date.now())
+  }
+
+  /**
+   * Register one fixed-slot extension for the caller's Cordis effect lifetime.
+   * @param adapter - Typed extension implementation and schemas.
+   * @returns disposer removing exactly this implementation.
+   */
+  registerExtension(adapter: MiningExtensionAdapter): () => void {
+    return this.extensions.register(adapter)
+  }
+
+  /**
+   * List currently available fixed-slot extensions.
+   * @returns detached descriptors in execution order.
+   */
+  extensionCatalog(): MiningExtensionDescriptor[] {
+    return this.extensions.descriptors()
+  }
+
+  /**
+   * Execute one exact extension version locked into a project plan.
+   * @param request - Project, slot, extension, JSON input, retry link and cancellation.
+   * @returns durable completed, failed, blocked or cancelled attempt.
+   */
+  runExtensionStage(request: RunMiningExtensionStageRequest): Promise<MiningStageRun> {
+    const inputDigest = digestJson(request.input)
+    const fingerprint = JSON.stringify([
+      request.projectId,
+      request.extensionId,
+      request.slot,
+      inputDigest,
+      request.retryOf ?? null,
+    ])
+    const active = this.activeStageRuns.get(request.operationId)
+    if (active !== undefined) {
+      if (active.fingerprint !== fingerprint) {
+        throw new MiningError(
+          'MINING_OPERATION_REUSED',
+          `Mining operation '${request.operationId}' is already running with different extension input.`,
+        )
+      }
+      return active.promise
+    }
+    const promise = this.trackWork(this.runExtensionStageOnce(request, inputDigest))
+    this.activeStageRuns.set(request.operationId, { fingerprint, promise })
+    void promise.then(
+      () => { this.activeStageRuns.delete(request.operationId) },
+      () => { this.activeStageRuns.delete(request.operationId) },
+    )
+    return promise
+  }
+
+  /**
+   * Read one durable extension attempt.
+   * @param id - Stage-run identity.
+   * @returns detached attempt, or `undefined` when absent.
+   */
+  stageRun(id: MiningStageRunId): MiningStageRun | undefined {
+    return this.journal.stageRun(id)
+  }
+
+  /**
+   * List durable extension attempts.
+   * @param projectId - Optional owning project.
+   * @returns attempts ordered by start time and identity.
+   */
+  stageRuns(projectId?: MiningProjectId): MiningStageRun[] {
+    return this.journal.stageRuns(projectId)
   }
 
   /**
@@ -743,6 +829,119 @@ export class SecurityMining extends Service {
     }
   }
 
+  private async runExtensionStageOnce(
+    request: RunMiningExtensionStageRequest,
+    inputDigest: string,
+  ): Promise<MiningStageRun> {
+    const project = this.journal.get(request.projectId)
+    if (project === undefined) {
+      throw new MiningError('MINING_PROJECT_NOT_FOUND', `Mining project '${request.projectId}' does not exist.`)
+    }
+    const entry = project.extensionPlan?.entries.find(candidate =>
+      candidate.id === request.extensionId && candidate.slot === request.slot)
+    if (entry === undefined) {
+      throw new MiningError(
+        'MINING_EXTENSION_PLAN_INVALID',
+        `Mining extension '${request.extensionId}' is not locked in slot '${request.slot}' for this project.`,
+      )
+    }
+    assertExtensionSlotState(project, entry.slot)
+    const adapter = this.extensions.get(entry.id, entry.version)
+    let input = request.input
+    let validatedInputDigest = inputDigest
+    if (adapter !== undefined) {
+      const parsed = adapter.inputSchema.safeParse(request.input)
+      if (!parsed.success) {
+        throw new MiningError(
+          'MINING_EXTENSION_INPUT_INVALID',
+          `Mining extension '${entry.id}' input does not match '${entry.inputSchemaId}'.`,
+          { cause: parsed.error },
+        )
+      }
+      input = parsed.data
+      validatedInputDigest = digestJson(input)
+    }
+    const started = await this.journal.beginStageRun({
+      operationId: request.operationId,
+      projectId: request.projectId,
+      entry,
+      inputDigest: validatedInputDigest,
+      ...request.retryOf === undefined ? {} : { retryOf: request.retryOf },
+    }, Date.now())
+    if (!started.execute || started.run.state.kind !== 'running') return started.run
+    const startedAt = started.run.state.startedAt
+    if (adapter === undefined) {
+      return await this.journal.finishStageRun(started.run.id, {
+        kind: 'blocked',
+        startedAt,
+        blockedAt: Date.now(),
+        code: 'MINING_EXTENSION_UNAVAILABLE',
+        message: `Mining extension '${entry.id}' version '${entry.version}' is unavailable.`,
+        cleanup: { kind: 'not-required' },
+      })
+    }
+    const signal = request.signal === undefined
+      ? this.analysisLifetime.signal
+      : AbortSignal.any([request.signal, this.analysisLifetime.signal])
+    const snapshot = project.snapshotId === undefined ? undefined : this.journal.snapshot(project.snapshotId)
+    try {
+      const result = await this.extensionPipeline.execute(
+        started.run.id,
+        adapter,
+        entry,
+        project,
+        snapshot,
+        input,
+        signal,
+      )
+      if (signal.aborted) {
+        return await this.journal.finishStageRun(started.run.id, {
+          kind: 'cancelled',
+          startedAt,
+          cancelledAt: Date.now(),
+          cleanup: result.cleanup,
+        })
+      }
+      if (result.kind === 'failed') {
+        return await this.journal.finishStageRun(started.run.id, {
+          kind: 'failed',
+          startedAt,
+          failedAt: Date.now(),
+          code: result.code,
+          message: result.message,
+          cleanup: result.cleanup,
+        })
+      }
+      return await this.journal.finishStageRun(started.run.id, {
+        kind: 'completed',
+        startedAt,
+        completedAt: Date.now(),
+        output: result.output,
+        outputDigest: digestJson(result.output),
+        cleanup: result.cleanup,
+      })
+    } catch (cause) {
+      if (signal.aborted) {
+        return await this.journal.finishStageRun(started.run.id, {
+          kind: 'cancelled',
+          startedAt,
+          cancelledAt: Date.now(),
+          cleanup: { kind: 'not-required' },
+        })
+      }
+      const code = cause instanceof MiningError ? cause.code : 'MINING_EXTENSION_STAGE_FAILED'
+      const message = cause instanceof Error ? cause.message : 'The mining extension stage failed unexpectedly.'
+      return await this.journal.finishStageRun(started.run.id, {
+        kind: 'failed',
+        startedAt,
+        failedAt: Date.now(),
+        code,
+        message,
+        cleanup: { kind: 'not-required' },
+      })
+    }
+  }
+
   private async reviewFindingsOnce(request: ReviewMiningFindingsRequest): Promise<MiningReviewBatch> {
     const project = this.journal.get(request.projectId)
     if (project === undefined) {
@@ -938,5 +1137,23 @@ function detachedReviewSnapshot(snapshot: MiningSnapshot): MiningReviewSnapshot 
     totalBytes: snapshot.totalBytes,
     ...snapshot.git === undefined ? {} : { git: { ...snapshot.git } },
     createdAt: snapshot.createdAt,
+  }
+}
+
+function assertExtensionSlotState(project: MiningProject, slot: MiningExtensionDescriptor['slot']): void {
+  const expected = slot === 'before-analysis' || slot === 'analysis' || slot === 'after-analysis'
+    ? 'reviewing'
+    : slot === 'before-validation' || slot === 'validation' || slot === 'after-validation'
+      ? 'validating'
+      : slot === 'before-review'
+        ? 'awaiting-machine-review'
+        : slot === 'after-review'
+          ? 'awaiting-signoff'
+          : 'completed'
+  if (project.state.kind !== expected) {
+    throw new MiningError(
+      'MINING_INVALID_TRANSITION',
+      `Mining extension slot '${slot}' requires project state '${expected}', not '${project.state.kind}'.`,
+    )
   }
 }

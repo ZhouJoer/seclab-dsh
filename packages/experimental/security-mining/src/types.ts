@@ -1,6 +1,8 @@
 /** Public project and request types for restart-safe source security review. */
 
 import type { Branded } from '@deepseek-ai/dsh-brand'
+import type { JsonValue } from '@deepseek-ai/dsh-util-values'
+import type { ZodType } from 'zod'
 import type { MiningErrorCode } from './error.ts'
 
 /** Opaque identifier of one mining project. */
@@ -8,6 +10,265 @@ export type MiningProjectId = Branded<'MiningProjectId'>
 
 /** Caller-owned idempotency key for one project mutation. */
 export type MiningOperationId = Branded<'MiningOperationId'>
+
+/** Opaque identity of one registered mining extension. */
+export type MiningExtensionId = Branded<'MiningExtensionId'>
+
+/** Opaque identity of one durable extension-stage attempt. */
+export type MiningStageRunId = Branded<'MiningStageRunId'>
+
+/** Fixed insertion points around the versioned mining lifecycle. */
+export type MiningExtensionSlot =
+  | 'before-analysis'
+  | 'analysis'
+  | 'after-analysis'
+  | 'before-validation'
+  | 'validation'
+  | 'after-validation'
+  | 'before-review'
+  | 'after-review'
+  | 'after-report'
+
+/** Ordered fixed slots; extensions cannot add lifecycle states. */
+export const MINING_EXTENSION_SLOTS: readonly MiningExtensionSlot[] = [
+  'before-analysis',
+  'analysis',
+  'after-analysis',
+  'before-validation',
+  'validation',
+  'after-validation',
+  'before-review',
+  'after-review',
+  'after-report',
+]
+
+/** Exact extension version required by a dependent contribution. */
+export interface MiningExtensionDependency {
+  readonly id: MiningExtensionId
+  readonly version: string
+}
+
+/** Capabilities the core may expose to an extension attempt. */
+export type MiningExtensionAuthority =
+  | 'snapshot:read'
+  | 'process:direct'
+  | 'artifact:write'
+  | 'evidence:write'
+
+/** Stable public metadata for one registered extension. */
+export interface MiningExtensionDescriptor {
+  readonly id: MiningExtensionId
+  readonly version: string
+  readonly title: string
+  readonly slot: MiningExtensionSlot
+  readonly dependencies: readonly MiningExtensionDependency[]
+  readonly mode: 'blocking' | 'advisory'
+  readonly retry: 'same-operation' | 'new-operation' | 'never'
+  readonly recovery: 'retry' | 'manual'
+  readonly authorities: readonly MiningExtensionAuthority[]
+  readonly maxParallel: number
+  readonly timeoutMs: number
+  readonly configSchemaId: string
+  readonly inputSchemaId: string
+  readonly outputSchemaId: string
+}
+
+/** Project-owned activation input validated when its execution plan is locked. */
+export interface MiningExtensionActivation {
+  readonly id: MiningExtensionId
+  readonly config: JsonValue
+}
+
+/** One immutable extension entry retained with a project. */
+export interface MiningExtensionPlanEntry extends MiningExtensionDescriptor {
+  readonly order: number
+  readonly config: JsonValue
+  readonly configDigest: string
+}
+
+/** Complete extension order and versions fixed at project creation. */
+export interface MiningExtensionPlan {
+  readonly version: 1
+  readonly entries: readonly MiningExtensionPlanEntry[]
+  readonly digest: string
+}
+
+/** Non-authoritative artifact reference emitted by an extension slot. */
+export interface MiningExtensionArtifactOutput {
+  readonly kind: 'supplemental-artifact'
+  readonly name: string
+  readonly mediaType: string
+  readonly reference: string
+  readonly contentDigest: string
+}
+
+/** Validation-only lead emitted from the analysis slot. */
+export interface MiningExtensionLeadOutput {
+  readonly kind: 'analysis-lead'
+  readonly findingKind: MiningFindingKind
+  readonly severity: 'high' | 'critical'
+  readonly summary: string
+  readonly locations: readonly MiningSourceLocation[]
+}
+
+/** Non-authoritative validation observation emitted from the validation slot. */
+export interface MiningExtensionValidationOutput {
+  readonly kind: 'validation-result'
+  readonly conclusion: 'confirmed' | 'not-confirmed' | 'inconclusive'
+  readonly rationale: string
+  readonly artifactRefs: readonly string[]
+}
+
+/** Advisory decision emitted before the fixed machine-review stage. */
+export interface MiningExtensionReviewOutput {
+  readonly kind: 'review-decision'
+  readonly decision: 'accept' | 'reject' | 'abstain'
+  readonly rationale: string
+}
+
+/** Every output admitted by a fixed extension slot. */
+export type MiningExtensionOutput =
+  | MiningExtensionArtifactOutput
+  | MiningExtensionLeadOutput
+  | MiningExtensionValidationOutput
+  | MiningExtensionReviewOutput
+
+/** Output selected by one fixed extension slot. */
+export type MiningExtensionOutputForSlot<S extends MiningExtensionSlot> =
+  S extends 'analysis' ? MiningExtensionLeadOutput
+    : S extends 'validation' ? MiningExtensionValidationOutput
+      : S extends 'before-review' ? MiningExtensionReviewOutput
+        : MiningExtensionArtifactOutput
+
+/** Direct bounded command available only to extensions declaring `process:direct`. */
+export interface MiningExtensionCommand {
+  readonly command: string
+  readonly arguments: readonly string[]
+  readonly timeoutMs: number
+  readonly input?: string
+}
+
+/** Settled direct-process facts returned without shell interpretation. */
+export interface MiningExtensionCommandResult {
+  readonly exitCode: number | null
+  readonly signal: string | null
+  readonly timedOut: boolean
+  readonly stdout: string
+  readonly stderr: string
+}
+
+/** Read-only access to a verified immutable snapshot manifest. */
+export interface MiningExtensionSnapshotReader {
+  readonly id: MiningSnapshotId
+  readonly files: readonly MiningSnapshotFile[]
+  /**
+   * Read one manifest path without following a final symbolic link.
+   * @param path - Exact portable path present in the snapshot manifest.
+   * @returns retained file bytes.
+   */
+  read(path: string): Promise<Uint8Array>
+}
+
+/** Core-owned resources supplied to one extension attempt. */
+export interface MiningExtensionStageContext<S extends MiningExtensionSlot = MiningExtensionSlot> {
+  readonly runId: MiningStageRunId
+  readonly project: MiningProject
+  readonly slot: S
+  readonly config: JsonValue
+  readonly signal: AbortSignal
+  readonly snapshot?: MiningExtensionSnapshotReader
+  readonly execute?: (command: MiningExtensionCommand) => Promise<MiningExtensionCommandResult>
+}
+
+/** Typed extension definition accepted by `defineMiningExtension`. */
+export interface MiningExtensionDefinition<S extends MiningExtensionSlot, I extends JsonValue> extends MiningExtensionDescriptor {
+  readonly slot: S
+  readonly configSchema: ZodType<JsonValue>
+  readonly inputSchema: ZodType<I>
+  readonly outputSchema: ZodType<MiningExtensionOutputForSlot<S>>
+  /**
+   * Run one bounded attempt without direct project mutation authority.
+   * @param context - Locked project, validated config, cancellation and declared capabilities.
+   * @param input - Slot input after schema validation.
+   * @returns one output allowed by the fixed slot.
+   */
+  run(context: MiningExtensionStageContext<S>, input: I): Promise<MiningExtensionOutputForSlot<S>>
+  /**
+   * Release extension-owned resources after one started attempt.
+   * @param context - The same attempt context passed to `run`.
+   * @returns resolution after cleanup is observable.
+   */
+  cleanup?(context: MiningExtensionStageContext<S>): Promise<void>
+}
+
+/** Runtime-erased extension implementation stored by the registry. */
+export interface MiningExtensionAdapter extends MiningExtensionDescriptor {
+  readonly configSchema: ZodType<JsonValue>
+  readonly inputSchema: ZodType<JsonValue>
+  readonly outputSchema: ZodType<MiningExtensionOutput>
+  run(context: MiningExtensionStageContext, input: JsonValue): Promise<MiningExtensionOutput>
+  cleanup?(context: MiningExtensionStageContext): Promise<void>
+}
+
+/** Request to execute one locked extension entry. */
+export interface RunMiningExtensionStageRequest {
+  readonly operationId: MiningOperationId
+  readonly projectId: MiningProjectId
+  readonly extensionId: MiningExtensionId
+  readonly slot: MiningExtensionSlot
+  readonly input: JsonValue
+  readonly retryOf?: MiningStageRunId
+  readonly signal?: AbortSignal
+}
+
+/** Cleanup result retained for every started extension attempt. */
+export type MiningStageCleanup =
+  | { readonly kind: 'not-required' }
+  | { readonly kind: 'completed'; readonly completedAt: number }
+  | { readonly kind: 'failed'; readonly failedAt: number; readonly message: string }
+
+/** Durable state of one extension-stage attempt. */
+export type MiningStageRunState =
+  | { readonly kind: 'running'; readonly startedAt: number }
+  | {
+    readonly kind: 'completed'
+    readonly startedAt: number
+    readonly completedAt: number
+    readonly output: MiningExtensionOutput
+    readonly outputDigest: string
+    readonly cleanup: MiningStageCleanup
+  }
+  | {
+    readonly kind: 'failed'
+    readonly startedAt: number
+    readonly failedAt: number
+    readonly code: MiningErrorCode
+    readonly message: string
+    readonly cleanup: MiningStageCleanup
+  }
+  | {
+    readonly kind: 'blocked'
+    readonly startedAt: number
+    readonly blockedAt: number
+    readonly code: 'MINING_EXTENSION_UNAVAILABLE'
+    readonly message: string
+    readonly cleanup: { readonly kind: 'not-required' }
+  }
+  | { readonly kind: 'cancelled'; readonly startedAt: number; readonly cancelledAt: number; readonly cleanup: MiningStageCleanup }
+  | { readonly kind: 'interrupted'; readonly startedAt: number; readonly interruptedAt: number }
+
+/** Durable extension attempt bound to one locked project plan entry. */
+export interface MiningStageRun {
+  readonly id: MiningStageRunId
+  readonly operationId: MiningOperationId
+  readonly projectId: MiningProjectId
+  readonly extensionId: MiningExtensionId
+  readonly extensionVersion: string
+  readonly slot: MiningExtensionSlot
+  readonly inputDigest: string
+  readonly retryOf?: MiningStageRunId
+  readonly state: MiningStageRunState
+}
 
 /** Opaque identifier of an immutable acquired source snapshot. */
 export type MiningSnapshotId = Branded<'MiningSnapshotId'>
@@ -742,7 +1003,9 @@ export interface MiningProject {
   readonly mode: 'full'
   readonly checks: readonly MiningCheck[]
   /** Absent only on released version-one rows. */
-  readonly lifecycleVersion?: 2
+  readonly lifecycleVersion?: 2 | 3
+  /** Locked extension order; absent only on released version-one and version-two rows. */
+  readonly extensionPlan?: MiningExtensionPlan
   readonly snapshotId?: MiningSnapshotId
   readonly revision: number
   readonly state: MiningProjectState
@@ -755,6 +1018,8 @@ export interface CreateMiningProjectRequest {
   readonly operationId: MiningOperationId
   readonly title: string
   readonly source: MiningSource
+  /** Explicit activations resolved and locked before the project row is created. */
+  readonly extensions?: readonly MiningExtensionActivation[]
 }
 
 /** Common revision and retry identity for one project lifecycle intent. */
