@@ -72,7 +72,7 @@ const cleanupTools = new Set(['job_list', 'job_output', 'job_kill'])
 const cleanupArguments = z.object({ job_id: z.string() })
 const collectedJob = z.object({ job: z.object({ status: z.enum(['completed', 'killed', 'failed']) }) })
 // security_review stays admitted so a reviewer in wrap-up can still persist its verdict.
-const closingTools = new Set(['structured_output', 'security_scope', 'security_evidence', 'security_help', 'security_review', 'security_command', 'security_checkpoint', 'security_progress', 'security_complete', 'premise_check'])
+const closingTools = new Set(['security_scope', 'security_evidence', 'security_help', 'security_review', 'security_command', 'security_checkpoint', 'security_progress', 'security_complete', 'premise_check'])
 const closingActions = [
   'checkpoint', 'complete-task', 'report', 'judge', 'withdraw-judgment', 'progress', 'finish', 'delegation-disposition',
 ] as const
@@ -265,7 +265,7 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig,
     if (!state?.closing) return undefined
     if (state.deliveryOnly) return 'Analysis final delivery cannot execute tools. Return the conclusion, limitations and next action from existing observations.'
     if (exec.agent && cleanupTools.has(exec.name) && allowsCleanup(exec.agent, state, exec.name, exec.arguments)) return undefined
-    if (state.saved || state.finalizing ? exec.name !== 'structured_output' : !allowsClosingCall(exec.name, exec.arguments))
+    if (state.saved || state.finalizing || !allowsClosingCall(exec.name, exec.arguments))
       return 'Analysis budget wrap-up allows only the final response, existing-job cleanup, or bounded saved-evidence reads and judgment, progress, disposition, checkpoint, complete-task or report actions; continue exploration after a new user request.'
     return undefined
   })
@@ -467,7 +467,7 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig,
           + 'Write three concise lines in Simplified Chinese for the next turn. Cite the last independently verified observation and its evidence or file location. '
           + 'Identify the unverified assumption or failed control and any conclusions that depend on it. Give the smallest next check and the outcome that would change direction. '
           + 'Explain that analysis can continue from these results in a follow-up; do not claim the investigation is complete. '
-          + 'You have at most ' + String(config.analysisWrapUpSteps) + ' tool-bearing steps for security_scope, security_evidence or security_help reads, premise_check inspect/prepare/save, security_progress for existing results, security_checkpoint, security_complete, and security_command progress, finish, delegation-disposition, judge, withdraw-judgment or report actions. Record any correction before the final checkpoint. Premise preparation records existing evidence and uncertainty; it does not authorize experiments or consultations and does not save a checkpoint. A premise_check save succeeds only when its receipt says saved. Existing-job cleanup remains available after saving and does not consume these save steps: job_list once, job_output once per owned job, and job_kill for obsolete running jobs. If a job is still relevant and cannot finish within that read, report its id and pending status for handoff. If the objective is already verified, use security_complete to save results; otherwise save unfinished checklist items with security_progress, or use premise_check save or security_checkpoint when there is no checklist. Generate a report only on explicit user request; the Host supplies its revision and operation identity. For security_command, read the latest revision if needed and use a fresh operationId for changed input. A failed save is not a saved checkpoint. After saving a checkpoint, completion or report, or exhaustion of these steps, finish existing-job cleanup and give the final response without further exploration. Only complete a task when its objective is already verified. Tool definitions remain visible, but exploration calls are denied. If structured_output is available, return the assigned report with uncertainty and nextSteps.'
+          + 'You have at most ' + String(config.analysisWrapUpSteps) + ' tool-bearing steps for security_scope, security_evidence or security_help reads, premise_check inspect/prepare/save, security_progress for existing results, security_checkpoint, security_complete, and security_command progress, finish, delegation-disposition, judge, withdraw-judgment or report actions. Record any correction before the final checkpoint. Premise preparation records existing evidence and uncertainty; it does not authorize experiments or consultations and does not save a checkpoint. A premise_check save succeeds only when its receipt says saved. Existing-job cleanup remains available after saving and does not consume these save steps: job_list once, job_output once per owned job, and job_kill for obsolete running jobs. If a job is still relevant and cannot finish within that read, report its id and pending status for handoff. If the objective is already verified, use security_complete to save results; otherwise save unfinished checklist items with security_progress, or use premise_check save or security_checkpoint when there is no checklist. Generate a report only on explicit user request; the Host supplies its revision and operation identity. For security_command, read the latest revision if needed and use a fresh operationId for changed input. A failed save is not a saved checkpoint. After saving a checkpoint, completion or report, or exhaustion of these steps, finish existing-job cleanup and give the final response without further exploration. Only complete a task when its objective is already verified. Tool definitions remain visible, but exploration calls are denied. For a delegated assignment, return only the assigned JSON report with summary, evidenceIds, uncertainty and nextSteps.'
           + closingNotes(agent, state) }],
       })],
     }
@@ -491,9 +491,9 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig,
         const message = recoveryMessage(agent)
         return message ? { ...decision, messages: [...decision.messages, message] } : decision
       }, { prepend: true })
-      ctx.on('agent/request-error', async ({ agent, signal }, next) => {
+      ctx.on('agent/request-finish', async ({ agent, signal, reason }, next) => {
         const action = await next()
-        if (action?.kind === 'retry' && !signal.aborted) {
+        if ((reason.kind === 'error' || reason.kind === 'aborted') && action?.kind === 'retry' && !signal.aborted) {
           const message = recoveryMessage(agent)
           if (message) agent.session.append('user/message', message, { surfaceOp: 'append' })
         }

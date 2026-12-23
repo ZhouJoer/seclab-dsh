@@ -1,8 +1,8 @@
 /** Root-scoped PDF reader for immutable resources without a conversation. @module */
-import { lazy, Suspense, useCallback, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import type { FactoryComponentPropsOf } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { ZoomViewport, zoomSurfaceClass } from '../zoom/ZoomViewport.tsx'
-import type { PdfView } from './store.ts'
+import { ZoomViewport } from '../zoom/ZoomViewport.tsx'
+import type { PdfPosition, PdfView } from './store.ts'
 import type { ZoomPreference } from '../zoom/types.ts'
 import { loadPdf } from './load.ts'
 
@@ -27,15 +27,14 @@ export function PdfViewport(props: PdfViewportProps) {
 
 function Reader(props: FactoryComponentPropsOf<'document.pdf'>) {
   const data = useMemo(() => new Uint8Array(props.data), [props.data])
-  const [signal] = useState(() => new AbortController().signal)
-  const [view, setView] = useState<PdfView>({ page: 1 })
-  const onPage = useCallback((page: number) => {
-    setView(previous => previous.page === page ? previous : { ...previous, page })
+  const [lifetime] = useState(() => new AbortController())
+  const [view, setView] = useState<PdfView>({ position: { page: 1 } })
+  const onPosition = useCallback((position: PdfPosition) => {
+    setView(previous => ({ ...previous, position }))
   }, [])
   const onZoom = useCallback((zoom: ZoomPreference) => { setView(previous => ({ ...previous, zoom })) }, [])
-  const scrollportRef = useCallback(() => {}, [])
-  const loading = <p role="status">{props.t('rendering')}</p>
-  return <Suspense fallback={loading}><Content data={data} signal={signal} view={view} onPage={onPage} onZoom={onZoom}
-    scrollportRef={scrollportRef} ZoomViewport={ZoomViewport} zoomSurfaceClass={zoomSurfaceClass}
-    t={props.t} loading={loading} /></Suspense>
+  useEffect(() => () => { lifetime.abort() }, [lifetime])
+  const loading = <p role="status">{props.t('loading')}</p>
+  return <Suspense fallback={loading}><Content data={data} signal={lifetime.signal} view={view}
+    onPosition={onPosition} onZoom={onZoom} ZoomViewport={ZoomViewport} t={props.t} loading={loading} /></Suspense>
 }

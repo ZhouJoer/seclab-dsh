@@ -11,16 +11,21 @@ import QuartzCore
 
 @MainActor final class WindowFeedback: NSObject {
     static let shared = WindowFeedback()
+    let sharing = CursorSharing()
     @MainActor private final class Entry {
+        var cue: CursorCue?
+        var pointerOwner: String?
         let panel = FeedbackPanel(
             contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
             defer: false)
         let border = WindowBorder()
+        let hint = WindowHint()
         let pointer = FeedbackPointer()
         /// Process that owned the window when its first instruction arrived; a reused window identifier draws nothing.
         let pid: Int32
         /// The owners of the border and of the pointer, and the fade of each after its last owner leaves.
         var lit = Presence()
+        var hinted = HintPresence()
         var pointed = Presence()
         /// Owners whose pointer action has not finished; `finishedInput` starts the stay of their pointer.
         var activePointers = Set<String>()
@@ -31,6 +36,7 @@ import QuartzCore
         var releaseDelay = 0.0
         var lastSize: CGSize?
         var radius: CGFloat = 0
+        var hintState = WindowHint.State.automating
 
         @MainActor init(pid: Int32) {
             self.pid = pid
@@ -50,11 +56,20 @@ import QuartzCore
             host.wantsLayer = true
             panel.contentView = host
             root.addSublayer(border.layer)
+            root.addSublayer(hint.layer)
             root.addSublayer(pointer.layer)
             pointer.layer.isHidden = true
         }
     }
+    private struct HintOverride: Equatable {
+        let text: String
+        let shortText: String?
+        let paused: Bool
+    }
     private var entries: [UInt32: Entry] = [:]
+    private var ownerHints: [String: HintOverride] = [:]
+    private var defaultHint: String?
+    private var defaultShortHint: String?
     private var expiry: (deadline: ContinuousClock.Instant, task: Task<Void, Never>)?
     private var dragMonitor: Any?
     private var followLink: CADisplayLink?
@@ -67,10 +82,49 @@ import QuartzCore
         !reducedMotion && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     }
 
-    func setReducedMotion(_ reducedMotion: Bool) {
-        guard self.reducedMotion != reducedMotion else { return }
+    func configure(reducedMotion: Bool, defaultHint: String? = nil, defaultShortHint: String? = nil) {
+        let nextDefault = defaultHint ?? self.defaultHint
+        let nextShort = defaultShortHint ?? self.defaultShortHint
+        guard self.reducedMotion != reducedMotion || self.defaultHint != nextDefault || self.defaultShortHint != nextShort else { return }
         self.reducedMotion = reducedMotion
+        self.defaultHint = nextDefault
+        self.defaultShortHint = nextShort
         refresh()
+    }
+
+    func setHint(_ text: String?, shortText: String? = nil, paused: Bool = false, owner: String) {
+        let now = ContinuousClock.now
+        let wasPaused = ownerHints[owner]?.paused == true
+        let normalizedShort = shortText.flatMap { $0.isEmpty ? nil : $0 }
+        let next = text.flatMap { $0.isEmpty ? nil : HintOverride(text: $0, shortText: normalizedShort, paused: paused) }
+        let isPaused = next?.paused == true
+        guard ownerHints[owner] != next else { return }
+        ownerHints[owner] = next
+        if isPaused && !wasPaused {
+            for entry in entries.values { entry.lit.pause(owner, at: now) }
+        } else if !isPaused && wasPaused {
+            for entry in entries.values { entry.lit.resume(owner, at: now) }
+        }
+        refresh()
+    }
+
+    private func resolvedHint(for entry: Entry) -> WindowHint.State {
+        // Any active running owner keeps the window in the running state; paused shows only when all owners are paused.
+        if entry.lit.hasRunningOwners {
+            return WindowHint.State(text: defaultHint, shortText: defaultShortHint, paused: false)
+        }
+        var selectedOwner: String?
+        var selected: HintOverride?
+        for owner in entry.lit.activeOwners {
+            guard let override = ownerHints[owner] else { continue }
+            if let current = selectedOwner, owner >= current { continue }
+            selectedOwner = owner
+            selected = override
+        }
+        if let selected {
+            return WindowHint.State(text: selected.text, shortText: selected.shortText, paused: selected.paused)
+        }
+        return WindowHint.State(text: defaultHint, shortText: defaultShortHint, paused: false)
     }
 
     /// Only show overlays on windows that WindowServer can track.
@@ -80,6 +134,9 @@ import QuartzCore
             let pid = rows.first?[kCGWindowOwnerPID as String] as? Int32
         else { return nil }
         let new = Entry(pid: pid)
+        if let warning = server.excludeFromScreenshotSelection(new.panel.windowNumber) {
+            fputs("NATIVE_FEEDBACK_CAPTURE: \(warning)\n", stderr)
+        }
         entries[window] = new
         guard updateTracking() else { return nil }
         if dragMonitor == nil {
@@ -95,7 +152,13 @@ import QuartzCore
     private static let stay = 30.0
 
     func light(_ window: UInt32, owner: String) {
-        entry(window)?.lit.hold(owner, until: .now.advanced(by: .seconds(Self.glow)))
+        let now = ContinuousClock.now
+        if let target = entry(window) {
+            target.lit.hold(owner, until: now.advanced(by: .seconds(Self.glow)))
+            if ownerHints[owner]?.paused == true {
+                target.lit.pause(owner, at: now)
+            }
+        }
         refresh()
     }
 
@@ -107,7 +170,9 @@ import QuartzCore
 
     /// The owner's borders and pointers fade out, unless another owner keeps them.
     func clear(owner: String) {
+        ownerHints.removeValue(forKey: owner)
         for entry in entries.values {
+            if entry.pointerOwner == owner { entry.pointerOwner = nil }
             entry.lit.release(owner)
             entry.activePointers.remove(owner)
             entry.pointed.release(owner)
@@ -116,7 +181,7 @@ import QuartzCore
     }
 
     fileprivate func changed(window: UInt32, destroyed: Bool) {
-        guard window == 0 || entries[window] != nil else { return }
+        guard window == 0 || server.observes(window) else { return }
         if destroyed { entries.removeValue(forKey: window)?.panel.close() }
         invalidate()
     }
@@ -151,19 +216,24 @@ import QuartzCore
         size.width >= 80 && size.height >= 80
     }
 
-    /// The on-screen row, frame and screen for a window large enough to draw on and still owned by `pid`.
-    private func placement(of window: UInt32, pid: Int32, in rows: [[String: Any]]) -> (row: Int, frame: CGRect, screen: NSScreen)? {
+    /// Read the target and document from the same WindowServer snapshot and check their common owner.
+    private func geometry(of window: UInt32, pid: Int32, in rows: [[String: Any]]) -> (row: Int, frame: CGRect)? {
         guard
             let i = rows.firstIndex(where: {
                 ($0[kCGWindowNumber as String] as? UInt32) == window
             }),
             rows[i][kCGWindowOwnerPID as String] as? Int32 == pid,
             let bounds = rows[i][kCGWindowBounds as String] as? NSDictionary,
-            let cg = CGRect(dictionaryRepresentation: bounds), Self.canDraw(in: cg.size)
+            let cg = CGRect(dictionaryRepresentation: bounds)
         else { return nil }
         // Quartz and AppKit use opposite Y directions anchored to the primary display.
         let frame = CGRect(
             origin: CGPoint(x: cg.minX, y: CGDisplayBounds(CGMainDisplayID()).height - cg.maxY), size: cg.size)
+        return (i, frame)
+    }
+
+    private func placement(of window: UInt32, pid: Int32, in rows: [[String: Any]]) -> (row: Int, frame: CGRect, screen: NSScreen)? {
+        guard let (i, frame) = geometry(of: window, pid: pid, in: rows), Self.canDraw(in: frame.size) else { return nil }
         let screens = NSScreen.screens.map { ($0, $0.frame.intersection(frame)) }.filter {
             !$0.1.isEmpty
         }
@@ -172,7 +242,7 @@ import QuartzCore
         return (i, frame, screen)
     }
 
-    private func refresh() {
+    func refresh() {
         let now = ContinuousClock.now
         // A locked session shows no window.
         let rows =
@@ -192,9 +262,15 @@ import QuartzCore
                 entries.removeValue(forKey: window)
                 continue
             }
+            if lit == .shown { e.hintState = resolvedHint(for: e) }
+            let hintStep = e.hinted.phase(for: lit, paused: e.hintState.paused, at: now, fades: fades)
             guard let (i, frame, screen) = place else {
                 e.panel.orderOut(nil)
                 e.border.layout(nil, animated: false)
+                if lit == .gone {
+                    e.hintState = WindowHint.State(text: defaultHint, shortText: defaultShortHint, paused: false)
+                }
+                e.hint.hide()
                 e.pointer.show(false, animated: false)
                 continue
             }
@@ -213,18 +289,30 @@ import QuartzCore
             }
             if lit == .gone {
                 e.border.layout(nil, animated: false)
+                e.hintState = WindowHint.State(text: defaultHint, shortText: defaultShortHint, paused: false)
+                e.hint.hide()
             } else {
+                let radius = frame.contains(screen.frame) ? 0 : e.radius
                 // A fading border keeps the frame it shows, and a border lit again during its fade continues from it.
                 e.border.frozen = lit != .shown
                 e.border.layout(
-                    BorderGrid(
-                        size: frame.size, scale: screen.backingScaleFactor,
-                        radius: frame.contains(screen.frame) ? 0 : e.radius),
+                    BorderGrid(size: frame.size, scale: screen.backingScaleFactor, radius: radius,
+                               paused: e.hintState.paused),
                     animated: animated)
+                if hintStep.phase == .gone {
+                    e.hint.hide()
+                } else {
+                    e.hint.layout(
+                        size: frame.size, scale: screen.backingScaleFactor, radius: radius,
+                        text: e.hintState.text, shortText: e.hintState.shortText, paused: e.hintState.paused,
+                        animated: animated, playEntrance: hintStep.enter)
+                }
             }
             e.border.layer.play(lit)
+            e.hint.layer.play(hintStep.phase)
             if pointed != .gone { e.pointer.prepare(size: frame.size, scale: screen.backingScaleFactor) }
-            e.pointer.show(pointed != .gone, animated: animated)
+            let shared = pointed != .gone && sharing.requested(window, by: e.pointerOwner)
+            e.pointer.show(pointed != .gone, animated: animated && !shared)
             e.pointer.layer.play(pointed)
             let level = NSWindow.Level(rawValue: rows?[i][kCGWindowLayer as String] as? Int ?? 0)
             if e.panel.level != level { e.panel.level = level }
@@ -235,8 +323,10 @@ import QuartzCore
             }
         }
         CATransaction.commit()
-        guard updateTracking() else { return }
-        let next = entries.values.lazy.flatMap { [$0.lit.expiry, $0.pointed.expiry] }.compactMap { $0 }.min()
+        let tracking = updateTracking()
+        publishPointers(rows)
+        guard tracking else { return }
+        let next = entries.values.lazy.flatMap { [$0.lit.expiry, $0.hinted.expiry, $0.pointed.expiry] }.compactMap { $0 }.min()
         guard next != expiry?.deadline else { return }
         expiry?.task.cancel()
         expiry = next.map { deadline in
@@ -257,7 +347,7 @@ import QuartzCore
     /// A partial subscription could leave the overlay pointing at the wrong window.
     private func updateTracking() -> Bool {
         let wasTracking = server.tracking
-        server.observe(Set(entries.keys))
+        server.observe(sharing.trackedWindows(Set(entries.keys)))
         if !entries.isEmpty && server.tracking {
             if !wasTracking {
                 NSWorkspace.shared.notificationCenter.addObserver(
@@ -284,11 +374,26 @@ import QuartzCore
         return false
     }
 
+    private func publishPointers(_ rows: [[String: Any]]?) {
+        sharing.update { target, owner, document in
+            guard let entry = entries[target], entry.pointerOwner == owner, let cue = entry.cue,
+                entry.panel.isVisible, !entry.pointer.layer.isHidden else { return nil }
+            var parent: CGRect?
+            if let document {
+                guard let rows, let bounds = geometry(of: document, pid: entry.pid, in: rows) else { return nil }
+                parent = bounds.frame
+            }
+            return CursorPanel(cue, frame: entry.panel.frame, document: parent)
+        }
+    }
+
     func point(
-        _ window: UInt32, at pt: CGPoint, gesture: PointerGesture, owner: String,
+        _ window: UInt32, at pt: CGPoint, gesture: PointerGesture, owner: String, sequence: Int,
         deadline: ContinuousClock.Instant
     ) async throws {
         guard let e = entry(window) else { return }
+        if e.pointerOwner != owner { e.cue = nil }
+        e.pointerOwner = owner
         e.activePointers.insert(owner)
         // A pointer that is fading out stays and plays this action from where it rests.
         e.pointed.hold(owner, until: deadline.advanced(by: .seconds(Self.stay)))
@@ -315,9 +420,18 @@ import QuartzCore
             defer { CATransaction.commit() }
             return body()
         }
+        func publish(travel: Double, reducedMotion: Bool) {
+            let from = e.cue?.end ?? pt
+            e.cue = CursorCue(sequence: sequence, from: from, point: pt, end: drag?.end ?? pt,
+                              travelMs: travel * 1000, dragMs: Double(drag?.milliseconds ?? 0),
+                              clicks: taps, holdMs: drag == nil ? Int(((hold ?? 0) * 1000).rounded()) : 0,
+                              reducedMotion: reducedMotion)
+            if sharing.requested(window, by: owner) { invalidate() }
+        }
         // Reduced motion never holds the input event; a newer action replaces this one's static state.
         if !animated {
             act { e.pointer.still(at: pt, pressed: taps > 0, to: drag?.end) }
+            publish(travel: 0, reducedMotion: true)
             e.pressed = false
             e.releaseDelay = 0
             return
@@ -327,11 +441,14 @@ import QuartzCore
             next = next.advanced(by: .seconds(seconds))
             try await Task.sleep(until: min(next, deadline), clock: .continuous)
             try Task.checkCancellation()
+            guard e.pointerOwner == owner else { throw CancellationError() }
         }
         try await wait(
             PointerMotion.cooldown(
                 elapsed: e.holdEnd.duration(to: next) / .seconds(1), pressed: e.pressed, releaseDelay: e.releaseDelay))
-        try await wait(act { e.pointer.move(to: pt) })
+        let travel = act { e.pointer.move(to: pt) }
+        publish(travel: travel, reducedMotion: false)
+        try await wait(travel)
         var elapsed = 0.0
         func reach(_ offset: Double) async throws {
             try await wait(offset - elapsed)
@@ -397,6 +514,25 @@ private func feedbackNotification(
     Task { @MainActor in WindowFeedback.shared.changed(window: kind == 1401 ? 0 : window, destroyed: kind == 804) }
 }
 
+/// The picker can select a click-through panel even when sharing is disabled. Ask it to skip the panel
+/// before its first order-in. Unsupported systems can still draw feedback and track the target.
+struct ScreenshotSelectionExclusion {
+    typealias SetProperty = @convention(c) (Int32, UInt32, CFString, CFTypeRef) -> Int32
+    let setProperty: SetProperty?
+
+    func apply(to panel: Int, connection: Int32?) -> String? {
+        guard let window = UInt32(exactly: panel), window != 0 else {
+            return "Cannot exclude an unnumbered panel from screenshot selection."
+        }
+        guard let connection, let setProperty else {
+            return "SkyLight screenshot selection exclusion unavailable."
+        }
+        let status = setProperty(connection, window, "IgnoreForScreencaptureWindowSelection" as CFString, kCFBooleanTrue)
+        guard status == 0 else { return "SkyLight screenshot selection exclusion failed status=\(status)" }
+        return nil
+    }
+}
+
 private final class FeedbackWindowServer {
     typealias SelectWindows = @convention(c) (Int32, UnsafePointer<UInt32>?, Int32) -> Int32
     typealias Subscribe = @convention(c) (FeedbackNotify, UInt32, UnsafeMutableRawPointer?) -> Int32
@@ -406,6 +542,8 @@ private final class FeedbackWindowServer {
     private var watched: Set<UInt32> = []
     private var registrations: [UInt32] = []
     private(set) var tracking = false
+
+    func observes(_ window: UInt32) -> Bool { watched.contains(window) }
 
     func observe(_ windows: Set<UInt32>) {
         guard windows != watched else { return }
@@ -449,6 +587,13 @@ private final class FeedbackWindowServer {
         library.flatMap { dlsym($0, name) }.map { unsafeBitCast($0, to: T.self) }
     }
     private lazy var connection = symbol("SLSMainConnectionID", Connection.self)
+    private lazy var screenshotExclusion = ScreenshotSelectionExclusion(
+        setProperty: symbol("SLSSetWindowProperty", ScreenshotSelectionExclusion.SetProperty.self))
+
+    func excludeFromScreenshotSelection(_ panel: Int) -> String? {
+        screenshotExclusion.apply(to: panel, connection: connection?())
+    }
+
     private lazy var query = symbol("SLSWindowQueryWindows", Query.self)
     private lazy var iterator = symbol("SLSWindowQueryResultCopyWindows", CopyObject.self)
     private lazy var advance = symbol("SLSWindowIteratorAdvance", Advance.self)

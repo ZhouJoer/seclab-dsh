@@ -6,7 +6,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import type { GlobalStandardProps } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type { WorkspaceId, WorkspaceSnapshot } from '@deepseek-ai/dsh-api-workspace-controller/client'
+import type { EnvironmentId, WorkspaceId, WorkspaceSnapshot } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { MiningProject, MiningProjectId, MiningSnapshotId } from '@deepseek-ai/dsh-security-mining/types'
 import type { MiningListValue, MiningSessionOperationId } from '@deepseek-ai/dsh-security-mining-controller/types'
@@ -17,6 +17,7 @@ type Props = ComponentProps<typeof MiningOverview>
 const standardProps = {} as GlobalStandardProps
 const sessionId = brandString<SessionId>('mining-overview-session')
 const workspaceId = brandString<WorkspaceId>('mining-overview-workspace')
+const environmentId = brandString<EnvironmentId>('mining-overview-environment')
 const snapshotId = brandString<MiningSnapshotId>('mining-overview-snapshot')
 const project: MiningProject = {
   id: brandString<MiningProjectId>('mining-overview-project'),
@@ -52,7 +53,7 @@ const list: MiningListValue = { items: [{
   report: null,
 }] }
 const workspaces: WorkspaceSnapshot = {
-  items: [{ workspaceId, path: 'D:\\fixture\\workspace', title: 'Fixture workspace', sessionIds: [sessionId],
+  items: [{ workspaceId, defaultEnvironmentId: environmentId, path: 'D:\\fixture\\workspace', title: 'Fixture workspace', sessionIds: [sessionId],
     createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' }],
   archivedSessionIds: [], pinnedSessionIds: [], state: 'idle', phase: 'ready', error: null,
 }

@@ -4,7 +4,7 @@
 
 计算机操作让模型通过配置的提供方观察并操作本地桌面。DSH 的共享能力称为 **computer use（计算机操作）**；**Cua Driver** 是上游实现的名称。
 
-[Computer Use](../../packages/computer-use/cua/README.zh.md) 支持 macOS 和 Windows。在“插件”的“内置插件配置”中开启。
+[Computer Use](../../packages/computer-use/cua/README.zh.md) 支持 macOS 和 Windows，默认开启。可在“插件”的“内置插件配置”下用**自动电脑操作**开关开启或关闭。
 
 两个原生提供方都通过[共享 CUA 库](../../packages/computer-use/cua/README.zh.md#use-this-package)检查配置中指定或已保存的应用授权。需要用户决定时，共享库通过 User Questions 询问用户。
 
@@ -20,7 +20,7 @@ Host 插件通过 [`cua/*` 事件](#cua-events)观察 CUA 的操作。`cua/opera
 | `CuaApplicationState` | 持久授权、拒绝记录，以及能否持久保存。会话授权只保留在 provider 内部。系统权限和应用图标分别查询，页面在各项结果返回后分别显示。 |
 | `CuaSessionApp`、`CuaSessionAppStatus` | 会话或其子智能体通过窗口操作或 `launchApp` 访问的一个活跃应用（`appId`、`appName`、`lastUsedAt`、`status`）。当存在句柄尚未关闭且最近 60 秒内操作过该应用的会话当前处于运行中时 `status` 为 `running`；仍持有有效句柄但不满足运行中条件时为 `done`；不再持有有效句柄时为 `inactive`。 |
 
-调用[共享对象 API](../../packages/computer-use/cua/README.zh.md) 时，通过 `connectCua` 连接，选择应用后用 `app.getWindows()` 和 `app.getWindow(windowId)` 选择要截图或进行鼠标操作的窗口。辅助功能操作使用该应用句柄最近一次读取的树中的元素 ID。提供方通过 `getCapabilities()` 声明键盘输入支持的范围，以及是否支持应用级辅助功能。
+调用[共享对象 API](../../packages/computer-use/cua/README.zh.md) 时，通过 `connectCua` 连接，选择应用后用 `app.getWindows()` 和 `app.getWindow(windowId)` 选择要截图或进行鼠标操作的窗口。辅助功能操作使用该应用句柄最近一次读取的树中的元素 ID。提供方通过 `getCapabilities()` 声明键盘输入支持的范围，以及是否支持应用级辅助功能。`CuaCoordinateOptions.normalized` 按窗口宽高的千分比指定位置。`CuaMouseMoveOptions.moveBy` 用两个带符号的 32 位整数指定位移，`useSystemInput` 单独选择投递方式。
 
 ## 向其他 harness 提供 Computer Use
 
@@ -56,6 +56,23 @@ Host 插件通过 [`cua/*` 事件](#cua-events)观察 CUA 的操作。`cua/opera
 ## Cordis API
 
 Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnpm run verify-cordis-catalog` in doc-sync; regenerate with `pnpm run gen-cordis-catalog`) — the language sides differ only in locale-specific paired document paths. Signature blocks use a `ts cordis-catalog` fence and keep the original source JSDoc; dispatch modes are defined in the [primer](../cordis-primer.zh.md#dispatch-modes), and the framework-inherited `ctx` API lives in [cordis-api/inherited.md](../cordis-api/inherited.md).
+
+<a id="ctxappcastoverlays--appcastoverlays"></a>
+
+### `ctx.appCastOverlays` — `AppCastOverlays`
+
+Hosts independent overlay sources in registration order.
+
+```ts cordis-catalog
+/**
+ * Subscribe a source to current and future preview targets. Each key has one owner.
+ * @param source Provider of display data for a keyed Client overlay.
+ * @returns Disposer withdrawing only this source and its subscriptions.
+ */
+register(source: AppCastOverlaySource): () => void
+```
+
+Source: [`packages/computer-use/app-cast/src/index.ts`](../../packages/computer-use/app-cast/src/index.ts)
 
 <a id="ctxcomputeruse--computeruseregistry"></a>
 
@@ -278,13 +295,15 @@ Source: [`packages/computer-use/cua/src/types.ts`](../../packages/computer-use/c
 
 #### `cua/operation-submit` — emit
 
-An Agent's CUA operation is submitted to the native client, inside or outside a turn; the native helper then validates it and resolves its target. Emitted once for each native request, after application consent admits an operation that names an application handle.
+An Agent's CUA operation is submitted to the native client, inside or outside a turn; the native helper then validates it and resolves its target. Emitted once for each Agent-submitted native operation, after application consent admits an operation that names an application handle. Internal preparation requests, including the implicit `activate` that restores target focus after system-input approval, do not emit this event; if implicit activation fails, observers see neither the activation attempt nor the subsequent input.
 
 ```ts cordis-catalog
 /**
  * An Agent's CUA operation is submitted to the native client, inside or outside a turn; the native helper then
- * validates it and resolves its target. Emitted once for each native request, after application consent admits
- * an operation that names an application handle.
+ * validates it and resolves its target. Emitted once for each Agent-submitted native operation, after application
+ * consent admits an operation that names an application handle. Internal preparation requests, including the
+ * implicit `activate` that restores target focus after system-input approval, do not emit this event; if implicit
+ * activation fails, observers see neither the activation attempt nor the subsequent input.
  * @param event - Session, operation, target, input route and request completion.
  * @mode emit
  */

@@ -281,6 +281,42 @@
       }
     },
     {
+      "name": "security_analysis_step",
+      "description": "Run one executable step from the registered analysis task catalog. The Host fixes the asset and environment, validates input and provider output, and commits the result only as standard evidence. This tool cannot create findings, reviews or reports.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "taskId": {
+            "type": "string",
+            "description": "Active task ID returned by security_capabilities."
+          },
+          "stepId": {
+            "type": "string",
+            "description": "Executable step ID returned by security_capabilities."
+          },
+          "assetId": {
+            "type": "string",
+            "description": "Asset in the current Session binding."
+          },
+          "environmentId": {
+            "type": "string",
+            "description": "Environment already authorized for the current project."
+          },
+          "input": {
+            "type": "string",
+            "description": "JSON input validated by the registered step schema."
+          }
+        },
+        "required": [
+          "taskId",
+          "stepId",
+          "assetId",
+          "environmentId",
+          "input"
+        ]
+      }
+    },
+    {
       "name": "security_capabilities",
       "description": "Discover task-relevant tools by query, tags, collectionIds or toolIds, or packaged scripts with kind:scripts and scriptIds. Default returns brief definitions without probing. Set details with selected IDs or providerId to load invocation guides. Use offset and limit for bounded pages. Inactive module candidates remain visible; definitions do not establish installation or execution permission.",
       "parameters": {
@@ -649,14 +685,7 @@
           },
           "task": {
             "type": "string",
-            "description": "inventory for reconnaissance; surface, assessment or mining for reverse-analyst; assessment for researcher; review for reviewer. Omission uses the role default.",
-            "enum": [
-              "inventory",
-              "surface",
-              "assessment",
-              "review",
-              "mining"
-            ]
+            "description": "Registered task ID from security_capabilities. Omission uses the role default."
           }
         },
         "required": [
@@ -819,13 +848,13 @@
     },
     {
       "name": "security_help",
-      "description": "Read one security_command or security_mining_process action schema, or one optional experience note. Set action to the needed action kind, such as import-source, check, finding or register-analyzer, to receive only its fields. Pass the returned action to the tool that owns that kind: mining-process actions use security_mining_process; all other returned action schemas use security_command. The Host supplies revision and operation identity. Use security_complete for task outcomes. For finding, evidenceIds reference saved security observations. Citations can reference an existing native call with {kind:\"tool\",callId} or source lines with {kind:\"source\",path,startLine,endLine}. Add sessionId only for an accessible different session. Paths and call IDs are not evidenceIds.",
+      "description": "Read one security_command action schema or one optional experience note. Set action to the needed action kind, such as import-source, check or finding, to receive only its fields. Pass the returned action to security_command. The Host supplies revision and operation identity. Use security_complete for task outcomes. For finding, evidenceIds reference saved security observations. Citations can reference an existing native call with {kind:\"tool\",callId} or source lines with {kind:\"source\",path,startLine,endLine}. Add sessionId only for an accessible different session. Paths and call IDs are not evidenceIds.",
       "parameters": {
         "type": "object",
         "properties": {
           "action": {
             "type": "string",
-            "description": "Command or mining-process action kind to inspect. Omit both selectors for the full command schema."
+            "description": "Command action kind to inspect. Omit both selectors for the full command schema."
           },
           "experience": {
             "type": "string",

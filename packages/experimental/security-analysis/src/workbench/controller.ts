@@ -2160,7 +2160,7 @@ export class SecurityController {
       const finding = this.view(sessionId).records.find(item => item.kind === 'finding' && item.value.id === proposal.findingId)
       if (finding?.kind !== 'finding' || findingHash(finding.value) !== expectedHash)
         throw new Error(bound !== undefined && proposal.findingHash === undefined
-          ? 'The finding changed after this review was dispatched; do not submit a new hash. Return the verified analysis through structured_output'
+          ? 'The finding changed after this review was dispatched; do not submit a new hash. Return the verified analysis in the final JSON report'
           : 'Finding is unavailable or changed')
       for (const id of [...proposal.supportingEvidenceIds, ...proposal.opposingEvidenceIds]) {
         const observation = view.records.find(item => item.kind === 'evidence' && item.value.id === id)

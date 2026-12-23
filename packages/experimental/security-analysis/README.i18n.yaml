@@ -18,23 +18,23 @@
   en: e809eaf4ad3efed8
   zh: 45ca7feb7fa1c84a
 /deepseek-ai-dsh-experimental-security-analysis/use-this-package/configure-analysis-providers:
-  en: 12063ea350df44d8
-  zh: 154989f39c83178f
+  en: c739453a4752948d
+  zh: 9e3386d4f9a7b150
 /deepseek-ai-dsh-experimental-security-analysis/use-this-package/tool-inventory-and-acceptance:
   en: 44e66bfd351626ff
   zh: 38a15df274efb672
 /deepseek-ai-dsh-experimental-security-analysis/use-this-package/roles-tasks-and-tool-management:
-  en: 6275548256a6d43f
-  zh: f6bc18a708cd05af
+  en: 2d783d8a62ec2894
+  zh: a3e3803bc4058523
 /deepseek-ai-dsh-experimental-security-analysis/use-this-package/unseal-direct-execution:
   en: 2c1ed63c88287683
   zh: e9c4877246881225
 /deepseek-ai-dsh-experimental-security-analysis/use-this-package/evidence-and-recovery:
-  en: 5fa7aedab50fd5fc
-  zh: 633b30231fb053f0
+  en: c7e26ad616080f8a
+  zh: 21bec0c2b803e212
 /deepseek-ai-dsh-experimental-security-analysis/use-this-package/source-snapshots-and-offline-checks:
-  en: 327ae0aaf012741b
-  zh: 0024d7ab14f67475
+  en: 2337227d898392b2
+  zh: b7c9c2cc27edc3f4
 /deepseek-ai-dsh-experimental-security-analysis/understand-the-implementation:
   en: 54e562f859a8c885
   zh: 797ab1449de290cd
@@ -60,8 +60,8 @@
   en: 913cb39ba9257b38
   zh: 33c9e9dde0464c42
 /deepseek-ai-dsh-experimental-security-analysis/model-experience/security-context/token-effect:
-  en: 0e634414df1dc26a
-  zh: e3db7d04434b8b7f
+  en: 8d0b63287344865b
+  zh: 5e188de2063191e4
 /deepseek-ai-dsh-experimental-security-analysis/model-experience/security-context/kv-cache-effect:
   en: a40756d8837f2ce1
   zh: 6a94f1bf9428ad9e

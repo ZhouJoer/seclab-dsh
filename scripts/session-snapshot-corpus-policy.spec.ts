@@ -137,17 +137,16 @@ describe('recorded-session corpus policy', () => {
     const retiredSecurity = { key: 'session/security-workbench',
       selectedVersions: Array<number>(3).fill(SESSION_FORMAT_VERSION),
       retained: { version: SESSION_FORMAT_VERSION, coverage: ['retired-tools'] as const } }
-    const currentMajority = { ...current, selectedVersions: Array<number>(9).fill(SESSION_FORMAT_VERSION) }
     const retiredAdvisor = { key: 'sdk/advisor-jev', selectedVersions: [SESSION_FORMAT_VERSION, SESSION_FORMAT_VERSION],
       retained: { version: SESSION_FORMAT_VERSION, coverage: ['retired-notices'] as const } }
     expect(assertSnapshotCorpusPolicy([
-      baseline, currentMajority, current, retiredAdvisor,
-      { ...completeV0, selectedVersions: Array<number>(9).fill(0) }, ...adjacent, ...retiredOffice, retiredSecurity,
-    ]).retainedRoles).toBe(18)
+      { ...baseline, selectedVersions: Array<number>(19).fill(3) }, current, retiredAdvisor,
+      { ...completeV0, selectedVersions: Array<number>(17).fill(0) }, ...adjacent, ...retiredOffice, retiredSecurity,
+    ]).retainedRoles).toBe(26)
     expect(() => assertSnapshotCorpusPolicy([
-      baseline, currentMajority, current, retiredAdvisor,
-      { ...completeV0, selectedVersions: Array<number>(10).fill(0) }, ...adjacent, ...retiredOffice, retiredSecurity,
-    ])).toThrow('Session corpus retains 19 historical roles; maximum is 18')
+      { ...baseline, selectedVersions: Array<number>(20).fill(3) }, current, retiredAdvisor,
+      { ...completeV0, selectedVersions: Array<number>(18).fill(0) }, ...adjacent, ...retiredOffice, retiredSecurity,
+    ])).toThrow('Session corpus retains 27 historical roles; maximum is 26')
     expect(() => assertSnapshotCorpusPolicy([
       { ...baseline, selectedVersions: [3] }, completeV0, ...adjacent,
     ])).toThrow(`Session corpus requires a baseline/current majority; baseline=1, current=0, retained=${1 + adjacent.length}`)

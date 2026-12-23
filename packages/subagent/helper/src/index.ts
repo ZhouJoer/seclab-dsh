@@ -156,7 +156,7 @@ export class Helper extends TypertRemoteService {
     ctx.tools.include(this.advisorTools)
     ctx.effect(() => ctx.subagents.registerProvider({
       name: 'helper-api', inheritsParentContext: false,
-      capabilities: { agentOptions: true, agentPreset: false, outputSchema: false, depthLimit: true },
+      capabilities: { agentOptions: true, agentPreset: false, depthLimit: true },
       continuable: true,
       assertLocalAccess: (sessionId) => {
         if (!this.consultations.has(sessionId)) throw new Error('Advisor requires captured read-only settings')

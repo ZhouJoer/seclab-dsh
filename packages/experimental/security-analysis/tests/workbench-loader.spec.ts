@@ -140,6 +140,7 @@ class ScopeModel extends LlmAdapter {
   childReport: NonNullable<SessionBinding['report']> = {
     summary: 'Assigned evidence review completed.', evidenceIds: [], uncertainty: 'No observations collected.', nextSteps: [],
   }
+  childReportText: string | undefined
   refinementOutput: ((prompt: string) => string) | undefined
   evolutionOutput: ((prompt: string) => string) | undefined
   evolutionTruncated = false
@@ -182,13 +183,13 @@ class ScopeModel extends LlmAdapter {
       yield { type: 'text-delta', index: 0, text }
       yield { type: 'block-end', index: 0, block: { type: 'text', text } }
       yield { type: 'finish', reason: { kind: evolution && this.evolutionTruncated ? 'max-tokens' : 'stop' } }
-    } else if (options.tools?.some(tool => tool.name === 'structured_output')) {
-      const call = { type: 'tool-call' as const, id: ToolCallId('report'), name: 'structured_output',
-        arguments: JSON.stringify(this.childReport) }
-      yield { type: 'block-start', index: 0, blockType: 'tool-call' }
-      yield { type: 'tool-call-delta', index: 0, id: call.id, name: call.name, argumentsDelta: call.arguments }
-      yield { type: 'block-end', index: 0, block: call }
-      yield { type: 'finish', reason: { kind: 'tool-calls' } }
+    } else if (options.messages.some(message => message.content.some(block =>
+      block.type === 'text' && block.text.includes('Your final assistant response must contain only one JSON object')))) {
+      const text = this.childReportText ?? JSON.stringify(this.childReport)
+      yield { type: 'block-start', index: 0, blockType: 'text' }
+      yield { type: 'text-delta', index: 0, text }
+      yield { type: 'block-end', index: 0, block: { type: 'text', text } }
+      yield { type: 'finish', reason: { kind: 'stop' } }
     } else if (this.requests.length <= this.scopeCalls && options.tools?.some(tool => tool.name === 'security_scope')) {
       const call = { type: 'tool-call' as const, id: ToolCallId('scope-call-' + String(this.requests.length)),
         name: this.firstSkill ? 'skill' : 'security_scope',
@@ -1219,8 +1220,10 @@ else throw new Error('Unexpected Docker operation: ' + op)
     agent.followup(webPrompt('Continue from the retained evidence.'))
     await agent.whenIdle()
     expect(loaded()).toEqual(['security-investigation', 'security-native'])
-    const { agent: restored } = await ctx.agents.create({ sessionId: SessionId('restored-methods'), seed: agent.session.snapshotEvents(),
-      meta: { cwd: agent.session.header.cwd! }, agentOptions: { provider: 'fixture', model: 'fixture' } })
+    const restoredData = await ctx.sessionData.create(SessionId('restored-methods'),
+      { cwd: agent.session.header.cwd! }, { seed: agent.session.snapshotEvents() })
+    const { agent: restored } = await ctx.agents.createFromData(restoredData,
+      { agentOptions: { provider: 'fixture', model: 'fixture' } })
     await operator(controller, restored)({ kind: 'create', title: 'Restored methods', objective: 'Continue inspection',
       environmentIds: ['local'], maxAttempts: 3, moduleSelection: { mode: 'auto', modules: ['reverse.native'], reason: 'Retained input' } })
     restored.followup(webPrompt('Continue with the retained methods.'))
@@ -1497,7 +1500,11 @@ else throw new Error('Unexpected Docker operation: ' + op)
     if (mode === 'pre-step') ctx.on('agent/pre-step', (_input, next) => { compact(); return next() })
     else {
       model.beforeResponse = (request) => { if (request === 2) throw new Error('Fixture context overflow') }
-      ctx.on('agent/request-error', async () => { compact(); return { kind: 'retry' } })
+      ctx.on('agent/request-finish', async ({ reason }) => {
+        if (reason.kind !== 'error' && reason.kind !== 'aborted') return undefined
+        compact()
+        return { kind: 'retry' }
+      })
     }
     agent.followup(webPrompt('Continue.')); await agent.whenIdle()
     expect(model.requests).toHaveLength(mode === 'retry' ? 3 : 2)
@@ -2489,7 +2496,7 @@ else if (args.includes('--output')) {
     ctx.jobs.attachController('security-test')
     ctx.effect(() => ctx.subagents.registerProvider({
       name: 'spawn', inheritsParentContext: false,
-      capabilities: { agentOptions: true, agentPreset: true, outputSchema: true, depthLimit: true },
+      capabilities: { agentOptions: true, agentPreset: true, depthLimit: true },
       continuable: true,
     }))
     const root = roots[roots.length - 1]!
@@ -2524,7 +2531,8 @@ else if (args.includes('--output')) {
       expect(JSON.stringify(child.messages)).toContain('Operator-selected adapters were checked')
       expect(JSON.stringify(child.messages)).toContain('radare2')
       const names = child.tools?.map(tool => tool.name)
-      expect(names).toContain('structured_output')
+      expect(names).not.toContain('structured_output')
+      expect(JSON.stringify(child.messages)).toContain('final assistant response')
       expect(names?.includes('write')).toBe(role === 'reconnaissance')
       expect(names?.includes(process.platform === 'win32' ? 'pwsh' : 'bash')).toBe(role === 'reconnaissance')
       expect(names?.includes('security_review')).toBe(role === 'reviewer')
@@ -2615,13 +2623,9 @@ else if (args.includes('--output')) {
     const planSchema: unknown = JSON.parse(plan.content.filter(block => block.type === 'text').map(block => block.text).join(''))
     expect(planSchema).toHaveProperty('properties.action.properties.kind.const', 'plan')
     expect(planSchema).toHaveProperty('$defs')
-    const registerAnalyzer = await execute(ctx, agent, 'security_help', { action: 'register-analyzer' })
-    expect(registerAnalyzer.isError, JSON.stringify(registerAnalyzer)).toBe(false)
-    const miningSchema: unknown = JSON.parse(registerAnalyzer.content.filter(block => block.type === 'text')
-      .map(block => block.text).join(''))
-    expect(miningSchema).toHaveProperty('properties.action.properties.kind.const', 'register-analyzer')
-    expect(miningSchema).toHaveProperty('properties.action.properties.checkId.type', 'string')
-    expect(miningSchema).not.toHaveProperty('properties.action.properties.stageCheckId')
+    const retiredMining = await execute(ctx, agent, 'security_help', { action: 'register-analyzer' })
+    expect(retiredMining.isError).toBe(true)
+    expect(JSON.stringify(retiredMining)).toContain('Unknown security command action: register-analyzer')
     const full = await execute(ctx, agent, 'security_help')
     expect(full.isError, JSON.stringify(full)).toBe(false)
     const fullSchema: unknown = JSON.parse(full.content.filter(block => block.type === 'text').map(block => block.text).join(''))
@@ -2629,7 +2633,7 @@ else if (args.includes('--output')) {
     expect(fullSchema).toHaveProperty('$defs')
     const unknown = await execute(ctx, agent, 'security_help', { action: 'not-a-command' })
     expect(unknown.isError).toBe(true)
-    expect(JSON.stringify(unknown)).toContain('Unknown security command or mining-process action: not-a-command')
+    expect(JSON.stringify(unknown)).toContain('Unknown security command action: not-a-command')
     // Finding reviews live on the dedicated security_review tool; asking for the command namespace gets guidance.
     const review = await execute(ctx, agent, 'security_help', { action: 'review' })
     expect(review.isError).toBe(false)
@@ -3057,12 +3061,10 @@ else if (args.includes('--output')) {
     agent.followup(webPrompt('Inspect the original Web application.'))
     await agent.whenIdle()
     const original = controller.binding(agent.id)!.engagementId
-    const { agent: fork } = await ctx.agents.create({
-      sessionId: SessionId('user-fork'),
-      seed: agent.session.snapshotEvents(),
-      meta: { cwd: agent.session.header.cwd!, parentSession: agent.id },
-      agentOptions: { provider: 'fixture', model: 'fixture' },
-    })
+    const forkData = await ctx.sessionData.create(SessionId('user-fork'),
+      { cwd: agent.session.header.cwd!, parentSession: agent.id }, { seed: agent.session.snapshotEvents() })
+    const { agent: fork } = await ctx.agents.createFromData(forkData,
+      { agentOptions: { provider: 'fixture', model: 'fixture' } })
     expect(fork.session.header.parentSession).toBe(agent.id)
     expect(fork.session.header.origin).toBeUndefined()
     expect(controller.binding(fork.id)).toBeUndefined()
@@ -3335,7 +3337,10 @@ else if (args.includes('--output')) {
 })
 
 it('settles an operator laboratory job when the Host is disposed', async () => {
-  const { ctx, controller } = await load()
+  const { ctx, agent, controller } = await load()
+  await operator(controller, agent)({ kind: 'create', title: 'Shutdown fixture', objective: 'Observe shutdown',
+    environmentIds: ['local'], maxAttempts: 1 })
+  const projectId = controller.binding(agent.id)!.engagementId
   const started = Promise.withResolvers<undefined>()
   const manager = controller.laboratories.get('local')
   const action = vi.spyOn(manager, 'action').mockImplementation(() => controller.manageEnvironment('shutdown-fixture', (signal) => {
@@ -3345,7 +3350,7 @@ it('settles an operator laboratory job when the Host is disposed', async () => {
     })
   }))
   try {
-    const pending = ctx.securityWorkbench.laboratory('fixture', 'inspect', 'fixture')
+    const pending = ctx.securityWorkbench.laboratory(projectId, 'inspect', 'fixture')
     await started.promise
     await ctx.fiber.dispose()
     expect(await pending).toEqual({ revision: 0, records: [] })
@@ -3610,7 +3615,11 @@ it.each(['measurements', 'notes only', 'notes on retry'])('restores the quoted s
   const compact = () => compactReadings(agent, agent.session.snapshotEvents().find(event => event.type === 'assistant/message')!.seq)
   if (mode === 'notes on retry') {
     model.beforeResponse = (request) => { if (request === 3) throw new Error('Fixture context overflow') }
-    ctx.on('agent/request-error', async () => { compact(); return { kind: 'retry' } })
+    ctx.on('agent/request-finish', async ({ reason }) => {
+      if (reason.kind !== 'error' && reason.kind !== 'aborted') return undefined
+      compact()
+      return { kind: 'retry' }
+    })
   } else {
     ctx.on('agent/pre-step', ({ step }, next) => {
       if (step === 3) compact()
@@ -3737,9 +3746,11 @@ it('does not recall errors, inherited results or an earlier project after rebind
   const events = agent.session.snapshotEvents()
   const weights = () => checkpointRowsOf(ctx, agent.session)['securityMeasurementRecall']?.val
   expect(weights()).toMatchObject({ entries: [{ observed: { raw: '725', unit: 'kg' } }] })
-  const { agent: child } = await ctx.agents.create({ sessionId: SessionId('measure-seed'), seed: events,
-    inheritedEventCount: SessionLogOffset(events.length),
-    meta: { cwd: agent.session.header.cwd!, isSeeded: true }, agentOptions: { provider: 'fixture', model: 'fixture' } })
+  const childData = await ctx.sessionData.create(SessionId('measure-seed'),
+    { cwd: agent.session.header.cwd!, isSeeded: true },
+    { seed: events, inheritedEventCount: SessionLogOffset(events.length) })
+  const { agent: child } = await ctx.agents.createFromData(childData,
+    { agentOptions: { provider: 'fixture', model: 'fixture' } })
   expect(checkpointRowsOf(ctx, child.session)['securityMeasurementRecall']?.val).toMatchObject({ entries: [] })
   const declaration = events.find(event => event.type === 'user/message' && event.data.source.kind === 'security-task-context')
   if (declaration?.type !== 'user/message' || declaration.data.source.kind !== 'security-task-context') throw new Error('Missing task')
@@ -3762,7 +3773,11 @@ it.each([0, 2])('allows exact comparisons only and respects measurement retentio
   await agent.whenIdle()
   const start = agent.session.snapshotEvents().find(event => event.type === 'assistant/message')!.seq
   model.beforeResponse = (request) => { if (request === 4) throw new Error('Fixture context overflow') }
-  ctx.on('agent/request-error', async () => { compactReadings(agent, start); return { kind: 'retry' } })
+  ctx.on('agent/request-finish', async ({ reason }) => {
+    if (reason.kind !== 'error' && reason.kind !== 'aborted') return undefined
+    compactReadings(agent, start)
+    return { kind: 'retry' }
+  })
   model.nativeCalls[4] = page
   model.nativeCalls.push(page)
   agent.followup(webPrompt('Continue with the other entries.'))
@@ -4193,7 +4208,7 @@ it('keeps a delegated structured report available during budget wrap-up', async 
   ctx.jobs.attachController('budget-child')
   ctx.effect(() => ctx.subagents.registerProvider({
     name: 'spawn', inheritsParentContext: false,
-    capabilities: { agentOptions: true, agentPreset: true, outputSchema: true, depthLimit: true },
+    capabilities: { agentOptions: true, agentPreset: true, depthLimit: true },
     continuable: true,
   }))
   const root = roots[roots.length - 1]!
@@ -4213,7 +4228,8 @@ it('keeps a delegated structured report available during budget wrap-up', async 
   expect((await ctx.jobs.wait(JobId(jobId), 10000, agent.id)).status).toBe('completed')
   expect(model.requests).toHaveLength(2)
   expect(model.requests[1]!.tools).toEqual(model.requests[0]!.tools)
-  expect(model.requests[1]!.tools?.some(tool => tool.name === 'structured_output')).toBe(true)
+  expect(model.requests[1]!.tools?.some(tool => tool.name === 'structured_output')).toBe(false)
+  expect(JSON.stringify(model.requests[1]!.messages)).toContain('final assistant response')
   expect(JSON.stringify(model.requests[1]!.messages)).toContain('security-analysis-budget')
   expect(controller.view(agent.id).records.filter(item => item.kind === 'delegation').map(item => item.value.report)).toContainEqual(model.childReport)
 })
@@ -5001,7 +5017,7 @@ async function delegationFixture(
 it('logs check instructions and explicit evidence references in a delegated child', async () => {
   const { ctx, agent, controller, args, send, model } = await delegationFixture()
   ctx.effect(() => ctx.subagents.registerProvider({ name: 'spawn', inheritsParentContext: false,
-    capabilities: { agentOptions: true, agentPreset: true, outputSchema: true, depthLimit: true },
+    capabilities: { agentOptions: true, agentPreset: true, depthLimit: true },
     continuable: true }))
   await send({ kind: 'check', check: { assetId: args.assetId, title: 'Inspect assigned parser', phase: 'assessment',
     criterion: 'Return the checked input condition', dependencies: [], evidenceIds: [] } })
@@ -5028,7 +5044,7 @@ it('reserves worker capacity before asynchronous admission and replays one logge
   args.reason = '  ' + args.reason + '  '
   const provider = vi.spyOn(ctx.subagents, 'startActivation')
   ctx.effect(() => ctx.subagents.registerProvider({ name: 'spawn', inheritsParentContext: false,
-    capabilities: { agentOptions: true, agentPreset: true, outputSchema: true, depthLimit: true }, continuable: true }))
+    capabilities: { agentOptions: true, agentPreset: true, depthLimit: true }, continuable: true }))
   const entered = Promise.withResolvers<undefined>()
   const continueAdmission = Promise.withResolvers<undefined>()
   const original = controller.admitDelegation.bind(controller)
@@ -5083,7 +5099,7 @@ it('persists worker creation failure and admits a fresh retry after its reservat
   expect((await ctx.jobs.wait(JobId(receipt.jobId), 10000, agent.id)).status).toBe('failed')
   expect(controller.delegationForCall(agent.id, 'missing-provider')).toMatchObject({ status: 'failed' })
   ctx.effect(() => ctx.subagents.registerProvider({ name: 'spawn', inheritsParentContext: false,
-    capabilities: { agentOptions: true, agentPreset: true, outputSchema: true, depthLimit: true },
+    capabilities: { agentOptions: true, agentPreset: true, depthLimit: true },
     continuable: true }))
   const retry = await execute(ctx, agent, 'security_delegate', { ...args, retryOf: controller.delegationForCall(agent.id, 'missing-provider')!.id }, 'available-provider')
   expect(retry.isError, JSON.stringify(retry)).toBe(false)
@@ -5093,7 +5109,7 @@ it('persists worker creation failure and admits a fresh retry after its reservat
 it('cancels a delegated job when the user interrupts the admitting agent turn', async () => {
   const { ctx, agent, model, controller, args } = await delegationFixture()
   ctx.effect(() => ctx.subagents.registerProvider({ name: 'spawn', inheritsParentContext: false,
-    capabilities: { agentOptions: true, agentPreset: true, outputSchema: true, depthLimit: true },
+    capabilities: { agentOptions: true, agentPreset: true, depthLimit: true },
     continuable: true }))
   vi.spyOn(ctx.subagents, 'startActivation').mockImplementation(request => new Promise((_resolve, reject) => {
     if (request.signal.aborted) reject(new Error('Cancelled'))
@@ -5118,7 +5134,7 @@ it('cancels a delegated job when the user interrupts the admitting agent turn', 
 it('records a worker deadline separately from its cancelled execution status', async () => {
   const { ctx, agent, controller, args } = await delegationFixture({ delegationTimeoutMs: 25 })
   ctx.effect(() => ctx.subagents.registerProvider({ name: 'spawn', inheritsParentContext: false,
-    capabilities: { agentOptions: true, agentPreset: true, outputSchema: true, depthLimit: true },
+    capabilities: { agentOptions: true, agentPreset: true, depthLimit: true },
     continuable: true }))
   vi.spyOn(ctx.subagents, 'startActivation').mockImplementation(request => new Promise((_resolve, reject) => {
     if (request.signal.aborted) reject(new Error('Worker deadline'))
@@ -5134,7 +5150,7 @@ it.each(['completed', 'cancelled', 'cleanup-failed'] as const)('settles %s only 
   const disposing = Promise.withResolvers<undefined>()
   const released = Promise.withResolvers<undefined>()
   ctx.effect(() => ctx.subagents.registerProvider({ name: 'spawn', inheritsParentContext: false,
-    capabilities: { agentOptions: true, agentPreset: true, outputSchema: true, depthLimit: true },
+    capabilities: { agentOptions: true, agentPreset: true, depthLimit: true },
     continuable: true }))
   const startActivation = ctx.subagents.startActivation.bind(ctx.subagents)
   const activationSpy = vi.spyOn(ctx.subagents, 'startActivation').mockImplementation(async (spec) => {
@@ -5164,18 +5180,20 @@ it.each(['completed', 'cancelled', 'cleanup-failed'] as const)('settles %s only 
   expect(controller.delegationForCall(agent.id, 'cleanup-assignment')?.report !== undefined).toBe(outcome === 'completed')
 })
 
-it.each(['oversized', 'foreign-evidence'] as const)('rejects %s child reports and releases their worker slot', async (failure) => {
+it.each(['malformed', 'oversized', 'foreign-evidence'] as const)('rejects %s child reports and releases their worker slot', async (failure) => {
   const { ctx, agent, controller, model, args } = await delegationFixture({ maxConcurrentDelegations: 1, maxOutputBytes: 4096 })
   ctx.effect(() => ctx.subagents.registerProvider({ name: 'spawn', inheritsParentContext: false,
-    capabilities: { agentOptions: true, agentPreset: true, outputSchema: true, depthLimit: true },
+    capabilities: { agentOptions: true, agentPreset: true, depthLimit: true },
     continuable: true }))
   const ordinary = model.childReport
-  model.childReport = failure === 'oversized' ? { ...ordinary, summary: '中文😀'.repeat(1024) } : { ...ordinary, evidenceIds: ['foreign'] }
+  if (failure === 'malformed') model.childReportText = '{"summary":'
+  else model.childReport = failure === 'oversized' ? { ...ordinary, summary: '中文😀'.repeat(1024) } : { ...ordinary, evidenceIds: ['foreign'] }
   const result = await execute(ctx, agent, 'security_delegate', args, 'invalid-report')
   const receipt = result.value as { jobId: string }
   expect((await ctx.jobs.wait(JobId(receipt.jobId), 10000, agent.id)).status).toBe('failed')
   expect(controller.delegationForCall(agent.id, 'invalid-report')).toMatchObject({ status: 'failed' })
   expect(controller.delegationForCall(agent.id, 'invalid-report')?.report).toBeUndefined()
+  model.childReportText = undefined
   model.childReport = ordinary
   const retried = await execute(ctx, agent, 'security_delegate', { ...args, retryOf: controller.delegationForCall(agent.id, 'invalid-report')!.id }, 'retry-report')
   expect(retried.isError, JSON.stringify(retried)).toBe(false)

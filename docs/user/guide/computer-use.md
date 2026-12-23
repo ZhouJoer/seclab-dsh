@@ -4,11 +4,11 @@ English | [中文](computer-use.zh.md)
 
 Computer use lets the agent follow your instructions to complete tasks in desktop apps on macOS and Windows. Based on what is visible in the app window, the model decides where to click, what to type, or when to scroll; DeepSeek Harness (DSH) runs each action on your computer and returns the results so the model can choose the next step.
 
-DSH includes built-in support for computer use, disabled by default. To expose computer use to external apps such as Claude Code, Cursor, or VS Code instead, see [Computer use MCP](./computer-use-mcp.md).
+To expose computer use to external apps such as Claude Code, Cursor, or VS Code, see [Computer use MCP](./computer-use-mcp.md).
 
 ## Table of Contents
 
-- [Enable computer use](#enable-computer-use)
+- [Turn computer use on or off](#enable-computer-use)
 - [Give the agent a task](#give-the-agent-a-task)
 - [Usage tips and preferences](#usage-tips-and-preferences)
 - [Building from source: permissions and security](#building-from-source-permissions-and-security)
@@ -16,9 +16,9 @@ DSH includes built-in support for computer use, disabled by default. To expose c
 - [Further Exploration](#further-exploration)
 
 <a id="enable-computer-use"></a>
-## Enable computer use
+## Turn computer use on or off
 
-Open **Plugins** in the sidebar. Under **Built-in plugin settings**, turn on **Computer use**.
+Computer use is on by default. To turn it on or off, open **Plugins** in the sidebar and use the **Computer use** switch under **Built-in plugin settings**.
 
 ![The Computer use switch under Built-in plugin settings](computer-use-enable.png)
 
@@ -52,7 +52,7 @@ On the **Computer use** plugin page, **Preferences** lets you adjust three switc
 
 - **Show live previews** (on by default in Desktop) — shows live window previews of controlled apps inside DSH.
 - **Show operation animations** (on by default) — draws a border and virtual pointer on operated windows. Turn it off if a task needs precise timing, rapid input, or lower overhead.
-- **Allow requests to use the system mouse and keyboard** (off by default) — the agent simulates keystrokes and clicks in the background whenever possible. Some apps need to be in the foreground or require direct control of your mouse and keyboard. Turn this switch on so the agent can ask for your permission once per session when an app genuinely requires it.
+- **Allow requests to use the system mouse and keyboard** (on by default). The agent tries to click and type in the background. If an app requires direct control of your mouse or keyboard, the agent asks for your approval for the current session. Turn this off to block these requests.
 
 <a id="building-from-source-permissions-and-security"></a>
 ## Building from source: permissions and security

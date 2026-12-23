@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "upstreamCommit": "841f76d3c51966375ebed9b25512ebce4ac02079",
-  "reviewedForkCommit": "e04da90028f45f803f44a8a407bb18cf51431a1e",
+  "upstreamCommit": "e018ed8b99eca2bef24dcd5299146e4e9ab002c4",
+  "reviewedForkCommit": "f8a43a1e5eee9ae3375aa7143d5aae207c00f273",
   "requiredSessionEvents": [
     "helper/start",
     "helper/end",
@@ -32,6 +32,7 @@
     {
       "id": "windows-acl",
       "paths": [
+        "packages/sandbox/sandbox-local/src/index.ts",
         "packages/sandbox/sandbox-windows-acl/src/acl.ts",
         "packages/sandbox/sandbox-windows-acl/src/grant.ts",
         "packages/sandbox/sandbox-windows-acl/src/index.ts",
@@ -41,10 +42,11 @@
         "packages/sandbox/sandbox-windows-acl/src/index.ts"
       ],
       "checks": [
+        "packages/sandbox/sandbox-local/tests/acl-grants.spec.ts",
         "packages/sandbox/sandbox-windows-acl/tests"
       ],
       "retireWhen": "Upstream ACL grants and failure cleanup pass the Windows ownership tests.",
-      "behavior": "ACL grants preserve resource ownership and clean up partial grants on failure."
+      "behavior": "ACL preparation preserves resource ownership, cleans up partial grants and reports actionable path or permission failures."
     },
     {
       "id": "subagent-metrics",
@@ -61,11 +63,37 @@
       "behavior": "Child results carry actual model, reasoning effort and cumulative token usage."
     },
     {
+      "id": "subagent-one-shot-history",
+      "paths": [
+        "packages/api/session-controller/src/client/sessions/session.ts",
+        "packages/api/session-controller/src/history.ts",
+        "packages/session/session-format-v3-to-v4/src/validation.ts",
+        "packages/subagent/subagent/src/catalog.ts",
+        "packages/subagent/subagent/src/control-types.ts",
+        "packages/subagent/subagent/src/manager.ts",
+        "packages/subagent/subagent/src/projection-types.ts"
+      ],
+      "consumers": [
+        "packages/experimental/security-profile/src/review/runtime.mjs",
+        "packages/subagent/helper/src/index.ts"
+      ],
+      "checks": [
+        "packages/api/session-controller/tests/manager.client.spec.ts",
+        "packages/api/session-controller/tests/transport.host.spec.ts",
+        "packages/session/session-format-v3-to-v4/tests/codec.spec.ts",
+        "packages/subagent/helper/tests/helper.spec.ts",
+        "packages/subagent/subagent/tests/catalog.spec.ts"
+      ],
+      "retireWhen": "Upstream records named one-shot children and reopens their history without guessing a stale catalog mode.",
+      "behavior": "Locally admitted one-shot children retain named catalog identity, and verified history addresses retry with their durable mode."
+    },
+    {
       "id": "optional-security-build",
       "paths": [
         "apps/cli/package.json",
         "packages/boot/app-boot/src/profile.ts",
-        "packages/client/tsdown.client.ts"
+        "packages/client/tsdown.client.ts",
+        "packages/util/official-bundles/src/bundles.ts"
       ],
       "consumers": [
         "packages/experimental/security-profile",
@@ -119,16 +147,51 @@
     {
       "id": "job-policy",
       "paths": [
+        "packages/jobs/jobs-local/src/index.ts",
+        "packages/jobs/jobs/src/types.ts",
         "packages/jobs/tool-jobs/src/index.ts"
       ],
       "consumers": [
+        "packages/experimental/security-analysis/src/index.ts",
         "packages/experimental/security-profile/presets/security/agent.cordis.yml"
       ],
       "checks": [
+        "packages/jobs/jobs-local/tests/jobs.spec.ts",
         "packages/jobs/tool-jobs/tests/tool-jobs.spec.ts"
       ],
-      "retireWhen": "Upstream supports explicit activity waits and unbounded wake configuration; preserve security preset policy.",
-      "behavior": "Activity waits return progress while completion notification ownership remains intact."
+      "retireWhen": "Upstream supports explicit activity waits, admission-turn cancellation and unbounded wake configuration; preserve security preset policy.",
+      "behavior": "Activity waits return progress, while user cancellation stops admitted jobs and suppresses only their automatic wakeup."
+    },
+    {
+      "id": "compaction-evidence-handoff",
+      "paths": [
+        "packages/compaction/compaction-basic/src/summarizer.ts"
+      ],
+      "consumers": [
+        "packages/experimental/security-analysis/src/analysis-budget.ts"
+      ],
+      "checks": [
+        "packages/compaction/compaction-basic/tests/compaction-basic.spec.ts"
+      ],
+      "retireWhen": "Upstream summaries preserve evidence sources, counterevidence, unresolved clues and provisional interpretation scope.",
+      "behavior": "Compaction handoffs separate verified evidence from hypotheses and retain recent quoted messages under a cautious checkpoint preamble."
+    },
+    {
+      "id": "compaction-cache-headroom",
+      "paths": [
+        "packages/compaction/compaction-basic/src/config.ts",
+        "packages/compaction/compaction-basic/src/index.ts",
+        "packages/compaction/compaction-basic/src/types.ts"
+      ],
+      "consumers": [
+        "packages/experimental/security-profile/presets/security/agent.cordis.yml",
+        "packages/experimental/security-profile/presets/security-mining/agent.cordis.yml"
+      ],
+      "checks": [
+        "packages/compaction/compaction-basic/tests/compaction-basic.spec.ts"
+      ],
+      "retireWhen": "Upstream can defer automatic prefix replacement for cache-dominated requests while reserving routed output capacity.",
+      "behavior": "Security profiles use a smaller cache-aware headroom without weakening the effective output reservation."
     },
     {
       "id": "storage-consumer-drain",
@@ -287,6 +350,7 @@
       "paths": [
         "packages/client/ui-sidebar-terminal/src/client/LazyTerminalBody.tsx",
         "packages/client/ui-sidebar-terminal/src/client/Viewport.tsx",
+        "packages/client/ui-sidebar-terminal/src/client/face.ts",
         "packages/client/ui-sidebar-terminal/src/client/index.ts",
         "packages/client/ui-sidebar-terminal/src/client/terminal.tsx"
       ],
@@ -353,6 +417,44 @@
       "retireWhen": "Upstream provides the documented behavior and all listed consumers pass their checks after switching to it."
     },
     {
+      "id": "tool-validation-diagnostics",
+      "paths": [
+        "packages/core/tools/src/json-schema.ts"
+      ],
+      "consumers": [
+        "packages/experimental/security-analysis/src/index.ts"
+      ],
+      "checks": [
+        "packages/core/tools/tests/json-schema.spec.ts",
+        "packages/core/tools/tests/tools.spec.ts"
+      ],
+      "retireWhen": "Upstream tool validation reports bounded field-level corrections without echoing argument values.",
+      "behavior": "Invalid tool arguments identify missing field expectations, allowed fields and bounded enum choices."
+    },
+    {
+      "id": "tool-argument-integrity",
+      "paths": [
+        "packages/llm/llm-pi-ai/src/adapter.ts",
+        "packages/llm/llm-retry/src/index.ts",
+        "packages/llm/llm/src/adapter-failure.ts",
+        "packages/llm/llm/src/error.ts",
+        "packages/llm/llm/src/index.ts",
+        "packages/llm/llm/src/tool-argument-keys.ts",
+        "packages/llm/llm/src/types.ts"
+      ],
+      "consumers": [
+        "packages/experimental/security-analysis/src/index.ts",
+        "packages/experimental/security-profile/src/review"
+      ],
+      "checks": [
+        "packages/llm/llm-pi-ai/tests/completed-tool-arguments.spec.ts",
+        "packages/llm/llm-retry/tests/retry.spec.ts",
+        "packages/llm/llm/tests/tool-argument-keys.spec.ts"
+      ],
+      "retireWhen": "Upstream rejects duplicate tool fields and invalid homogeneous arrays before execution and permits one logged correction retry.",
+      "behavior": "Raw streamed arguments reject ambiguous duplicate fields and invalid array items before any tool runs, with one logged correction retry."
+    },
+    {
       "id": "cordis-client-runner-integration",
       "paths": [
         "packages/extensions/cordis-client-runner/src/client/api-catalog.ts",
@@ -386,6 +488,7 @@
     {
       "id": "tool-fs-integration",
       "paths": [
+        "packages/fs/tool-fs/src/index.ts",
         "packages/fs/tool-fs/src/read-render.ts",
         "packages/fs/tool-fs/src/read.ts"
       ],
@@ -395,7 +498,7 @@
       "checks": [
         "packages/fs/tool-fs/tests"
       ],
-      "behavior": "Line truncation metadata for verifiable source citations.",
+      "behavior": "Bounded default read pages and line truncation metadata support verifiable source citations.",
       "retireWhen": "Upstream provides the documented behavior and all listed consumers pass their checks after switching to it."
     },
     {
@@ -431,6 +534,7 @@
       "id": "tool-pwsh-integration",
       "paths": [
         "packages/shell/tool-pwsh/src/background.ts",
+        "packages/shell/tool-pwsh/src/index.ts",
         "packages/shell/tool-pwsh/src/render.ts"
       ],
       "consumers": [
@@ -439,7 +543,7 @@
       "checks": [
         "packages/shell/tool-pwsh/tests"
       ],
-      "behavior": "Windows process diagnostics in background PowerShell results.",
+      "behavior": "PowerShell guidance distinguishes network failures from sandboxed installer writes and preserves Windows process diagnostics.",
       "retireWhen": "Upstream provides the documented behavior and all listed consumers pass their checks after switching to it."
     },
     {

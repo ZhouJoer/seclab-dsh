@@ -4,7 +4,7 @@ import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { isAbsoluteWorkspacePath, resolveWorkspacePath } from '@deepseek-ai/dsh-util-workspace-path'
 import { hasSpillNotice } from '@deepseek-ai/dsh-spill-policy/notice'
 import type { ToolCallBlock } from './tool-call-model.ts'
-import { parsedToolCall, singleResultText } from './raw-tool-call.ts'
+import { type ParsedToolCall, parsedToolCall, singleResultText } from './raw-tool-call.ts'
 import { recordedAbsolutePath } from './recorded-path.ts'
 
 /**
@@ -128,14 +128,8 @@ function resolveTerminalCwd(workdir: string | undefined, sessionCwd: string | un
 }
 
 /**
- * Collapse `.` and `..` segments so the prompt label names the directory the
- * command actually ran in. The bash executor resolves the workdir before
- * running, so a joined `/w/app/..` must display as `w`, not as `..`. Separators
- * are preserved as authored (a Windows path keeps its backslashes) because this
- * value is only ever displayed; a `..` that would climb past the root is
- * dropped, which is what a filesystem does with it. A UNC path's `server` and
- * `share` are part of its root, not poppable segments: Windows cannot climb
- * above a share, so `\\\\server\\share` with a `..` stays there.
+ * Normalize dot segments for the prompt label while preserving the path's separators. A UNC server and
+ * share form the root and cannot be removed by parent traversal.
  * @param path - a joined or absolute path, possibly carrying `.`/`..` segments.
  * @returns the same path with those segments resolved.
  */
@@ -197,7 +191,7 @@ interface ShellCall {
   background: boolean
 }
 
-function shellCall(name: string, args: Record<string, unknown>): ShellCall | null {
+function shellCall(block: ToolCallBlock, { name, args }: ParsedToolCall): ShellCall | null {
   if (name !== 'bash' && name !== 'pwsh') return null
   const { command, description, timeoutMs, workdir, run_in_background: background } = args
   if (typeof command !== 'string' || command.trim() === '') return null
@@ -207,13 +201,13 @@ function shellCall(name: string, args: Record<string, unknown>): ShellCall | nul
   // Escalation fields stay unchecked: their validity depends on the Session's
   // sandbox mode, which only the Host knows, and a rejected call settles as an
   // error result on the generic body.
+  if (description !== undefined && (typeof description !== 'string' || description.trim() === '')) return null
+  // Only the one-shot Bash and PowerShell tools record cwd. Until a result identifies
+  // one, a command alone can also be a persistent shell call with no single exit status.
   if (description === undefined) {
-    // Standard dsh-tool-bash and dsh-tool-pwsh schemas require `description`;
-    // persistent shell providers omit it. Their parameter roots stay open, so
-    // unrelated fields do not change their running-card behavior.
-    return { kind: 'shell', command, description: undefined, workdir: undefined, persistent: true, background: false }
+    const oneShot = 'kind' in block && recordedAbsolutePath(block.meta, 'cwd') !== undefined
+    if (!oneShot) return { kind: 'shell', command, description, workdir: undefined, persistent: true, background: false }
   }
-  if (typeof description !== 'string' || description.trim() === '') return null
   return {
     kind: 'shell',
     command,
@@ -231,7 +225,7 @@ function shellCall(name: string, args: Record<string, unknown>): ShellCall | nul
  */
 export function isBackgroundShellCall(block: ToolCallBlock): boolean {
   const parsed = parsedToolCall(block)
-  return parsed !== null && shellCall(parsed.name, parsed.args)?.background === true
+  return parsed !== null && shellCall(block, parsed)?.background === true
 }
 
 /**
@@ -245,22 +239,30 @@ export function isSettledPersistentShellCall(block: ToolCallBlock): boolean {
   if (!('kind' in block) || block.parentCallId !== undefined) return false
   const parsed = parsedToolCall(block)
   if (parsed === null) return false
-  return shellCall(parsed.name, parsed.args)?.persistent === true
+  return shellCall(block, parsed)?.persistent === true
 }
 
 /**
- * Identify a settled foreground shell preview whose spill footer can hide the exit marker.
+ * The marker that ends a `bash` or `pwsh` result when a foreground command outlives its timeout and
+ * continues as a background job. The literal is owned by those tools' Host renderers.
+ */
+const PROMOTED_MARKER = /(?:^|\n)\[still running after [^;\n]+ms; moved to background job [^\]\n]+\]$/
+
+/**
+ * Identify a settled foreground shell result whose text cannot establish an exit status: a preview
+ * whose spill footer can hide the exit marker, or the output so far of a command that continues as
+ * a background job after its timeout.
  * @param block - running or settled Tool block.
  * @returns whether the shell output must remain generic without an inferred exit status.
  */
-export function isSpilledShellCall(block: ToolCallBlock): boolean {
+export function isStatuslessShellCall(block: ToolCallBlock): boolean {
   if (!('kind' in block)) return false
   const parsed = parsedToolCall(block)
   if (parsed === null) return false
-  const call = shellCall(parsed.name, parsed.args)
+  const call = shellCall(block, parsed)
   if (call === null || call.background) return false
   const output = singleResultText(block)
-  return output !== undefined && hasSpillNotice(output)
+  return output !== undefined && (hasSpillNotice(output) || PROMOTED_MARKER.test(output))
 }
 
 interface TerminalSendCall {
@@ -302,9 +304,10 @@ function parseExitStatus(text: string): { output: string; exitCode?: number | nu
  * Derive terminal props for supported shell and terminal-send calls, including
  * nested PTC dispatch calls. Standard shell results parse their final status
  * marker. Successful background shell launches retain only their command after
- * settlement; persistent shell results, spill previews, background terminal sends,
- * errors, and malformed input use the generic path. {@link isSettledPersistentShellCall} lets that generic
- * persistent result remain expandable without inventing one process status.
+ * settlement; persistent shell results, spill previews, commands moved to a background job after
+ * their timeout, background terminal sends, errors, and malformed input use the generic path.
+ * {@link isSettledPersistentShellCall} lets that generic persistent result remain expandable
+ * without inventing one process status.
  * @param block - running or settled Tool block.
  * @param sessionCwd - original workspace root used only for old results without recorded cwd.
  * @returns locale-neutral terminal-card data, or null for the generic path.
@@ -315,7 +318,7 @@ export function terminalCardModel(
 ): TerminalCardModel | null {
   const parsed = parsedToolCall(block)
   if (parsed === null) return null
-  const call = shellCall(parsed.name, parsed.args) ?? terminalSendCall(parsed.name, parsed.args)
+  const call = shellCall(block, parsed) ?? terminalSendCall(parsed.name, parsed.args)
   if (call === null || (call.kind === 'terminal-send' && call.background)) return null
 
   const copy: TerminalCardModel['copy'] = call.kind === 'shell'
@@ -340,7 +343,7 @@ export function terminalCardModel(
       },
     }
   }
-  if (block.isError || (call.kind === 'shell' && call.persistent) || isSpilledShellCall(block)) return null
+  if (block.isError || (call.kind === 'shell' && call.persistent) || isStatuslessShellCall(block)) return null
   if (call.kind === 'shell' && call.background) {
     return { copy, card: { cwd, running: false, background: call.background } }
   }

@@ -96,7 +96,7 @@ export const de = {
 /** Russian dictionary, checked against the English keys. */
 export const ru = {
   'panels.unpinTooltip': 'Открепить от левой боковой панели',
-  'panels.unpin': 'Открепить {name} от боковой панели',
+  'panels.unpin': 'Открепить от боковой панели: {name}',
   'session.new.options': 'Выбрать тип беседы',
   'session.new': 'Новая сессия',
   'session.new.label': 'Новая сессия',

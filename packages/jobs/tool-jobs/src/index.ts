@@ -1,12 +1,7 @@
 /**
- * Model-facing `job_output`, `job_list`, and `job_kill` tools over
- * `ctx.jobs`. Loading the plugin attaches the controller required by
- * producers. It also delivers completions the model has not already
- * collected to the owning agent: injected into a busy owner's next step, or
- * opening a turn on an idle one under the default `wakeup` delivery, unbounded
- * unless `maxConsecutiveWakes` caps it per owner. A notice carries the job's
- * output and result when it fits `inlineOutputBytes`, and `job_output`
- * withdraws a notice still pending.
+ * Registers job controls and delivers uncollected completions to the owning agent. Reading output
+ * withdraws a pending notice. Only wake idle owners within their configured wake limit.
+ * @see [Completion notices](../README.md#completion-notices)
  * @module @deepseek-ai/dsh-tool-jobs
  */
 
@@ -365,17 +360,9 @@ export function apply(ctx: Context, config: Config): void {
     }
   }
 
-  // A busy owner is injected: the notice waits in its next-step inbox, which
-  // the turn cannot close over, so jobs settling together cost one step. An
-  // idle owner is woken instead, because an undelivered notice is a completion
-  // the model never learns about. Either way, disposal before delivery
-  // discards it with the owner, and a teardown settlement has no reader left.
-  // A settlement this plugin's own released wait is about to collect is
-  // skipped too, so the model receives it once, in that tool result.
-  //
-  // The registry routes each settlement to the scope this plugin was mounted
-  // under, so a mount under one preset never sees another preset's agents;
-  // this listener owns delivery, not the choice of whom to deliver to.
+  // A busy owner receives completion in the next step. An idle owner may need a wake. Discard notices
+  // during teardown and skip settlements already collected by this plugin's wait so the model sees
+  // each result once.
   /**
    * Deliver one settlement that no caller already collected.
    * @param event - the settlement to announce.
@@ -506,6 +493,8 @@ export function apply(ctx: Context, config: Config): void {
         }
         if (args.wait === true && body === undefined) {
           const input = new AbortController()
+          // FIXME: A user source identifies authorship, not steering intent. Waiters need an explicit
+          // signal from the operation that delivered the input. Tracked in #5965.
           const checkInput = (): void => {
             if (agent === undefined || !agent.inbox.nextStep.some(message => message.source.kind === 'user')) return
             if (endReleasedRead === undefined) {
@@ -577,7 +566,7 @@ export function apply(ctx: Context, config: Config): void {
       }],
     },
     execute(_args, exec) {
-      const jobs = ctx.jobs.list(exec.agent?.id)
+      const jobs = ctx.jobs.list(exec.agent?.id).filter(job => !job.attached)
       return Promise.resolve(jobs.map(publicJob))
     },
     presentCall: () => presentJobCall('List background jobs', 'read'),

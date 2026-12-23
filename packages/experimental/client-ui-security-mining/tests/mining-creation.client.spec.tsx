@@ -6,7 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import type { GlobalStandardProps } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type { WorkspaceId, WorkspaceSnapshot } from '@deepseek-ai/dsh-api-workspace-controller/client'
+import type { EnvironmentId, WorkspaceId, WorkspaceSnapshot } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { MiningProject, MiningProjectId } from '@deepseek-ai/dsh-security-mining/types'
 import type {
@@ -20,6 +20,8 @@ type Props = ComponentProps<typeof MiningCreation>
 
 const workspaceId = brandString<WorkspaceId>('workspace')
 const otherWorkspaceId = brandString<WorkspaceId>('other-workspace')
+const environmentId = brandString<EnvironmentId>('workspace-environment')
+const otherEnvironmentId = brandString<EnvironmentId>('other-workspace-environment')
 const sessionId = brandString<SessionId>('mining-session')
 const projectId = brandString<MiningProjectId>('mining-project')
 const project: MiningProject = {
@@ -50,9 +52,9 @@ const created: CreateMiningSessionValue = {
 }
 const workspaceState: WorkspaceSnapshot = {
   items: [
-    { workspaceId, path: 'D:\\workspace', title: 'Workspace', sessionIds: [],
+    { workspaceId, defaultEnvironmentId: environmentId, path: 'D:\\workspace', title: 'Workspace', sessionIds: [],
       createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' },
-    { workspaceId: otherWorkspaceId, path: 'D:\\other', title: 'Other', sessionIds: [],
+    { workspaceId: otherWorkspaceId, defaultEnvironmentId: otherEnvironmentId, path: 'D:\\other', title: 'Other', sessionIds: [],
       createdAt: '2026-01-02T00:00:00.000Z', updatedAt: '2026-01-02T00:00:00.000Z' },
   ],
   archivedSessionIds: [],

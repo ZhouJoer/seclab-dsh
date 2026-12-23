@@ -22,8 +22,8 @@ export interface SnapshotCorpusGenerationSummary {
 }
 
 const RETAINED_BASELINE_VERSION = 3
-// Includes retired Office/security tools and the advisor's parent/child Sessions with retired notices.
-const MAX_RETAINED_ROLES = 18
+// Includes retired Office, security, workflow, and structured-output tools plus Advisor notices.
+const MAX_RETAINED_ROLES = 26
 const REQUIRED_V0_COVERAGE = new Set([
   'multi-hop',
   'packed-row',

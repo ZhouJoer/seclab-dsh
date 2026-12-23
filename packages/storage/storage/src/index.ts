@@ -24,7 +24,7 @@ export type { StorageBackend, KvFacet, KvUnit, KvUnitDescriptor } from './backen
  * @param name - Backend registry name.
  * @returns the corresponding lifecycle-only service key.
  */
-export function storageBackendServiceKey(name: string): string {
+export function storageBackendServiceKey<Name extends string>(name: Name): `storage.backend.${Name}` {
   return `storage.backend.${name}`
 }
 

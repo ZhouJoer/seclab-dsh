@@ -19,16 +19,16 @@ const BUILT_IN = ['harness:identity', 'deployment:persona-prefix', 'deployment:p
 const IDENTITY = 'You are an AI agent powered by DeepSeek Harness.'
 const SECTION_ORDER_NAMES = [
   'HARNESS_IDENTITY', 'DEPLOYMENT_PERSONA_PREFIX',
-  'PLAN_POLICY', 'TEAM_POLICY', 'PTC_ONLY', 'FILE_REFERENCE', 'TOOL_BASH',
+  'BEHAVIOR_PROGRESS_UPDATES', 'PLAN_POLICY', 'TEAM_POLICY', 'PTC_ONLY', 'FILE_REFERENCE', 'TOOL_BASH',
   'TOOL_PWSH', 'TOOL_READ', 'TOOL_WRITE', 'TOOL_EDIT', 'TOOL_APPLY_PATCH', 'TOOL_GLOB',
   'TOOL_GREP', 'TOOL_JOBS', 'TOOL_PTY', 'TOOL_PTY_PANEL', 'TOOL_WEB_SEARCH', 'TOOL_WEB_FETCH',
-  'TOOL_LSP', 'TOOL_SESSION_QUERY', 'TOOL_GOAL', 'TOOL_SCHEDULE', 'TOOL_WORKFLOW',
-  'TOOL_RALPH', 'TOOL_SUBAGENT', 'TOOL_REPORT', 'TOOLS_SDK',
-  'DELIVERABLE_FILE_REFERENCES', 'STRUCTURED_OUTPUT',
+  'TOOL_LSP', 'TOOL_SESSION_QUERY', 'TOOL_GOAL', 'TOOL_SCHEDULE',
+  'TOOL_SUBAGENT', 'TOOL_REPORT', 'TOOLS_SDK',
+  'DELIVERABLE_FILE_REFERENCES',
   'HARNESS_SOURCE', 'WEB_SURFACE', 'DEPLOYMENT_PERSONA_SUFFIX',
 ] as const satisfies readonly PromptSectionOrderName[]
 const CONTEXT_ORDER_NAMES = [
-  'WORKING_DIRECTORY',
+  'WORKING_DIRECTORY', 'OTHER_DIRECTORIES',
   'SANDBOX_POLICY', 'APPROVAL_POLICY', 'SUBAGENT_DELEGATION',
   'HARNESS_SOURCE', 'WEB_SURFACE', 'PLUGIN_CLIS',
 ] as const satisfies readonly PromptContextOrderName[]
@@ -273,7 +273,12 @@ describe('SystemPrompt', () => {
       })
 
       const assembly = await ctx.systemPrompt.assemble()
-      expect(assembly.sections.map(section => section.name)).toEqual(['deployment:persona-prefix', 'deployment:persona-suffix'])
+      // The identity keeps its section, which renders nothing while the switch is off.
+      expect(assembly.sections.map(section => [section.name, section.text])).toEqual([
+        ['harness:identity', ''],
+        ['deployment:persona-prefix', 'You are a helpful software engineer assistant.'],
+        ['deployment:persona-suffix', ''],
+      ])
       expect(renderPrompt(assembly)).toBe('You are a helpful software engineer assistant.')
     })
 
@@ -298,10 +303,8 @@ describe('SystemPrompt', () => {
       expect(providerCalls).toBe(0)
     })
 
-    it('includes the identity and runtime context when a direct construction omits both switches', async () => {
-      // ctx.plugin applies the schema defaults first; a direct construction passes only what it sets.
-      const { personaPrefix, personaSuffix } = SystemPrompt.Config({})
-      const service = new SystemPrompt(new Context(), { personaPrefix, personaSuffix })
+    it('includes the identity and runtime context for a direct construction with the schema defaults', async () => {
+      const service = new SystemPrompt(new Context(), SystemPrompt.Config({}))
       service.context({ name: 'fact', order: 1, text: 'runtime fact' })
       const assembly = await service.assemble()
       expect(renderPrompt(assembly)).toBe(IDENTITY)

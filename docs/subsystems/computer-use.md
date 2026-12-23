@@ -4,7 +4,7 @@ English | [中文](computer-use.zh.md)
 
 Computer use lets a model observe and operate the local desktop through a configured provider. The shared DSH capability is called **computer use**; **Cua Driver** names the upstream implementation.
 
-[Computer Use](../../packages/computer-use/cua/README.md) is available on macOS and Windows. Enable it in **Plugins → Built-in plugin settings**.
+[Computer Use](../../packages/computer-use/cua/README.md) is available on macOS and Windows and on by default. Turn it on or off with the **Computer use** switch under **Plugins → Built-in plugin settings**.
 
 Both native providers use the [shared CUA library](../../packages/computer-use/cua/README.md#use-this-package) to check configured and saved application grants. When a decision is needed, the library asks the user through User Questions.
 
@@ -20,7 +20,7 @@ Host plugins observe CUA operations through the [`cua/*` events](#cua-events). `
 | `CuaApplicationState` | Saved grants, refused applications, and whether persistence is available. Session-only grants remain internal to the provider. System observations and application icons are queried separately so the page can display each result as it arrives. |
 | `CuaSessionApp`, `CuaSessionAppStatus` | One live application operated by a Session or its subagents through window or `launchApp` operations (`appId`, `appName`, `lastUsedAt`, `status`). `status` is `running` while an operating Session whose handle has not closed acted on it within 60 seconds and is currently running, `done` while an active handle exists otherwise, and `inactive` once no active handle remains. |
 
-The [shared object API](../../packages/computer-use/cua/README.md) uses `connectCua` to select an application, then `app.getWindows()` and `app.getWindow(windowId)` to select a window for screenshots and pointer input. Accessibility operations use element IDs from the latest tree for that application handle. Providers declare keyboard scopes and application-level accessibility in `getCapabilities()`.
+The [shared object API](../../packages/computer-use/cua/README.md) uses `connectCua` to select an application, then `app.getWindows()` and `app.getWindow(windowId)` to select a window for screenshots and pointer input. Accessibility operations use element IDs from the latest tree for that application handle. Providers declare keyboard scopes and application-level accessibility in `getCapabilities()`. `CuaCoordinateOptions.normalized` selects window thousandths for positions. `CuaMouseMoveOptions.moveBy` selects motion with signed 32-bit integer components. `useSystemInput` selects the delivery route independently.
 
 ## Serve Computer Use to another harness
 
@@ -56,6 +56,23 @@ Tools use the normal execution pipeline and Session log. Image-capable model rou
 ## Cordis API
 
 Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnpm run verify-cordis-catalog` in doc-sync; regenerate with `pnpm run gen-cordis-catalog`) — the language sides differ only in locale-specific paired document paths. Signature blocks use a `ts cordis-catalog` fence and keep the original source JSDoc; dispatch modes are defined in the [primer](../cordis-primer.md#dispatch-modes), and the framework-inherited `ctx` API lives in [cordis-api/inherited.md](../cordis-api/inherited.md).
+
+<a id="ctxappcastoverlays--appcastoverlays"></a>
+
+### `ctx.appCastOverlays` — `AppCastOverlays`
+
+Hosts independent overlay sources in registration order.
+
+```ts cordis-catalog
+/**
+ * Subscribe a source to current and future preview targets. Each key has one owner.
+ * @param source Provider of display data for a keyed Client overlay.
+ * @returns Disposer withdrawing only this source and its subscriptions.
+ */
+register(source: AppCastOverlaySource): () => void
+```
+
+Source: [`packages/computer-use/app-cast/src/index.ts`](../../packages/computer-use/app-cast/src/index.ts)
 
 <a id="ctxcomputeruse--computeruseregistry"></a>
 
@@ -278,13 +295,15 @@ Source: [`packages/computer-use/cua/src/types.ts`](../../packages/computer-use/c
 
 #### `cua/operation-submit` — emit
 
-An Agent's CUA operation is submitted to the native client, inside or outside a turn; the native helper then validates it and resolves its target. Emitted once for each native request, after application consent admits an operation that names an application handle.
+An Agent's CUA operation is submitted to the native client, inside or outside a turn; the native helper then validates it and resolves its target. Emitted once for each Agent-submitted native operation, after application consent admits an operation that names an application handle. Internal preparation requests, including the implicit `activate` that restores target focus after system-input approval, do not emit this event; if implicit activation fails, observers see neither the activation attempt nor the subsequent input.
 
 ```ts cordis-catalog
 /**
  * An Agent's CUA operation is submitted to the native client, inside or outside a turn; the native helper then
- * validates it and resolves its target. Emitted once for each native request, after application consent admits
- * an operation that names an application handle.
+ * validates it and resolves its target. Emitted once for each Agent-submitted native operation, after application
+ * consent admits an operation that names an application handle. Internal preparation requests, including the
+ * implicit `activate` that restores target focus after system-input approval, do not emit this event; if implicit
+ * activation fails, observers see neither the activation attempt nor the subsequent input.
  * @param event - Session, operation, target, input route and request completion.
  * @mode emit
  */

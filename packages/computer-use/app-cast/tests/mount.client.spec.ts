@@ -52,12 +52,15 @@ async function fixture(failRegistration = false) {
   remote.remote.appCast.retry.mockResolvedValue(ok(undefined))
   const openItem = vi.fn()
   ctx.provide('pluginNavigation', { openItem, openList: vi.fn() })
-  ctx.provide('remote.appCast', remote.remote.appCast)
+  ctx.provide('remote:appCast', remote.remote.appCast)
   const generation = createSnapshotStore<ConnectionGeneration | undefined>(generationOf(1))
   ctx.provide('connection', { generation } as Partial<ConnectionHandle> as ConnectionHandle)
   const mounted = createSnapshotStore<SessionId | undefined>(first)
   ctx.provide('sidebarRight', { mounted } as Partial<Context['sidebarRight']> as Context['sidebarRight'])
-  const rx = { onEvent: vi.fn(() => () => {}), mount: vi.fn(() => () => {}), close: vi.fn(async () => {}) }
+  const rx = {
+    closed: Promise.resolve('closed' as const), close: vi.fn(async () => {}),
+    onEvent: vi.fn(() => () => {}), mount: vi.fn(() => () => {}),
+  }
   const connect = vi.fn(() => rx as Partial<FrameRx> as FrameRx)
   ctx.provide('frameForwarding', { connect, discardReason: vi.fn() })
   ctx.provide('locale', new LocaleRuntime(ctx))

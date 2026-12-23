@@ -42,7 +42,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { archiveRequestSchema, installWorkspaceArchive } from './workspace-archive.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { SessionLogOffset, type SessionId } from '@deepseek-ai/dsh-session'
-import type { UserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
+import type { ContentBlock, UserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
 import { z } from 'zod'
@@ -141,6 +141,22 @@ function planApprovalReason(plan: ValidationPlan): string {
   if (typeof sourceDir === 'string') lines.push(`Target: ${sourceDir}`)
   lines.push(`Duration: up to ${Math.round(plan.durationMs / 1000)} s`, `Impact: ${operation.impact}`, `Cleanup: ${plan.cleanup}`)
   return lines.join('\n')
+}
+
+/** Validate one delegated child's final assistant text as its bounded task report. */
+function delegationReport(output: readonly ContentBlock[], maxOutputBytes: number): SecurityDelegation['report'] {
+  const text = output.filter((block): block is Extract<ContentBlock, { type: 'text' }> => block.type === 'text')
+    .map(block => block.text).join('').trim()
+  if (text.length === 0) throw new Error('Delegated check returned no final JSON report')
+  if (Buffer.byteLength(text, 'utf8') > maxOutputBytes)
+    throw new Error('Delegated report exceeds maxOutputBytes; narrow the question')
+  let value: unknown
+  try {
+    value = JSON.parse(text)
+  } catch (error: unknown) {
+    throw new Error('Delegated check final response must be one JSON report', { cause: error })
+  }
+  return childReportSchema.parse(value)
 }
 
 const scopeKinds = [...recordSchema.options.map(option => option.shape.kind.value), 'http', 'http-identities']
@@ -1225,8 +1241,8 @@ export default class SecurityWorkbench extends TypertRemoteService {
     ctx.tools.guard((exec) => {
       if (exec.agent && this.ctx.get('agentPresets')?.presetForSession(exec.agent.session) === 'security-mining') return undefined
       if (exec.agent && this.returningChildren.has(exec.agent.id) &&
-        !['structured_output', 'security_review', 'security_scope', 'security_evidence', 'job_list', 'job_output', 'job_kill'].includes(exec.name))
-        return 'The assignment is closing. Return existing observations, remaining uncertainty and next steps via structured_output.'
+        !['security_review', 'security_scope', 'security_evidence', 'job_list', 'job_output', 'job_kill'].includes(exec.name))
+        return 'The assignment is closing. Return existing observations, remaining uncertainty and next steps in the final JSON report.'
       if (!exec.agent || !toolsForRole(this.controller?.binding(exec.agent.id)?.role, this.taskDefinitions,
         this.controller?.moduleSelection(exec.agent.id)).includes(exec.name))
         return 'Tool is outside the security role capability set'
@@ -1737,10 +1753,6 @@ export default class SecurityWorkbench extends TypertRemoteService {
                     ...(check?.kind === 'check' ? { check: { id: check.value.id, title: check.value.title, criterion: check.value.criterion } } : {}),
                     ...(captured.finding ? { finding: captured.finding } : {}),
                     durationMs: this.config.delegationTimeoutMs, maxOutputBytes: this.config.maxOutputBytes }, this.taskDefinitions) }],
-                  outputSchema: { type: 'object', additionalProperties: false,
-                    properties: { summary: { type: 'string' }, evidenceIds: { type: 'array', items: { type: 'string' } },
-                      uncertainty: { type: 'string' }, nextSteps: { type: 'array', items: { type: 'string' } } },
-                    required: ['summary', 'evidenceIds', 'uncertainty', 'nextSteps'] },
                 })
               } finally { this.creating.delete(parent.id) }
             })
@@ -1763,14 +1775,14 @@ export default class SecurityWorkbench extends TypertRemoteService {
                 void this.ctx.subagents.sendMessage(parent, run.childId, [{
                   type: 'text',
                   text: captured.task === 'review' && captured.finding
-                    ? 'The delegation deadline is near. Persist your verdict now with security_review using the finding bound in your task data, then return summary, evidenceIds, uncertainty and nextSteps through structured_output.'
-                    : 'The delegation deadline is near. Stop starting new observations and return summary, evidenceIds, uncertainty and nextSteps through structured_output now.',
+                    ? 'The delegation deadline is near. Persist your verdict now with security_review using the finding bound in your task data, then return only the assigned JSON report.'
+                    : 'The delegation deadline is near. Stop starting new observations and return only the assigned JSON report now.',
                 }], { signal }).catch(() => undefined)
               }, Math.max(0, captured.createdAt + explorationMs - Date.now()))
               try {
                 const result = await run.result
                 if (result.stopReason !== 'completed') throw new Error(`Delegated check ended: ${result.stopReason}`)
-                report = childReportSchema.parse(result.structured)
+                report = delegationReport(result.output, this.config.maxOutputBytes)
                 output = JSON.stringify({ delegationId: captured.id, childSessionId: run.childId, report })
                 if (Buffer.byteLength(output, 'utf8') > this.config.maxOutputBytes)
                   throw new Error('Delegated report exceeds maxOutputBytes; narrow the question')
@@ -2847,9 +2859,11 @@ export default class SecurityWorkbench extends TypertRemoteService {
    * @returns resolved environment choices and deployment budgets. */
   @Remote('configurationForWorkspace')
   async configurationForWorkspace(workspaceId: string): Promise<WorkbenchConfiguration> {
-    const workspace = this.ctx.get('workspaceRegistry')?.get(brandString<WorkspaceId>(workspaceId))
+    const registry = this.ctx.get('workspaceRegistry')
+    if (!registry) throw new Error('Select an existing workspace')
+    const workspace = registry.get(brandString<WorkspaceId>(workspaceId))
     if (!workspace) throw new Error('Select an existing workspace')
-    return this.configurationForCwd(workspace.path)
+    return this.configurationForCwd(registry.environments.mainDirectory(workspace.defaultEnvironmentId))
   }
 
   /** Save the default environment selection before creating a task.
@@ -2859,10 +2873,13 @@ export default class SecurityWorkbench extends TypertRemoteService {
   @Remote('configureAnalysisWorkspace')
   async configureAnalysisWorkspace(workspaceId: string, input: string): Promise<WorkbenchConfiguration> {
     await this.ready
-    const workspace = this.ctx.get('workspaceRegistry')?.get(brandString<WorkspaceId>(workspaceId))
+    const registry = this.ctx.get('workspaceRegistry')
+    if (!registry) throw new Error('Select an existing workspace')
+    const workspace = registry.get(brandString<WorkspaceId>(workspaceId))
     if (!workspace || !this.workspaceIntake) throw new Error('Select an existing workspace')
-    await this.workspaceIntake.set(workspace.path, JSON.parse(input))
-    return this.configurationForCwd(workspace.path)
+    const cwd = registry.environments.mainDirectory(workspace.defaultEnvironmentId)
+    await this.workspaceIntake.set(cwd, JSON.parse(input))
+    return this.configurationForCwd(cwd)
   }
 
   /** Create an associated task and blank native conversation without sending a message.
@@ -2876,17 +2893,20 @@ export default class SecurityWorkbench extends TypertRemoteService {
       environmentIds: z.array(z.string().min(1)).min(1),
       moduleSelection: moduleSelectionSchema.optional() }).strict().parse(JSON.parse(input))
     const controller = await this.ready
-    const workspace = this.ctx.get('workspaceRegistry')?.get(brandString<WorkspaceId>(workspaceId))
+    const registry = this.ctx.get('workspaceRegistry')
+    if (!registry) throw new Error('Select an existing workspace')
+    const workspace = registry.get(brandString<WorkspaceId>(workspaceId))
     const sessions = this.ctx.get('sessionController')
     if (!workspace || !sessions) throw new Error('Select an existing workspace')
+    const cwd = registry.environments.mainDirectory(workspace.defaultEnvironmentId)
     const sessionId = brandString<SessionId>(request.sessionId)
     if (!controller.binding(sessionId)) {
       const created = await sessions.create({ workspaceId: workspace.id, sessionId, agentPreset: 'security' })
       if (created.sessionId !== sessionId) throw new Error('The requested conversation is no longer available for this analysis')
     }
-    const view = await controller.createWorkspaceTask(sessionId, request.operationId, workspace.path,
+    const view = await controller.createWorkspaceTask(sessionId, request.operationId, cwd,
       { title: request.title, environmentIds: request.environmentIds }, async () => {
-        const configuration = await this.configurationForCwd(workspace.path)
+        const configuration = await this.configurationForCwd(cwd)
         const maxAttempts = configuration.workspace?.maxAttempts
         if (maxAttempts === undefined) throw new Error('Configure the workspace attempt limit before creating an analysis')
         if (request.environmentIds.some(id => !configuration.environments.some(item => item.id === id)))

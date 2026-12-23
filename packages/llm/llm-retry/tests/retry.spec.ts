@@ -23,7 +23,7 @@ import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import { defineContentToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
-import type { Agent, RequestErrorAction } from '@deepseek-ai/dsh-agent'
+import type { Agent, RequestFinishAction } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import type { Config as retryConfig, RetryInternals as retryRetryInternals } from '../src/index.ts'
 import * as retry from '../src/index.ts'
@@ -846,7 +846,7 @@ describe('provider-routed retry policy', () => {
       textResponse('specialized recovery won'),
     ])
     ;({ ctx: context } = await harness(adapter, { mock: alwaysConfig() }))
-    context.on('agent/request-error', async () => ({ kind: 'retry' }))
+    context.on('agent/request-finish', async ({ reason }, next) => reason.kind === 'error' ? { kind: 'retry' } : next())
     const agent = await context.agentLoop.create(brandString<SessionId>('retry-always-composition'), {
       provider: 'mock',
       model: 'mock',
@@ -873,7 +873,7 @@ describe('provider-routed retry policy', () => {
       initialDelayMs: 1,
       maxDelayMs: 1,
     }) }))
-    context.on('agent/request-error', failDownstream)
+    context.on('agent/request-finish', ({ reason }, next) => reason.kind === 'error' ? failDownstream() : next())
     const agent = await context.agentLoop.create(brandString<SessionId>('retry-always-downstream-error'), {
       provider: 'mock',
       model: 'mock',
@@ -919,7 +919,7 @@ describe('provider-routed retry policy', () => {
     const release = Promise.withResolvers<undefined>()
     const entered = Promise.withResolvers<undefined>()
     const order: string[] = []
-    context.on('agent/request-error', async () => {
+    context.on('agent/request-finish', async () => {
       entered.resolve(undefined)
       await release.promise
       order.push('downstream')
@@ -956,10 +956,10 @@ describe('provider-routed retry policy', () => {
     const adapter = new ScriptedAdapter([new LlmError('bad key', 'AUTH')])
     const mounted = await harness(adapter, { mock: alwaysConfig() })
     context = mounted.ctx
-    const downstream = Promise.withResolvers<RequestErrorAction>()
+    const downstream = Promise.withResolvers<RequestFinishAction>()
     const entered = Promise.withResolvers<undefined>()
     const order: string[] = []
-    context.on('agent/request-error', async () => {
+    context.on('agent/request-finish', async () => {
       entered.resolve(undefined)
       const decision = await downstream.promise
       order.push('downstream')
@@ -997,9 +997,9 @@ describe('provider-routed retry policy', () => {
     const adapter = new ScriptedAdapter([new LlmError('bad key', 'AUTH')])
     const mounted = await harness(adapter, { mock: alwaysConfig() })
     context = mounted.ctx
-    const downstream = Promise.withResolvers<RequestErrorAction>()
+    const downstream = Promise.withResolvers<RequestFinishAction>()
     const entered = Promise.withResolvers<undefined>()
-    context.on('agent/request-error', ({ agent }) => {
+    context.on('agent/request-finish', ({ agent }) => {
       agent.cancel({ kind: 'user' })
       entered.resolve(undefined)
       return downstream.promise
@@ -1035,8 +1035,8 @@ describe('provider-routed retry policy', () => {
     const captured = Promise.withResolvers<undefined>()
     let invokeCaptured: (() => Promise<void>) | undefined
     const mounted = await harness(adapter, {}, (ctx) => {
-      ctx.on('agent/request-error', (_payload, next) => {
-        return new Promise<RequestErrorAction>((resolve) => {
+      ctx.on('agent/request-finish', (_payload, next) => {
+        return new Promise<RequestFinishAction>((resolve) => {
           invokeCaptured = async () => { resolve(await next()) }
           captured.resolve(undefined)
         })
@@ -1044,7 +1044,7 @@ describe('provider-routed retry policy', () => {
     })
     context = mounted.ctx
     let downstreamCalls = 0
-    context.on('agent/request-error', async (_payload, next) => {
+    context.on('agent/request-finish', async (_payload, next) => {
       downstreamCalls += 1
       return next()
     })
@@ -1057,7 +1057,7 @@ describe('provider-routed retry policy', () => {
     await captured.promise
 
     await mounted.retryFiber.dispose()
-    if (invokeCaptured === undefined) throw new Error('request-error waterfall did not capture retry callback')
+    if (invokeCaptured === undefined) throw new Error('request-finish waterfall did not capture retry callback')
     await invokeCaptured()
     await idle
 
@@ -1099,7 +1099,7 @@ describe('provider-routed retry policy', () => {
       textResponse('must not run'),
     ])
     ;({ ctx: context } = await harness(adapter, { mock: policy }, (ctx) => {
-      ctx.on('agent/request-error', async ({ agent }, next) => {
+      ctx.on('agent/request-finish', async ({ agent }, next) => {
         agent.cancel({ kind: 'user' })
         return next()
       })

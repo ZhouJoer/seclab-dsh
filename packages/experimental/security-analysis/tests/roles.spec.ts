@@ -85,7 +85,7 @@ describe('security role assignments', () => {
     expect(prompt).toContain('dedicated tool and not a security_command action')
     expect(prompt).toContain('Verify the cited functions and lines with the native read tool')
     expect(prompt).toContain('Reviewers read assigned workspace sources with the native read, grep and glob tools')
-    expect(prompt).toContain('Without a recorded finding, return the evidence assessment through structured_output')
+    expect(prompt).toContain('Without a recorded finding, return the evidence assessment in the final JSON report')
     expect(prompt).toContain('Never invent finding IDs or hashes')
     expect(prompt).toContain('Choose basis runtime only when the task record holds a completed approved validation')
     expect(prompt).toContain('evaluate that guard at the extreme value of every input it reads')

@@ -101,11 +101,11 @@ Five checks keep the profile equal to the Web composition. `verify-sdk-preset-pa
 
 #### What the model sees
 
-The system prompt sections, tool names and schemas, runtime context, skill catalog and injected messages of the Desktop Agent of the selected preset, in the same order, with two differences. The Web GUI and Harness checkout context (`app:web-surface`, `harness:source`), which only a graphical Host adds, is absent. The primary runtime follows the SDK application: `workspace-dependencies` loads and the Office skills use its Python only when `DSH_PRIMARY_RUNTIME` names a runtime, where Desktop always selects its own. The comparison runs both sides without a primary runtime. A `plugin_manager` change reports `applied`, and the tools it adds or removes change from the next step. Launch patches change this like any profile patch.
+The system prompt sections, tool names and schemas, runtime context, skill catalog and injected messages of the Desktop Agent of the selected preset, in the same order, with two differences. The Web GUI and Harness checkout context (`app:web-surface`, `harness:source`), which only a graphical Host adds, is absent. The primary runtime follows the SDK application: `workspace-dependencies` loads and the Office skills use its Python only when `DSH_PRIMARY_RUNTIME` names a runtime, where Desktop always selects its own. The comparison runs both sides without a primary runtime. A `plugin_manager` change reports `applied`, and the tools it adds or removes change from the next step. Launch patches change this like any profile patch. The `chat` preset omits the [working directory line](../../context/working-directory-context/README.md#use-this-package) from runtime context. The `minimal` preset keeps it.
 
 #### Token effect
 
-That of the selected preset: `standard` and `cordis` send the full tool roster, `ptc` sends `run_code` with the generated tool SDK section, and `chat` and `minimal` send a complete persona and their few tools.
+That of the selected preset: `standard` and `cordis` send the full tool roster, `ptc` sends `run_code` with the generated tool SDK section, and `chat` and `minimal` send a complete persona and their few tools. The [Chat preset](../web-app/README.md#use-this-package) limits the SDK Agent to the same Web tools even when the Host adds other tools.
 
 #### KV Cache effect
 
@@ -115,7 +115,7 @@ Stable for a fixed preset, provider, model and patch stack. A Session keeps its 
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- **A reload that restarts the agent loop ends the connection's earlier Sessions** — live reload restarts the plugin whose configuration changed and every plugin that requires it. When that includes the agent loop, for example after an edit of `system-prompt.includeHarnessIdentity`, a turn in progress ends aborted and later requests for those Sessions fail with [`session agent was disposed outside the server`](../../sdk/server/README.md). Sessions created afterwards work, and the earlier ones resume once the runtime restarts. A launch patch that sets the `hmr` row to `disabled: true` keeps configuration fixed for the life of the process, as in the `sdk` profile.
+- **A reload that restarts the agent loop ends the connection's earlier Sessions** — live reload restarts the plugin whose configuration changed and every plugin that requires it. When that includes the agent loop, for example after a profile edit that disables or removes a row the agent loop requires, a turn in progress ends aborted and later requests for those Sessions fail with [`session agent was disposed outside the server`](../../sdk/server/README.md). Sessions created afterwards work, and the earlier ones resume once the runtime restarts. A launch patch that sets the `hmr` row to `disabled: true` keeps configuration fixed for the life of the process, as in the `sdk` profile.
 - **One default per process** — the SDK protocol carries no preset choice; every Session a process creates mounts the registry default.
 - **A child row cannot be patched by its id** — a launch patch restates the whole `config` of its preset declaration.
 - **Only the shipped declarations** — presets that a Web profile adds through its own patch or an installed bundle are not part of this profile; add them with a launch patch.

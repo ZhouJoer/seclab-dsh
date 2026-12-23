@@ -66,9 +66,9 @@ export async function installTaskContext(ctx: Context,
       sections: [{ name: 'security:task-context', text }], projectId: current.projectId, context: context ?? null },
     content: [{ type: 'text', text }] })
   }
-  ctx.on('agent/request-error', async ({ agent, signal }, next) => {
+  ctx.on('agent/request-finish', async ({ agent, signal, reason }, next) => {
     const action = await next()
-    if (action?.kind === 'retry' && !signal.aborted) {
+    if ((reason.kind === 'error' || reason.kind === 'aborted') && action?.kind === 'retry' && !signal.aborted) {
       const message = project(agent)
       if (message) agent.session.append('user/message', message, { surfaceOp: 'append' })
     }

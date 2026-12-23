@@ -202,9 +202,9 @@ describe('Helper consultations', () => {
   it('uses a bounded automatic API route without changing the saved Codex adviser', async () => {
     const { ctx, parent, invoke } = await setup([textResponse('PARENT_ONLY_ANALYSIS')], true, 'high', 'codex')
     ctx.effect(() => ctx.subagents.registerProvider({ name: 'helper-codex', inheritsParentContext: false,
-      capabilities: { agentOptions: true, agentPreset: false, outputSchema: false, depthLimit: false },
+      capabilities: { agentOptions: true, agentPreset: false, depthLimit: false },
       start: async () => ({ id: SessionId('manual-codex'),
-        result: Promise.resolve({ output: [{ type: 'text', text: 'Manual Codex advice' }], structured: undefined, stopReason: 'completed' }),
+        result: Promise.resolve({ output: [{ type: 'text', text: 'Manual Codex advice' }], stopReason: 'completed' }),
         dispose: async () => {},
       }),
     }))
@@ -430,9 +430,9 @@ describe('Helper consultations', () => {
 it('links the native advisor thread to its parent call without adding model messages', async () => {
   const { ctx, parent, invoke } = await setup([], true, 'high', 'codex')
   ctx.effect(() => ctx.subagents.registerProvider({ name: 'helper-codex', inheritsParentContext: false,
-    capabilities: { agentOptions: true, agentPreset: false, outputSchema: false, depthLimit: false },
+    capabilities: { agentOptions: true, agentPreset: false, depthLimit: false },
     start: async () => ({ id: SessionId('native-thread'),
-      result: Promise.resolve({ output: [{ type: 'text', text: 'Inspect the observed input.' }], structured: undefined, stopReason: 'completed' }),
+      result: Promise.resolve({ output: [{ type: 'text', text: 'Inspect the observed input.' }], stopReason: 'completed' }),
       dispose: async () => {},
     }),
   }))
