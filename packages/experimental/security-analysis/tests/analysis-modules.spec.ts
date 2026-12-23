@@ -8,9 +8,10 @@ import { securityBrowserTools } from '../src/browser-tools.ts'
 import { toolsForRole } from '../src/workbench/roles.ts'
 
 it('admits only the browser catalog for coordinator and web analyst with the web module selected', () => {
+  const selection = moduleSelectionSchema.parse({ mode: 'manual', modules: ['web'], reason: '' })
   for (const name of securityBrowserTools) {
     expect(moduleAllowsTool(name)).toBe(false)
-    expect(moduleAllowsTool(name, { mode: 'manual', modules: ['web'], reason: '' })).toBe(true)
+    expect(moduleAllowsTool(name, selection)).toBe(true)
     for (const role of ['coordinator', 'web-analyst'] as const) expect(toolsForRole(role)).toContain(name)
     for (const role of ['researcher', 'reviewer', 'reconnaissance', 'reverse-analyst'] as const) expect(toolsForRole(role)).not.toContain(name)
   }
@@ -40,36 +41,16 @@ it('combines Android and native skills without enabling unrelated provider paths
   expect(moduleSelectionSchema.safeParse({ ...selection, modules: ['web', 'web'] }).success).toBe(false)
 })
 
-it('routes the mining module to the mining method and leaves execution tools available', () => {
+it('keeps historical mining decodable while excluding it from every new selection', () => {
   const selection = moduleSelectionSchema.parse({ mode: 'manual', modules: ['mining'], reason: 'vulnerability rediscovery' })
+  const registry = createBuiltinAnalysisModuleRegistry()
   expect(moduleSkills(selection)).toEqual(['security-cve-mining'])
   expect(analysisModules.some(module => module.id === 'mining')).toBe(false)
+  expect(registry.list().some(module => module.id === 'mining')).toBe(false)
+  expect(registry.find(legacyMiningAnalysisModule.id)?.status).toBe('historical')
   expect(legacyMiningAnalysisModule.entrySkill).toBe('security-cve-mining')
-  // Plans, execution and approvals are common to every task; the mining module must not lock them out.
-  for (const tool of ['security_execute', 'security_command', 'security_complete', 'security_delegate'])
-    expect(moduleAllowsTool(tool, selection)).toBe(true)
-  expect(moduleAllowsTool('security_plan_mining', selection)).toBe(true)
-  expect(moduleAllowsTool('security_mining_process', selection)).toBe(true)
-  expect(moduleAllowsOperation('mining', 'build', selection)).toBe(true)
-  expect(moduleAllowsOperation('mining', 'run', selection)).toBe(true)
-})
-it('gates the mining provider and plan tool on the mining module like other specialist capabilities', () => {
-  const unselected = moduleSelectionSchema.parse({ mode: 'auto', modules: [], reason: '' })
-  expect(moduleAllowsOperation('mining', 'build', unselected)).toBe(false)
-  expect(moduleAllowsOperation('mining', 'run', unselected)).toBe(false)
-  expect(moduleAllowsTool('security_plan_mining', unselected)).toBe(false)
-  expect(moduleAllowsTool('security_mining_process', unselected)).toBe(false)
-  expect(moduleAllowsTool('security_execute', unselected)).toBe(true)
-})
-it('keeps blind mining grounded in the registered source by gating external research', () => {
-  const mining = moduleSelectionSchema.parse({ mode: 'manual', modules: ['mining'], reason: 'blind rediscovery' })
-  expect(moduleAllowsTool('web_search', mining)).toBe(false)
-  expect(moduleAllowsTool('web_fetch', mining)).toBe(false)
-  const withResearch = moduleSelectionSchema.parse({ mode: 'manual', modules: ['mining', 'web'], reason: 'advisory lookup' })
-  expect(moduleAllowsTool('web_search', withResearch)).toBe(true)
-  const pentestResearch = moduleSelectionSchema.parse({ mode: 'manual', modules: ['mining', 'pentest'], reason: 'lab mining' })
-  expect(moduleAllowsTool('web_fetch', pentestResearch)).toBe(true)
-  expect(moduleAllowsTool('web_search')).toBe(true)
+  expect(() => registry.validateSelection(selection)).toThrow('unavailable for new tasks: mining')
+  expect(() => registry.validateSelection(selection, true)).not.toThrow()
 })
 it('routes the pentest module to Kali and Web skills without enabling reverse capabilities', () => {
   const selection = moduleSelectionSchema.parse({ mode: 'manual', modules: ['pentest'], reason: 'authorized lab exercise' })

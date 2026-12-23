@@ -4697,6 +4697,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the durable binding and draft project.',
       },
       {
+        signature: '@Remote({ resources: { \'mining-project\': (request: AdoptMiningSessionRequest) => request.projectId } }) async adopt(request: AdoptMiningSessionRequest): Promise<AdoptMiningSessionValue>',
+        description: 'Explicitly attach a dedicated Session to an early v2 project without rewriting the project.',
+        parameters: [{ name: 'request', description: 'Existing project, objective, Session directory, and retry identity.' }],
+        returns: 'the durable binding and unchanged project.',
+      },
+      {
         signature: '@Remote({ resources: { session: (request: MiningSessionRequest) => request.sessionId } }) project(request: MiningSessionRequest): MiningProjectView',
         description: 'Read one Session-owned project without activating another Session.',
         parameters: [{ name: 'request', description: 'Dedicated Session identity.' }],
@@ -4713,6 +4719,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'List visible mining projects without resuming their Agents.',
         parameters: [{ name: '_request', description: 'Reserved future list filters.' }],
         returns: 'projects authorized through both Session and mining-project resources.',
+      },
+      {
+        signature: '@Remote(\'unbound\') unbound(_request: MiningListRequest): MiningUnboundListValue',
+        description: 'List early v2 projects that have not received a dedicated Session.',
+        parameters: [{ name: '_request', description: 'Reserved future list filters.' }],
+        returns: 'cold-readable projects authorized by their project resources.',
       },
       {
         signature: '@Remote({ mode: \'stream\', resources: { session: (request: MiningSessionRequest) => request.sessionId } }) async *follow(request: MiningSessionRequest, signal: AbortSignal): AsyncIterable<MiningFollowFrame>',
@@ -5161,12 +5173,6 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Read creation settings without allocating an empty conversation.',
         parameters: [{ name: 'workspaceId', description: 'existing native workspace identity.' }],
         returns: 'resolved environment choices and deployment budgets.',
-      },
-      {
-        signature: '@Remote(\'preflightMining\') async preflightMining(input: string): Promise<MiningPreflightResult>',
-        description: 'Resolve mining source paths against the configured environment without starting it.',
-        parameters: [{ name: 'input', description: 'JSON mining environment, source path and optional fix reference.' }],
-        returns: 'canonical paths and the validation mode the configured layout supports.',
       },
       {
         signature: '@Remote(\'configureAnalysisWorkspace\') async configureAnalysisWorkspace(workspaceId: string, input: string): Promise<WorkbenchConfiguration>',
@@ -8583,6 +8589,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type AdmittedPromptContentPart = {\n    readonly type: \'text\';\n    readonly text: string;\n} | {\n    readonly type: \'image\';\n    readonly attachment: ImageAttachmentRef;\n} | {\n    readonly type: \'file\';\n    readonly attachment: FileAttachmentRef;\n};',
   },
   {
+    name: 'AdoptMiningSessionRequest',
+    declaration: 'export interface AdoptMiningSessionRequest {\n    readonly operationId: MiningSessionOperationId;\n    readonly projectId: MiningProjectId;\n    readonly objective: string;\n    readonly cwd?: string;\n}',
+  },
+  {
+    name: 'AdoptMiningSessionValue',
+    declaration: 'export interface AdoptMiningSessionValue {\n    readonly binding: MiningSessionBinding;\n    readonly project: MiningProject;\n}',
+  },
+  {
     name: 'AfterScheduleRecord',
     declaration: 'export interface AfterScheduleRecord {\n    readonly id: ScheduleId;\n    readonly kind: \'after\';\n    readonly title: string;\n    readonly prompt: string;\n    readonly afterSeconds: number;\n    readonly scheduledAt: string;\n}',
   },
@@ -9652,7 +9666,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'CreateMiningSessionRequest',
-    declaration: 'export interface CreateMiningSessionRequest {\n    readonly operationId: MiningSessionOperationId;\n    readonly title: string;\n    readonly objective: string;\n    readonly source: MiningSource;\n    readonly extensions?: readonly MiningExtensionActivation[];\n    readonly cwd?: string;\n}',
+    declaration: 'export interface CreateMiningSessionRequest {\n    readonly operationId: MiningSessionOperationId;\n    readonly title: string;\n    readonly objective: string;\n    readonly source: MiningSource;\n    readonly origin?: LegacyMiningOrigin;\n    readonly extensions?: readonly MiningExtensionActivation[];\n    readonly cwd?: string;\n}',
   },
   {
     name: 'CreateMiningSessionValue',
@@ -11587,6 +11601,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type Laboratory = z.infer<typeof laboratorySchema>;',
   },
   {
+    name: 'LegacyMiningOrigin',
+    declaration: 'export interface LegacyMiningOrigin {\n    readonly kind: \'legacy-workbench-mining\';\n    readonly projectId: LegacyMiningProjectId;\n}',
+  },
+  {
+    name: 'LegacyMiningProjectId',
+    declaration: 'export type LegacyMiningProjectId = Branded<\'LegacyMiningProjectId\'>;',
+  },
+  {
     name: 'ListBundlesOptions',
     declaration: 'export interface ListBundlesOptions {\n    readonly names?: readonly string[];\n}',
   },
@@ -12331,16 +12353,8 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type MiningOperationId = Branded<\'MiningOperationId\'>;',
   },
   {
-    name: 'MiningPreflightPath',
-    declaration: 'export interface MiningPreflightPath {\n    path: string;\n    kind: \'file\' | \'directory\';\n    insideEnvironment: boolean;\n}',
-  },
-  {
     name: 'MiningPreflightRequest',
     declaration: 'export interface MiningPreflightRequest {\n    readonly source: MiningSource;\n    readonly extensions?: readonly MiningExtensionActivation[];\n}',
-  },
-  {
-    name: 'MiningPreflightResult',
-    declaration: 'export interface MiningPreflightResult {\n    version: 1;\n    environmentId: string;\n    environmentRoot: string;\n    source: MiningPreflightPath & {\n        kind: \'directory\';\n    };\n    fixReference?: MiningPreflightPath | undefined;\n    validationMode: MiningValidationMode;\n    suggestedEnvironmentRoot?: string | undefined;\n    suggestedEnvironmentRootBroad?: boolean | undefined;\n    broadEnvironmentRoot: boolean;\n    requiresStaticOnlyConfirmation: boolean;\n    requiresNoDifferentialConfirmation: boolean;\n}',
   },
   {
     name: 'MiningPreflightValue',
@@ -12468,7 +12482,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'MiningSessionBinding',
-    declaration: 'export interface MiningSessionBinding {\n    readonly operationId: MiningSessionOperationId;\n    readonly sessionId: SessionId;\n    readonly projectId: MiningProjectId;\n    readonly title: string;\n    readonly objective: string;\n    readonly source: MiningSource;\n    readonly extensionPlan: MiningExtensionPlan;\n    readonly boundAt: number;\n}',
+    declaration: 'export interface MiningSessionBinding {\n    readonly operationId: MiningSessionOperationId;\n    readonly sessionId: SessionId;\n    readonly projectId: MiningProjectId;\n    readonly title: string;\n    readonly objective: string;\n    readonly source: MiningSource;\n    readonly origin?: LegacyMiningOrigin;\n    readonly extensionPlan: MiningExtensionPlan;\n    readonly boundAt: number;\n}',
   },
   {
     name: 'MiningSessionOperationId',
@@ -12523,8 +12537,8 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface MiningStaticEvidence {\n    readonly kind: \'complete-static-proof\';\n    readonly producerRunId: MiningMachineRunId;\n    readonly entryPoint: MiningSourceLocation;\n    readonly dangerousOperation: MiningSourceLocation;\n    readonly trace: readonly MiningProofStep[];\n    readonly requiredPreconditions: readonly string[];\n    readonly eliminatedAlternatives: readonly string[];\n}',
   },
   {
-    name: 'MiningValidationMode',
-    declaration: 'export type MiningValidationMode = \'all-variants\' | \'primary-only\' | \'none\';',
+    name: 'MiningUnboundListValue',
+    declaration: 'export interface MiningUnboundListValue {\n    readonly items: readonly MiningProject[];\n}',
   },
   {
     name: 'ModDefinition',

@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
+import type { GlobalStandardProps } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { WorkspaceId, WorkspaceSnapshot } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { MiningProject, MiningProjectId } from '@deepseek-ai/dsh-security-mining/types'
@@ -55,6 +56,7 @@ const workspaceState: WorkspaceSnapshot = {
   phase: 'ready',
   error: null,
 }
+const standardProps = {} as GlobalStandardProps
 
 function mount(overrides: Partial<MiningCreationInjected> = {}, owner: Pick<Props, 'successor'> = {}) {
   const preflight = vi.fn<MiningCreationInjected['preflight']>(async request => ({
@@ -69,8 +71,9 @@ function mount(overrides: Partial<MiningCreationInjected> = {}, owner: Pick<Prop
   const finish = vi.fn<MiningCreationInjected['finish']>(async () => {})
   const api = { preflight, create, run, finish, ...overrides }
   const useWorkspaces: Props['useWorkspaces'] = selector => selector(workspaceState)
-  render(<MiningCreation t={makeTranslate(zh)} workspaceId={workspaceId} useWorkspaces={useWorkspaces} {...owner} {...api} />)
-  return api
+  render(<MiningCreation {...standardProps} t={makeTranslate(zh)} workspaceId={workspaceId}
+    useWorkspaces={useWorkspaces} {...owner} {...api} />)
+  return { api, mocks: { preflight, create, run, finish } }
 }
 
 afterEach(cleanup)
@@ -79,7 +82,7 @@ it('retries creation and snapshot capture with the exact locked operation identi
   const run = vi.fn<MiningCreationInjected['run']>()
     .mockRejectedValueOnce(new Error('capture disconnected'))
     .mockResolvedValueOnce({ kind: 'project', project })
-  const api = mount({ run })
+  const { mocks } = mount({ run })
   fireEvent.change(screen.getByLabelText(zh.projectTitle), { target: { value: 'Parser audit' } })
   fireEvent.change(screen.getByLabelText(zh.sourcePath), { target: { value: 'D:\\source' } })
   fireEvent.change(screen.getByLabelText(zh.goal), { target: { value: 'Find parser memory corruption.' } })
@@ -89,29 +92,29 @@ it('retries creation and snapshot capture with the exact locked operation identi
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: zh.start })) })
   await screen.findByText('capture disconnected')
   await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: zh.retry })[0]!) })
-  await waitFor(() => { expect(api.finish).toHaveBeenCalledWith(sessionId, workspaceId) })
+  await waitFor(() => { expect(mocks.finish).toHaveBeenCalledWith(sessionId, workspaceId) })
 
-  expect(api.create).toHaveBeenCalledTimes(2)
-  expect(api.create.mock.calls[0]).toEqual(api.create.mock.calls[1])
-  expect(api.run).toHaveBeenCalledTimes(2)
-  expect(api.run.mock.calls[0]).toEqual(api.run.mock.calls[1])
-  expect(api.run.mock.calls[0]?.[0]).toMatchObject({ sessionId, action: { kind: 'acquire' } })
+  expect(mocks.create).toHaveBeenCalledTimes(2)
+  expect(mocks.create.mock.calls[0]).toEqual(mocks.create.mock.calls[1])
+  expect(run).toHaveBeenCalledTimes(2)
+  expect(run.mock.calls[0]).toEqual(run.mock.calls[1])
+  expect(run.mock.calls[0]?.[0]).toMatchObject({ sessionId, action: { kind: 'acquire' } })
   expect(screen.getByLabelText<HTMLInputElement>(zh.projectTitle).disabled).toBe(true)
 })
 
 it('preflights an HTTPS Git revision through the v2 source request', async () => {
-  const api = mount()
+  const { mocks } = mount()
   fireEvent.click(screen.getByLabelText(zh.gitRevision))
   fireEvent.change(screen.getByLabelText(zh.gitUrl), { target: { value: 'https://example.com/repository.git' } })
   fireEvent.change(screen.getByLabelText(zh.gitRevisionField), { target: { value: 'release-1' } })
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: zh.preflight })) })
-  await waitFor(() => { expect(api.preflight).toHaveBeenCalledWith({
+  await waitFor(() => { expect(mocks.preflight).toHaveBeenCalledWith({
     source: { kind: 'git', url: 'https://example.com/repository.git', revision: 'release-1' },
   }) })
 })
 
 it('copies only confirmed legacy intake and records its origin on the new binding request', async () => {
-  const api = mount({}, { successor: {
+  const { mocks } = mount({}, { successor: {
     projectId: 'legacy-project', title: 'Legacy parser audit', objective: 'Find parser flaws.', sourcePath: 'D:\\legacy',
   } })
   expect(screen.getByLabelText<HTMLInputElement>(zh.projectTitle).value).toBe('Legacy parser audit')
@@ -121,9 +124,9 @@ it('copies only confirmed legacy intake and records its origin on the new bindin
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: zh.preflight })) })
   fireEvent.click(screen.getByLabelText(zh.successorConfirm))
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: zh.start })) })
-  await waitFor(() => { expect(api.finish).toHaveBeenCalled() })
+  await waitFor(() => { expect(mocks.finish).toHaveBeenCalled() })
 
-  expect(api.create).toHaveBeenCalledWith(expect.objectContaining({
+  expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({
     title: 'Legacy parser audit',
     source: { kind: 'local-directory', path: 'D:\\legacy' },
     origin: { kind: 'legacy-workbench-mining', projectId: 'legacy-project' },

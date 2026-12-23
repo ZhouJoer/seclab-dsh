@@ -366,6 +366,8 @@ export const EVENT_WALK_EXEMPTIONS: Record<string, string> = {
  * appear on more than one page.
  */
 export const LINK_MAP: Readonly<Record<string, string>> = {
+  AdoptMiningSessionRequest: '../../packages/experimental/security-mining-controller/README.md#use-this-package',
+  AdoptMiningSessionValue: '../../packages/experimental/security-mining-controller/README.md#use-this-package',
   CancelMiningSessionRequest: '../../packages/experimental/security-mining-controller/README.md#use-this-package',
   CaptureMiningSnapshotRequest: '../../packages/experimental/security-mining/README.md#use-this-package',
   CancelMiningProjectRequest: '../../packages/experimental/security-mining/README.md#use-this-package',
@@ -416,6 +418,7 @@ export const LINK_MAP: Readonly<Record<string, string>> = {
   MiningSessionBinding: '../../packages/experimental/security-mining-controller/README.md#use-this-package',
   MiningSessionOperationId: '../../packages/experimental/security-mining-controller/README.md#use-this-package',
   MiningSessionRequest: '../../packages/experimental/security-mining-controller/README.md#use-this-package',
+  MiningUnboundListValue: '../../packages/experimental/security-mining-controller/README.md#use-this-package',
   MiningSnapshot: '../../packages/experimental/security-mining/README.md#use-this-package',
   MiningSnapshotId: '../../packages/experimental/security-mining/README.md#use-this-package',
   MiningStageRun: '../../packages/experimental/security-mining/README.md#use-this-package',

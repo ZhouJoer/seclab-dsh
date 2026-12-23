@@ -1379,6 +1379,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
       },
     }))
     ctx.tools.guard((exec) => {
+      if (exec.agent && this.ctx.get('agentPresets')?.presetForSession(exec.agent.session) === 'security-mining') return undefined
       if (exec.agent && this.returningChildren.has(exec.agent.id) &&
         !['structured_output', 'security_review', 'security_scope', 'security_evidence', 'job_list', 'job_output', 'job_kill'].includes(exec.name))
         return 'The assignment is closing. Return existing observations, remaining uncertainty and next steps via structured_output.'
@@ -1532,7 +1533,8 @@ export default class SecurityWorkbench extends TypertRemoteService {
     ctx.systemPrompt.section({
       name: 'security:workbench',
       order: ctx.systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_SUFFIX'),
-      text: () => {
+      text: ({ agent }) => {
+        if (agent && this.ctx.get('agentPresets')?.presetForSession(agent.session) === 'security-mining') return ''
         this.toolConfiguration.refresh()
         return GUIDANCE + '\n\nRead the original request and referenced materials. Each independently graded or required outcome is a deliverable, even within one task. Preserve explicit verification methods. For multiple deliverables register all items once with security_command requirements before collecting more data. Declare prerequisites when a result relies on another. Independent items may run in parallel. For one deliverable set singleObjective on the first checkpoint. Reuse the checklist on resume. Bind delegated work to checkId and review each settlement with delegation-disposition before retrying with changed inputs. Save each verified item immediately with security_progress. Mark a blocked item and switch to an independent one. Submit one result per required key only after all required items pass.'
           + '\n\nUse the smallest distinguishing check before expensive searches. Verify types, units, fully qualified names and one known case before blaming a tool. Check existing jobs before retrying setup. Use one bounded availability check and change approach if it stalls. For independent work avoid earlier answers. Compare the same input across experiments, record the actual change and cite the result that demonstrates each claim. Keep explicitly required checks open until performed. Limit claims to the tested combinations. A sample or single-variable sweep alone cannot establish global uniqueness.\n\nAfter ' + String(config.analysisReviewFailures)

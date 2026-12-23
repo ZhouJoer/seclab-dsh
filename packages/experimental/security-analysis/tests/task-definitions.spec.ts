@@ -20,7 +20,8 @@ function step(id: string, title: string, operation: string): AnalysisStepDefinit
       outputSchema: z.object({ summary: z.string() }).strict(),
       operation(input, target) {
         return { provider: 'fixture-archive', operation, assetId: target.assetId,
-          environmentId: target.environmentId, parameters: input, impact: 'observe' }
+          environmentId: target.environmentId,
+          parameters: z.object({ path: z.string() }).strict().parse(input), impact: 'observe' }
       },
       evidenceAdapter(output, result) {
         if (typeof output !== 'object' || output === null || Array.isArray(output)

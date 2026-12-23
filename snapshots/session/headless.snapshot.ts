@@ -224,6 +224,19 @@ function contextOf(logs: readonly string[]): NormalizeContext {
   }
 }
 
+/** Replace cwd-derived mining snapshot identities while retaining cross-event identity equality. */
+function tokenizeMiningSnapshotIds(logs: readonly string[]): string[] {
+  const tokens = new Map<string, string>()
+  return logs.map(log => log.replace(/sha256-[0-9a-f]{64}/gu, (id) => {
+    let token = tokens.get(id)
+    if (token === undefined) {
+      token = `{{mining-snapshot:${tokens.size + 1}}}`
+      tokens.set(id, token)
+    }
+    return token
+  }))
+}
+
 /**
  * Read every persisted Session of a run, primary first. The primary is the
  * root Session carrying `task`, the scenario's user task; a scenario that
@@ -1786,42 +1799,39 @@ describe('headless recorded-session snapshots', () => {
               expect(actualLogs[0]!.content).not.toContain('Research notebook.')
               expect(actualLogs[0]!.content).toContain('A permitted save action succeeded')
             }
-            if (scenario.name === 'security-mining-managed-idle') {
-              const events = parseSessionLog(actualLogs[0]!.content)
-              const results = events.flatMap(event => event.type === 'tool/result' ? [event.data.message] : [])
-              expect(results.map(result => [result.toolCallId, result.isError])).toEqual([
-                ['inspect-managed-mining', false], ['list-mining-checks', false], ['register-cppcheck', false], ['plan-cppcheck', false],
-                ['execute-cppcheck', false], ['collect-cppcheck', false], ['read-cppcheck-evidence', false],
-                ['record-cppcheck', false], ['verify-mining-checks', false],
+            if (scenario.name === 'security-mining-v2-session') {
+              const rootResults = parseSessionLog(actualLogs[0]!.content)
+                .flatMap(event => event.type === 'tool/result' ? [event.data.message] : [])
+              expect(rootResults.map(result => [result.toolCallId, result.isError]), JSON.stringify(rootResults)).toEqual([
+                ['start-mining-v2', false],
               ])
-              const resultText = (callId: string) => results.find(result => result.toolCallId === callId)?.content
+              expect(actualLogs, 'mining v2 keeps the operator entry and dedicated project Session separate').toHaveLength(2)
+
+              const miningEvents = parseSessionLog(actualLogs[1]!.content)
+              const miningResults = miningEvents.flatMap(event => event.type === 'tool/result' ? [event.data.message] : [])
+              expect(miningResults.map(result => [result.toolCallId, result.isError])).toEqual([
+                ['read-draft', false], ['acquire-source', false], ['read-reviewing', false],
+              ])
+              const resultText = (callId: string) => miningResults.find(result => result.toolCallId === callId)?.content
                 .flatMap(block => block.type === 'text' ? [block.text] : []).join('') ?? ''
-              expect(JSON.parse(resultText('inspect-managed-mining'))).toMatchObject({
-                runtime: 'stopped', runtimeAction: expect.stringContaining('starts this managed container automatically'),
+              expect(JSON.parse(resultText('read-draft'))).toMatchObject({
+                binding: { sessionId: actualLogs[1]!.header.id },
+                project: { revision: 1, state: { kind: 'draft' } },
               })
-              const initialChecks = JSON.parse(resultText('list-mining-checks')) as JsonObject
-              const finalChecks = JSON.parse(resultText('verify-mining-checks')) as JsonObject
-              expect(initialChecks).toMatchObject({ total: 4, hasMore: false })
-              expect(finalChecks).toMatchObject({ total: 5, hasMore: false })
-              expect((finalChecks.records as JsonObject[]).slice(0, 4)).toEqual(initialChecks.records)
-              expect((finalChecks.records as JsonObject[]).at(-1)).toMatchObject({ kind: 'check', value: {
-                title: 'Run cppcheck as an independent analyzer', status: 'completed',
-              } })
-              const planCall = events.find(event => event.type === 'tool/call' && event.data.callId === 'plan-cppcheck')
-              if (planCall?.type !== 'tool/call') throw new Error('Missing recorded Cppcheck plan')
-              const plan = JSON.parse(planCall.data.arguments) as JsonObject
-              expect(plan.steps).toEqual([{ tool: 'cppcheck', args: [
-                '--enable=warning', '--xml', '--xml-version=2', '{sourceDir}/src',
-              ] }])
-              expect(plan).not.toHaveProperty('sourceDir')
-              expect(JSON.parse(resultText('plan-cppcheck'))).toMatchObject({ status: 'pending' })
-              expect(resultText('collect-cppcheck')).toContain('"status":"completed"')
-              expect(JSON.parse(resultText('read-cppcheck-evidence'))).toMatchObject({
-                incomplete: false, text: expect.stringContaining('id="uninitvar"'),
+              expect(JSON.parse(resultText('acquire-source'))).toMatchObject({
+                kind: 'snapshot', project: { revision: 3, state: { kind: 'reviewing' } },
+                snapshot: { source: { kind: 'local-directory' } },
               })
-              expect(events).toContainEqual(expect.objectContaining({
-                type: 'job/settled', data: expect.objectContaining({ kind: 'security-check', status: 'completed' }),
+              expect(JSON.parse(resultText('read-reviewing'))).toMatchObject({
+                binding: { sessionId: actualLogs[1]!.header.id },
+                project: { revision: 3, state: { kind: 'reviewing' }, snapshotId: expect.any(String) },
+              })
+              expect(miningEvents).toContainEqual(expect.objectContaining({
+                type: 'user/message', data: expect.objectContaining({
+                  source: expect.objectContaining({ kind: 'security-mining-objective' }),
+                }),
               }))
+              expect(actualLogs[1]!.content).toContain('plugin:security-mining-controller/project-bound')
             }
             if (scenario.name === 'security-native-citations' || scenario.name === 'security-observation-failure') {
               const results = parseSessionLog(actualLogs[0]!.content)
@@ -1988,8 +1998,13 @@ describe('headless recorded-session snapshots', () => {
         }
         expect(await fixtureSessions(scenario), 'historical replay input remains unchanged').toEqual(fixtures)
       }
-      const actualSnapshots = normalizeSessionSnapshots(actualLogs.map(log => log.content), actualContext, { nativeWriterOutput: true })
-      const expectedSnapshots = normalizeSessionSnapshots(expected, contextOf(expected), { nativeWriterOutput: true })
+      const actualContents = actualLogs.map(log => log.content)
+      const comparableActual = scenario.name === 'security-mining-v2-session'
+        ? tokenizeMiningSnapshotIds(actualContents) : actualContents
+      const comparableExpected = scenario.name === 'security-mining-v2-session'
+        ? tokenizeMiningSnapshotIds(expected) : expected
+      const actualSnapshots = normalizeSessionSnapshots(comparableActual, actualContext, { nativeWriterOutput: true })
+      const expectedSnapshots = normalizeSessionSnapshots(comparableExpected, contextOf(expected), { nativeWriterOutput: true })
       for (const [index, actual] of actualSnapshots.entries()) {
         const actualRecords = records(actual)
         const expectedRecords = scenario.name === 'session-reference-spill' && index === 0

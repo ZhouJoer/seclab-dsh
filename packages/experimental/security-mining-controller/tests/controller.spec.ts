@@ -87,7 +87,10 @@ describe('SecurityMiningController', () => {
     let reuseGuard: ((sessionId: SessionIdType) => boolean) | undefined
     const createSession = vi.fn(async (request: { sessionId?: SessionIdType; cwd?: string; agentPreset?: string }) => {
       const sessionId = request.sessionId ?? SessionId('unexpected')
-      const session = await createLiveSession(ctx, { id: sessionId, meta: { cwd: request.cwd } })
+      const session = await createLiveSession(ctx, {
+        id: sessionId,
+        meta: request.cwd === undefined ? {} : { cwd: request.cwd },
+      })
       const agent = {
         id: sessionId,
         session,

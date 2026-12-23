@@ -29,7 +29,7 @@ it('saves a manual combination and retains it when the server rejects the revisi
 
 it('returns a manual task to an empty automatic selection without probing tools', async () => {
   const save = vi.fn(async () => {})
-  render(<ProjectModules value={{ mode: 'manual', modules: ['reverse.android'], reason: 'APK' }}
+  render(<ProjectModules value={{ mode: 'manual', modules: [analysisModuleIdSchema.parse('reverse.android')], reason: 'APK' }}
     modules={analysisModules} save={save} t={makeTranslate(zh, commonZh)} />)
   fireEvent.click(screen.getByText(zh.moduleTitle, { selector: 'summary' }))
   fireEvent.change(screen.getByLabelText(zh.moduleMode), { target: { value: 'auto' } })

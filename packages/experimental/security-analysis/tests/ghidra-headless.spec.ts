@@ -10,7 +10,7 @@ import { inspectGhidraHeadlessInstallation, listGhidraHeadlessCaches, removeGhid
 import { ToolAdapterProvider, parseAdapterParameters } from '../src/tool-adapter-provider.ts'
 import { adapterResultPage, adapterResultSchema } from '../src/tool-adapter-results.ts'
 import { toolAdapters } from '../src/tool-adapter-catalog.ts'
-import { moduleAllowsTool } from '../src/analysis-modules.ts'
+import { moduleAllowsTool, moduleSelectionSchema } from '../src/analysis-modules.ts'
 import { ArtifactStore } from '../src/workbench/artifacts.ts'
 import { fileAssetSchema, operationSchema } from '../src/workbench/model.ts'
 import type { AnalysisContext, AnalysisResult } from '../src/workbench/providers.ts'
@@ -117,7 +117,9 @@ it('publishes only the nine headless Ghidra queries and restricts semantic input
   expect(toolAdapters.find(tool => tool.id === 'ghidra-headless')).toMatchObject({ toolName: 'security_ghidra_headless', provider: 'tool-adapter' })
   expect(toolAdapters.find(tool => tool.id === 'ghidra-headless')?.operations).toHaveLength(9)
   expect(moduleAllowsTool('security_ghidra_headless', { mode: 'manual', modules: [], reason: '' })).toBe(false)
-  expect(moduleAllowsTool('security_ghidra_headless', { mode: 'manual', modules: ['reverse.native'], reason: '' })).toBe(true)
+  expect(moduleAllowsTool('security_ghidra_headless', moduleSelectionSchema.parse({
+    mode: 'manual', modules: ['reverse.native'], reason: '',
+  }))).toBe(true)
   expect(() => parseAdapterParameters('ghidra-headless.decompile', { address: '0x1000;runScript()' })).toThrow()
   expect(() => parseAdapterParameters('ghidra-headless.functions', { script: 'other.java' })).toThrow()
   expect(() => parseAdapterParameters('ghidra-headless.decompile', {})).toThrow('requires an address returned by Ghidra')

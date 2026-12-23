@@ -44,10 +44,10 @@ async function fixture(): Promise<{ controller: SecurityController; journal: Sec
   const binding = bindingSchema.parse({
     sessionId: 'legacy-session', engagementId: project.id, role: 'coordinator', assetIds: [],
   })
-  await seed.table('commits').put('1', {
+  await seed.table('commits').put('1', z.json().parse({
     revision: 1, operationId: 'historical-create', fingerprint: 'historical',
     records: [{ kind: 'engagement', value: project }, { kind: 'binding', value: binding }],
-  })
+  }))
   await seed.close()
 
   const journal = await openSecurityJournal(ctx)

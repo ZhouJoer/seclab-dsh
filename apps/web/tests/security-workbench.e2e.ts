@@ -1,6 +1,7 @@
 // Keyless assembled-browser coverage for the opt-in security Web profiles
 // over the real Host Typert Remote flow.
 import type {} from '@deepseek-ai/dsh-experimental-security-analysis'
+import { analysisTaskIdSchema } from '../../../packages/experimental/security-analysis/src/task-definitions.ts'
 import { fileURLToPath } from 'node:url'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -715,7 +716,7 @@ describe('web e2e: Security workbench', () => {
     await recent.getByText(/web-live-observation/).waitFor()
     await page.screenshot({ path: '.artifacts/security-calls.png' })
     const assignment = await controller.admitDelegation(agent.id, 'web-delegation', {
-      assetId: asset.id, role: 'reviewer', task: 'review', question: 'Check the ownership evidence',
+      assetId: asset.id, role: 'reviewer', task: analysisTaskIdSchema.parse('review'), question: 'Check the ownership evidence',
       criterion: 'Identify what the saved observation establishes', reason: 'Independent evidence assessment',
       inputEvidenceIds: [observed.value.id],
     })

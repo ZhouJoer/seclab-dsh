@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
+import type { GlobalStandardProps } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type {
@@ -72,6 +73,7 @@ const view: MiningProjectView = {
   report: null,
 }
 const value: MiningProjectResource = { view, catalog: null }
+const standardProps = {} as GlobalStandardProps
 
 function mount(resource: ReturnType<Props['useResource']>, overrides: Partial<MiningProjectInjected> = {}) {
   const api: MiningProjectInjected = {
@@ -84,7 +86,8 @@ function mount(resource: ReturnType<Props['useResource']>, overrides: Partial<Mi
     ...overrides,
   }
   const useResource = (() => resource) as Props['useResource']
-  render(<MiningProjectPage t={makeTranslate(zh)} sessionId={sessionId} useResource={useResource} {...api} />)
+  render(<MiningProjectPage {...standardProps} t={makeTranslate(zh)} sessionId={sessionId}
+    useResource={useResource} {...api} />)
   return api
 }
 
@@ -94,14 +97,14 @@ it('shows interrupted and blocked state and retries resume with the same request
   const resume = vi.fn<MiningProjectInjected['resume']>()
     .mockRejectedValueOnce(new Error('resume disconnected'))
     .mockResolvedValueOnce(undefined)
-  const api = mount({ status: 'live', value, failure: undefined }, { resume })
+  mount({ status: 'live', value, failure: undefined }, { resume })
   expect(screen.getAllByText(zh.stateInterrupted)).toHaveLength(2)
   expect(screen.getByText('Extension version is unavailable.')).toBeDefined()
 
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: zh.resume })) })
   await screen.findByText('resume disconnected', { exact: false })
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: zh.retryAction })) })
-  await waitFor(() => { expect(api.resume).toHaveBeenCalledTimes(2) })
+  await waitFor(() => { expect(resume).toHaveBeenCalledTimes(2) })
   expect(resume.mock.calls[0]).toEqual(resume.mock.calls[1])
   expect(resume.mock.calls[0]?.[0]).toMatchObject({ sessionId, expectedRevision: 7 })
 })

@@ -399,6 +399,13 @@ Product-level controller that keeps core project state separate from Session own
 @Remote('create') async create(request: CreateMiningSessionRequest): Promise<CreateMiningSessionValue>
 
 /**
+ * Explicitly attach a dedicated Session to an early v2 project without rewriting the project.
+ * @param request - Existing project, objective, Session directory, and retry identity.
+ * @returns the durable binding and unchanged project.
+ */
+@Remote({ resources: { 'mining-project': (request: AdoptMiningSessionRequest) => request.projectId } }) async adopt(request: AdoptMiningSessionRequest): Promise<AdoptMiningSessionValue>
+
+/**
  * Read one Session-owned project without activating another Session.
  * @param request - Dedicated Session identity.
  * @returns current project and durable attempts.
@@ -418,6 +425,13 @@ Product-level controller that keeps core project state separate from Session own
  * @returns projects authorized through both Session and mining-project resources.
  */
 @Remote('list') list(_request: MiningListRequest): MiningListValue
+
+/**
+ * List early v2 projects that have not received a dedicated Session.
+ * @param _request - Reserved future list filters.
+ * @returns cold-readable projects authorized by their project resources.
+ */
+@Remote('unbound') unbound(_request: MiningListRequest): MiningUnboundListValue
 
 /**
  * Follow coalesced project updates for one dedicated Session.
@@ -495,7 +509,7 @@ viewForSession(sessionId: import('@deepseek-ai/dsh-session').SessionId): MiningP
 async runForSession( sessionId: import('@deepseek-ai/dsh-session').SessionId, operationId: MiningSessionOperationId, action: MiningRunAction, signal: AbortSignal, ): Promise<MiningRunValue>
 ```
 
-Types: [CancelMiningSessionRequest](../../packages/experimental/security-mining-controller/README.md#use-this-package) · [CreateMiningSessionRequest](../../packages/experimental/security-mining-controller/README.md#use-this-package) · [CreateMiningSessionValue](../../packages/experimental/security-mining-controller/README.md#use-this-package) · [MiningFinding](../../packages/experimental/security-mining/README.md#use-this-package) · [MiningFollowFrame](../../packages/experimental/security-mining-controller/README.md#use-this-package) · [MiningListRequest](../../packages/experimental/security-mining-controller/README.md#use-this-package) · [MiningListValue](../../packages/experimental/security-mining-controller/README.md#use-this-package) · [MiningPreflightRequest](../../packages/experimental/security-mining-controller/README.md#use-this-package) · [MiningPreflightValue](../../packages/experimental/security-mining-controller/README.md#use-this-package) · [MiningProject](../../packages/experimental/security-mining/README.md#use-this-package) · [MiningProjectRequest](../../packages/experimental/security-mining-controller/README.md#use-this-package) · [MiningProjectView](../../packages/experimental/security-mining-controller/README.md#use-this-package) · [MiningReport](../../packages/experimental/security-mining/README.md#use-this-package) · [MiningRunAction](../../packages/experimental/security-mining-controller/README.md#use-this-package) · [MiningRunRequest](../../packages/experimental/security-mining-controller/README.md#use-this-package) · [MiningRunValue](../../packages/experimental/security-mining-controller/README.md#use-this-package) · [MiningSessionBinding](../../packages/experimental/security-mining-controller/README.md#use-this-package) · [MiningSessionOperationId](../../packages/experimental/security-mining-controller/README.md#use-this-package) · [MiningSessionRequest](../../packages/experimental/security-mining-controller/README.md#use-this-package) · [ResumeMiningSessionRequest](../../packages/experimental/security-mining-controller/README.md#use-this-package) · [SessionId](core.md) · [SignoffMiningSessionRequest](../../packages/experimental/security-mining-controller/README.md#use-this-package) · [SignoffMiningSessionValue](../../packages/experimental/security-mining-controller/README.md#use-this-package)
+Types: [AdoptMiningSessionRequest](../../packages/experimental/security-mining-controller/README.md#use-this-package) · [AdoptMiningSessionValue](../../packages/experimental/security-mining-controller/README.md#use-this-package) · [CancelMiningSessionRequest](../../packages/experimental/security-mining-controller/README.md#use-this-package) · [CreateMiningSessionRequest](../../packages/experimental/security-mining-controller/README.md#use-this-package) · [CreateMiningSessionValue](../../packages/experimental/security-mining-controller/README.md#use-this-package) · [MiningFinding](../../packages/experimental/security-mining/README.md#use-this-package) · [MiningFollowFrame](../../packages/experimental/security-mining-controller/README.md#use-this-package) · [MiningListRequest](../../packages/experimental/security-mining-controller/README.md#use-this-package) · [MiningListValue](../../packages/experimental/security-mining-controller/README.md#use-this-package) · [MiningPreflightRequest](../../packages/experimental/security-mining-controller/README.md#use-this-package) · [MiningPreflightValue](../../packages/experimental/security-mining-controller/README.md#use-this-package) · [MiningProject](../../packages/experimental/security-mining/README.md#use-this-package) · [MiningProjectRequest](../../packages/experimental/security-mining-controller/README.md#use-this-package) · [MiningProjectView](../../packages/experimental/security-mining-controller/README.md#use-this-package) · [MiningReport](../../packages/experimental/security-mining/README.md#use-this-package) · [MiningRunAction](../../packages/experimental/security-mining-controller/README.md#use-this-package) · [MiningRunRequest](../../packages/experimental/security-mining-controller/README.md#use-this-package) · [MiningRunValue](../../packages/experimental/security-mining-controller/README.md#use-this-package) · [MiningSessionBinding](../../packages/experimental/security-mining-controller/README.md#use-this-package) · [MiningSessionOperationId](../../packages/experimental/security-mining-controller/README.md#use-this-package) · [MiningSessionRequest](../../packages/experimental/security-mining-controller/README.md#use-this-package) · [MiningUnboundListValue](../../packages/experimental/security-mining-controller/README.md#use-this-package) · [ResumeMiningSessionRequest](../../packages/experimental/security-mining-controller/README.md#use-this-package) · [SessionId](core.md) · [SignoffMiningSessionRequest](../../packages/experimental/security-mining-controller/README.md#use-this-package) · [SignoffMiningSessionValue](../../packages/experimental/security-mining-controller/README.md#use-this-package)
 
 Source: [`packages/experimental/security-mining-controller/src/index.ts`](../../packages/experimental/security-mining-controller/src/index.ts)
 
@@ -902,12 +916,6 @@ ownerTag(): string
  * @param workspaceId - existing native workspace identity.
  * @returns resolved environment choices and deployment budgets. */
 @Remote('configurationForWorkspace') async configurationForWorkspace(workspaceId: string): Promise<WorkbenchConfiguration>
-
-/** Resolve mining source paths against the configured environment without starting it.
- * @param input - JSON mining environment, source path and optional fix reference.
- * @returns canonical paths and the validation mode the configured layout supports.
- */
-@Remote('preflightMining') async preflightMining(input: string): Promise<MiningPreflightResult>
 
 /** Save the default environment selection before creating a task.
  * @param workspaceId - existing native workspace identity.

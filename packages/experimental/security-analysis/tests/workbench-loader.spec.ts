@@ -47,6 +47,8 @@ import Jobs from '@deepseek-ai/dsh-jobs-local'
 import { JobId } from '@deepseek-ai/dsh-jobs'
 import { remoteMethods } from '@deepseek-ai/dsh-typert-protocol'
 import type { EngagementId, WorkbenchView } from '../src/workbench/model.ts'
+import { moduleSelectionSchema } from '../src/analysis-modules.ts'
+import { analysisTaskIdSchema } from '../src/task-definitions.ts'
 import { createScope, bindScopeParent, scopeOf } from '@deepseek-ai/dsh-scope'
 import Approval, { setApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
 import Skills from '@deepseek-ai/dsh-skill'
@@ -115,6 +117,7 @@ class ExactQuery extends SessionQuery {
 
 const contexts: Context[] = []
 const roots: string[] = []
+const assessmentTaskId = analysisTaskIdSchema.parse('assessment')
 
 afterEach(async () => {
   await Promise.all(contexts.splice(0).map(ctx => ctx.fiber.dispose()))
@@ -1225,82 +1228,6 @@ else throw new Error('Unexpected Docker operation: ' + op)
     expect(restored.session.snapshotEvents().filter(event => event.type === 'user/message'
       && event.data.source.kind === 'security-method')).toHaveLength(2)
   })
-  it('supplies the mining method with the first request when the task is created with the mining module', async () => {
-    const { agent, controller, model } = await load(false, 0, { skills: true })
-    const send = operator(controller, agent)
-    await send({ kind: 'create', title: 'Mining task', objective: 'Conduct an authorized vulnerability mining of the task source.',
-      environmentIds: ['local'], maxAttempts: 3, moduleSelection: { mode: 'manual', modules: ['mining'], reason: '' } })
-    model.nativeCalls = [{ name: 'security_scope', args: {} }]
-    agent.followup(webPrompt('Begin the mining task.'))
-    await agent.whenIdle()
-    const text = (index: number) => model.requests[index]?.messages.flatMap(message => message.content)
-      .filter(block => block.type === 'text').map(block => block.text).join('\n')
-    expect(text(0)).toContain('<skill_content name="security-investigation">')
-    expect(text(0)).toContain('<skill_content name="security-cve-mining">')
-    expect(text(0)).toContain('Reproduce and validate')
-    const loaded = agent.session.snapshotEvents().flatMap(event => event.type === 'user/message'
-      && event.data.source.kind === 'security-method' ? [event.data.source.name] : [])
-    expect(loaded).toEqual(['security-investigation', 'security-cve-mining'])
-  })
-
-  it('templates the four-phase check plan with mining criteria when the mining module is selected', async () => {
-    const { agent, controller } = await load(false, 0, { skills: true })
-    const root = roots[roots.length - 1]!
-    const source = join(root, 'mining-source')
-    await mkdir(source)
-    await writeFile(join(source, 'parse.c'), 'int parse(const char *s) { return s[0]; }\n')
-    const send = operator(controller, agent)
-    await send({ kind: 'create', title: 'Mining task', objective: 'Conduct an authorized vulnerability mining of the task source.',
-      environmentIds: ['local'], maxAttempts: 3, moduleSelection: { mode: 'manual', modules: ['mining'], reason: '' } })
-    await send({ kind: 'import-source', path: source, label: 'Mining source' })
-    const asset = controller.view(agent.id).records.find(item => item.kind === 'asset')!
-    if (asset.kind !== 'asset') throw new Error('Missing source asset')
-    await send({ kind: 'template', assetId: asset.value.id })
-    const checks = controller.view(agent.id).records.filter(item => item.kind === 'check')
-    expect(checks.map(item => item.kind === 'check' ? [item.value.phase, item.value.title] : [])).toEqual([
-      ['recon', 'Characterize the source and the mining environment'],
-      ['surface', 'Map the attack surface and rank the audit queue'],
-      ['assessment', 'Audit the queue and triage candidates'],
-      ['validation', 'Reproduce and validate'],
-    ])
-    expect(checks.map(item => item.kind === 'check' ? item.value.criterion : '')).toEqual([
-      'Record identity, every source language family, stack and build system, the selected analyzers and runtime checks with their availability, and the mining environment probe result with its blocker in process/environment.md',
-      'Rank entry points, untrusted inputs and sensitive operations into an audit queue with exposure and complexity reasons, and the weakness classes considered per entry, in process/queue.md; for C/C++, add a separate public API collection index/count boundary item',
-      'For every queue item, record the code and callers read, analyzer evidence or the exact reason it was unavailable, search scope, conclusion and final status in process/triage.md; record each surviving candidate with its violated invariant, exact function and lines, reachable input path and conditions, and each exclusion with its reason',
-      'Through approved mining plans, record the selected validation strategy and why, each source variant\'s build and runs, and the observations that distinguish the claim in process/validation.md, then the suspected finding with its review request',
-    ])
-  })
-
-  it('offers the exclusion experience when the mining queue is registered', async () => {
-    const { ctx, agent, controller, model } = await load(false, 0, { skills: true })
-    const send = operator(controller, agent)
-    await send({ kind: 'create', title: 'Mining task', objective: 'Conduct an authorized vulnerability mining of the task source.',
-      environmentIds: ['local'], maxAttempts: 3, moduleSelection: { mode: 'manual', modules: ['mining'], reason: '' } })
-    const source = join(roots[roots.length - 1]!, 'mining-source')
-    await mkdir(source)
-    await writeFile(join(source, 'parse.c'), 'int parse(const char *s) { return s[0]; }\n')
-    await send({ kind: 'import-source', path: source, label: 'Mining source' })
-    const asset = controller.view(agent.id).records.find(item => item.kind === 'asset')
-    if (asset?.kind !== 'asset') throw new Error('Missing source asset')
-    await send({ kind: 'template', assetId: asset.value.id })
-    const stages = controller.view(agent.id).records.flatMap(item => item.kind === 'check'
-      && item.value.mining?.kind === 'stage' ? [item.value] : [])
-    const queueStage = stages.find(item => item.mining?.kind === 'stage' && item.mining.stage === 'queue')
-    if (!queueStage) throw new Error('Missing the mining queue stage check')
-    const register = { kind: 'register-queue' as const, checkId: queueStage.id,
-      items: [{ key: 'parser', category: 'general' as const, entryPoint: 'packet parser', untrustedInput: 'network bytes',
-        sensitiveOperation: 'offset read', exposure: 'remote', complexity: 'stateful', source: 'src/parser.c',
-        rankReason: 'remote parser', weaknessClasses: ['out-of-bounds'] }] }
-    model.nativeCalls = [{ name: 'security_mining_process', args: { action: register } }]
-    agent.followup(webPrompt('Register the ranked audit queue.'))
-    await agent.whenIdle()
-    const notices = budgetNotices(agent).filter(text => text.includes('exclusion-evidence'))
-    expect(notices).toHaveLength(1)
-    expect(notices[0]).toContain('An exclusion is a conclusion')
-    const detail = await execute(ctx, agent, 'security_help', { experience: 'exclusion-evidence' })
-    expect(JSON.stringify(detail)).toContain('delegated reviewer')
-  })
-
   it('does not expose mining experience to another task module', async () => {
     const { ctx, agent, controller } = await load(false, 0, { skills: true })
     await operator(controller, agent)({ kind: 'create', title: 'Native review', objective: 'Inspect an owned executable.',
@@ -1310,43 +1237,6 @@ else throw new Error('Unexpected Docker operation: ' + op)
       const result = await execute(ctx, agent, 'security_help', { experience })
       expect(result).toMatchObject({ isError: true, error: { info: { name: 'ToolArgsError', code: 'INVALID_ARGS' } } })
     }
-  })
-
-  it('delivers the mining process-document reminder on a later turn without saved notes', async () => {
-    const { agent, controller } = await load(false, 0, { skills: true })
-    const send = operator(controller, agent)
-    await send({ kind: 'create', title: 'Mining task', objective: 'Conduct an authorized vulnerability mining of the task source.',
-      environmentIds: ['local'], maxAttempts: 3, moduleSelection: { mode: 'manual', modules: ['mining'], reason: '' } })
-    agent.followup(webPrompt('Begin the mining task.'))
-    await agent.whenIdle()
-    expect(budgetNotices(agent)).toEqual([])
-    agent.followup(webPrompt('Continue the audit.'))
-    await agent.whenIdle()
-    const reminders = budgetNotices(agent).filter(text => text.includes('analysisDirectory/process/'))
-    expect(reminders).toHaveLength(1)
-    expect(budgetNotices(agent).join(' ')).not.toContain('Saved project data from earlier work')
-  })
-
-  it('restores the mining process-document reminder with the notebook after compaction', async () => {
-    const { ctx, agent, controller, model } = await load(false, 0, { skills: true, analysisReviewSteps: 50, analysisRecallEntries: 0 })
-    await operator(controller, agent)({ kind: 'create', title: 'Mining task', objective: 'Conduct an authorized vulnerability mining of the task source.',
-      environmentIds: ['local'], maxAttempts: 3, moduleSelection: { mode: 'manual', modules: ['mining'], reason: '' } })
-    const note = { callId: 'native-1', quote: 'Parser entry located', scope: 'Source inventory', unknown: 'Reachable inputs' }
-    model.nativeCalls = [readingTool(agent, 'Parser entry located\nQueue size 82 bytes'), { name: 'security_checkpoint', args: {
-      phase: 'recon', title: 'Queue', reason: 'Surface mapping', summary: 'The parser entry is located.', next: 'Rank the queue',
-      observations: [note], findingIds: [], evidenceIds: [],
-    } }]
-    ctx.on('agent/pre-step', ({ step }, next) => {
-      if (step === 3) compactReadings(agent, agent.session.snapshotEvents().find(event => event.type === 'assistant/message')!.seq)
-      return next()
-    })
-    agent.followup(webPrompt('Begin the mining task.'))
-    await agent.whenIdle()
-    const notices = budgetNotices(agent).filter(text => text.includes('Review original observations'))
-    expect(notices).toHaveLength(1)
-    expect(notices[0]).toContain('analysisDirectory/process/')
-    expect(notices[0]).toContain('Research notebook.')
-    expect(notices[0]).toContain(note.quote)
   })
 
   it('reuses an explicit skill and restores method instructions after their retained message is compacted', async () => {
@@ -2876,99 +2766,6 @@ else if (args.includes('--output')) {
     expect(JSON.parse(text)).toMatchObject({ planId: after.id, status: 'pending', approved: false, outcome: 'unavailable' })
     expect(text).toContain('approval policy is set to never')
     expect(run).not.toHaveBeenCalled()
-  })
-  it('binds mining plans to the named check asset, preserves one-step Cppcheck argv and accepts run plans without steps', async () => {
-    const { ctx, agent, controller } = await load(false, 0)
-    const send = operator(controller, agent)
-    controller.options.environments.push({ id: 'mining', kind: 'docker', label: 'Dig', cwd: agent.session.header.cwd!,
-      image: 'dsh-security-toolbox:test', tools: [{ id: 'sh', command: 'sh', versionArgs: [], source: 'Fixture' },
-        { id: 'cppcheck', command: 'cppcheck', versionArgs: ['--version'], source: 'Fixture' }] })
-    const run = vi.fn(async () => ({ bytes: Buffer.from('built'), mediaType: 'application/json', summary: 'steps completed',
-      incomplete: false, toolVersion: 'mining fixture' }))
-    controller.providers.register({ id: 'mining', operations: ['build', 'run'], resolve: value => value, run })
-    await send({ kind: 'create', title: 'Mining task', objective: 'Rediscover the weakness', environmentIds: ['local', 'mining'], maxAttempts: 3,
-      moduleSelection: { mode: 'manual', modules: ['mining'], reason: 'Blind rediscovery' } })
-    expect(ctx.tools.get('security_mining_process', agent)?.parameters).toMatchObject({ type: 'object',
-      properties: { action: { additionalProperties: false, properties: {
-        kind: { enum: ['stage-note', 'register-analyzer', 'record-analyzer', 'register-queue', 'record-queue',
-          'register-variant', 'record-variant'] },
-        languageFamilies: { items: { enum: ['c-cpp', 'jvm', 'javascript', 'go', 'python', 'other'] } },
-        items: { items: { properties: { category: { enum: ['general', 'public-api-boundary'] } } } },
-        analyzerEvidenceIds: { items: { type: 'string' } },
-      }, required: ['kind', 'checkId'] } } })
-    expect(ctx.tools.get('security_plan_mining', agent)?.parameters).not.toHaveProperty('properties.sourceDir')
-    expect(ctx.tools.get('security_execute', agent)?.parameters).toEqual({ type: 'object',
-      required: ['planId'], properties: { planId: { type: 'string' } } })
-    const sample = join(agent.session.header.cwd!, 'sample.exe')
-    const source = join(agent.session.header.cwd!, 'source-fixture')
-    await writeFile(sample, 'fixture')
-    await mkdir(join(source, 'src'), { recursive: true })
-    await writeFile(join(source, 'src', 'main.c'), 'int main(void) { return 0; }\n')
-    await send({ kind: 'import', path: sample, label: 'Binary sample' })
-    await send({ kind: 'import-source', path: source, label: 'Vulnerable source' })
-    const target = controller.view(agent.id).records.find(item => item.kind === 'asset' && 'kind' in item.value && item.value.kind === 'source')
-    if (target?.kind !== 'asset') throw new Error('Missing source asset')
-    const binary = controller.view(agent.id).records.find(item => item.kind === 'asset' && item.value.label === 'Binary sample')
-    if (binary?.kind !== 'asset') throw new Error('Missing binary asset')
-    await send({ kind: 'check', check: { assetId: binary.value.id, phase: 'validation', title: 'Wrong asset', criterion: 'No plan', dependencies: [], evidenceIds: [] } })
-    const wrongCheck = controller.view(agent.id).records.find(item => item.kind === 'check')!
-    if (wrongCheck.kind !== 'check') throw new Error('Missing wrong-asset check')
-    const wrong = await execute(ctx, agent, 'security_plan_mining', { checkId: wrongCheck.value.id, hypothesis: 'The build links',
-      expectedObservation: 'Steps complete', cleanup: 'Build root only', durationMs: 1000, kind: 'build', buildTag: 'fixture',
-      steps: [{ tool: 'sh', args: ['-c', 'true'] }] })
-    expect(wrong.isError).toBe(true)
-    expect(JSON.stringify(wrong)).toContain('check asset to be a workspace or source target')
-    await send({ kind: 'check', check: { assetId: target.value.id, phase: 'validation', title: 'Differential build', criterion: 'Both builds settle', dependencies: [], evidenceIds: [] } })
-    const check = controller.view(agent.id).records.filter(item => item.kind === 'check').at(-1)!
-    if (check.kind !== 'check') throw new Error('Missing differential check')
-    const build = await execute(ctx, agent, 'security_plan_mining', { checkId: check.value.id, hypothesis: 'The sanitizer build links',
-      expectedObservation: 'Build steps complete', cleanup: 'Build root only', durationMs: 1000, kind: 'build', buildTag: 'fixture-asan',
-      steps: [{ tool: 'sh', args: ['-c', 'make -C {sourceDir}'] }] }, 'call-plan-build')
-    expect(build.isError, JSON.stringify(build)).toBe(false)
-    const buildPlan = controller.view(agent.id).records.find(item => item.kind === 'plan'
-      && item.value.operation.assetId === target.value.id)
-    expect(buildPlan?.kind === 'plan' && buildPlan.value.status).toBe('pending')
-    expect(JSON.parse(build.content.filter(block => block.type === 'text').map(block => block.text).join('')))
-      .toMatchObject({ planId: buildPlan?.kind === 'plan' ? buildPlan.value.id : null, status: 'pending' })
-    await send({ kind: 'template', assetId: target.value.id })
-    const environmentStage = controller.view(agent.id).records.find(item => item.kind === 'check'
-      && item.value.mining?.kind === 'stage' && item.value.mining.stage === 'environment')
-    if (environmentStage?.kind !== 'check') throw new Error('Missing mining environment stage')
-    await controller.updateMiningProcess(agent.id, 'register-cppcheck-fixture', { kind: 'register-analyzer',
-      checkId: environmentStage.value.id, tool: 'cppcheck', configuration: 'Fixture include paths' },
-    new AbortController().signal)
-    const analyzer = controller.view(agent.id).records.find(item => item.kind === 'check'
-      && item.value.mining?.kind === 'analyzer' && item.value.mining.tool === 'cppcheck')
-    if (analyzer?.kind !== 'check') throw new Error('Missing Cppcheck analyzer check')
-    const cppcheck = await execute(ctx, agent, 'security_plan_mining', { checkId: analyzer.value.id,
-      hypothesis: 'Cppcheck reports bounded warning leads', expectedObservation: 'Cppcheck report', cleanup: 'Build root only',
-      durationMs: 1000, kind: 'build', buildTag: 'fixture-cppcheck', steps: [{ tool: 'cppcheck', args: [
-        '--enable=warning,portability', '--inline-suppr', '--xml', '--xml-version=2', '{sourceDir}/src',
-      ] }] }, 'call-plan-cppcheck')
-    expect(cppcheck.isError, JSON.stringify(cppcheck)).toBe(false)
-    const planCountBeforeInvalid = controller.view(agent.id).records.filter(item => item.kind === 'plan').length
-    const invalidCppcheck = await execute(ctx, agent, 'security_plan_mining', { checkId: analyzer.value.id,
-      hypothesis: 'Cppcheck excludes generated sources', expectedObservation: 'Cppcheck report', cleanup: 'Build root only',
-      durationMs: 1000, kind: 'build', buildTag: 'fixture-cppcheck-invalid', steps: [{ tool: 'cppcheck', args: [
-        '--enable=warning', '--xml', '--xml-version=2', '--exclude={sourceDir}/third_party', '{sourceDir}/src',
-      ] }] }, 'call-plan-cppcheck-invalid')
-    expect(invalidCppcheck.isError).toBe(true)
-    expect(JSON.stringify(invalidCppcheck)).toContain('Cppcheck does not support --exclude')
-    expect(JSON.stringify(invalidCppcheck)).toContain('-iPATH')
-    expect(controller.view(agent.id).records.filter(item => item.kind === 'plan')).toHaveLength(planCountBeforeInvalid)
-    const cppcheckPlan = controller.view(agent.id).records.filter(item => item.kind === 'plan').at(-1)
-    expect(cppcheckPlan?.kind === 'plan' ? cppcheckPlan.value : null).toMatchObject({ status: 'pending',
-      operation: { approvalUse: 'single-execution', provider: 'mining', operation: 'build', parameters: {
-        sourceDir: source, buildTag: 'fixture-cppcheck', steps: [{ tool: 'cppcheck', args: [
-          '--enable=warning,portability', '--inline-suppr', '--xml', '--xml-version=2', '{sourceDir}/src',
-        ] }],
-      } } })
-    const mineRun = await execute(ctx, agent, 'security_plan_mining', { checkId: check.value.id, hypothesis: 'The reproducer fails the vulnerable build',
-      expectedObservation: 'Sanitizer report', cleanup: 'Build root only', durationMs: 1000, kind: 'run', buildTag: 'fixture-asan', program: 'poc' }, 'call-plan-run')
-    expect(mineRun.isError, JSON.stringify(mineRun)).toBe(false)
-    const runPlan = controller.view(agent.id).records.filter(item => item.kind === 'plan').at(-1)
-    expect(runPlan?.kind === 'plan' && (runPlan.value.operation.parameters as { steps?: unknown[] }).steps).toBeUndefined()
-    expect(runPlan?.kind === 'plan' && runPlan.value.operation.operation).toBe('run')
   })
   it('approves and runs a pending plan when the operator allows it', async () => {
     const { prompted, text, after, run } = await runPendingPlan('allowed-once')
@@ -4849,31 +4646,6 @@ it('requests a research checkpoint after unreported native analysis without assi
   expect(controller.view(agent.id).records.filter(record => record.kind === 'checkpoint').map(record => record.value.phase)).toEqual(['recon'])
 })
 
-it('adds the mining process reminder to a same-batch progress request', async () => {
-  const { agent, controller, model } = await load(false, 0, { analysisProgressCalls: 1 })
-  const send = operator(controller, agent)
-  const source = join(roots[roots.length - 1]!, 'same-batch-mining-source')
-  await mkdir(source)
-  await writeFile(join(source, 'parse.c'), 'int parse(const char *value) { return value[0]; }\n')
-  await send({ kind: 'create', title: 'Mining progress', objective: 'Audit the source', environmentIds: ['local'], maxAttempts: 1,
-    moduleSelection: { mode: 'manual', modules: ['mining'], reason: 'Source audit' } })
-  await send({ kind: 'import-source', path: source, label: 'Mining source' })
-  const asset = controller.view(agent.id).records.find(item => item.kind === 'asset')
-  if (asset?.kind !== 'asset') throw new Error('Missing mining source asset')
-  await send({ kind: 'template', assetId: asset.value.id })
-  model.nativeCalls[0] = { name: 'pwsh', args: { command: 'Write-Output observation' } }
-  model.nativeCalls[1] = { name: 'security_checkpoint', args: { phase: 'recon', title: 'Inspect source',
-    reason: 'Record observations', summary: 'Parser source observed.', next: 'Record the environment stage.', evidenceIds: [], findingIds: [] } }
-  agent.followup(webPrompt('Inspect the mining source.'))
-  await agent.whenIdle()
-  const first = JSON.stringify(model.requests[0]!.messages)
-  const next = JSON.stringify(model.requests[1]!.messages)
-  expect(first).not.toContain('Research progress has unsaved observations')
-  expect(next).toContain('Research progress has unsaved observations')
-  expect(next).toContain('analysisDirectory/process/')
-  expect(next).toContain('security_mining_process')
-})
-
 it('keeps inventory-only checkpoint claims provisional across a user continuation', async () => {
   const { ctx, agent, controller, model } = await load(false, 0, { analysisReviewSteps: 50 })
   const send = operator(controller, agent)
@@ -5221,7 +4993,7 @@ async function delegationFixture(
   await send({ kind: 'import', path: join(root, 'delegation.bin'), label: 'sample' })
   const asset = controller.view(agent.id).records.find(item => item.kind === 'asset')!
   if (asset.kind !== 'asset') throw new Error('Missing asset')
-  const args = { assetId: asset.value.id, role: 'reverse-analyst' as const, task: 'assessment' as const,
+  const args = { assetId: asset.value.id, role: 'reverse-analyst' as const, task: assessmentTaskId,
     question: 'Inspect length checks', criterion: 'Return implementation observations', reason: 'Independent parser inspection' }
   return { ...fixture, send, args }
 }
@@ -6116,7 +5888,9 @@ it('starts adapter analysis from a restarted workspace after selecting automatic
   await createSessionTestController(ctx, { cwd: root, defaultModelSelection: () => ({ provider: 'fixture', model: 'fixture' }) })
   await writeFile(join(root, 'restart.exe'), 'MZ workspace input')
   await controller.createWorkspaceTask(agent.id, randomUUID(), root, { title: 'Restart analysis', environmentIds: ['local'] },
-    async () => ({ maxAttempts: 3, moduleSelection: { mode: 'auto', modules: ['reverse.native'], reason: 'Native file' } }))
+    async () => ({ maxAttempts: 3, moduleSelection: moduleSelectionSchema.parse({
+      mode: 'auto', modules: ['reverse.native'], reason: 'Native file',
+    }) }))
   await ctx.securityWorkbench.toolPreferences(agent, JSON.stringify({ toolIds: ['radare2'], tags: [], collectionIds: [] }))
   const restarted = await ctx.securityWorkbench.restartTask(agent, '{}')
   const destination = ctx.agents.get(restarted.sessionId)!

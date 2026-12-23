@@ -908,7 +908,6 @@ export class SecurityController {
    * @returns completion of the requested change.
    */
   async manageProject(projectId: string, input: unknown, deferSettlement?: (settled: Promise<void>) => void): Promise<void> {
-    this.assertProjectWritable(projectId)
     const request = z.object({ operationId: text, expectedRevision: z.number().int().nonnegative(),
       action: z.discriminatedUnion('kind', [
         z.object({ kind: z.literal('rename'), title: text }).strict(),
@@ -922,13 +921,18 @@ export class SecurityController {
       ]),
     }).strict().parse(input)
     if (request.action.kind === 'purge') {
+      const replay = this.journal.hasCommitted(request.operationId, { projectId, purge: true })
+      if (!replay || this.projects(true).some(project => project.id === projectId)) this.assertProjectWritable(projectId)
       return this.withArtifactCleanup(async () => {
         await this.journal.purge(request.operationId, request.expectedRevision, projectId,
           (removed, retained) => unsharedArtifacts(this.artifacts, removed, retained))
         await this.finishPurges()
       }, projectId)
     }
-    await this.journal.commit(request.operationId, request.expectedRevision, { projectId, request }, (view) => {
+    const commitInput = { projectId, request }
+    const replay = this.journal.hasCommitted(request.operationId, commitInput)
+    if (!replay || this.projects(true).some(project => project.id === projectId)) this.assertProjectWritable(projectId)
+    await this.journal.commit(request.operationId, request.expectedRevision, commitInput, (view) => {
       const project = this.project(view, projectId)
       if (request.action.kind === 'add-environments') {
         for (const id of request.action.environmentIds)

@@ -1,6 +1,9 @@
 /** Role tool sets and task prompts cannot expand delegated execution authority. @module */
 import { describe, expect, it } from 'vitest'
 import { canObserve, delegationPrompt, resolveTask, toolsForRole } from '../src/workbench/roles.ts'
+import { analysisTaskIdSchema } from '../src/task-definitions.ts'
+
+const reviewTaskId = analysisTaskIdSchema.parse('review')
 
 describe('security role assignments', () => {
   it('allows optional expert consultation only for the coordinator', () => {
@@ -18,7 +21,7 @@ describe('security role assignments', () => {
       expect(prompt).toContain('custom code fills an identified gap and needs an independent comparison')
       expect(prompt).toContain('Native Shell and custom scripts remain available for auxiliary work')
     }
-    const reviewer = delegationPrompt({ role: 'reviewer', task: 'review', assetId: 'sample', question: 'Review evidence',
+    const reviewer = delegationPrompt({ role: 'reviewer', task: reviewTaskId, assetId: 'sample', question: 'Review evidence',
       criterion: 'Assess evidence', durationMs: 3000, maxOutputBytes: 4096 })
     expect(reviewer).not.toContain('Prefer available radare2/r2')
   })
@@ -71,7 +74,7 @@ describe('security role assignments', () => {
     expect(resolveTask('reconnaissance')).toBe('inventory')
     expect(resolveTask('reverse-analyst', 'assessment')).toBe('assessment')
     expect(() => resolveTask('researcher', 'surface')).toThrow('incompatible')
-    const prompt = delegationPrompt({ role: 'reviewer', task: 'review', assetId: 'sample', question: 'Confirm?',
+    const prompt = delegationPrompt({ role: 'reviewer', task: reviewTaskId, assetId: 'sample', question: 'Confirm?',
       criterion: 'Cite contrary evidence', durationMs: 3000, maxOutputBytes: 4096 })
     expect(prompt).toContain('Independently')
     expect(prompt).toContain('confirmed, refuted or inconclusive')
@@ -90,7 +93,7 @@ describe('security role assignments', () => {
   })
   it('hands a bound review its exact finding version instead of leaving the hash to the child', () => {
     const hash = 'c'.repeat(64)
-    const prompt = delegationPrompt({ role: 'reviewer', task: 'review', assetId: 'sample', question: 'Confirm?',
+    const prompt = delegationPrompt({ role: 'reviewer', task: reviewTaskId, assetId: 'sample', question: 'Confirm?',
       criterion: 'Cite contrary evidence', durationMs: 3000, maxOutputBytes: 4096,
       finding: { id: 'f1', hash, title: 'Unchecked index' } })
     expect(prompt).toContain(`"finding":{"id":"f1","hash":"${hash}","title":"Unchecked index"}`)
