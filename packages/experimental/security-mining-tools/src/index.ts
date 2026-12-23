@@ -4,6 +4,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import {
   MINING_EXTENSION_SLOTS,
+  MiningError,
 } from '@deepseek-ai/dsh-security-mining'
 import type {
   MiningAnalyzerId,
@@ -20,25 +21,71 @@ import type {
   MiningRunAction,
   MiningSessionOperationId,
 } from '@deepseek-ai/dsh-security-mining-controller'
-import { defineTool, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
+import { defineTool, ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import Schema from '@deepseek-ai/schemastery'
 import { z } from 'zod'
+import { registerSnapshotTools } from './snapshot-tools.ts'
 
 /** Cordis plugin name. */
 export const name = 'security-mining-tools'
 /** Services required by every tool. */
-export const inject = ['securityMiningController', 'tools']
+export const inject = ['securityMining', 'securityMiningController', 'tools']
 
 /** Model-result size policy. */
 export interface Config {
   /** Maximum UTF-8 bytes returned by one mining tool call. */
   readonly maxResultBytes: number
+  /** Most coverage-gap records returned by the snapshot summary. */
+  readonly snapshotMaxCoverageGaps: number
+  /** Default source lines returned by one read. */
+  readonly readDefaultLimit: number
+  /** Most source lines returned by one read. */
+  readonly readLimit: number
+  /** Most characters retained from one source line. */
+  readonly readMaxLineLength: number
+  /** Largest manifest file accepted by the text reader. */
+  readonly readMaxBytes: number
+  /** Most manifest paths returned by one glob. */
+  readonly globMaxResults: number
+  /** Most characters accepted in a path, glob, or literal search query. */
+  readonly patternMaxChars: number
+  /** Most matching source lines returned by one search. */
+  readonly searchMaxResults: number
+  /** Most manifest files visited by one search. */
+  readonly searchMaxFiles: number
+  /** Largest individual manifest file searched as text. */
+  readonly searchMaxBytes: number
+  /** Most skipped-file diagnostics returned by one search. */
+  readonly searchMaxDiagnostics: number
 }
 
 /** Validated model-result size policy. */
 export const Config: Schema<Config> = Schema.object({
-  maxResultBytes: Schema.natural().min(1).default(262_144),
+  maxResultBytes: Schema.natural().min(1).default(262_144)
+    .description('Maximum UTF-8 bytes returned by one Mining model tool call.'),
+  snapshotMaxCoverageGaps: Schema.natural().min(1).default(100)
+    .description('Maximum coverage-gap records returned by security_mining_snapshot.'),
+  readDefaultLimit: Schema.natural().min(1).default(200)
+    .description('Default source lines returned by security_mining_read.'),
+  readLimit: Schema.natural().min(1).default(2_000)
+    .description('Maximum source lines returned by security_mining_read.'),
+  readMaxLineLength: Schema.natural().min(1).default(4_000)
+    .description('Maximum characters retained from one returned source line.'),
+  readMaxBytes: Schema.natural().min(1).default(8_388_608)
+    .description('Maximum manifest-file bytes accepted by security_mining_read.'),
+  globMaxResults: Schema.natural().min(1).default(2_000)
+    .description('Maximum manifest paths returned by security_mining_glob.'),
+  patternMaxChars: Schema.natural().min(1).default(512)
+    .description('Maximum characters accepted in a snapshot path, glob, or literal query.'),
+  searchMaxResults: Schema.natural().min(1).default(200)
+    .description('Maximum matching source lines returned by security_mining_search.'),
+  searchMaxFiles: Schema.natural().min(1).default(10_000)
+    .description('Maximum manifest files visited by security_mining_search.'),
+  searchMaxBytes: Schema.natural().min(1).default(2_097_152)
+    .description('Maximum bytes searched in one manifest file.'),
+  searchMaxDiagnostics: Schema.natural().min(1).default(100)
+    .description('Maximum skipped-file diagnostics returned by security_mining_search.'),
 })
 
 const locationSchema = z.object({
@@ -121,16 +168,19 @@ const output = {
 }
 
 /**
- * Register mining scope and command tools. The current Agent Session supplies project identity;
- * no model argument can select another project or perform human signoff.
+ * Register mining lifecycle and immutable-snapshot tools. The current Agent Session supplies project identity;
+ * no model argument can select another project, read the Workspace, or perform human signoff.
  * @param ctx - Tool registry and mining Session controller.
- * @param config - Result byte limit.
+ * @param config - Result, source-read and search limits.
  */
 export function apply(ctx: Context, config: Config): void {
+  if (config.readDefaultLimit > config.readLimit) {
+    throw new MiningError('MINING_CONFIG_INVALID', 'readDefaultLimit must not exceed readLimit.')
+  }
   const json = (value: unknown): JsonValue => {
     const text = JSON.stringify(value)
     if (Buffer.byteLength(text) > config.maxResultBytes) {
-      throw new Error('Mining tool result exceeds maxResultBytes; request a narrower operation.')
+      throw new ToolArgsError(['mining tool result exceeds maxResultBytes; request a narrower operation'])
     }
     return JSON.parse(text) as JsonValue
   }
@@ -180,7 +230,11 @@ export function apply(ctx: Context, config: Config): void {
       if (exec.agent === undefined) {
         throw new ToolContextUnavailableError('security_mining_run requires a calling Agent Session')
       }
-      const action = actionSchema.parse(args.action)
+      const parsed = actionSchema.safeParse(args.action)
+      if (!parsed.success) {
+        throw new ToolArgsError(parsed.error.issues.map(issue => `${issue.path.join('.') || 'action'}: ${issue.message}`))
+      }
+      const action = parsed.data
       const operationId = brandString<MiningSessionOperationId>(
         JSON.stringify(['security-mining-tool', exec.agent.id, exec.callId]),
       )
@@ -191,4 +245,6 @@ export function apply(ctx: Context, config: Config): void {
       }, exec.signal))
     },
   }))
+
+  registerSnapshotTools(ctx, config, json)
 }

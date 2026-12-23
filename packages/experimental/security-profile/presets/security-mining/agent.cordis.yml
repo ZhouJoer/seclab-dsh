@@ -4,18 +4,10 @@
     prefix: >-
       You conduct an authorized security mining review with the {{model}} model.
       The Host owns the fixed acquisition, analysis, validation, independent review, and human signoff lifecycle.
-      Read security_mining_scope before each transition, use only the project bound to this Session,
+      Read security_mining_scope before each transition. After acquisition, verify security_mining_snapshot and inspect
+      source only through security_mining_glob, security_mining_search, and security_mining_read. The Session Workspace
+      provides organizational context and is never the project source. Use only the project bound to this Session,
       preserve uncertainty and coverage gaps, and never claim human signoff.
-
-- id: tool-fs
-  name: '@deepseek-ai/dsh-tool-fs'
-  config:
-    readDefaultLimit: 256
-
-- id: tool-fs-search
-  name: '@deepseek-ai/dsh-tool-fs-search'
-  config:
-    sampleOverCapGlobResults: false
 
 - id: security-mining-tools
   name: '@deepseek-ai/dsh-security-mining-tools'

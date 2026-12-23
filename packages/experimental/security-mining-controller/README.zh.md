@@ -40,6 +40,8 @@ kind: "package-reference"
 
 `securityMining.create` 根据调用方操作 ID 预留确定性的 Session ID，以 `security-mining` Agent preset 创建该 Session，使用派生的操作 ID 创建核心项目，提交绑定，写入 `plugin:security-mining/project-bound`，并将初始目标加入队列。请求可以指定一个 Workspace 或显式 Session 目录，但不能同时指定两者；使用 Workspace 的创建只有在 Session 已归入其中后才会成功。完全相同的重试返回同一个 Session 和项目，并会修复已创建 Session 所缺失的 Workspace 归属。启动时会协调这些步骤之间遗留的每条持久创建回执。普通 Session 创建不能复用已预留或已绑定的身份。
 
+所选 Workspace 负责 Session 放置与导航，而不定义 Mining 源码身份。项目源码在获取阶段成为不可变快照，专用 preset 不会暴露通用 Workspace 文件工具。即使 Workspace 中存在无关文件，源码检查与证据路径仍通过项目快照解析。
+
 创建请求可以包含可选的品牌化 `legacy-workbench-mining` 来源。该来源参与幂等校验并保存在持久绑定与 Session 投影中，但不会授予旧 Workbench domain 的访问权限。后继任务仍会获得新项目和 Session，并重新捕获源码快照。
 
 在独立 Session 机制之前由早期 v2 core 创建的项目可通过只读 `securityMining.unbound` Remote 查询。启动过程不会重写或接管它们。操作者需使用稳定操作 ID、目标和 Session 目录调用 `securityMining.adopt`；controller 会要求项目已有锁定扩展计划，创建一个确定性的 Session 并保存绑定，而不替换项目事实。
@@ -80,7 +82,7 @@ Controller 注册 `securityMiningProject` Session projection。其 fold 会验�
 
 #### 模型看到什么
 
-初始用户消息包含项目标题和操作员目标。独立 Agent 启动时，controller 会屏蔽继承工具并拒绝非预期的 preset 自有工具；只保留声明的 Mining 读取、规划和 mining-v2 工具，其中没有最终人工签核。工具结果及其参数保留在 Session 日志中，绑定记录保留来源选择和锁定扩展计划。
+初始用户消息包含项目标题和操作员目标。独立 Agent 启动时，controller 会屏蔽继承工具并拒绝非预期的 preset 自有工具；只保留 `security_mining_*` 生命周期与不可变快照源码工具以及规划工具。通用 Workspace 读取、搜索、执行与写入工具均不可用，最终人工签核也不可用。工具结果及其参数保留在 Session 日志中，绑定记录保留来源选择和锁定扩展计划。
 
 #### Token 影响
 

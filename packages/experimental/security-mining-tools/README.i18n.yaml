@@ -9,38 +9,38 @@
   en: 3dcff43f28aa0f8b
   zh: f42fa3dfd547f9b1
 /deepseek-ai-dsh-security-mining-tools/summary:
-  en: 3d5f5aeec2734a1c
-  zh: 59ee403c22cc0341
+  en: 13d08ed7a364771a
+  zh: 5861284270008cde
 /deepseek-ai-dsh-security-mining-tools/table-of-contents:
   en: d152484eb41ac6b4
   zh: 5f159937b427dace
 /deepseek-ai-dsh-security-mining-tools/use-this-package:
-  en: db6c5ef43ae9eba9
-  zh: 9c24e9c599d53064
+  en: 768cba9a0b6a62de
+  zh: cc0a62ff01bdbc51
 /deepseek-ai-dsh-security-mining-tools/understand-the-implementation:
-  en: 5b4e882961125a96
-  zh: b9baaf79b88d9688
+  en: 661098194773090d
+  zh: 0da40587f2b86980
 /deepseek-ai-dsh-security-mining-tools/further-exploration:
   en: 7ffbb96d2000046b
   zh: c1c322d961e4137d
 /deepseek-ai-dsh-security-mining-tools/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
-/deepseek-ai-dsh-security-mining-tools/model-experience/mining-scope-and-command:
-  en: 0065e4bd8db927db
-  zh: 30a3458b1cebcaf9
-/deepseek-ai-dsh-security-mining-tools/model-experience/mining-scope-and-command/what-the-model-sees:
-  en: cca99941a10f47b8
-  zh: b9ea56e2c5921c60
-/deepseek-ai-dsh-security-mining-tools/model-experience/mining-scope-and-command/token-effect:
-  en: e4a8e1eeadca6753
-  zh: f8ffc322bf92c3e9
-/deepseek-ai-dsh-security-mining-tools/model-experience/mining-scope-and-command/kv-cache-effect:
+/deepseek-ai-dsh-security-mining-tools/model-experience/mining-lifecycle-and-source-snapshot:
+  en: 35408f3360eb4004
+  zh: 8e18a649ac4d4cfc
+/deepseek-ai-dsh-security-mining-tools/model-experience/mining-lifecycle-and-source-snapshot/what-the-model-sees:
+  en: c8b37d0314967355
+  zh: f07935bd2aab29bb
+/deepseek-ai-dsh-security-mining-tools/model-experience/mining-lifecycle-and-source-snapshot/token-effect:
+  en: b5e4f15b9fa91fd0
+  zh: 5339ca0eac0f5eb2
+/deepseek-ai-dsh-security-mining-tools/model-experience/mining-lifecycle-and-source-snapshot/kv-cache-effect:
   en: ddb1b1ceeb6a810b
   zh: 5a87ec25923a0349
 /deepseek-ai-dsh-security-mining-tools/known-limitations-and-deferred-work:
-  en: df0c288fbaa54639
-  zh: 19cbfbf20ea063e7
+  en: e0fd2cc59d080bad
+  zh: fd7a68622a6e79be
 /deepseek-ai-dsh-security-mining-tools/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 3bb0c20c93f16f98

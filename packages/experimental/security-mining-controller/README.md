@@ -40,6 +40,8 @@ Mount the controller after the mining core, Session controller, Workspace regist
 
 `securityMining.create` reserves a deterministic Session id from the caller operation id, creates that Session under the `security-mining` agent preset, creates the core project with a derived operation id, commits the binding, writes `plugin:security-mining/project-bound`, and queues the initial objective. A request may name one Workspace or an explicit Session directory, but never both; Workspace creation succeeds only after the Session is accounted there. An exact retry returns the same Session and project, and repairs a missing Workspace attachment for an already-created Session. Startup reconciles every durable creation receipt left between these steps. Ordinary Session creation cannot reuse a reserved or bound identity.
 
+The selected Workspace owns Session placement and navigation, not Mining source identity. The project source becomes an immutable snapshot during acquisition, and the dedicated preset does not expose general Workspace file tools. Source inspection and evidence paths resolve through the project snapshot even when unrelated files exist in the Workspace.
+
 Creation may include an optional branded `legacy-workbench-mining` origin. The origin participates in idempotency and remains in the durable binding and Session projection, but grants no access to the old Workbench domain. A successor still receives a new project, Session, and source snapshot.
 
 Projects created by an earlier v2 core before dedicated Session ownership remain available through the read-only `securityMining.unbound` Remote. Startup never rewrites or adopts them. An operator calls `securityMining.adopt` with a stable operation ID, objective, and Session directory; the controller requires the locked extension plan, creates a deterministic Session, and persists its binding without replacing project facts.
@@ -80,7 +82,7 @@ Creation writes the binding table before marking its operation bound. A crash be
 
 #### What the model sees
 
-The initial user message contains the project title and operator objective. When the dedicated Agent starts, the controller masks inherited tools and rejects unexpected preset-owned tools; only the declared Mining reading, planning, and mining-v2 tools remain. Final human signoff is absent. Tool results and their arguments remain in the Session log, while the binding record retains source selection and the locked extension plan.
+The initial user message contains the project title and operator objective. When the dedicated Agent starts, the controller masks inherited tools and rejects unexpected preset-owned tools; only the `security_mining_*` lifecycle and immutable-snapshot source tools plus planning tools remain. General Workspace read, search, execution, and write tools are absent, as is final human signoff. Tool results and their arguments remain in the Session log, while the binding record retains source selection and the locked extension plan.
 
 #### Token effect
 

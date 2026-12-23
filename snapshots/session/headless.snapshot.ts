@@ -1808,6 +1808,20 @@ describe('headless recorded-session snapshots', () => {
               expect(actualLogs, 'mining v2 keeps the operator entry and dedicated project Session separate').toHaveLength(2)
 
               const miningEvents = parseSessionLog(actualLogs[1]!.content)
+              const miningHeader = miningEvents.find(event => event.type === 'request/header')
+              if (miningHeader?.type !== 'request/header') throw new Error('Missing Mining request header')
+              const miningToolNames = new Set(miningHeader.data.header.tools?.map(tool => tool.name) ?? [])
+              for (const name of [
+                'security_mining_scope',
+                'security_mining_run',
+                'security_mining_snapshot',
+                'security_mining_read',
+                'security_mining_glob',
+                'security_mining_search',
+              ]) expect(miningToolNames.has(name), `Mining tool ${name}`).toBe(true)
+              for (const name of ['read', 'read_image', 'write', 'edit', 'apply_patch', 'glob', 'grep', 'bash']) {
+                expect(miningToolNames.has(name), `Workspace tool ${name}`).toBe(false)
+              }
               const miningResults = miningEvents.flatMap(event => event.type === 'tool/result' ? [event.data.message] : [])
               expect(miningResults.map(result => [result.toolCallId, result.isError])).toEqual([
                 ['read-draft', false], ['acquire-source', false], ['read-reviewing', false],

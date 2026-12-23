@@ -10,13 +10,19 @@
   zh: 5099d74039afdd46
 /deepseek-ai-dsh-client-ui-security-mining/summary:
   en: d576d2136c602f9e
-  zh: d8cf29fae93c7267
+  zh: 9845ec5374dc10be
+/deepseek-ai-dsh-client-ui-security-mining/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: be08589a8d2e121d
 /deepseek-ai-dsh-client-ui-security-mining/use-this-package:
-  en: c0a4a5ea357c8fa7
-  zh: 2e6c01fbf6d56d80
-/deepseek-ai-dsh-client-ui-security-mining/implementation:
-  en: f31974a5746261f9
-  zh: 0424fbcc4fb2550b
+  en: ad7f35bb5ac0d2eb
+  zh: 218f725b661e6bd8
+/deepseek-ai-dsh-client-ui-security-mining/understand-the-implementation:
+  en: 5aeb2e85637bc97a
+  zh: ec73848e31500273
+/deepseek-ai-dsh-client-ui-security-mining/further-exploration:
+  en: 5593ca5b063ff9b1
+  zh: 98f69a21431c2395
 /deepseek-ai-dsh-client-ui-security-mining/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -33,5 +39,8 @@
   en: 452ea9604ae7c335
   zh: 96a9f0af3cff6912
 /deepseek-ai-dsh-client-ui-security-mining/known-limitations-and-deferred-work:
-  en: ea55e9c5d210a8a5
-  zh: 6518ebc108d1d841
+  en: 8d6c13c45565b8db
+  zh: d1ed1ac74755127b
+/deepseek-ai-dsh-client-ui-security-mining/known-limitations-and-deferred-work/dev-note:
+  en: e67f633dc6fe7773
+  zh: 8ec3e73528ddb1a6

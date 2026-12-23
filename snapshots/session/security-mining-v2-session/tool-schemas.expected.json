@@ -848,13 +848,13 @@
     },
     {
       "name": "security_help",
-      "description": "Read one security_command or security_mining_process action schema, or one optional experience note. Set action to the needed action kind, such as import-source, check, finding or register-analyzer, to receive only its fields. Pass the returned action to the tool that owns that kind: mining-process actions use security_mining_process; all other returned action schemas use security_command. The Host supplies revision and operation identity. Use security_complete for task outcomes. For finding, evidenceIds reference saved security observations. Citations can reference an existing native call with {kind:\"tool\",callId} or source lines with {kind:\"source\",path,startLine,endLine}. Add sessionId only for an accessible different session. Paths and call IDs are not evidenceIds.",
+      "description": "Read one security_command action schema or one optional experience note. Set action to the needed action kind, such as import-source, check or finding, to receive only its fields. Pass the returned action to security_command. The Host supplies revision and operation identity. Use security_complete for task outcomes. For finding, evidenceIds reference saved security observations. Citations can reference an existing native call with {kind:\"tool\",callId} or source lines with {kind:\"source\",path,startLine,endLine}. Add sessionId only for an accessible different session. Paths and call IDs are not evidenceIds.",
       "parameters": {
         "type": "object",
         "properties": {
           "action": {
             "type": "string",
-            "description": "Command or mining-process action kind to inspect. Omit both selectors for the full command schema."
+            "description": "Command action kind to inspect. Omit both selectors for the full command schema."
           },
           "experience": {
             "type": "string",

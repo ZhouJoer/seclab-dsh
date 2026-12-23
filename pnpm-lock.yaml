@@ -15728,6 +15728,9 @@ importers:
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
+      picomatch:
+        specifier: ^4.0.7
+        version: 4.0.7
       zod:
         specifier: 4.6.6
         version: 4.6.6
@@ -15735,6 +15738,9 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:~
         version: link:../../../vendor/cordis
+      '@types/picomatch':
+        specifier: ^4.0.3
+        version: 4.0.3
 
   packages/experimental/security-profile:
     dependencies:

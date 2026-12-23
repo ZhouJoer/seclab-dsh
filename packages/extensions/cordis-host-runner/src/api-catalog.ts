@@ -4594,6 +4594,13 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the persisted manifest, or `undefined` when absent.',
       },
       {
+        signature: 'async snapshotReader(id: MiningSnapshotId): Promise<MiningExtensionSnapshotReader | undefined>',
+        description: 'Open manifest-checked read access to one captured source snapshot.',
+        parameters: [{ name: 'id', description: 'Content-addressed snapshot id.' }],
+        returns: 'a reader for exact manifest paths, or `undefined` when the snapshot is absent.',
+        throws: ['MiningError when retained snapshot content cannot be opened safely.'],
+      },
+      {
         signature: 'registerAnalyzer(adapter: MiningAnalyzerAdapter): () => void',
         description: 'Register one source analyzer for the caller\'s activation. Callers place this method inside `ctx.effect()` so plugin disposal removes the contribution.',
         parameters: [{ name: 'adapter', description: 'Unique analyzer implementation using the shared verified-copy runtime.' }],
@@ -4721,6 +4728,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'projects authorized through both Session and mining-project resources.',
       },
       {
+        signature: '@Remote({ mode: \'stream\' }) async *followList(_request: MiningListRequest, signal: AbortSignal): AsyncIterable<MiningListFollowFrame>',
+        description: 'Follow complete visible task-list replacements without resuming their Agents.',
+        parameters: [{ name: '_request', description: 'Reserved future list filters.' }, { name: 'signal', description: 'browser generation cancellation.' }],
+        returns: 'opening snapshot followed by replacements after durable mining mutations.',
+      },
+      {
         signature: '@Remote(\'unbound\') unbound(_request: MiningListRequest): MiningUnboundListValue',
         description: 'List early v2 projects that have not received a dedicated Session.',
         parameters: [{ name: '_request', description: 'Reserved future list filters.' }],
@@ -4773,6 +4786,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Resolve one Session binding for model tools.',
         parameters: [{ name: 'sessionId', description: 'Calling Agent Session.' }],
         returns: 'detached binding.',
+      },
+      {
+        signature: 'bindingForProject(projectId: MiningProjectId): MiningSessionBinding',
+        description: 'Resolve the dedicated Session binding for a project-owned Host adapter.',
+        parameters: [{ name: 'projectId', description: 'Mining project that owns the operation.' }],
+        returns: 'detached binding to its dedicated Session.',
       },
       {
         signature: 'viewForSession(sessionId: import(\'@deepseek-ai/dsh-session\').SessionId): MiningProjectView',
@@ -8149,6 +8168,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'sessionId', description: 'Dedicated Session whose project changed.' }],
   },
   {
+    name: 'security-mining/mutated',
+    mode: 'parallel',
+    signature: '\'security-mining/mutated\'(): void',
+    summary: 'A serialized mining journal operation committed and live readers should reload their bounded views.',
+    description: 'A serialized mining journal operation committed and live readers should reload their bounded views.',
+    parameters: [],
+  },
+  {
     name: 'session-telemetry/record',
     mode: 'waterfall',
     signature: '\'session-telemetry/record\'(record: SessionTelemetryRecord, next: () => SessionTelemetryRecord): SessionTelemetryRecord',
@@ -9666,7 +9693,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'CreateMiningSessionRequest',
-    declaration: 'export interface CreateMiningSessionRequest {\n    readonly operationId: MiningSessionOperationId;\n    readonly title: string;\n    readonly objective: string;\n    readonly source: MiningSource;\n    readonly origin?: LegacyMiningOrigin;\n    readonly extensions?: readonly MiningExtensionActivation[];\n    readonly cwd?: string;\n}',
+    declaration: 'export interface CreateMiningSessionRequest {\n    readonly operationId: MiningSessionOperationId;\n    readonly title: string;\n    readonly objective: string;\n    readonly source: MiningSource;\n    readonly origin?: LegacyMiningOrigin;\n    readonly extensions?: readonly MiningExtensionActivation[];\n    readonly workspaceId?: WorkspaceId;\n    readonly cwd?: string;\n}',
   },
   {
     name: 'CreateMiningSessionValue',
@@ -12333,6 +12360,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type MiningHumanReviewerId = Branded<\'MiningHumanReviewerId\'>;',
   },
   {
+    name: 'MiningListFollowFrame',
+    declaration: 'export type MiningListFollowFrame = {\n    readonly type: \'snapshot\';\n    readonly value: MiningListValue;\n} | {\n    readonly type: \'update\';\n    readonly value: MiningListValue;\n};',
+  },
+  {
     name: 'MiningListRequest',
     declaration: 'export interface MiningListRequest {\n}',
   },
@@ -12454,7 +12485,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'MiningReviewWorkerContext',
-    declaration: 'export interface MiningReviewWorkerContext {\n    readonly reviewerRunId: MiningMachineRunId;\n    readonly project: MiningProject;\n    readonly snapshot: MiningReviewSnapshot;\n    readonly finding: MiningFinding;\n    readonly signal: AbortSignal;\n}',
+    declaration: 'export interface MiningReviewWorkerContext {\n    readonly reviewerRunId: MiningMachineRunId;\n    readonly project: MiningProject;\n    readonly snapshot: MiningReviewSnapshot;\n    readonly snapshotReader: MiningExtensionSnapshotReader;\n    readonly finding: MiningFinding;\n    readonly signal: AbortSignal;\n}',
   },
   {
     name: 'MiningReviewWorkerDecision',

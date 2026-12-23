@@ -1026,15 +1026,15 @@ describe('SecurityMining project journal', () => {
       severity: 'high',
       title: 'Partial review application fixture',
       summary: 'A fixed proof exercises recovery between the finding and review-run writes.',
-      locations: [{ path: 'partial-review.c', line: 2 }],
+      locations: [{ path: 'audit.c', line: 2 }],
       evidence: {
         kind: 'complete-static-proof',
         producerRunId: machineRunId('partial-review-producer'),
-        entryPoint: { path: 'partial-review.c', line: 1 },
-        dangerousOperation: { path: 'partial-review.c', line: 2 },
+        entryPoint: { path: 'audit.c', line: 1 },
+        dangerousOperation: { path: 'audit.c', line: 2 },
         trace: [
-          { location: { path: 'partial-review.c', line: 1 }, fact: 'the fixture reads the attacker-controlled index' },
-          { location: { path: 'partial-review.c', line: 2 }, fact: 'the unchecked index reaches the array access' },
+          { location: { path: 'audit.c', line: 1 }, fact: 'the fixture reads the attacker-controlled index' },
+          { location: { path: 'audit.c', line: 2 }, fact: 'the unchecked index reaches the array access' },
         ],
         requiredPreconditions: ['the fixture value is attacker controlled'],
         eliminatedAlternatives: ['no bounds guard exists in the fixture'],
@@ -1165,6 +1165,29 @@ describe('SecurityMining project journal', () => {
       },
     })).rejects.toMatchObject({ name: 'MiningError', code: 'MINING_EVIDENCE_INCOMPLETE' })
 
+    await expect(ctx.securityMining.proposeFinding({
+      operationId: operationId('finding-outside-snapshot'),
+      projectId: project.id,
+      kind: 'command-injection',
+      severity: 'critical',
+      title: 'Workspace-only path',
+      summary: 'A complete-looking proof must still cite the bound source snapshot.',
+      locations: [{ path: 'workspace-only.c', line: 40 }],
+      evidence: {
+        kind: 'complete-static-proof',
+        producerRunId: machineRunId('outside-snapshot-static-run'),
+        entryPoint: { path: 'workspace-only.c', line: 10 },
+        dangerousOperation: { path: 'workspace-only.c', line: 40 },
+        trace: [
+          { location: { path: 'workspace-only.c', line: 10 }, fact: 'external input enters the fixture' },
+          { location: { path: 'workspace-only.c', line: 40 }, fact: 'the fixture reaches a shell command' },
+        ],
+        requiredPreconditions: ['crafted request'],
+        eliminatedAlternatives: ['no quoting operation is present'],
+      },
+    })).rejects.toMatchObject({ name: 'MiningError', code: 'MINING_EVIDENCE_INCOMPLETE' })
+    expect(ctx.securityMining.findings(project.id)).toEqual([])
+
     const validatorId = dynamicValidatorId('admission-validator')
     const disposeValidator = ctx.effect(() => ctx.securityMining.registerDynamicValidator({
       id: validatorId,
@@ -1178,6 +1201,17 @@ describe('SecurityMining project journal', () => {
         artifactRefs: ['artifact://request', 'artifact://process-trace'],
       }),
     }), 'admission validator')
+    await expect(ctx.securityMining.runDynamicValidation({
+      operationId: operationId('validation-outside-snapshot'),
+      projectId: project.id,
+      validatorId,
+      subject: {
+        findingKind: 'command-injection',
+        hypothesis: 'A Workspace-only path must not enter validation.',
+        locations: [{ path: 'workspace-only.c', line: 40 }],
+      },
+    })).rejects.toMatchObject({ name: 'MiningError', code: 'MINING_SOURCE_INVALID' })
+    expect(ctx.securityMining.dynamicValidationRuns(project.id)).toEqual([])
     const validation = await ctx.securityMining.runDynamicValidation({
       operationId: operationId('validation-run'),
       projectId: project.id,
@@ -1185,7 +1219,7 @@ describe('SecurityMining project journal', () => {
       subject: {
         findingKind: 'command-injection',
         hypothesis: 'A request field reaches a shell command.',
-        locations: [{ path: 'server.py', line: 40, symbol: 'run_job' }],
+        locations: [{ path: 'audit.c', line: 40, symbol: 'run_job' }],
       },
     })
     if (validation.state.kind !== 'completed' || validation.state.result.kind !== 'confirmed') {
@@ -1198,7 +1232,7 @@ describe('SecurityMining project journal', () => {
       severity: 'critical',
       title: 'Unquoted command argument',
       summary: 'A request field reaches a shell command and executes an injected separator.',
-      locations: [{ path: 'server.py', line: 40, symbol: 'run_job' }],
+      locations: [{ path: 'audit.c', line: 40, symbol: 'run_job' }],
       evidence: validation.state.result.evidence,
     })
     project = await ctx.securityMining.completeValidation({
@@ -1284,15 +1318,15 @@ describe('SecurityMining project journal', () => {
       severity: 'high',
       title: 'Unchecked frame length indexes a fixed buffer',
       summary: 'A remote frame length reaches a fixed-size buffer read without a dominating upper-bound check.',
-      locations: [{ path: 'src/frame.c', line: 88, symbol: 'parse_frame' }],
+      locations: [{ path: 'audit.c', line: 88, symbol: 'parse_frame' }],
       evidence: {
         kind: 'complete-static-proof',
         producerRunId: machineRunId('static-run'),
-        entryPoint: { path: 'src/socket.c', line: 21, symbol: 'receive_frame' },
-        dangerousOperation: { path: 'src/frame.c', line: 88, symbol: 'parse_frame' },
+        entryPoint: { path: 'audit.c', line: 21, symbol: 'receive_frame' },
+        dangerousOperation: { path: 'audit.c', line: 88, symbol: 'parse_frame' },
         trace: [
-          { location: { path: 'src/socket.c', line: 21 }, fact: 'length is read from the remote frame' },
-          { location: { path: 'src/frame.c', line: 88 }, fact: 'length indexes a 256-byte buffer' },
+          { location: { path: 'audit.c', line: 21 }, fact: 'length is read from the remote frame' },
+          { location: { path: 'audit.c', line: 88 }, fact: 'length indexes a 256-byte buffer' },
         ],
         requiredPreconditions: ['an unauthenticated peer can send a frame longer than 256 bytes'],
         eliminatedAlternatives: ['no upper-bound check dominates the indexed read'],
@@ -1361,6 +1395,14 @@ describe('SecurityMining project journal', () => {
     ]))
     await writeFile(join(source, 'main.c'), 'changed\n')
     expect(await readFile(join(snapshot.directory, 'content', 'main.c'), 'utf8')).toBe('int main(void) { return 0; }\n')
+    const reader = await run.ctx.securityMining.snapshotReader(snapshot.id)
+    if (reader === undefined) throw new Error('expected captured snapshot reader')
+    expect(new TextDecoder().decode(await reader.read('main.c'))).toBe('int main(void) { return 0; }\n')
+    await expect(reader.read('../main.c')).rejects.toMatchObject({
+      name: 'MiningError',
+      code: 'MINING_SNAPSHOT_INTEGRITY_FAILED',
+    })
+    await expect(run.ctx.securityMining.snapshotReader(snapshotId('missing-snapshot'))).resolves.toBeUndefined()
 
     await run.ctx.fiber.dispose()
     contexts.splice(contexts.indexOf(run.ctx), 1)

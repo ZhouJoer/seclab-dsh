@@ -34,7 +34,7 @@ import type {
   MiningReviewTaskResult, MiningReviewWorkerAdapter, MiningReviewWorkerDescriptor,
   RunMiningDynamicValidationRequest, ProposeMiningFindingRequest, SignoffMiningFindingRequest,
   StartMiningAcquisitionRequest, MiningExtensionAdapter, MiningExtensionDescriptor, MiningStageRun,
-  MiningStageRunId, RunMiningExtensionStageRequest,
+  MiningStageRunId, MiningExtensionSnapshotReader, RunMiningExtensionStageRequest,
 } from './types.ts'
 
 export { MiningError }
@@ -574,6 +574,27 @@ export class SecurityMining extends Service {
    */
   snapshot(id: MiningSnapshotId): MiningSnapshot | undefined {
     return this.journal.snapshot(id)
+  }
+
+  /**
+   * Open manifest-checked read access to one captured source snapshot.
+   * @param id - Content-addressed snapshot id.
+   * @returns a reader for exact manifest paths, or `undefined` when the snapshot is absent.
+   * @throws MiningError when retained snapshot content cannot be opened safely.
+   */
+  async snapshotReader(id: MiningSnapshotId): Promise<MiningExtensionSnapshotReader | undefined> {
+    const snapshot = this.journal.snapshot(id)
+    if (snapshot === undefined) return undefined
+    try {
+      return await createMiningSnapshotReader(snapshot)
+    } catch (cause) {
+      if (cause instanceof MiningError) throw cause
+      throw new MiningError(
+        'MINING_SNAPSHOT_INTEGRITY_FAILED',
+        `Mining snapshot '${id}' content cannot be opened safely.`,
+        { cause },
+      )
+    }
   }
 
   /**

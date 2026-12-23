@@ -57,7 +57,8 @@ function harness(extra: object = {}, directory = taskDirectory([alpha.value, bet
     httpIdentities: unavailable, configureHttpIdentity: unavailable, removeHttpIdentity: unavailable,
     command: unavailable, execute: unavailable,
     useResource: () => ({ status: 'none', value: undefined, failure: undefined }),
-    generateReport: unavailable, beginAnalysis: vi.fn(), beginMining: vi.fn(), openChat: vi.fn(), selectDestination: vi.fn(),
+    generateReport: unavailable, beginAnalysis: vi.fn(), beginMining: vi.fn(), openMiningProject: vi.fn(),
+    openChat: vi.fn(), selectDestination: vi.fn(),
     configuration: vi.fn(async () => workbenchConfiguration()),
     configureWorkspace: vi.fn(async (_id: string, input: string) => workbenchConfiguration({
       workspace: { ...workbenchConfiguration().workspace!, revision: 1,

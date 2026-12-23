@@ -28,7 +28,7 @@ import {
   type MiningReport, type MiningReportId,
   type MiningReviewBatch, type MiningReviewBatchId, type MiningReviewBatchState, type MiningReviewRun,
   type MiningReviewRunState, type MiningReviewTaskResult, type MiningReviewWorkerId, type MiningSnapshot,
-  type MiningSnapshotId, type ProposeMiningFindingRequest, type ResumeMiningProjectRequest,
+  type MiningSnapshotId, type MiningSourceLocation, type ProposeMiningFindingRequest, type ResumeMiningProjectRequest,
   type RunMiningDynamicValidationRequest, type SignoffMiningFindingRequest, type StartMiningAcquisitionRequest,
   type MiningStageRun, type MiningStageRunId, type MiningStageRunState,
 } from './types.ts'
@@ -421,6 +421,11 @@ export class MiningProjectJournal {
         )
       }
       this.assertNoPendingReport(project)
+      const snapshot = this.snapshotsTable().get(snapshotId)
+      if (snapshot === undefined) {
+        throw new MiningError('MINING_SNAPSHOT_NOT_FOUND', `Mining snapshot '${snapshotId}' does not exist.`)
+      }
+      assertSnapshotLocations(snapshot, request.subject.locations, 'MINING_SOURCE_INVALID')
       if (request.retryOf !== undefined) this.assertDynamicValidationRetry(request, snapshotId)
       const id = dynamicValidationRunIdFor(request.operationId)
       const fingerprint = dynamicValidationFingerprint(request, snapshotId)
@@ -928,6 +933,14 @@ export class MiningProjectJournal {
       }
       this.assertNoPendingReport(project)
       validateFinding(request)
+      const snapshot = project.snapshotId === undefined ? undefined : this.snapshotsTable().get(project.snapshotId)
+      if (snapshot === undefined) {
+        throw new MiningError(
+          'MINING_EVIDENCE_INCOMPLETE',
+          `Mining project '${request.projectId}' has no available source snapshot for finding evidence.`,
+        )
+      }
+      assertSnapshotLocations(snapshot, findingLocations(request), 'MINING_EVIDENCE_INCOMPLETE')
       if (request.evidence.kind === 'dynamic-confirmation') {
         const run = this.dynamicValidationRunsTable().get(request.evidence.producerRunId)
         if (run === undefined || run.projectId !== request.projectId || run.state.kind !== 'completed'
@@ -1994,6 +2007,30 @@ function validateFinding(request: ProposeMiningFindingRequest): void {
       'A mining finding needs non-empty locations and either reproducible dynamic confirmation or a complete static proof.',
     )
   }
+}
+
+function findingLocations(request: ProposeMiningFindingRequest): MiningSourceLocation[] {
+  if (request.evidence.kind === 'dynamic-confirmation') return [...request.locations]
+  return [
+    ...request.locations,
+    request.evidence.entryPoint,
+    request.evidence.dangerousOperation,
+    ...request.evidence.trace.map(step => step.location),
+  ]
+}
+
+function assertSnapshotLocations(
+  snapshot: MiningSnapshot,
+  locations: readonly MiningSourceLocation[],
+  code: 'MINING_EVIDENCE_INCOMPLETE' | 'MINING_SOURCE_INVALID',
+): void {
+  const manifestPaths = new Set(snapshot.files.map(file => file.path))
+  const outside = locations.find(location => !manifestPaths.has(location.path))
+  if (outside === undefined) return
+  throw new MiningError(
+    code,
+    `Source location '${outside.path}' is not an exact file path in snapshot '${snapshot.id}'.`,
+  )
 }
 
 function findingNotReviewable(finding: StoredMiningFinding): never {

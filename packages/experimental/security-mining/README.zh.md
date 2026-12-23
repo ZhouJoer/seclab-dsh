@@ -64,7 +64,7 @@ kind: "package-reference"
 
 生命周期为 `draft` → `acquiring` → `reviewing` → `validating` → `awaiting-machine-review` → `awaiting-signoff` → `completed`。失败与取消是显式终态。重启恢复把活跃项目与运行中的分析器、验证、复核或扩展阶段记录改为 `interrupted`；只有显式项目恢复与运行重试操作才会继续它们。`completeValidation` 创建持久化报告，其中包含稳定的服务生成 id、内容摘要、纳入与省略的问题 id，以及生成依据。机器复核与签核会更新同一报告记录，不会创建调用方命名的报告。
 
-`proposeFinding` 仅在项目处于验证阶段时接纳 `high` 或 `critical` 的释放后使用、越界、命令注入和远程拒绝服务问题。其证据必须是关联同项目已完成验证运行的可复现动态确认，或包含入口点、危险操作、有序轨迹、必要前置条件及已排除替代解释的静态证明。机器决定只能来自已注册 worker 与 `reviewFindings`；服务不接受调用方控制的机器复核 id。`signoffFinding` 记录已认证人工决定。`report` 读取持久化的分阶段报告；`renderReport` 是其纯 Markdown 投影，包含源码身份、覆盖缺口、精确问题集合、证据细节、独立机器复核理由和已认证人工理由。
+`proposeFinding` 仅在项目处于验证阶段时接纳 `high` 或 `critical` 的释放后使用、越界、命令注入和远程拒绝服务问题。每个发现、静态证明与动态验证的源码位置都必须是项目不可变快照 manifest 中的精确路径；即使 Agent 能说出某个 Workspace 路径，该路径也不能因此进入持久运行或发现。证据必须是关联同项目已完成验证运行的可复现动态确认，或包含入口点、危险操作、有序轨迹、必要前置条件及已排除替代解释的静态证明。机器决定只能来自已注册 worker 与 `reviewFindings`；服务不接受调用方控制的机器复核 id。`signoffFinding` 记录已认证人工决定。`report` 读取持久化的分阶段报告；`renderReport` 是其纯 Markdown 投影，包含源码身份、覆盖缺口、精确问题集合、证据细节、独立机器复核理由和已认证人工理由。
 
 -----
 

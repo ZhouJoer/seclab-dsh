@@ -68,13 +68,16 @@ export type { MiningSessionProjectionState, MiningSessionProjectionValue } from 
 export type * from './types.ts'
 
 const SECURITY_MINING_AGENT_PRESET = 'security-mining'
-const SECURITY_MINING_REQUIRED_TOOLS = ['security_mining_scope', 'security_mining_run'] as const
+const SECURITY_MINING_REQUIRED_TOOLS = [
+  'security_mining_scope',
+  'security_mining_run',
+  'security_mining_snapshot',
+  'security_mining_read',
+  'security_mining_glob',
+  'security_mining_search',
+] as const
 const SECURITY_MINING_ALLOWED_TOOLS = new Set([
   ...SECURITY_MINING_REQUIRED_TOOLS,
-  'read',
-  'read_image',
-  'glob',
-  'grep',
   'skill',
   'create_goal',
   'update_goal',

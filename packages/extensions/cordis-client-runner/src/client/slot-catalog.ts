@@ -5193,7 +5193,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'shadows-shipped-ui',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'security.workbench.legacy-mining.actions\', () => ctx.slots.register(\n      { name: \'security.workbench.legacy-mining.actions\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/experimental/client-ui-security-analysis/src/client/index.ts:54',
+    source: 'packages/experimental/client-ui-security-analysis/src/client/index.ts:56',
   },
   {
     key: 'security.workbench.mining.creation',
@@ -5203,7 +5203,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     doc: 'Mining-v2 creation surface contributed without a feature runtime import.',
     registerOptions: [],
     ownerProps: [
-      '/** Workspace used only to group the dedicated mining Session. */\nexport interface SecurityMiningCreationSlotOwner {\n  readonly workspaceId: WorkspaceId\n  readonly successor?: LegacyMiningSuccessor\n}',
+      '/** Initial Workspace selection; the mining form may select another before creation. */\nexport interface SecurityMiningCreationSlotOwner {\n  readonly workspaceId: WorkspaceId\n  readonly successor?: LegacyMiningSuccessor\n}',
     ],
     ownerPropsReferences: [
       'LegacyMiningSuccessor',
@@ -5235,6 +5235,47 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     replaceRisk: 'shadows-shipped-ui',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'security.workbench.mining.creation\', () => ctx.slots.register(\n      { name: \'security.workbench.mining.creation\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
     source: 'packages/experimental/client-ui-security-analysis/src/client/index.ts:50',
+  },
+  {
+    key: 'security.workbench.mining.overview',
+    kind: 'single',
+    scope: 'root',
+    summary: 'Live Mining-v2 task overview contributed without a feature runtime import.',
+    doc: 'Live Mining-v2 task overview contributed without a feature runtime import.',
+    registerOptions: [],
+    ownerProps: [
+      '/** Workbench task list actions for dedicated Mining v2 Sessions. */\nexport interface SecurityMiningOverviewSlotOwner {\n  openProject(this: void, sessionId: SessionId): void\n  openChat(this: void, sessionId: SessionId): void\n}',
+    ],
+    ownerPropsReferences: [
+      'SessionId',
+    ],
+    standardProps: [
+      'useRemoteAccess: (action: RemoteEndpoint) => boolean',
+      'useResource: UseResource',
+      'useContextMenu: UseContextMenu',
+      'useWorkspaces: SnapshotSelectorHook<WorkspaceSnapshot>',
+      'usePanelInfo: UsePanelInfo',
+      'useDocumentPortal: () => FC<DocumentPortalProps>',
+      'useDocumentViewport: () => DocumentViewport',
+      'useMediaQuery: (query: string) => boolean',
+      'useMobile: () => boolean',
+      'useSessionStatus: UseSessionStatus',
+      'useSessions: UseSessions',
+      'useSessionRetainInfo: UseSessionRetainInfo',
+      'useSessionAccess: (sessionId: SessionId, action: RemoteEndpoint) => boolean',
+      'useTheme: SnapshotSelectorHook<ThemeSnapshot>',
+      'useWorkspaceAccess: (workspaceId: WorkspaceId, action: RemoteEndpoint) => boolean',
+    ],
+    keyDomain: '',
+    hookContext: '',
+    slotInject: '',
+    declaredBy: 'an entry in \'main\' (experimental-client-ui-security-analysis), so it exists while that entry is mounted',
+    occupants: [
+      'client-ui-security-mining MiningOverview',
+    ],
+    replaceRisk: 'shadows-shipped-ui',
+    example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'security.workbench.mining.overview\', () => ctx.slots.register(\n      { name: \'security.workbench.mining.overview\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
+    source: 'packages/experimental/client-ui-security-analysis/src/client/index.ts:52',
   },
   {
     key: 'security.workbench.mining.project',
@@ -5275,7 +5316,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'shadows-shipped-ui',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'security.workbench.mining.project\', () => ctx.slots.register(\n      { name: \'security.workbench.mining.project\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/experimental/client-ui-security-analysis/src/client/index.ts:52',
+    source: 'packages/experimental/client-ui-security-analysis/src/client/index.ts:54',
   },
   {
     key: 'security.workbench.session',
@@ -8189,6 +8230,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     declaredBy: 'an entry in \'sidebar.workspaces\' (client-ui-workspace), so it exists while that entry is mounted',
     occupants: [
       'experimental-client-ui-security-analysis SecuritySessionBadge id \'security-analysis\'',
+      'experimental-client-ui-security-analysis MiningSessionBadge id \'security-mining-v2\'',
     ],
     replaceRisk: 'none',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'sidebar.session.row.badge\', () => ctx.slots.register(\n      { name: \'sidebar.session.row.badge\', id: \'my-entry\', order: 100, label: \'My entry\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
@@ -8585,6 +8627,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     declaredBy: 'an entry in \'contextMenu.content\' (client-ui-workspace), so it exists while that entry is mounted',
     occupants: [
       'experimental-client-ui-security-analysis SecuritySessionMenu id \'security-analysis\'',
+      'experimental-client-ui-security-analysis MiningSessionMenu id \'security-mining-v2\'',
     ],
     replaceRisk: 'none',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    const copyLabel = \'Copy session title\' // Localize in the contributing package.\n    ctx.slots.inject(\'sidebar.workspaces.session.menu.item\', () => ctx.slots.register(\n      { name: \'sidebar.workspaces.session.menu.item\', id: \'copy-session-title\', order: 500 },\n      ({ displayTitle, useMenuOpenState }) => {\n        const [, setMenuOpen] = useMenuOpenState()\n        return React.createElement(\n          \'button\',\n          {\n            type: \'button\', role: \'menuitem\',\n            onClick: () => { setMenuOpen(false); void navigator.clipboard.writeText(displayTitle) },\n          },\n          copyLabel,\n        )\n      },\n    ))\n  },\n}',

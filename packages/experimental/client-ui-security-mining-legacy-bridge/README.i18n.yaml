@@ -9,14 +9,44 @@
   en: b1c23b8117aae466
   zh: f98e963c66e06c17
 /deepseek-ai-dsh-client-ui-security-mining-legacy-bridge/summary:
-  en: e7fa77dd357f0107
-  zh: 61f780d42b7d959b
-/deepseek-ai-dsh-client-ui-security-mining-legacy-bridge/configuration-and-extension-points:
-  en: 53f65d2771739475
-  zh: 415d70dc7c307c95
+  en: 4d859f4f39d28d6f
+  zh: 5a907fffab987aa6
+/deepseek-ai-dsh-client-ui-security-mining-legacy-bridge/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: be08589a8d2e121d
+/deepseek-ai-dsh-client-ui-security-mining-legacy-bridge/use-this-package:
+  en: 373f406c6e152cf4
+  zh: 200083941f34d618
+/deepseek-ai-dsh-client-ui-security-mining-legacy-bridge/use-this-package/when-to-choose-it:
+  en: 25e070e008291ba3
+  zh: ff7164063c70d649
+/deepseek-ai-dsh-client-ui-security-mining-legacy-bridge/use-this-package/minimal-configuration:
+  en: 51258ba2fa80b870
+  zh: 78adc1729d7e02e0
+/deepseek-ai-dsh-client-ui-security-mining-legacy-bridge/understand-the-implementation:
+  en: e45956d8596c219d
+  zh: 0ae7f67a30448764
+/deepseek-ai-dsh-client-ui-security-mining-legacy-bridge/further-exploration:
+  en: b1623af1a2d2cfa5
+  zh: 754c0d3a75c19278
 /deepseek-ai-dsh-client-ui-security-mining-legacy-bridge/model-experience:
-  en: 74cdac9f1e67846e
-  zh: 452e68520e5d66f8
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-client-ui-security-mining-legacy-bridge/model-experience/confirmed-successor-intake:
+  en: 63d328ba9906e7cd
+  zh: a127caed0a0e4e33
+/deepseek-ai-dsh-client-ui-security-mining-legacy-bridge/model-experience/confirmed-successor-intake/what-the-model-sees:
+  en: c607f12e77f95d6f
+  zh: 8acfe13447dfb99c
+/deepseek-ai-dsh-client-ui-security-mining-legacy-bridge/model-experience/confirmed-successor-intake/token-effect:
+  en: 7879d838b1ac2762
+  zh: 95000a1cb43cc13a
+/deepseek-ai-dsh-client-ui-security-mining-legacy-bridge/model-experience/confirmed-successor-intake/kv-cache-effect:
+  en: 251e2365b82bd246
+  zh: fb82dddd70f8ee7a
 /deepseek-ai-dsh-client-ui-security-mining-legacy-bridge/known-limitations-and-deferred-work:
-  en: 90a0f6c6be035c73
-  zh: 42755d3d30f8a1a6
+  en: 601ef3980ae97f45
+  zh: e166fb66b0d95434
+/deepseek-ai-dsh-client-ui-security-mining-legacy-bridge/known-limitations-and-deferred-work/dev-note:
+  en: e67f633dc6fe7773
+  zh: 8ec3e73528ddb1a6

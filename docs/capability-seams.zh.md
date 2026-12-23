@@ -351,6 +351,9 @@ flowchart LR
   pkg_experimental_security_profile["experimental-security-profile"]
   pkg_experimental_security_mining["experimental-security-mining"]
   svc_securityMining["ctx.securityMining<br/>Evidence-gated source review domain"]
+  pkg_experimental_security_mining_controller["experimental-security-mining-controller"]
+  svc_securityMiningController["ctx.securityMiningController<br/>Dedicated Mining Session controller"]
+  pkg_experimental_security_mining_tools["experimental-security-mining-tools"]
   svc_securityWorkbench["ctx.securityWorkbench<br/>Security check and evidence domain"]
   pkg_experimental_client_ui_security_analysis["experimental-client-ui-security-analysis"]
   svc_securityToolInstallations["ctx.securityToolInstallations<br/>Shared security tool installations"]
@@ -488,6 +491,7 @@ flowchart LR
   pkg_experimental_security_analysis --> svc_securityToolInstallations
   pkg_experimental_security_analysis --> svc_securityWorkbench
   pkg_experimental_security_mining --> svc_securityMining
+  pkg_experimental_security_mining_controller --> svc_securityMiningController
   pkg_experimental_speech_to_text --> svc_speechToText
   pkg_experimental_speech_to_text_sensevoice --> svc_speechToText
   pkg_experimental_translator --> svc_translator
@@ -713,6 +717,8 @@ flowchart LR
   svc_sandboxPolicy --> pkg_terminal_panel
   svc_securityExternalWeb --> pkg_experimental_security_analysis
   svc_securityExternalWeb --> pkg_experimental_security_profile
+  svc_securityMiningController --> pkg_experimental_security_mining_tools
+  svc_securityMiningController --> pkg_experimental_security_profile
   svc_securityToolInstallations --> pkg_experimental_client_ui_security_analysis
   svc_securityToolInstallations --> pkg_experimental_security_analysis
   svc_securityWorkbench --> pkg_experimental_client_ui_security_analysis
@@ -962,6 +968,7 @@ flowchart LR
 | `ctx.subagents` | `seam` | [`subagent`](../packages/subagent/subagent) | [`subagent-spawn-in-process`](../packages/subagent/subagent-spawn-in-process), [`subagent-fork-in-process`](../packages/subagent/subagent-fork-in-process), [`subagent-acp`](../packages/subagent/subagent-acp), [`subagent-codex`](../packages/subagent/subagent-codex), [`subagent-claude-code`](../packages/subagent/subagent-claude-code), [`subagent-dsh-sdk`](../packages/subagent/subagent-dsh-sdk) | [`tool-subagent`](../packages/subagent/tool-subagent), [`tool-subagent-control`](../packages/subagent/tool-subagent-control), [`tool-ralph`](../packages/experimental/tool-ralph) | - | 提供方准备本地子级或执行外部任务；一个 activation 管理器持有两类生命周期。委派工具选择后端，控制工具投递本地后续消息，工作流等待 activation 结果。 |
 | `ctx.securityExternalWeb` | `core` | [`experimental-security-analysis`](../packages/experimental/security-analysis) | - | [`experimental-security-analysis`](../packages/experimental/security-analysis), [`experimental-security-profile`](../packages/experimental/security-profile) | - | 向 securityWorkbench 注册受范围约束的 HTTP 执行，并通过 credentials 管理带版本的认证配置。 |
 | `ctx.securityMining` | `core` | `experimental-security-mining` | - | - | - | 管理不可变源码快照、分析器运行、覆盖记录、审查发现，以及源码审计的机器复核与人工签核。 |
+| `ctx.securityMiningController` | `core` | `experimental-security-mining-controller` | - | `experimental-security-mining-tools`, [`experimental-security-profile`](../packages/experimental/security-profile) | - | 将每个 Mining 项目绑定到一个独立 Session 和 Workspace 放置位置，限制其模型工具集，并通过 Remote 资源公开生命周期操作。 |
 | `ctx.securityWorkbench` | `core` | [`experimental-security-analysis`](../packages/experimental/security-analysis) | - | [`experimental-client-ui-security-analysis`](../packages/experimental/client-ui-security-analysis), [`experimental-security-profile`](../packages/experimental/security-profile) | - | 持有项目范围、显式 Session 角色、持久化检查和不可变验证批准；专用分析与环境 provider 通过其领域接口注册。 |
 | `ctx.securityToolInstallations` | `core` | [`experimental-security-analysis`](../packages/experimental/security-analysis) | - | [`experimental-client-ui-security-analysis`](../packages/experimental/client-ui-security-analysis), [`experimental-security-analysis`](../packages/experimental/security-analysis) | - | 管理共享安装目录、已核对计划、持久化进度和选择发布；已注册配方在确认的目标目录中获取和验证工具。 |
 | `ctx.speechToText` | `seam` | [`experimental-speech-to-text`](../packages/experimental/speech-to-text) | [`experimental-speech-to-text-sensevoice`](../packages/experimental/speech-to-text-sensevoice) | [`experimental-api-speech-to-text`](../packages/experimental/api-speech-to-text) | - | 路由显式选择的识别器；浏览器使用带认证的 Remote，并在提交前将转写保留在草稿中。 |

@@ -158,10 +158,14 @@ export async function apply(ctx) {
     failure.apply(ctx)
   }
   if (miningV2) {
+    const workspace = await import(new URL(`../../../packages/workspace/workspace/${entry}`, import.meta.url))
+    const workspaceFiber = await ctx.plugin(workspace.default, {})
+    await workspaceFiber.await()
     const mining = await import(new URL(`../../../packages/experimental/security-mining/${entry}`, import.meta.url))
-    await ctx.plugin(mining.default, {
+    const miningFiber = await ctx.plugin(mining.default, {
       snapshotRoot: join(process.env.DSH_HOME, 'security-mining-v2', 'snapshots'),
     })
+    await miningFiber.await()
     const miningTools = await import(new URL(`../../../packages/experimental/security-mining-tools/${entry}`, import.meta.url))
     const presets = ctx.get('agentPresets')
     const defaultModel = ctx.get('agentDefaultModel')
@@ -184,7 +188,8 @@ export async function apply(ctx) {
           setup: async agentCtx => {
             installModelSelection(agentCtx)
             await presets.mount(agentCtx, preset.id)
-            await agentCtx.plugin(miningTools, { maxResultBytes: 262144 })
+            const miningToolsFiber = await agentCtx.plugin(miningTools, { maxResultBytes: 262144 })
+            await miningToolsFiber.await()
           },
         })
         return { sessionId: agent.id, agentPreset: preset.id }
@@ -192,9 +197,11 @@ export async function apply(ctx) {
       registerReuseGuard() { return () => {} },
     })
     const controller = await import(new URL(`../../../packages/experimental/security-mining-controller/${entry}`, import.meta.url))
-    await ctx.plugin(controller.default, {})
+    const controllerFiber = await ctx.plugin(controller.default, {})
+    await controllerFiber.await()
     const profile = await import(new URL(`../../../packages/experimental/security-profile/${entry}`, import.meta.url))
-    await ctx.plugin(profile, {})
+    const profileFiber = await ctx.plugin(profile, {})
+    await profileFiber.await()
     startMiningV2 = async () => {
       const miningController = ctx.get('securityMiningController')
       assert(miningController, 'mining v2 controller must be active')

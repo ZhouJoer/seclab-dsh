@@ -4811,7 +4811,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-security-mining-tools`
 
-- `inject`: `securityMiningController` · `tools`
+- `inject`: `securityMining` · `securityMiningController` · `tools`
 - `source`: [`packages/experimental/security-mining-tools/src/index.ts`](../packages/experimental/security-mining-tools/src/index.ts)
 
 ```ts config-catalog
@@ -4819,6 +4819,28 @@ export interface Config {
 export interface Config {
   /** Maximum UTF-8 bytes returned by one mining tool call. */
   readonly maxResultBytes: number
+  /** Most coverage-gap records returned by the snapshot summary. */
+  readonly snapshotMaxCoverageGaps: number
+  /** Default source lines returned by one read. */
+  readonly readDefaultLimit: number
+  /** Most source lines returned by one read. */
+  readonly readLimit: number
+  /** Most characters retained from one source line. */
+  readonly readMaxLineLength: number
+  /** Largest manifest file accepted by the text reader. */
+  readonly readMaxBytes: number
+  /** Most manifest paths returned by one glob. */
+  readonly globMaxResults: number
+  /** Most characters accepted in a path, glob, or literal search query. */
+  readonly patternMaxChars: number
+  /** Most matching source lines returned by one search. */
+  readonly searchMaxResults: number
+  /** Most manifest files visited by one search. */
+  readonly searchMaxFiles: number
+  /** Largest individual manifest file searched as text. */
+  readonly searchMaxBytes: number
+  /** Most skipped-file diagnostics returned by one search. */
+  readonly searchMaxDiagnostics: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-security-mining-tools -->
@@ -7179,6 +7201,8 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 | `@deepseek-ai/dsh-client-ui-responsive` | — | [`packages/client/ui-responsive/src/index.ts`](../packages/client/ui-responsive/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-schedule` | — | [`packages/client/ui-schedule/src/index.ts`](../packages/client/ui-schedule/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-secret-mask` | — | [`packages/client/ui-secret-mask/src/index.ts`](../packages/client/ui-secret-mask/src/index.ts) |
+| `@deepseek-ai/dsh-client-ui-security-mining` | — | [`packages/experimental/client-ui-security-mining/src/index.ts`](../packages/experimental/client-ui-security-mining/src/index.ts) |
+| `@deepseek-ai/dsh-client-ui-security-mining-legacy-bridge` | — | [`packages/experimental/client-ui-security-mining-legacy-bridge/src/index.ts`](../packages/experimental/client-ui-security-mining-legacy-bridge/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-session` | — | [`packages/client/ui-session/src/index.ts`](../packages/client/ui-session/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-session-panel` | — | [`packages/client/ui-session-panel/src/index.ts`](../packages/client/ui-session-panel/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-session-status` | `remoteAccess` · `sessions` · `sessionPersistence` · `typert` | [`packages/client/ui-session-status/src/index.ts`](../packages/client/ui-session-status/src/index.ts) |
@@ -7247,7 +7271,7 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 | `@deepseek-ai/dsh-plugin-recommendations` | `pluginManager` · `agents` · `skills` · `actionCards` | [`packages/extensions/plugin-recommendations/src/index.ts`](../packages/extensions/plugin-recommendations/src/index.ts) |
 | `@deepseek-ai/dsh-sandbox-policy-git` | `fs` · `sandboxPolicy` · `workingDirectory` | [`packages/experimental/sandbox-policy-git/src/index.ts`](../packages/experimental/sandbox-policy-git/src/index.ts) |
 | `@deepseek-ai/dsh-sandbox-ssh` | `ssh` | [`packages/ssh/sandbox-ssh/src/index.ts`](../packages/ssh/sandbox-ssh/src/index.ts) |
-| `@deepseek-ai/dsh-security-mining-controller` | `remoteAccess` · `securityMining` · `sessionController` · `sessionProjections` · `storageDomain` · `typert` | [`packages/experimental/security-mining-controller/src/index.ts`](../packages/experimental/security-mining-controller/src/index.ts) |
+| `@deepseek-ai/dsh-security-mining-controller` | `agents` · `agentPresets` · `remoteAccess` · `securityMining` · `sessionController` · `sessionProjections` · `storageDomain` · `typert` · `tools` · `workspaceRegistry` | [`packages/experimental/security-mining-controller/src/index.ts`](../packages/experimental/security-mining-controller/src/index.ts) |
 | `@deepseek-ai/dsh-session-checkpoint-policy` | `llm` · `sessionPersistence` · `sessions` · `tools` | [`packages/session/session-checkpoint-policy/src/index.ts`](../packages/session/session-checkpoint-policy/src/index.ts) |
 | `@deepseek-ai/dsh-session-data-persisted` | — | [`packages/session/session-data-persisted/src/index.ts`](../packages/session/session-data-persisted/src/index.ts) |
 | `@deepseek-ai/dsh-session-projection` | `sessionData` | [`packages/session/session-projection/src/index.ts`](../packages/session/session-projection/src/index.ts) |

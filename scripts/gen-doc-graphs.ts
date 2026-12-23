@@ -1089,6 +1089,14 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Owns immutable source snapshots, analyzer runs, coverage records, review findings and machine-plus-human signoff for source audits.',
   },
   {
+    key: 'securityMiningController',
+    pkg: 'experimental-security-mining-controller',
+    title: 'Dedicated Mining Session controller',
+    mode: 'core',
+    consumers: ['experimental-security-mining-tools', 'experimental-security-profile'],
+    note: 'Binds each Mining project to one dedicated Session and Workspace placement, restricts its model toolset and exposes lifecycle operations through Remote resources.',
+  },
+  {
     key: 'securityWorkbench',
     pkg: 'experimental-security-analysis',
     title: 'Security check and evidence domain',

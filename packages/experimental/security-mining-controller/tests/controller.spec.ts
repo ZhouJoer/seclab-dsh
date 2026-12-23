@@ -86,7 +86,14 @@ describe('SecurityMiningController', () => {
 
     const agents = new Map<SessionIdType, Agent>()
     const restrictedAgents = new WeakSet<Agent>()
-    const fixedTools = [{ name: 'security_mining_scope' }, { name: 'security_mining_run' }]
+    const fixedTools = [
+      { name: 'security_mining_scope' },
+      { name: 'security_mining_run' },
+      { name: 'security_mining_snapshot' },
+      { name: 'security_mining_read' },
+      { name: 'security_mining_glob' },
+      { name: 'security_mining_search' },
+    ]
     const inheritedTools = [{ name: 'security_mining_process' }, { name: 'bash' }]
     ctx.provide('agents', { list: () => [...agents.values()] } as never)
     ctx.provide('agentPresets', { composedPreset: () => 'security-mining' } as never)
@@ -167,7 +174,14 @@ describe('SecurityMiningController', () => {
     expect(attachSession).toHaveBeenCalledTimes(2)
     expect(createProject).toHaveBeenCalledTimes(2)
     expect(ctx.tools.getAll(agents.get(first.binding.sessionId)).map(tool => tool.name))
-      .toEqual(['security_mining_scope', 'security_mining_run'])
+      .toEqual([
+        'security_mining_scope',
+        'security_mining_run',
+        'security_mining_snapshot',
+        'security_mining_read',
+        'security_mining_glob',
+        'security_mining_search',
+      ])
     expect(reuseGuard?.(first.binding.sessionId)).toBe(false)
     const events = agents.get(first.binding.sessionId)!.session.snapshotEvents()
     expect(events.filter(event => pluginRecordOf(event)?.type === MINING_PROJECT_BOUND_RECORD)).toHaveLength(1)

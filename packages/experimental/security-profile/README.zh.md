@@ -34,6 +34,8 @@ Bundle 在 profile、home 和显式 CLI 补丁之前提供工作台默认值。�
 
 该 profile 会挂载 [security-mining](../security-mining/README.zh.md)，把源码快照放在启动目录的 `.dsh/security-mining-v2/snapshots`，并允许从 `github.com` 进行 HTTPS Git 捕获。GCC 适配器使用 OCI index digest 固定为 `sha256:5c2f83335c97e233c80d2bc754bd5c46b2d9c32f236a765a4ac40a59f216c064` 的 Docker Official Image `docker.io/library/gcc`；选择它是因为该固定镜像提供 GCC 16.2.0 和 GCC SARIF 诊断能力，不表示认证或背书。profile 不会拉取镜像；请先为 `linux/amd64` 预载这个精确 digest，再启动 profile。每个 GCC 分析器容器都关闭网络，采用只读根文件系统、非 root 用户、移除 capabilities，并限制 CPU、内存、PID 与运行时间。经校验的一次性源码副本是其唯一的可写 Host 挂载，容器还会得到容量受限的 `/tmp` 临时文件系统。镜像层位置由 Docker 管理；系统盘不得写入时，应在拉取前配置 Docker 数据目录。
 
+专用 `security-mining` preset 使用当前 Mining Session 的 provider，并且只把所选 Workspace 用作 Session 放置位置。项目源码身份来自获取阶段捕获的不可变快照。模型调用快照读取或搜索工具后，返回的 manifest 路径与源码摘录会进入 Session 日志，并在下一次请求中发送给该 provider。这些工具默认启用且没有单任务关闭开关；当 provider 未获准接收所选源码时，请不要启动或继续模型驱动的 Mining Session。
+
 Mining 复核默认使用 `local` 方法，不会发起模型复核请求。操作者选择 `model` 或 `combined` 并运行独立 Mining 复核后，配置的复核服务商会收到项目与发现项记录、快照清单与覆盖信息，以及发现项引用的有界源码摘录。若 profile 同时配置了复核 provider 与 model，worker 使用该配置；否则使用当前 Mining Session 的 provider 与 model。复核问题和结果会保留在 Session 日志中。使用 `/review-method local` 可停止这些模型复核请求。本地模式不影响项目创建、快照捕获、静态分析器或本地项目浏览，但在选择 `model` 或 `combined`，或安装其他合格 worker 之前，这个 worker 无法推进机器复核阶段。
 
 此 profile 将 `llm-deepseek` 的默认请求输出上限设为 65,536 个 token。如果本地补丁为设置 `models` 替换了适配器的 `config`，请在 `models` 同级保留 `maxTokens: 65536` 以沿用此默认值。可在本机运行 `dsh --profile security --dump-config` 检查合并结果。显式设置的模型和单次请求上限优先。自动压缩会预留实际生效的输出上限。安全预设将 `cachedHeadroomTokens` 设为 16,384，推迟对缓存命中占比较高的输入进行改写。改写前缀后，下次请求仍可能需要重建缓存。摘要有独立的输出上限，默认沿用最近一次回复所用的模型，也可在 [compaction-basic](../../compaction/compaction-basic/README.zh.md) 单独配置。手动咨询超时后，可在子会话历史中复核中间观察。
