@@ -48,6 +48,8 @@ export const EXPERIMENTAL_PACKAGE_NAME_EXCEPTIONS: Readonly<Record<string, strin
   'packages/experimental/client-ui-slot-inspector': '@deepseek-ai/dsh-client-ui-slot-inspector',
   'packages/experimental/llm-mock': '@deepseek-ai/dsh-llm-mock',
   'packages/experimental/security-mining': '@deepseek-ai/dsh-security-mining',
+  'packages/experimental/security-mining-controller': '@deepseek-ai/dsh-security-mining-controller',
+  'packages/experimental/security-mining-tools': '@deepseek-ai/dsh-security-mining-tools',
 } satisfies Record<`packages/experimental/${string}`, `@deepseek-ai/dsh-${string}`>
 
 /** Legacy npm namespace, allowed only in `LEGACY_PREFIXED_EXPERIMENTAL_PACKAGE_DIRECTORIES`. */

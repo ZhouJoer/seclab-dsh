@@ -82,6 +82,8 @@
           - --kill-after=2s
           - 285s
           - gcc
+    - id: security-mining-controller
+      name: '@deepseek-ai/dsh-security-mining-controller'
     - id: security-workbench
       name: '@deepseek-ai/dsh-experimental-security-analysis'
       config:

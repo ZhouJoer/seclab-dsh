@@ -377,6 +377,128 @@ Types: [CancelMiningProjectRequest](../../packages/experimental/security-mining/
 
 Source: [`packages/experimental/security-mining/src/index.ts`](../../packages/experimental/security-mining/src/index.ts)
 
+<a id="ctxsecurityminingcontroller--securityminingcontroller"></a>
+
+### `ctx.securityMiningController` — `SecurityMiningController`
+
+Product-level controller that keeps core project state separate from Session ownership.
+
+```ts cordis-catalog
+/**
+ * Validate source syntax and list the exact implementations available for a new project.
+ * @param request - Proposed source and extension activations.
+ * @returns normalized source and relevant catalogs.
+ */
+@Remote('preflight') preflight(request: MiningPreflightRequest): MiningPreflightValue
+
+/**
+ * Create or reconcile one project, its dedicated Session, binding record, and initial model objective.
+ * @param request - Caller idempotency key and fixed project inputs.
+ * @returns the durable binding and draft project.
+ */
+@Remote('create') async create(request: CreateMiningSessionRequest): Promise<CreateMiningSessionValue>
+
+/**
+ * Read one Session-owned project without activating another Session.
+ * @param request - Dedicated Session identity.
+ * @returns current project and durable attempts.
+ */
+@Remote({ resources: { session: (request: MiningSessionRequest) => request.sessionId } }) project(request: MiningSessionRequest): MiningProjectView
+
+/**
+ * Read one project by its own Remote resource identity.
+ * @param request - Mining project identity.
+ * @returns current project and durable attempts.
+ */
+@Remote({ resources: { 'mining-project': (request: MiningProjectRequest) => request.projectId } }) projectById(request: MiningProjectRequest): MiningProjectView
+
+/**
+ * List visible mining projects without resuming their Agents.
+ * @param _request - Reserved future list filters.
+ * @returns projects authorized through both Session and mining-project resources.
+ */
+@Remote('list') list(_request: MiningListRequest): MiningListValue
+
+/**
+ * Follow coalesced project updates for one dedicated Session.
+ * @param request - Dedicated Session identity.
+ * @param signal - generation cancellation.
+ * @returns opening snapshot followed by complete replacement values.
+ */
+@Remote({ mode: 'stream', resources: { session: (request: MiningSessionRequest) => request.sessionId } }) async *follow(request: MiningSessionRequest, signal: AbortSignal): AsyncIterable<MiningFollowFrame>
+
+/**
+ * Apply one model-safe project action selected through its dedicated Session.
+ * @param request - Session, operation identity, and typed action.
+ * @param signal - caller cancellation for executable work.
+ * @returns durable result of the action.
+ */
+@Remote({ resources: { session: (request: MiningRunRequest) => request.sessionId } }) async run(request: MiningRunRequest, signal: AbortSignal): Promise<MiningRunValue>
+
+/**
+ * Cancel one nonterminal project.
+ * @param request - Session selection, idempotency key, and revision guard.
+ * @returns durable cancelled project.
+ */
+@Remote({ resources: { session: (request: CancelMiningSessionRequest) => request.sessionId } }) async cancel(request: CancelMiningSessionRequest): Promise<MiningProject>
+
+/**
+ * Resume one project whose active phase was interrupted by restart.
+ * @param request - Session selection, idempotency key, and revision guard.
+ * @returns durable resumed project.
+ */
+@Remote({ resources: { session: (request: ResumeMiningSessionRequest) => request.sessionId } }) async resume(request: ResumeMiningSessionRequest): Promise<MiningProject>
+
+/**
+ * Read findings selected through a dedicated Session.
+ * @param request - Session identity.
+ * @returns durable findings.
+ */
+@Remote({ resources: { session: (request: MiningSessionRequest) => request.sessionId } }) findings(request: MiningSessionRequest): readonly import('@deepseek-ai/dsh-security-mining').MiningFinding[]
+
+/**
+ * Apply authenticated human decisions and finish the project signoff phase.
+ * @param request - Session, revision, idempotency key, and explicit decisions.
+ * @returns finalized project and findings.
+ */
+@Remote({ resources: { session: (request: SignoffMiningSessionRequest) => request.sessionId } }) async signoff(request: SignoffMiningSessionRequest): Promise<SignoffMiningSessionValue>
+
+/**
+ * Read the current durable report.
+ * @param request - Session identity.
+ * @returns current report generation.
+ */
+@Remote({ resources: { session: (request: MiningSessionRequest) => request.sessionId } }) report(request: MiningSessionRequest): import('@deepseek-ai/dsh-security-mining').MiningReport
+
+/**
+ * Resolve one Session binding for model tools.
+ * @param sessionId - Calling Agent Session.
+ * @returns detached binding.
+ */
+binding(sessionId: import('@deepseek-ai/dsh-session').SessionId): MiningSessionBinding
+
+/**
+ * Build the current project view for model tools.
+ * @param sessionId - Calling Agent Session.
+ * @returns complete view.
+ */
+viewForSession(sessionId: import('@deepseek-ai/dsh-session').SessionId): MiningProjectView
+
+/**
+ * Apply one model-safe action without exposing a caller-supplied project id.
+ * @param sessionId - Calling Agent Session.
+ * @param operationId - Stable tool-call-derived idempotency key.
+ * @param action - Typed action without human signoff.
+ * @param signal - tool cancellation.
+ * @returns durable action result.
+ */
+async runForSession( sessionId: import('@deepseek-ai/dsh-session').SessionId, operationId: MiningSessionOperationId, action: MiningRunAction, signal: AbortSignal, ): Promise<MiningRunValue>
+```
+
+Types: [CancelMiningSessionRequest](../../packages/experimental/security-mining-controller/README.zh.md#use-this-package) · [CreateMiningSessionRequest](../../packages/experimental/security-mining-controller/README.zh.md#use-this-package) · [CreateMiningSessionValue](../../packages/experimental/security-mining-controller/README.zh.md#use-this-package) · [MiningFinding](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningFollowFrame](../../packages/experimental/security-mining-controller/README.zh.md#use-this-package) · [MiningListRequest](../../packages/experimental/security-mining-controller/README.zh.md#use-this-package) · [MiningListValue](../../packages/experimental/security-mining-controller/README.zh.md#use-this-package) · [MiningPreflightRequest](../../packages/experimental/security-mining-controller/README.zh.md#use-this-package) · [MiningPreflightValue](../../packages/experimental/security-mining-controller/README.zh.md#use-this-package) · [MiningProject](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningProjectRequest](../../packages/experimental/security-mining-controller/README.zh.md#use-this-package) · [MiningProjectView](../../packages/experimental/security-mining-controller/README.zh.md#use-this-package) · [MiningReport](../../packages/experimental/security-mining/README.zh.md#use-this-package) · [MiningRunAction](../../packages/experimental/security-mining-controller/README.zh.md#use-this-package) · [MiningRunRequest](../../packages/experimental/security-mining-controller/README.zh.md#use-this-package) · [MiningRunValue](../../packages/experimental/security-mining-controller/README.zh.md#use-this-package) · [MiningSessionBinding](../../packages/experimental/security-mining-controller/README.zh.md#use-this-package) · [MiningSessionOperationId](../../packages/experimental/security-mining-controller/README.zh.md#use-this-package) · [MiningSessionRequest](../../packages/experimental/security-mining-controller/README.zh.md#use-this-package) · [ResumeMiningSessionRequest](../../packages/experimental/security-mining-controller/README.zh.md#use-this-package) · [SessionId](core.zh.md) · [SignoffMiningSessionRequest](../../packages/experimental/security-mining-controller/README.zh.md#use-this-package) · [SignoffMiningSessionValue](../../packages/experimental/security-mining-controller/README.zh.md#use-this-package)
+
+Source: [`packages/experimental/security-mining-controller/src/index.ts`](../../packages/experimental/security-mining-controller/src/index.ts)
+
 <a id="ctxsecuritytoolinstallations--securitytoolinstallations"></a>
 
 ### `ctx.securityToolInstallations` — `SecurityToolInstallations`
@@ -892,4 +1014,26 @@ ownerTag(): string
 Types: [Agent](core.zh.md) · [SessionId](core.zh.md) · [ToolCallId](core.zh.md) · [UserMessage](session.zh.md)
 
 Source: [`packages/experimental/security-analysis/src/index.ts`](../../packages/experimental/security-analysis/src/index.ts)
+
+<a id="security-mining-events"></a>
+
+### `security-mining/*` events
+
+<a id="security-miningchanged--parallel"></a>
+
+#### `security-mining/changed` — parallel
+
+A mining project changed through the controller command path.
+
+```ts cordis-catalog
+/** A mining project changed through the controller command path.
+ * @mode parallel
+ * @param sessionId - Dedicated Session whose project changed.
+ */
+'security-mining/changed'(sessionId: import('@deepseek-ai/dsh-session').SessionId): void
+```
+
+Types: [SessionId](core.zh.md)
+
+Source: [`packages/experimental/security-mining-controller/src/index.ts`](../../packages/experimental/security-mining-controller/src/index.ts)
 <!-- END GENERATED cordis-surface -->

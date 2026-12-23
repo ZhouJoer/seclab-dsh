@@ -1,0 +1,46 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/experimental/security-mining-tools/README.md
+/:
+  en: 3c95e7f0b2197411
+  zh: 3c64c6d011c7865b
+/deepseek-ai-dsh-security-mining-tools:
+  en: 3dcff43f28aa0f8b
+  zh: f42fa3dfd547f9b1
+/deepseek-ai-dsh-security-mining-tools/summary:
+  en: 3d5f5aeec2734a1c
+  zh: 59ee403c22cc0341
+/deepseek-ai-dsh-security-mining-tools/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 5f159937b427dace
+/deepseek-ai-dsh-security-mining-tools/use-this-package:
+  en: db6c5ef43ae9eba9
+  zh: 9c24e9c599d53064
+/deepseek-ai-dsh-security-mining-tools/understand-the-implementation:
+  en: 5b4e882961125a96
+  zh: b9baaf79b88d9688
+/deepseek-ai-dsh-security-mining-tools/further-exploration:
+  en: 7ffbb96d2000046b
+  zh: c1c322d961e4137d
+/deepseek-ai-dsh-security-mining-tools/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-security-mining-tools/model-experience/mining-scope-and-command:
+  en: 0065e4bd8db927db
+  zh: 30a3458b1cebcaf9
+/deepseek-ai-dsh-security-mining-tools/model-experience/mining-scope-and-command/what-the-model-sees:
+  en: cca99941a10f47b8
+  zh: b9ea56e2c5921c60
+/deepseek-ai-dsh-security-mining-tools/model-experience/mining-scope-and-command/token-effect:
+  en: e4a8e1eeadca6753
+  zh: f8ffc322bf92c3e9
+/deepseek-ai-dsh-security-mining-tools/model-experience/mining-scope-and-command/kv-cache-effect:
+  en: ddb1b1ceeb6a810b
+  zh: 5a87ec25923a0349
+/deepseek-ai-dsh-security-mining-tools/known-limitations-and-deferred-work:
+  en: df0c288fbaa54639
+  zh: 19cbfbf20ea063e7
+/deepseek-ai-dsh-security-mining-tools/known-limitations-and-deferred-work/dev-note:
+  en: e67f633dc6fe7773
+  zh: 3bb0c20c93f16f98

@@ -1,0 +1,46 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/experimental/security-mining-controller/README.md
+/:
+  en: 3062aa17d846acc8
+  zh: d7ccc0dfab1118f0
+/deepseek-ai-dsh-security-mining-controller:
+  en: b96eefeef2372978
+  zh: 76c1a8024feb99f8
+/deepseek-ai-dsh-security-mining-controller/summary:
+  en: 9b1c47650323e97b
+  zh: 6e9c5b508c7684fa
+/deepseek-ai-dsh-security-mining-controller/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 5f159937b427dace
+/deepseek-ai-dsh-security-mining-controller/use-this-package:
+  en: 8a11d6f4c3214720
+  zh: ec15b033c40ab2e5
+/deepseek-ai-dsh-security-mining-controller/understand-the-implementation:
+  en: 1b7a6f31dab622ca
+  zh: 289b1c27e31a6eff
+/deepseek-ai-dsh-security-mining-controller/further-exploration:
+  en: 0877d4f08878ef91
+  zh: b4e7d289c7ab43bb
+/deepseek-ai-dsh-security-mining-controller/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-security-mining-controller/model-experience/dedicated-mining-session:
+  en: ad2e5802e861bbd3
+  zh: 56811c401d63565b
+/deepseek-ai-dsh-security-mining-controller/model-experience/dedicated-mining-session/what-the-model-sees:
+  en: c31ed7a681361af6
+  zh: 67a7423ffa9f9070
+/deepseek-ai-dsh-security-mining-controller/model-experience/dedicated-mining-session/token-effect:
+  en: 6f3590046f1f8500
+  zh: dc868c9ec3b66ce7
+/deepseek-ai-dsh-security-mining-controller/model-experience/dedicated-mining-session/kv-cache-effect:
+  en: c0f2df25cc0a4274
+  zh: 8edbff0845690f31
+/deepseek-ai-dsh-security-mining-controller/known-limitations-and-deferred-work:
+  en: 1e6ce3664fb9b7f7
+  zh: 5f20120b5e2fc840
+/deepseek-ai-dsh-security-mining-controller/known-limitations-and-deferred-work/dev-note:
+  en: e67f633dc6fe7773
+  zh: 3bb0c20c93f16f98

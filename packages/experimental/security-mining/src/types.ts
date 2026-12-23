@@ -816,7 +816,7 @@ export interface MiningReportBasis {
 }
 
 /** Finding accepted by both the independent machine reviewer and authenticated human reviewer. */
-export type MiningConfirmedFinding = MiningFinding & {
+export type MiningConfirmedFinding = Omit<MiningFinding, 'disposition'> & {
   readonly disposition: Extract<MiningFindingDisposition, { kind: 'confirmed' }>
 }
 

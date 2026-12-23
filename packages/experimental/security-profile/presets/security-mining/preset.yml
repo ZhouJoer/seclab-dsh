@@ -1,0 +1,3 @@
+name: 漏洞挖掘 / Security mining
+description: 使用固定证据审查流程和类型化扩展槽执行重大源码安全检查。
+order: 2

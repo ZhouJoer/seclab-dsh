@@ -462,6 +462,8 @@
     { "path": "./packages/lsp/tool-lsp" },
     { "path": "./packages/experimental/security-analysis" },
     { "path": "./packages/experimental/security-mining" },
+    { "path": "./packages/experimental/security-mining-controller" },
+    { "path": "./packages/experimental/security-mining-tools" },
     { "path": "./apps/cli" },
     { "path": "./apps/plugin-market-generator" },
     { "path": "./packages/shared-texture/shared-texture/tsconfig.host.json" },

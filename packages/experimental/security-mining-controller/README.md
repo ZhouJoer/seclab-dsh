@@ -1,0 +1,102 @@
+---
+description: "Bind each security mining v2 project to a dedicated Session and expose an authenticated, restart-safe Remote control plane."
+kind: "package-reference"
+---
+
+# @deepseek-ai/dsh-security-mining-controller
+
+English | [中文](README.zh.md)
+
+## Summary
+
+Create every mining-v2 project with one dedicated Session, retain the binding in the `security_mining_sessions` storage domain, and expose project reads, fixed lifecycle operations, cancellation, recovery, findings, reports, and human signoff through the `securityMining` Remote namespace. The controller owns orchestration receipts and Session identity; [`@deepseek-ai/dsh-security-mining`](../security-mining/README.md) remains the only owner of project, finding, run, and report facts.
+
+## Table of Contents
+
+- [Use this package](#use-this-package)
+- [Understand the implementation](#understand-the-implementation)
+- [Further Exploration](#further-exploration)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+- [Dev Note](#dev-note)
+
+-----
+
+<a id="use-this-package"></a>
+## Use this package
+
+Mount the controller after the mining core, Session controller, Session projection registry, Typert registry, Remote access service, and routed storage-domain facility.
+
+```yaml
+- name: '@deepseek-ai/dsh-security-mining'
+  config:
+    snapshotRoot: /var/lib/dsh/mining-snapshots
+- name: '@deepseek-ai/dsh-security-mining-controller'
+```
+
+`securityMining.create` reserves a deterministic Session id from the caller operation id, creates that Session under the `security-mining` agent preset, creates the core project with a derived operation id, commits the binding, writes `plugin:security-mining/project-bound`, and queues the initial objective. An exact retry returns the same Session and project. Startup reconciles every durable creation receipt left between these steps. Ordinary Session creation cannot reuse a reserved or bound identity.
+
+The Remote namespace provides `preflight`, `create`, `project`, `projectById`, `list`, `follow`, `run`, `cancel`, `resume`, `findings`, `signoff`, and `report`. Session-selected calls carry the existing `session` Remote resource; project-selected reads carry the independent `mining-project` resource. `run` accepts only the fixed acquisition, analyzer, locked-extension, dynamic-validation, finding, lifecycle, and machine-review actions. It never accepts a caller-supplied project id when invoked through a Session. `signoff` rejects in-process calls without an authenticated Remote peer and derives the durable reviewer id from that peer identity.
+
+The controller registers the `securityMiningProject` Session projection. Its fold validates the binding record, returns the same state reference for unrelated events, and exposes only project id and title to clients. The complete binding remains available to the owning Host service. The initial objective uses the typed `security-mining-objective` message source, so retries detect the already-queued prompt and do not duplicate it.
+
+-----
+
+<a id="understand-the-implementation"></a>
+## Understand the implementation
+
+<details>
+<summary>Implementation internals — click to expand</summary>
+
+[`src/journal.ts`](src/journal.ts) serializes creation reservations and binding commits. [`src/domain.ts`](src/domain.ts) validates version-one durable records. [`src/projection.ts`](src/projection.ts) owns the plugin record, message source, and pure Session fold. [`src/index.ts`](src/index.ts) reconciles crash points, routes Remote calls, and translates expected controller and mining errors into `security-mining/failed`.
+
+Creation writes the binding table before marking its operation bound. A crash between those writes is safe because retry accepts the matching binding and completes the receipt. Session and core project identities derive from the same caller operation but use separate namespaced digests. The controller never stores a second copy of mutable project state.
+
+</details>
+
+-----
+
+<a id="further-exploration"></a>
+## Further Exploration
+
+- [Security mining core](../security-mining/README.md) — fixed lifecycle, evidence rules, durable runs, and extension slots.
+- [Session projections](../../session/session-projection/README.md) — synchronous folds and client projection delivery.
+- [Session controller](../../api/session-controller/README.md) — Session creation, Agent activation, and Remote resources.
+
+-----
+
+<a id="model-experience"></a>
+## Model Experience
+
+### Dedicated mining Session
+
+#### What the model sees
+
+The initial user message contains the project title and operator objective. The `security-mining` preset supplies only its selected reading, planning, and mining-v2 tools; final human signoff is absent. Tool results and their arguments remain in the Session log, while the binding record retains source selection and the locked extension plan.
+
+#### Token effect
+
+One objective message and the selected preset schemas enter the first request. Project reads and commands append ordinary bounded tool results; the controller adds no repeated system prompt section.
+
+#### KV Cache effect
+
+The preset and tool schemas remain stable across turns. Project updates append after the cached prefix, and the Session binding projection does not alter model input.
+
+## Known Limitations and Deferred Work
+
+<a id="known-limitations-and-deferred-work"></a>
+
+- **One project per Session** — a bound Session cannot be reassigned, and a project cannot acquire a second controller binding.
+- **Startup reconciliation is asynchronous** — the service becomes available while incomplete creations continue reconciling; their exact create operation remains safely retryable when an external dependency is unavailable.
+- **Remote authorization is composition-owned** — the package declares `session` and `mining-project` resources, but non-owner policies decide which principals receive either resource.
+- **Project updates outside the controller do not publish follow frames** — direct calls to the lower-level mining core remain possible for infrastructure plugins, but product flows should use the controller.
+
+<a id="dev-note"></a>
+### Dev Note
+
+<details>
+<summary>Working context for maintainers — click to expand</summary>
+
+None.
+
+</details>

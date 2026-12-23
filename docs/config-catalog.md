@@ -4806,6 +4806,23 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-security-mining -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-security-mining-tools -->
+<a id="deepseek-aidsh-security-mining-tools"></a>
+
+## `@deepseek-ai/dsh-security-mining-tools`
+
+- `inject`: `securityMiningController` · `tools`
+- `source`: [`packages/experimental/security-mining-tools/src/index.ts`](../packages/experimental/security-mining-tools/src/index.ts)
+
+```ts config-catalog
+/** Model-result size policy. */
+export interface Config {
+  /** Maximum UTF-8 bytes returned by one mining tool call. */
+  readonly maxResultBytes: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-security-mining-tools -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-session-auto-resume -->
 <a id="deepseek-aidsh-session-auto-resume"></a>
 
@@ -7230,6 +7247,7 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 | `@deepseek-ai/dsh-plugin-recommendations` | `pluginManager` · `agents` · `skills` · `actionCards` | [`packages/extensions/plugin-recommendations/src/index.ts`](../packages/extensions/plugin-recommendations/src/index.ts) |
 | `@deepseek-ai/dsh-sandbox-policy-git` | `fs` · `sandboxPolicy` · `workingDirectory` | [`packages/experimental/sandbox-policy-git/src/index.ts`](../packages/experimental/sandbox-policy-git/src/index.ts) |
 | `@deepseek-ai/dsh-sandbox-ssh` | `ssh` | [`packages/ssh/sandbox-ssh/src/index.ts`](../packages/ssh/sandbox-ssh/src/index.ts) |
+| `@deepseek-ai/dsh-security-mining-controller` | `remoteAccess` · `securityMining` · `sessionController` · `sessionProjections` · `storageDomain` · `typert` | [`packages/experimental/security-mining-controller/src/index.ts`](../packages/experimental/security-mining-controller/src/index.ts) |
 | `@deepseek-ai/dsh-session-checkpoint-policy` | `llm` · `sessionPersistence` · `sessions` · `tools` | [`packages/session/session-checkpoint-policy/src/index.ts`](../packages/session/session-checkpoint-policy/src/index.ts) |
 | `@deepseek-ai/dsh-session-data-persisted` | — | [`packages/session/session-data-persisted/src/index.ts`](../packages/session/session-data-persisted/src/index.ts) |
 | `@deepseek-ai/dsh-session-projection` | `sessionData` | [`packages/session/session-projection/src/index.ts`](../packages/session/session-projection/src/index.ts) |

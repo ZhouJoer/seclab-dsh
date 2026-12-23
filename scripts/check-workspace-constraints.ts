@@ -239,6 +239,8 @@ const packageFileExtras: Readonly<Record<string, readonly string[]>> = {
     'lib/model-*.js', 'lib/process-*.js', 'lib/toolbox-*.js', 'lib/types-*.js', 'lib/source-*.js', 'lib/assessment-*.js', 'lib/artifacts-*.js', 'lib/device-inventory-*.js',
     'resources/**/*.py', 'resources/**/*.js', 'resources/cve-cases/*.json', 'resources/toolbox/Dockerfile', 'resources/offline/*',
   ],
+  // The core analyzer starts this bounded AST worker from the installed package.
+  '@deepseek-ai/dsh-security-mining': ['resources/*.py'],
   '@deepseek-ai/dsh-experimental-speech-to-text-sensevoice': ['runtime/assets.json'],
   // Node profile configuration and process bootstraps have separate bundles.
   '@deepseek-ai/dsh-ptc-runtime-node': ['lib/configuration.js', 'lib/process.js', 'lib/persistent-process.js'],
