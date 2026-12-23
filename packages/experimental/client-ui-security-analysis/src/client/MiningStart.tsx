@@ -3,6 +3,7 @@ import { useRef, useState } from 'react'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import type { MiningPreflightRequest, MiningPreflightResult, MiningTaskInput,
   ModuleSelection } from '@deepseek-ai/dsh-experimental-security-analysis/client'
+import { LEGACY_MINING_MODULE_ID } from '@deepseek-ai/dsh-experimental-security-analysis/client'
 import type { AnalysisStartProps } from './AnalysisStart.tsx'
 import css from './Workbench.module.css'
 
@@ -37,7 +38,7 @@ export function draftMiningObjective(t: AnalysisStartProps['t'], fields: { sourc
 }
 
 /** The mining method is this task's module; it supplies how to mine so the objective need not. */
-export const MINING_MODULE_SELECTION: ModuleSelection = { mode: 'manual', modules: ['mining'], reason: '' }
+export const MINING_MODULE_SELECTION: ModuleSelection = { mode: 'manual', modules: [LEGACY_MINING_MODULE_ID], reason: '' }
 const VALIDATION_LABEL = {
   'all-variants': 'miningValidationAllVariants',
   'primary-only': 'miningValidationPrimaryOnly',

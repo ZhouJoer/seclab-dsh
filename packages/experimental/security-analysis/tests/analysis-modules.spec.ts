@@ -1,6 +1,8 @@
 /** Module selection controls both discovery and generic provider execution. @module */
 import { expect, it } from 'vitest'
-import { analysisModules, moduleAllowsDefinition, moduleAllowsOperation, moduleAllowsTool, moduleSelectionSchema, moduleSkills, resolveModuleSelection } from '../src/analysis-modules.ts'
+import { AnalysisModuleRegistry, analysisModuleIdSchema, analysisModules, createBuiltinAnalysisModuleRegistry,
+  legacyMiningAnalysisModule, moduleAllowsDefinition, moduleAllowsOperation, moduleAllowsTool, moduleSelectionSchema,
+  moduleSkills, resolveModuleSelection } from '../src/analysis-modules.ts'
 import { manifestItems } from '../src/android-manifest.ts'
 import { securityBrowserTools } from '../src/browser-tools.ts'
 import { toolsForRole } from '../src/workbench/roles.ts'
@@ -41,7 +43,8 @@ it('combines Android and native skills without enabling unrelated provider paths
 it('routes the mining module to the mining method and leaves execution tools available', () => {
   const selection = moduleSelectionSchema.parse({ mode: 'manual', modules: ['mining'], reason: 'vulnerability rediscovery' })
   expect(moduleSkills(selection)).toEqual(['security-cve-mining'])
-  expect(analysisModules.find(module => module.id === 'mining')?.entrySkill).toBe('security-cve-mining')
+  expect(analysisModules.some(module => module.id === 'mining')).toBe(false)
+  expect(legacyMiningAnalysisModule.entrySkill).toBe('security-cve-mining')
   // Plans, execution and approvals are common to every task; the mining module must not lock them out.
   for (const tool of ['security_execute', 'security_command', 'security_complete', 'security_delegate'])
     expect(moduleAllowsTool(tool, selection)).toBe(true)
@@ -91,6 +94,38 @@ it('filters catalog entries by module-owned skill associations', () => {
   expect(moduleAllowsDefinition({ id: 'nmap', skills: ['security-web', 'security-kali'] }, iot)).toBe(false)
   expect(moduleAllowsDefinition({ id: 'radare2', skills: ['security-firmware'] }, pentest)).toBe(false)
   expect(moduleAllowsDefinition({ id: 'hashcat', skills: ['security-kali'] }, pentest)).toBe(true)
+})
+
+it('registers and disposes plugin module ownership without changing the built-in catalog', () => {
+  const registry = createBuiltinAnalysisModuleRegistry()
+  const id = analysisModuleIdSchema.parse('fixture.unpack')
+  const dispose = registry.register({
+    id, version: '1', description: 'Fixture archive inspection.', entrySkill: 'fixture-unpack',
+    skills: ['fixture-unpack'], tools: ['fixture-unpack'], modelTools: ['fixture_unpack'], scripts: [],
+    providerOperations: [{ provider: 'fixture-unpack', operations: ['inspect'] }], dependencies: [], status: 'active',
+    ui: { label: 'Fixture unpack', description: 'Unpack a test archive.' },
+  })
+  const selected = moduleSelectionSchema.parse({ mode: 'manual', modules: [id], reason: 'fixture' })
+  expect(registry.list().map(module => module.id)).toContain(id)
+  expect(registry.find(id)?.entrySkill).toBe('fixture-unpack')
+  expect(moduleAllowsTool('fixture_unpack', selected, registry)).toBe(true)
+  expect(moduleAllowsOperation('fixture-unpack', 'inspect', selected, registry)).toBe(true)
+  expect(() => registry.register(registry.get(id))).toThrow('Duplicate analysis module')
+  dispose()
+  expect(registry.find(id)).toBeUndefined()
+  expect(registry.list().map(module => module.id)).not.toContain(id)
+  expect(registry.ownersOfOperation('fixture-unpack', 'inspect')).toEqual([])
+})
+
+it('rejects missing module dependencies before publishing a contribution', () => {
+  const registry = new AnalysisModuleRegistry()
+  expect(() => registry.register({
+    id: analysisModuleIdSchema.parse('fixture.child'), version: '1', description: 'Fixture child.',
+    entrySkill: 'fixture-child', skills: [], tools: [], modelTools: [], scripts: [], providerOperations: [],
+    dependencies: [analysisModuleIdSchema.parse('fixture.parent')], status: 'active',
+    ui: { label: 'Fixture child', description: 'Fixture child.' },
+  })).toThrow('requires unavailable module')
+  expect(registry.list()).toEqual([])
 })
 
 it('retains manifest aliases, declarations and missing exported attributes without guessing defaults', () => {

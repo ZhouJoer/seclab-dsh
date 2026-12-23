@@ -230,6 +230,7 @@ export function Workbench(props: WorkbenchProps) {
   }), [perform, props.configureWorkspace, sessionId])
   const workspaceControls = workspace && <WorkspaceResources
     key={`${workspace.cwd}:${workspace.revision}`} workspace={workspace} environments={configuration.environments}
+    modules={configuration.modules}
     taskContextMaxBytes={configuration.taskContextMaxBytes}
     disabled={busy > 0} t={t} save={saveWorkspace} />
   const assets = view.records.filter(item => item.kind === 'asset')
@@ -403,7 +404,8 @@ export function Workbench(props: WorkbenchProps) {
               {busy > 0 && <p role="status">{t('loading')}</p>}
               <div className={css.body}>
                 {project?.kind === 'engagement' && <ProjectModules key={`modules:${project.value.id}:${JSON.stringify(project.value.moduleSelection)}`}
-                  t={t} value={project.value.moduleSelection} disabled={busy > 0 || !!project.value.archived}
+                  t={t} value={project.value.moduleSelection} modules={configuration.modules}
+                  disabled={busy > 0 || !!project.value.archived}
                   save={saveModules} />}
                 {project?.kind === 'engagement' && <ProjectTaskContext
                   key={`context:${project.value.id}:${JSON.stringify(project.value.taskContext)}`} t={t}
@@ -491,7 +493,7 @@ export function Workbench(props: WorkbenchProps) {
                         <AnalysisStart key={sessionId} t={t} disabled={busy > 0 || running || maxAttempts === undefined}
                           workspaceEnvironmentIds={workspace?.environmentIds}
                           defaultTaskContext={workspace?.taskContext} taskContextMaxBytes={configuration.taskContextMaxBytes}
-                          limits={configuration.materialLimits} environments={configuration.environments}
+                          limits={configuration.materialLimits} environments={configuration.environments} modules={configuration.modules}
                           prepare={prepareAnalysis} send={sendAnalysis} continueInChat={continueInChat} started={analysisStarted} />
                         <details className={css.secondaryDetails}>
                           <summary>{t('miningTaskTitle')}</summary>

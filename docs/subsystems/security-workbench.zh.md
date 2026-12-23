@@ -4,7 +4,7 @@
 
 实验性[安全领域服务](../../packages/experimental/security-analysis/README.zh.md)管理项目、实测资产、检查依赖、明确的 Session 角色和不可变计划授权。分析与环境 provider 注册能力；工具和生成的 Remote 方法共用领域控制器。
 
-任务持有的模块选择在安全插件内解析为 Agent 技能作用域和工具准入。项目或绑定提交后刷新活动作用域，卸载时撤销注册。控制器使用同一选择检查观察和计划，包括通用 provider 请求。固定 `analysis.*` 操作声明证据输入，控制器在读取制品前按调用者可见资产解析引用。派生结果以 `security-tool-result-v1` 保留输入证据 ID、脚本摘要、诊断及继承的不完整状态。
+任务持有的模块选择在安全插件内解析为 Agent 技能作用域和工具准入。`AnalysisModuleRegistry` 管理活动发现和 provider 操作关联；`TaskDefinitionRegistry` 管理兼容角色、扩展工具与有序静态证据步骤。项目或绑定提交后刷新活动作用域，effect 卸载会从活动发现中移除贡献。控制器使用同一选择检查观察和计划，包括通用 provider 请求。固定 `analysis.*` 操作声明证据输入，控制器在读取制品前按调用者可见资产解析引用。派生结果以 `security-tool-result-v1` 保留输入证据 ID、脚本摘要、诊断及继承的不完整状态。
 
 ## 持久化记录
 
@@ -12,7 +12,7 @@
 
 `MaterialDocument` 是 `projectMaterialDocument` 的结果：制品名称、摘要和大小，以及受限文本、完整 PDF 或光栅图片字节，或二进制前缀。项目和确切的清单成员授权读取。可选 Office 转换通过转换器的字节上限和取消信号读取不可变制品，不接受实时文件系统路径。
 
-`WorkbenchConfiguration` 是 `configuration` 与 `configureWorkspace` 返回的对象，包含材料限制、项目、provider、环境和经验整理间隔。没有工作区时，其 workspace 值为 null；尝试次数在配置前缺省。[配置类型](../../packages/experimental/security-analysis/src/workbench-configuration-types.ts)定义浏览器可用字段。
+`WorkbenchConfiguration` 是 `configuration` 与 `configureWorkspace` 返回的对象，包含材料限制、项目、provider、环境、活动模块描述符、活动任务描述符和经验整理间隔。没有工作区时，其 workspace 值为 null；尝试次数在配置前缺省。[配置类型](../../packages/experimental/security-analysis/src/workbench-configuration-types.ts)定义浏览器可用字段。
 
 `ToolboxDirectory` 包含已配置的环境选项和一份实测或显式未检测的 `ToolboxInventory`。其中的 `ToolboxTool` 条目分别描述可用性、调用方式和可选 provider 集成。可用 Docker 工具提供宿主 `command` 和 `prefixArgs`，并在 `installation` 中保留原始容器可执行文件与参数，供配置持久化使用。这些只读观察不属于项目证据或执行权限；字段定义见[工具箱类型](../../packages/experimental/security-analysis/src/toolbox-types.ts)。
 
@@ -27,6 +27,8 @@
 `DeviceDirectory` 包含已配置的环境选项和缓存或未检测的 `DeviceInventory`。独立前提检查与 branded `RadioDeviceId` 描述软件、驱动及可见接口；观测时间用于区分保留数据和失败的刷新。这些值仅保存在内存中，不代表抓包权限或无线采集就绪。参见[设备类型](../../packages/experimental/security-analysis/src/device-types.ts)。
 
 [记录 schema](../../packages/experimental/security-analysis/src/workbench/model.ts)定义项目、资产、检查、证据、发现、计划、执行、委派和已审核经验。每个命令向 storage-domain 日志追加一个修订，制品字节先于引用发布。Session 日志保留模型可见的工具结果；领域日志负责检查和委派恢复。`SecurityDelegation` 记录分配的问题、固定的项目和资产范围、执行结果、子报告及协调者处理意见。Jobs 管理运行中的执行；采纳报告不代表确认发现。
+
+`security_workbench` 存储域写入版本 2，并接受已发布的版本 1。打开版本 1 不会改写记录；首次成功变更会写入版本 2，此后版本 1 writer 会拒绝这些数据，不会按旧规则解释。
 
 `ToolCatalogSnapshot` 保存解析后的工具定义、集合、工具包与导入修订版本。`ToolPackPreview` 在显式导入前列出冲突。`ToolPreferences` 包含活跃会话的已检查适配器选择，会记录到模型上下文，但不写入项目持久化记录。`ToolPreferenceOptions` 列出会话授权的选择项而不运行检测，保留不可用工具及其前提条件，并将集合成员限定为已配置、可检查的适配器。导入、检测和生命周期语义见[工具配置](../../packages/experimental/security-analysis/README.zh.md)。
 

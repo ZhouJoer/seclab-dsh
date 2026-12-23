@@ -10,7 +10,9 @@ import './method-context.ts'
 import type { WorkbenchConfiguration } from './workbench-configuration-types.ts'
 import { uncheckedDevices } from './device-inventory.ts'
 import type { DeviceDirectory, DeviceInventory } from './device-types.ts'
-import { analysisModules, moduleAllowsDefinition, moduleAllowsTool, moduleAllowsOperation, resolveModuleSelection, moduleSelectionSchema } from './analysis-modules.ts'
+import { AnalysisModuleRegistry, LEGACY_MINING_MODULE_ID, analysisModules as builtinAnalysisModules, legacyMiningAnalysisModule,
+  moduleAllowsDefinition, moduleAllowsTool, moduleAllowsOperation, resolveModuleSelection, moduleSelectionSchema } from './analysis-modules.ts'
+import { TaskDefinitionRegistry, builtinAnalysisTaskDefinitions } from './task-definitions.ts'
 import { installModuleRuntime } from './module-runtime.ts'
 import { installSecurityMethods } from './methods.ts'
 import { openWorkspaceIntake, type WorkspaceIntakeStore } from './workspace-intake.ts'
@@ -90,7 +92,7 @@ import { toolLocation } from './workbench/process.ts'
 import { modelPage, recordDetail, commandReceipt, sourceEvidenceLines, type CommandReceipt } from './workbench/model-view.ts'
 import { SourceProvider } from './workbench/source.ts'
 import { BinaryProvider } from './workbench/binary.ts'
-import { toolsForRole, canObserve, delegationPrompt, resolveTask, taskKinds } from './workbench/roles.ts'
+import { toolsForRole, canObserve, delegationPrompt, resolveTask } from './workbench/roles.ts'
 import { ArtifactStore, isPacketCapture, recordArtifacts } from './workbench/artifacts.ts'
 import { openSecurityJournal, type SecurityJournal } from './workbench/journal.ts'
 import { requirementProgress } from './workbench/requirements.ts'
@@ -115,6 +117,12 @@ import type { EvolutionView, EvolutionBundle } from './evolution-model.ts'
 import type { ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import type { ValidationPlan } from './workbench/model.ts'
+
+export { AnalysisModuleRegistry, analysisModuleIdSchema, moduleSelectionSchema } from './analysis-modules.ts'
+export type { AnalysisModule, AnalysisModuleDescriptor, AnalysisModuleId, ModuleSelection } from './analysis-modules.ts'
+export { TaskDefinitionRegistry, analysisStepIdSchema, analysisTaskIdSchema } from './task-definitions.ts'
+export type { AnalysisStepDefinition, AnalysisStepExecution, AnalysisStepId, AnalysisTaskDefinition,
+  AnalysisTaskDescriptor, AnalysisTaskId } from './task-definitions.ts'
 
 /**
  * Describe a pending plan for the operator's approval prompt.
@@ -423,12 +431,20 @@ export default class SecurityWorkbench extends TypertRemoteService {
   private toolAdapterProvider: ToolAdapterProvider | undefined
   private readonly analysisBudget: ReturnType<typeof installAnalysisBudget>
   private taskSources?: Awaited<ReturnType<typeof installTaskSources>>
+  /** Ordinary module metadata and ownership contributed through reversible effects. */
+  readonly analysisModules: AnalysisModuleRegistry = new AnalysisModuleRegistry()
+  /** Delegated task types and ordered evidence-step definitions. */
+  readonly taskDefinitions: TaskDefinitionRegistry = new TaskDefinitionRegistry(this.analysisModules)
 
   constructor(
     ctx: Context,
     private readonly config: WorkbenchConfig,
   ) {
     super(ctx, 'securityWorkbench')
+    for (const descriptor of [...builtinAnalysisModules, legacyMiningAnalysisModule])
+      ctx.effect(() => this.analysisModules.register(descriptor), `security-analysis: module ${descriptor.id}`)
+    for (const definition of builtinAnalysisTaskDefinitions)
+      ctx.effect(() => this.taskDefinitions.register(definition), `security-analysis: task ${definition.id}`)
     ctx.inject(['sessionController'], (scope) => {
       scope.effect(() => scope.sessionController.registerReuseGuard(id => this.controller !== undefined && !this.journal?.view().records.some(item => item.kind === 'binding' && item.value.sessionId === id)))
     })
@@ -623,8 +639,10 @@ export default class SecurityWorkbench extends TypertRemoteService {
           const response = {
             role: binding?.role ?? null,
             analysisDirectory: analysisDirectory(exec.agent.session.header.cwd, binding),
-            tools: toolsForRole(binding?.role).filter(name => moduleAllowsTool(name, selection)),
-            modules: analysisModules,
+            tools: toolsForRole(binding?.role, this.taskDefinitions, selection)
+              .filter(name => moduleAllowsTool(name, selection, this.analysisModules)),
+            modules: this.analysisModules.list(),
+            tasks: this.taskDefinitions.list(),
             moduleSelection: resolveModuleSelection(selection),
             ...(args.native ? { toolConfiguration: {
               path: this.toolConfiguration.path ?? null, editable: this.toolConfiguration.path !== undefined,
@@ -635,7 +653,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
             total: matches.length, nextOffset: offset + page.length < matches.length ? offset + page.length : null,
             catalog: page.map((tool) => {
               const adapter = adapters.find(item => item.id === tool.id)
-              const moduleEnabled = moduleAllowsDefinition(tool, selection)
+              const moduleEnabled = moduleAllowsDefinition(tool, selection, this.analysisModules)
               return { ...modelToolDefinition(tool, args.details ?? false, args.native ?? false), moduleEnabled,
                 ...(!moduleEnabled ? { prerequisite: 'Enable an associated analysis module before execution; manual selections require the operator.' } : {}),
                 ...(adapter ? { adapter: { ...adapter, ...this.adapterHealth(adapter) } } : {}) }
@@ -647,7 +665,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
                 ? { inputGuide: controller.providers.get(id).inputGuide } : {}),
               operations: controller.providers.get(id).operations.map(operation => ({ operation,
                 observationAllowed: binding !== undefined && canObserve(binding.role, id, operation)
-                  && moduleAllowsOperation(id, operation, selection) })),
+                  && moduleAllowsOperation(id, operation, selection, this.analysisModules) })),
             })),
             readiness: 'Check moduleEnabled and adapter.status separately. Resolve missing configuration before retrying. checkStatus reports cached environment and installation checks when known. Use security_environment for measurements when allowed. Task permissions and target access still apply.',
           }
@@ -660,6 +678,31 @@ export default class SecurityWorkbench extends TypertRemoteService {
         },
       }),
     )
+    ctx.effect(() => ctx.tools.register(defineTool({
+      name: 'security_analysis_step',
+      description: 'Run one executable step from the registered analysis task catalog. The Host fixes the asset and environment, validates input and provider output, and commits the result only as standard evidence. This tool cannot create findings, reviews or reports.',
+      parameters: {
+        taskId: { type: 'string', required: true, description: 'Active task ID returned by security_capabilities.' },
+        stepId: { type: 'string', required: true, description: 'Executable step ID returned by security_capabilities.' },
+        assetId: { type: 'string', required: true, description: 'Asset in the current Session binding.' },
+        environmentId: { type: 'string', required: true, description: 'Environment already authorized for the current project.' },
+        input: { type: 'string', required: true, description: 'JSON input validated by the registered step schema.' },
+      },
+      output,
+      execute: async (args, exec) => {
+        if (!exec.agent) throw new Error('Security analysis steps require a session')
+        const evidence = await (await this.ready).observeAnalysisStep(exec.agent.id, {
+          taskId: args.taskId,
+          stepId: args.stepId,
+          assetId: args.assetId,
+          environmentId: args.environmentId,
+          input: z.json().parse(JSON.parse(args.input)),
+        }, exec.callId, AbortSignal.any([exec.signal, this.shutdown.signal]))
+        if (evidence.kind !== 'evidence') throw new Error('Analysis step did not publish evidence')
+        return json({ evidenceId: evidence.value.id, title: evidence.value.title, summary: evidence.value.summary,
+          incomplete: evidence.value.incomplete, revision: (await this.ready).view(exec.agent.id).revision })
+      },
+    })), 'security-analysis: registered analysis step tool')
     ctx.tools.register(
       defineTool({
         name: 'security_environment',
@@ -680,7 +723,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
           assert(environment, 'Project environment must be configured')
           this.toolConfiguration.refresh()
           const scope = {
-            moduleEnabled: moduleAllowsOperation('debugger', 'run', controller.moduleSelection(exec.agent.id)),
+            moduleEnabled: moduleAllowsOperation('debugger', 'run', controller.moduleSelection(exec.agent.id), this.analysisModules),
             requiresValidationPlan: true, targetChecked: false,
             detail: 'Runtime readiness covers the environment only. Unlisted tools are unverified. Installation checks do not establish architecture compatibility, execution approval or a successful target observation.',
           }
@@ -1307,13 +1350,14 @@ export default class SecurityWorkbench extends TypertRemoteService {
           inputEvidenceIds: { type: 'array', items: { type: 'string' }, description: 'Existing observations for this asset to read first, including failed or incomplete observations. Supply this list explicitly on retries.' },
           findingId: { type: 'string', description: 'Finding under review; binds the assignment to the exact finding version so the reviewer gets its id, hash and title in task data. Reviewer review tasks only.' },
           role: { type: 'string', required: true, enum: ['reconnaissance', 'reverse-analyst', 'web-analyst', 'researcher', 'reviewer'] },
-          task: { type: 'string', enum: [...taskKinds], description: 'inventory for reconnaissance; surface, assessment or mining for reverse-analyst; assessment for researcher; review for reviewer. Omission uses the role default.' },
+          task: { type: 'string', description: 'Registered task ID from security_capabilities. Omission uses the role default.' },
         },
         output,
         execute: async (args, exec) => {
           if (!exec.agent) throw new Error('Security delegation requires a session')
           return json(await this.delegate(exec.agent, exec.callId, {
-            ...args, task: resolveTask(args.role, args.task), question: args.question.trim(), criterion: args.criterion.trim(),
+            ...args, task: resolveTask(args.role, args.task, this.taskDefinitions),
+            question: args.question.trim(), criterion: args.criterion.trim(),
             ...(args.reason === undefined ? {} : { reason: args.reason.trim() }),
             ...(args.retryOf === undefined ? {} : { retryOf: args.retryOf.trim() }),
             ...(args.checkId === undefined ? {} : { checkId: args.checkId.trim() }),
@@ -1340,9 +1384,10 @@ export default class SecurityWorkbench extends TypertRemoteService {
       if (exec.agent && this.returningChildren.has(exec.agent.id) &&
         !['structured_output', 'security_review', 'security_scope', 'security_evidence', 'job_list', 'job_output', 'job_kill'].includes(exec.name))
         return 'The assignment is closing. Return existing observations, remaining uncertainty and next steps via structured_output.'
-      if (!exec.agent || !toolsForRole(this.controller?.binding(exec.agent.id)?.role).includes(exec.name))
+      if (!exec.agent || !toolsForRole(this.controller?.binding(exec.agent.id)?.role, this.taskDefinitions,
+        this.controller?.moduleSelection(exec.agent.id)).includes(exec.name))
         return 'Tool is outside the security role capability set'
-      if (!moduleAllowsTool(exec.name, this.controller?.moduleSelection(exec.agent.id))) return 'Analysis module is not enabled'
+      if (!moduleAllowsTool(exec.name, this.controller?.moduleSelection(exec.agent.id), this.analysisModules)) return 'Analysis module is not enabled'
       if (exec.name === 'read' && this.controller?.binding(exec.agent.id)?.role === 'coordinator') {
         const path = z.object({ file_path: z.string() }).safeParse(exec.arguments)
         const project = this.controller.view(exec.agent.id).records.find(row => row.kind === 'engagement')?.value
@@ -1526,7 +1571,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
         if (!project || project.stopped || !view.records.some(item => item.kind === 'asset' && 'format' in item.value)) return ''
         const selection = this.controller.moduleSelection(agent.id)
         const available = this.toolConfiguration.taskAdapters(project.environmentIds).filter(adapter =>
-          offlineMetadataTools.has(adapter.id) && moduleAllowsTool(adapter.toolName, selection)
+          offlineMetadataTools.has(adapter.id) && moduleAllowsTool(adapter.toolName, selection, this.analysisModules)
           && adapter.operations.some(operation => canObserve(binding.role, 'tool-adapter', adapter.id + '.' + operation))
           && ['ready', 'unchecked'].includes(this.adapterHealth(adapter).status))
         const ids = new Set(available.map(adapter => adapter.id))
@@ -1551,8 +1596,8 @@ export default class SecurityWorkbench extends TypertRemoteService {
           const adapter = toolAdapters.find(item => item.id === tool.id)
           if (!adapter) return []
           const route = { toolId: tool.id, toolName: adapter.toolName, operations: adapter.operations,
-            moduleIds: analysisModules.filter(module => module.tools.includes(tool.id)).map(module => module.id),
-            moduleEnabled: moduleAllowsTool(adapter.toolName, this.controller?.moduleSelection(agent.id)) }
+            moduleIds: this.analysisModules.list().filter(module => module.tools.includes(tool.id)).map(module => module.id),
+            moduleEnabled: moduleAllowsTool(adapter.toolName, this.controller?.moduleSelection(agent.id), this.analysisModules) }
           let environmentId: string | null = null
           let unavailable: string | undefined
           try { environmentId = this.toolConfiguration.route(tool.id, environmentIds) }
@@ -1686,7 +1731,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
     const view = this.controller.view(agent.id)
     const project = view.records.find(row => row.kind === 'engagement')?.value
     if (!project || project.stopped || project.archived) return ''
-    const mining = project.moduleSelection?.modules.includes('mining') === true
+    const mining = project.moduleSelection?.modules.includes(LEGACY_MINING_MODULE_ID) === true
     if (mining && !view.records.some(row => row.kind === 'check' && row.value.mining?.kind === 'stage'))
       return 'Before further collection, use security_command with the template action for the task source asset, then record the current stage with security_mining_process.'
     if (!project.requirements && !project.completion && this.taskSources?.(agent, project).objectiveSource
@@ -1849,7 +1894,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
                   prompt: [{ type: 'text', text: delegationPrompt({ ...input,
                     ...(check?.kind === 'check' ? { check: { id: check.value.id, title: check.value.title, criterion: check.value.criterion } } : {}),
                     ...(captured.finding ? { finding: captured.finding } : {}),
-                    durationMs: this.config.delegationTimeoutMs, maxOutputBytes: this.config.maxOutputBytes }) }],
+                    durationMs: this.config.delegationTimeoutMs, maxOutputBytes: this.config.maxOutputBytes }, this.taskDefinitions) }],
                   outputSchema: { type: 'object', additionalProperties: false,
                     properties: { summary: { type: 'string' }, evidenceIds: { type: 'array', items: { type: 'string' } },
                       uncertainty: { type: 'string' }, nextSteps: { type: 'array', items: { type: 'string' } } },
@@ -1999,6 +2044,8 @@ export default class SecurityWorkbench extends TypertRemoteService {
           const agent = this.ctx.agents.get(brandString<SessionId>(sessionId))
           return agent && this.taskSources?.(agent, project).objectiveSource
         },
+        this.analysisModules,
+        this.taskDefinitions,
       )
       await controller.recover()
       this.controller = controller
@@ -2998,7 +3045,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
     let taskRoot = workspace.path
     let mining: { preflight: MiningPreflightResult; confirmations: z.infer<typeof miningTaskInputSchema>['confirmations'] } | undefined
     if (request.mining) {
-      if (request.moduleSelection?.modules.includes('mining') !== true)
+      if (request.moduleSelection?.modules.includes(LEGACY_MINING_MODULE_ID) !== true)
         throw new HarnessError('A preflighted mining task must enable the mining module', 'MINING_MODULE_REQUIRED')
       if (!request.environmentIds.includes(request.mining.environmentId))
         throw new HarnessError('The preflighted mining environment is outside the selected task environments', 'MINING_ENVIRONMENT_REQUIRED')
@@ -3147,6 +3194,8 @@ export default class SecurityWorkbench extends TypertRemoteService {
         cwd,
       })),
       providers: controller.providers.list().map(id => ({ id, operations: controller.providers.get(id).operations })),
+      modules: this.analysisModules.list(),
+      tasks: this.taskDefinitions.list(),
       knowledgeIntervalMs: this.config.knowledgeIntervalMs,
     }
   }

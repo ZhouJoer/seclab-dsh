@@ -8,6 +8,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { JobId } from '@deepseek-ai/dsh-jobs/types'
 import { httpSummarySchema } from '../http-model.ts'
 import { moduleSelectionSchema } from '../analysis-modules.ts'
+import { analysisTaskIdSchema } from '../task-definitions.ts'
 import { taskContextSchema } from '../task-context.ts'
 
 /** Identifies an assessment project. */
@@ -333,7 +334,7 @@ export const delegationSchema = z.object({
   parentTurn: z.number().int().positive().optional(),
   id: id.transform(brandString<SecurityDelegationId>), engagementId: id, assetId: id, checkpointId: z.string(),
   parentSessionId: id.transform(brandString<SessionId>), callId: id,
-  role: roleSchema.exclude(['coordinator']), task: z.enum(['inventory', 'surface', 'assessment', 'review', 'mining']),
+  role: roleSchema.exclude(['coordinator']), task: analysisTaskIdSchema,
   question: text, criterion: text, reason: text.optional(), retryOf: id.transform(brandString<SecurityDelegationId>).optional(),
   checkId: id.transform(brandString<CheckId>).optional(),
   inputEvidenceIds: z.array(id.transform(brandString<EvidenceId>)).optional(),

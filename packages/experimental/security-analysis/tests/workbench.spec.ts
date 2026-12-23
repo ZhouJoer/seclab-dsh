@@ -1,12 +1,12 @@
 /** Real storage and provider effects for project authority and execution recovery. @module */
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, mkdir, symlink, rm, writeFile, readFile } from 'node:fs/promises'
+import { copyFile, mkdtemp, mkdir, symlink, rm, writeFile, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { Context } from '@deepseek-ai/cordis'
 import Storage from '@deepseek-ai/dsh-storage'
-import { DomainFacility } from '@deepseek-ai/dsh-storage-domain'
+import { defineDomain, domainTable, DomainFacility } from '@deepseek-ai/dsh-storage-domain'
 import { JsonStorageBackend } from '@deepseek-ai/dsh-storage-json'
 import { describe, it, expect, onTestFinished, vi } from 'vitest'
 import { openSecurityJournal } from '../src/workbench/journal.ts'
@@ -20,7 +20,7 @@ import type { SecurityEnvironment } from '../src/workbench/providers.ts'
 import { BinaryProvider } from '../src/workbench/binary.ts'
 import type { SecurityCommand } from '../src/workbench/controller.ts'
 import type { AnalysisOperation, WorkbenchView } from '../src/workbench/model.ts'
-import { checkpointSchema, taskCompletionSchema } from '../src/workbench/model.ts'
+import { checkpointSchema, engagementSchema, taskCompletionSchema } from '../src/workbench/model.ts'
 import { findingHash } from '../src/workbench/assessment.ts'
 import { bindDelegatedChild } from './delegation-fixture.ts'
 import { refineKnowledge, refinementSchema } from '../src/workbench/knowledge.ts'
@@ -28,6 +28,10 @@ import { removeLegacySearchIndex, searchRecords } from '../src/workbench/search.
 import { openTaskSettings } from '../src/task-settings.ts'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { renderMiningProcessDocuments } from '../src/mining-process.ts'
+import { z } from 'zod'
+import { analysisModuleIdSchema } from '../src/analysis-modules.ts'
+import { analysisStepIdSchema, analysisTaskIdSchema } from '../src/task-definitions.ts'
+import type { AnalysisProvider } from '../src/workbench/providers.ts'
 
 async function harness(citationReader?: ConstructorParameters<typeof SecurityController>[6],
   selfApprove = false, objective = 'Inspect an owned sample') {
@@ -94,6 +98,81 @@ async function completionFixture(objective?: string) {
   ], limitations: '仅离线复现，未在 Android 设备运行。' }
   return { ...fixture, action }
 }
+
+it('reads the released v1 workbench domain, stamps v2 on mutation and refuses an older writer', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-security-workbench-v1-'))
+  await copyFile(new URL('./fixtures/security-workbench-v1.json', import.meta.url), join(root, 'security_workbench.json'))
+  const ctx = new Context()
+  const backend = new JsonStorageBackend(root)
+  await ctx.plugin(Storage)
+  ctx.storage.backend.register('test', backend)
+  const facility = new DomainFacility(ctx, { backend: 'test' })
+  ctx.storage.mount('domain', facility)
+  ctx.provide('storageDomain', facility)
+  onTestFinished(async () => {
+    await facility.closeAll(); await backend.close(); await ctx.fiber.dispose()
+    await rm(root, { recursive: true, force: true })
+  })
+  const journal = await openSecurityJournal(ctx)
+  expect(journal.view()).toEqual({ revision: 0, records: [] })
+  await journal.commit('v2-first-write', undefined, { title: 'Fixture' }, () => [{ kind: 'engagement', value: engagementSchema.parse({
+    id: 'fixture-project', title: 'Fixture', objective: '', environmentIds: [], stopped: false, maxAttempts: 1,
+  }) }])
+  await journal.close()
+  const stored = JSON.parse(await readFile(join(root, 'security_workbench.json'), 'utf8')) as {
+    unit: { version: number }
+  }
+  expect(stored.unit.version).toBe(2)
+  await expect(ctx.storageDomain.open(defineDomain({ name: 'security_workbench', version: 1,
+    tables: { commits: domainTable(z.json()) } }))).rejects.toMatchObject({ code: 'version-mismatch' })
+})
+
+it('admits a plugin analysis step only through the standard evidence record', async () => {
+  const { controller, send, assetId } = await harness()
+  const moduleId = analysisModuleIdSchema.parse('fixture.archive')
+  const taskId = analysisTaskIdSchema.parse('fixture.audit')
+  const stepId = analysisStepIdSchema.parse('unpack')
+  const disposeModule = controller.analysisModules.register({
+    id: moduleId, version: '1', description: 'Fixture archive analysis.', entrySkill: 'fixture-archive',
+    skills: ['fixture-archive'], tools: [], modelTools: ['fixture_unpack'], scripts: [],
+    providerOperations: [{ provider: 'fixture-archive', operations: ['unpack'] }], dependencies: [], status: 'active',
+    ui: { label: 'Fixture archive', description: 'Inspect fixture archives.' },
+  })
+  const disposeTask = controller.taskDefinitions.register({
+    id: taskId, version: '1', description: 'Fixture archive audit.', prompt: 'Unpack the fixture.',
+    roles: ['coordinator'], defaultFor: [], moduleIds: [moduleId], tools: ['fixture_unpack'],
+    inputSchema: z.json(), outputSchema: z.json(), completion: { kind: 'all-evidence-steps' }, status: 'active',
+    steps: [{ id: stepId, title: 'Unpack', description: 'Unpack the fixture.', roles: ['coordinator'],
+      moduleIds: [moduleId], tools: ['fixture_unpack'], execution: {
+        inputSchema: z.object({ path: z.string() }).strict(),
+        outputSchema: z.object({ summary: z.string() }).strict(),
+        operation: (input, target) => ({ provider: 'fixture-archive', operation: 'unpack',
+          assetId: target.assetId, environmentId: target.environmentId, parameters: input, impact: 'observe' }),
+        evidenceAdapter: (output, result) => ({ ...result,
+          summary: typeof output === 'object' && output !== null && !Array.isArray(output)
+            && typeof output.summary === 'string' ? output.summary : result.summary,
+          observationKind: 'implementation' }),
+      } }],
+  })
+  const provider: AnalysisProvider = {
+    id: 'fixture-archive', operations: ['unpack'],
+    resolve: request => request,
+    async run() {
+      return { bytes: Buffer.from(JSON.stringify({ summary: 'Archive unpacked' })), mediaType: 'application/json',
+        summary: 'raw fixture output', incomplete: false, toolVersion: 'fixture-1' }
+    },
+  }
+  const disposeProvider = controller.providers.register(provider)
+  await send({ kind: 'modules', selection: { mode: 'manual', modules: [moduleId], reason: 'fixture task' } }, true)
+  const record = await controller.observeAnalysisStep('parent', { taskId, stepId, assetId,
+    environmentId: 'local', input: { path: 'sample.exe' } }, 'fixture-step', new AbortController().signal)
+  expect(record).toMatchObject({ kind: 'evidence', value: { title: 'Unpack', summary: 'Archive unpacked',
+    provider: 'fixture-archive', operation: 'unpack', incomplete: false } })
+  expect(controller.view('parent').records.filter(item => ['finding', 'review', 'report'].includes(item.kind))).toEqual([])
+  disposeTask(); disposeModule(); disposeProvider()
+  expect(controller.taskDefinitions.list().some(task => task.id === taskId)).toBe(false)
+  expect(controller.analysisModules.list().some(module => module.id === moduleId)).toBe(false)
+})
 
 it('retains canonical mining intake and registers both source variants as workspace assets', async () => {
   const { controller, root } = await harness()

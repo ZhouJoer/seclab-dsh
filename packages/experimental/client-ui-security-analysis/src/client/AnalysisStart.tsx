@@ -4,7 +4,7 @@ import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { MaterialPanel, type MaterialSelection } from './MaterialPanel.tsx'
 import { ToolPreferences, type ToolPreferenceActions } from './ToolPreferences.tsx'
-import type { TaskContext } from '@deepseek-ai/dsh-experimental-security-analysis/client'
+import type { AnalysisModuleDescriptor, TaskContext } from '@deepseek-ai/dsh-experimental-security-analysis/client'
 import { ModuleSelectionFields } from './ModuleSelection.tsx'
 import { resolveModuleSelection, type ModuleSelection } from '@deepseek-ai/dsh-experimental-security-analysis/client'
 import { TaskContextFields, taskContextIssue } from './TaskContextFields.tsx'
@@ -16,6 +16,7 @@ import css from './Workbench.module.css'
 export interface AnalysisStartProps extends PropsLocale<typeof NS> {
   disabled: boolean
   environments: { id: string; label: string; kind: string; cwd?: string | undefined }[]
+  modules?: readonly AnalysisModuleDescriptor[] | undefined
   workspaceEnvironmentIds?: readonly string[] | undefined
   limits: { bytes: number; entries: number } | undefined
   /** Host directories whose contents the deployment allows importing. */
@@ -128,7 +129,8 @@ export function AnalysisStart(props: AnalysisStartProps) {
     </fieldset></details>
     <label className={css.field}>{t('analysisRequest')}<textarea rows={3} value={objective} disabled={locked}
       placeholder={t('analysisRequestHint')} onChange={(event) => { setObjective(event.target.value) }} /></label>
-    <ModuleSelectionFields t={t} value={moduleSelection} onChange={setModuleSelection} disabled={locked} />
+    <ModuleSelectionFields t={t} value={moduleSelection} modules={props.modules ?? []}
+      onChange={setModuleSelection} disabled={locked} />
     <details><summary>{t('taskContextTitle')}</summary>
       <label className={css.resourceOption}><input type="checkbox" checked={contextOverride === undefined} disabled={locked}
         onChange={(event) => { setContextOverride(event.target.checked ? undefined : taskContext) }} />{t('taskContextUseDefaults')}</label>

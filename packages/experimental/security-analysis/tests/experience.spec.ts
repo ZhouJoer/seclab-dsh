@@ -5,9 +5,10 @@ import { join, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { expect, it, onTestFinished } from 'vitest'
 import { ExperienceLibrary } from '../src/experience.ts'
+import { analysisModuleIdSchema } from '../src/analysis-modules.ts'
 
 const generic = [] as const
-const mining = ['mining'] as const
+const mining = [analysisModuleIdSchema.parse('mining')] as const
 
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'dsh-guidance-'))
@@ -30,8 +31,13 @@ it('adds a method with one data file and refuses unknown triggers or oversized r
   expect(catalog.read('book-edition', generic)).toEqual(detail)
   expect(catalog.read('../book-edition', generic)).toBeUndefined()
   expect(() => new ExperienceLibrary(limit - 1, directory)).toThrow('book-edition.json')
+  const pluginModule = analysisModuleIdSchema.parse('fixture.archive')
+  writeFileSync(file, JSON.stringify({ ...detail, when: { modules: [pluginModule], operations: ['imprint'] } }))
+  const pluginRequest = new ExperienceLibrary(1024, directory).forRequest()
+  pluginRequest.observe({ operation: 'imprint' }, [pluginModule])
+  expect(pluginRequest.take(false, [pluginModule])).toContain('Distinguish editions')
   for (const when of [{}, { modules: ['mining'] }, { modules: ['mining', 'mining'], operations: ['imprint'] },
-    { modules: ['unknown'], operations: ['imprint'] }, { signals: ['other'] }, { linePrefixes: [' '] },
+    { modules: ['Invalid module'], operations: ['imprint'] }, { signals: ['other'] }, { linePrefixes: [' '] },
     { lineContains: [' '] }, { lineIdentifiers: ['not an identifier'] }, { miningActions: [' '] }, { run: 'anything' }]) {
     writeFileSync(file, JSON.stringify({ ...detail, when }))
     expect(() => new ExperienceLibrary(1024, directory)).toThrow('book-edition.json')

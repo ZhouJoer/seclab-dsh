@@ -4,7 +4,7 @@ import { realpath } from 'node:fs/promises'
 import { requireScope } from '../objective-source.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { assertNever } from '@deepseek-ai/dsh-util-values'
+import { assertNever, type JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import type { HelperState } from '@deepseek-ai/dsh-helper/types'
@@ -16,7 +16,10 @@ import { checkpointNoteInput, commandSchema, externalTargetInput, type SecurityC
 import { checkpointJudgments, reviseJudgments, staleCheckpointJudgments } from './judgments.ts'
 import { createRequirements, assertCoverage, assertRequirementSources, handoff, progressSources, validateSupport } from './acceptance.ts'
 import { dependentIds } from './dependencies.ts'
-import { moduleSelectionSchema, moduleAllowsOperation } from '../analysis-modules.ts'
+import { createBuiltinAnalysisModuleRegistry, LEGACY_MINING_MODULE_ID, moduleSelectionSchema, moduleAllowsOperation,
+  type AnalysisModuleRegistry } from '../analysis-modules.ts'
+import { analysisStepIdSchema, analysisTaskIdSchema, createBuiltinTaskDefinitionRegistry,
+  type AnalysisStepExecution, type AnalysisStepId, type AnalysisTaskId, type TaskDefinitionRegistry } from '../task-definitions.ts'
 import { artifactReaders, offlineMetadataTools } from '../tool-adapter-catalog.ts'
 import { taskContextSchema, resolveTaskContext, type TaskContext } from '../task-context.ts'
 import type { MiningConfirmations, MiningPreflightResult } from '../mining-intake.ts'
@@ -39,6 +42,7 @@ import {
   checkSchema,
   findingSchema,
   validationPlanSchema,
+  operationSchema,
   evidenceSchema,
   bindingSchema,
   delegationSchema,
@@ -56,7 +60,7 @@ import {
 } from './model.ts'
 import { primaryProjectId, type SecurityJournal } from './journal.ts'
 import type { SecurityActivityStore } from './activity.ts'
-import { canObserve, toolsForRole, resolveTask } from './roles.ts'
+import { canObserve, toolsForRole } from './roles.ts'
 import { findingHash } from './assessment.ts'
 import { renderReport, type ReportLimits } from './report.ts'
 import { DEFAULT_SOURCE_LIMITS, importSource, sourceManifest, sourceManifestSchema, type SourceLimits } from './source.ts'
@@ -140,6 +144,14 @@ export interface WorkbenchOptions extends ReportLimits {
 interface ObservationResult {
   record: SecurityRecord
   collected: boolean
+}
+
+interface AnalysisStepAdmission {
+  taskId: AnalysisTaskId
+  stepId: AnalysisStepId
+  title: string
+  input: JsonValue
+  execution: AnalysisStepExecution
 }
 
 /** Business owner shared by tools, Remote and provider consumers. */
@@ -228,6 +240,10 @@ export class SecurityController {
     private readonly cancelImprovements?: (project: string) => Promise<void>,
     private readonly readCitation?: (sessionId: string, reference: CitationRequest, signal: AbortSignal) => Promise<ResolvedCitation>,
     private readonly requested?: (sessionId: string, project: Engagement) => WorkbenchView['objectiveSource'],
+    /** Module metadata used for selection and provider-operation ownership. */
+    readonly analysisModules: AnalysisModuleRegistry = createBuiltinAnalysisModuleRegistry(),
+    /** Task types and named evidence steps admitted by this controller. */
+    readonly taskDefinitions: TaskDefinitionRegistry = createBuiltinTaskDefinitionRegistry(analysisModules),
   ) {}
   /** Resolve the direction captured at delegation, or the coordinator's current direction.
    * @param sessionId - bound analysis Session.
@@ -418,7 +434,7 @@ export class SecurityController {
     const assignment = delegationSchema.parse({ ...admitted, ...(parentTurn === undefined ? {} : { parentTurn }),
       id: randomUUID(), engagementId: binding.engagementId,
       checkpointId: this.checkpointId(sessionId), parentSessionId: sessionId, callId, createdAt: Date.now(), status: 'pending' })
-    resolveTask(assignment.role, assignment.task)
+    this.taskDefinitions.resolve(assignment.role, assignment.task)
     await this.journal.commit('delegation:' + JSON.stringify([sessionId, callId]), undefined, { sessionId, callId, input }, async (view) => {
       const current = this.requireBinding(view, sessionId)
       const project = this.project(view, assignment.engagementId)
@@ -1143,6 +1159,7 @@ export class SecurityController {
 
   private createRecords(sessionId: string, action: Extract<SecurityCommand['action'], { kind: 'create' }>): SecurityRecord[] {
     const taskContext = resolveTaskContext(action.taskContext, this.options.taskContextMaxBytes)
+    if (action.moduleSelection) this.analysisModules.validateSelection(action.moduleSelection, true)
     if (action.environmentIds.some(id => !this.options.environments.some(env => env.id === id)))
       throw new Error('Unknown environment')
     const targetEnvironment = action.target
@@ -1320,6 +1337,7 @@ export class SecurityController {
             if (!operator && (project.moduleSelection?.mode === 'manual' || action.selection.mode !== 'auto'))
               throw new Error('Manual module selection can only be changed by the operator')
             if (!operator && !action.selection.reason) throw new Error('Explain the module selection')
+            this.analysisModules.validateSelection(action.selection, true)
             return [{ kind: 'engagement', value: { ...project, moduleSelection: action.selection } }]
           }
           case 'external-web-target': {
@@ -1522,7 +1540,7 @@ export class SecurityController {
           case 'template': {
             const selected = asset(action.assetId)
             const web = 'kind' in selected && (selected.kind === 'web' || selected.kind === 'external-web')
-            const mining = (this.moduleSelection(sessionId)?.modules ?? []).includes('mining')
+            const mining = (this.moduleSelection(sessionId)?.modules ?? []).includes(LEGACY_MINING_MODULE_ID)
             const stages: readonly (readonly [phase: string, title: string, criterion: string])[] = mining ? [
               [
                 'recon',
@@ -1764,7 +1782,7 @@ export class SecurityController {
             if (action.durationMs > this.options.maxDurationMs)
               throw new Error('Plan duration exceeds deployment limit')
             let operation = action.operation
-            if (!moduleAllowsOperation(operation.provider, operation.operation, project.moduleSelection))
+            if (!moduleAllowsOperation(operation.provider, operation.operation, project.moduleSelection, this.analysisModules))
               throw new Error('Analysis module is not enabled')
             if (operation.provider === 'external-web' && operation.parameters.replayOf) {
               const replay = z.object({ evidenceId: text, stepId: text.optional() }).strict().parse(operation.parameters.replayOf)
@@ -2269,7 +2287,7 @@ export class SecurityController {
       throw new HarnessError('Record a completed build with evidence for every preflighted source variant', 'MINING_PROCESS_INCOMPLETE')
   }
   private assertMiningProcessComplete(view: WorkbenchView, project: Engagement): void {
-    if (!project.mining && project.moduleSelection?.modules.includes('mining') !== true) return
+    if (!project.mining && project.moduleSelection?.modules.includes(LEGACY_MINING_MODULE_ID) !== true) return
     const stages = view.records.flatMap(record => record.kind === 'check' && record.value.engagementId === project.id
       && record.value.mining?.kind === 'stage' ? [record.value] : [])
     if (stages.length !== 4 || stages.some(check => check.status !== 'completed'))
@@ -2360,7 +2378,7 @@ export class SecurityController {
       plan.operation.provider === 'external-web')
     if (this.environmentHash(environment) !== plan.environmentHash)
       throw new HarnessError('Environment configuration changed; prepare another plan', 'PLAN_NOT_EXECUTABLE')
-    if (!moduleAllowsOperation(plan.operation.provider, plan.operation.operation, project.moduleSelection))
+    if (!moduleAllowsOperation(plan.operation.provider, plan.operation.operation, project.moduleSelection, this.analysisModules))
       throw new HarnessError('The analysis module for this plan is not enabled', 'PLAN_NOT_EXECUTABLE')
     this.providers.get(plan.operation.provider)
     if (!view.records.some(item => item.kind === 'asset' && item.value.id === plan.operation.assetId
@@ -2444,7 +2462,7 @@ export class SecurityController {
       combined.throwIfAborted()
       await this.journal.commit(operationId + ':start', expectedRevision, { sessionId, planId }, (view) => {
         const project = this.project(view, binding.engagementId)
-        if (!moduleAllowsOperation(plan.operation.provider, plan.operation.operation, project.moduleSelection))
+        if (!moduleAllowsOperation(plan.operation.provider, plan.operation.operation, project.moduleSelection, this.analysisModules))
           throw new Error('Analysis module is not enabled')
         const current = view.records.find(item => item.kind === 'plan' && item.value.id === planId)
         if (
@@ -2502,7 +2520,7 @@ export class SecurityController {
         durationMs: plan.durationMs,
         maxOutputBytes: this.options.maxOutputBytes,
       }
-      if (!moduleAllowsOperation(plan.operation.provider, plan.operation.operation, this.moduleSelection(sessionId)))
+      if (!moduleAllowsOperation(plan.operation.provider, plan.operation.operation, this.moduleSelection(sessionId), this.analysisModules))
         throw new Error('Analysis module is not enabled')
       const resolved = provider.resolve(plan.operation, context)
       if (JSON.stringify(resolved) !== JSON.stringify(plan.operation))
@@ -2663,33 +2681,71 @@ export class SecurityController {
       && offlineMetadataTools.has(operation.operation.slice(0, operation.operation.indexOf('.')))
     return this.withArtifactWrite(() => this.observeImpl(sessionId, operation, callId, signal, reuse))
   }
+
+  /** Execute one registered static step and admit its validated output through the standard evidence path.
+   * @param sessionId - bound coordinator or delegated Session.
+   * @param request - registered task, named step, fixed target and JSON input.
+   * @param callId - originating logged tool call.
+   * @param signal - caller cancellation lifetime.
+   * @returns committed evidence; the step cannot directly change findings, reviews or reports.
+   */
+  async observeAnalysisStep(sessionId: string, request: {
+    taskId: string
+    stepId: string
+    assetId: string
+    environmentId: string
+    input: JsonValue
+  }, callId: string, signal: AbortSignal): Promise<SecurityRecord> {
+    const binding = this.binding(sessionId)
+    if (!binding) throw new Error('Select a security project first')
+    const taskId = analysisTaskIdSchema.parse(request.taskId)
+    const stepId = analysisStepIdSchema.parse(request.stepId)
+    const step = this.taskDefinitions.executableStep(taskId, stepId, binding.role, this.moduleSelection(sessionId))
+    const input = step.execution.inputSchema.parse(request.input)
+    const operation = operationSchema.parse(step.execution.operation(input,
+      { assetId: request.assetId, environmentId: request.environmentId }))
+    if (operation.assetId !== request.assetId || operation.environmentId !== request.environmentId)
+      throw new Error('Analysis step cannot change its admitted target')
+    if (operation.impact !== 'observe' || operation.script !== undefined)
+      throw new Error('Analysis steps can only request static observations')
+    const owners = this.analysisModules.ownersOfOperation(operation.provider, operation.operation)
+    if (!owners.some(owner => step.moduleIds.includes(owner.id)))
+      throw new Error('Analysis step operation is not owned by its registered module')
+    const admission = { taskId, stepId, title: step.title, input, execution: step.execution }
+    const result = await this.withArtifactWrite(() => this.observeImpl(sessionId, operation, callId, signal, false, admission))
+    return result.record
+  }
+
   private async observeImpl(sessionId: string, operation: AnalysisOperation, callId: string,
-    signal: AbortSignal, reuseOfflineMetadata: boolean): Promise<ObservationResult> {
+    signal: AbortSignal, reuseOfflineMetadata: boolean, step?: AnalysisStepAdmission): Promise<ObservationResult> {
     const key = sessionId + ':' + callId
-    const fingerprint = createHash('sha256').update(JSON.stringify(operation)).digest('hex')
+    const fingerprint = createHash('sha256').update(JSON.stringify({ operation,
+      ...(step ? { taskId: step.taskId, stepId: step.stepId, input: step.input } : {}) })).digest('hex')
     const existing = this.observations.get(key)
     if (existing) {
       if (existing.fingerprint !== fingerprint) throw new Error('Observation callId was already used for different input')
       return { record: (await existing.pending).record, collected: false }
     }
-    const pending = this.collectObservation(sessionId, operation, callId, signal, fingerprint, reuseOfflineMetadata)
+    const pending = this.collectObservation(sessionId, operation, callId, signal, fingerprint, reuseOfflineMetadata, step)
     this.observations.set(key, { fingerprint, pending })
     try { return await pending }
     finally { this.observations.delete(key) }
   }
 
   private async collectObservation(sessionId: string, operation: AnalysisOperation, callId: string,
-    signal: AbortSignal, fingerprint: string, reuseOfflineMetadata: boolean): Promise<ObservationResult> {
+    signal: AbortSignal, fingerprint: string, reuseOfflineMetadata: boolean,
+    step?: AnalysisStepAdmission): Promise<ObservationResult> {
     const view = this.view(sessionId)
     const binding = this.binding(sessionId)
     if (!binding) throw new Error('Select a security project first')
     const sample = view.records.find(item => item.kind === 'asset' && item.value.id === operation.assetId)
     if (sample?.kind !== 'asset') throw new Error('Asset is outside the session scope')
-    if (!canObserve(binding.role, operation.provider, operation.operation))
+    if (step) this.taskDefinitions.executableStep(step.taskId, step.stepId, binding.role, this.moduleSelection(sessionId))
+    else if (!canObserve(binding.role, operation.provider, operation.operation))
       throw new Error('This role cannot collect the requested observation')
-    if (!moduleAllowsOperation(operation.provider, operation.operation, this.moduleSelection(sessionId)))
+    if (!moduleAllowsOperation(operation.provider, operation.operation, this.moduleSelection(sessionId), this.analysisModules))
       throw new Error('Analysis module is not enabled; select the module before collecting evidence')
-    if (operation.script || !['binary', 'android', 'source', 'packet-capture', 'tool-adapter'].includes(operation.provider))
+    if (operation.script || (!step && !['binary', 'android', 'source', 'packet-capture', 'tool-adapter'].includes(operation.provider)))
       throw new Error('Use an approved plan for dynamic or programmable operations')
     const previous = view.records.find(item => item.kind === 'evidence' &&
       item.value.source.sessionId === sessionId && item.value.source.callId === callId && !item.value.planId)
@@ -2740,6 +2796,15 @@ export class SecurityController {
         result = { bytes, mediaType: 'text/plain', summary: bytes.toString('utf8'), incomplete: true,
           failure: bytes.toString('utf8'), toolVersion: 'unavailable after failure' }
       }
+      if (step && result.failure === undefined) {
+        try {
+          const output = step.execution.outputSchema.parse(JSON.parse(Buffer.from(result.bytes).toString('utf8')))
+          result = step.execution.evidenceAdapter(output, result)
+        } catch (error) {
+          const failure = error instanceof Error ? error.message : String(error)
+          result = { ...result, incomplete: true, failure }
+        }
+      }
       if (combined.aborted && operation.provider === 'tool-adapter' && environment.kind === 'docker' && environment.containerId) {
         try {
           await Promise.all(this.providers.list().map(async (provider) => {
@@ -2750,11 +2815,12 @@ export class SecurityController {
         catch (error) { result = { ...result, incomplete: true, failure: result.failure ?? 'Container cleanup failed', cleanup: String(error) } }
       }
       const artifact = await this.artifacts.put(result.bytes, result.mediaType)
-      const committed = await this.journal.commit(sessionId + ':' + callId, undefined, { operation }, () => {
+      const committed = await this.journal.commit(sessionId + ':' + callId, undefined, { operation,
+        ...(step ? { taskId: step.taskId, stepId: step.stepId, input: step.input } : {}) }, () => {
         const failure = result.failure ?? (combined.aborted ? String(combined.reason) : undefined)
         return [{ kind: 'evidence', value: evidenceSchema.parse({
           id: randomUUID(), engagementId: binding.engagementId, assetId: sample.value.id,
-          title: operation.provider + ' ' + operation.operation, summary: result.summary,
+          title: step?.title ?? operation.provider + ' ' + operation.operation, summary: result.summary,
           artifact, provider: operation.provider, operation: operation.operation, toolVersion: result.toolVersion,
           request: resolved.parameters, requestHash: fingerprint,
           source: { sessionId, callId, channel: callId.startsWith('operator:') ? 'operator' : 'tool' },

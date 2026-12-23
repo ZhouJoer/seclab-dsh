@@ -15,9 +15,19 @@ const roles: Record<SecurityDelegation['role'], SecurityKey> = {
   reconnaissance: 'delegationReconnaissance', 'reverse-analyst': 'delegationReverseAnalyst',
   'web-analyst': 'delegationWebAnalyst', researcher: 'delegationResearcher', reviewer: 'delegationReviewer',
 }
-const tasks: Record<SecurityDelegation['task'], SecurityKey> = {
-  inventory: 'delegationInventory', surface: 'delegationSurface', assessment: 'delegationAssessment', review: 'delegationReview',
-  mining: 'delegationMining',
+function taskKey(task: string): SecurityKey | undefined {
+  switch (task) {
+    case 'inventory': return 'delegationInventory'
+    case 'surface': return 'delegationSurface'
+    case 'assessment': return 'delegationAssessment'
+    case 'review': return 'delegationReview'
+    case 'mining': return 'delegationMining'
+    default: return undefined
+  }
+}
+function taskLabel(task: string, t: Props['t']): string {
+  const key = taskKey(task)
+  return key === undefined ? task : t(key)
 }
 const states: Record<SecurityDelegation['status'], SecurityKey> = {
   pending: 'delegationPending', running: 'running', completed: 'delegationReturned',
@@ -40,7 +50,7 @@ export function DelegationList({ items, view, openChild, t }: Props) {
         <strong>{item.question}</strong>
         <span className={css.delegationState} data-state={item.status}>{t(states[item.status])}</span>
       </div>
-      <p className={css.delegationRole}>{t(roles[item.role])} · {t(tasks[item.task])}</p>
+      <p className={css.delegationRole}>{t(roles[item.role])} · {taskLabel(item.task, t)}</p>
       {item.report && <p>{item.report.summary}</p>}
       {item.disposition ? <div className={css.delegationDecision}>
         <span>{t(decisions[item.disposition.decision])}</span><p>{item.disposition.reason}</p>

@@ -130,7 +130,7 @@ function SetupDetails(props: Props) {
             moduleSelection: settings.moduleSelection, revision }}
           task modified={!!state?.needsSave} taskSaved={!!custom} cancelEdits={cancelEdits}
           cancel={resetSetup}
-          environments={config.environments} taskContextMaxBytes={config.taskContextMaxBytes}
+          environments={config.environments} modules={config.modules} taskContextMaxBytes={config.taskContextMaxBytes}
           onEdit={onEdit}
           disabled={saving || !!state?.busy || !!state?.toolsDirty || !!state?.toolsBusy}
           save={saveSetup} />}

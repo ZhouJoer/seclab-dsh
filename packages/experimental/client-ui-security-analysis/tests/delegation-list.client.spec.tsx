@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import type { SecurityDelegation, WorkbenchView } from '@deepseek-ai/dsh-experimental-security-analysis/client'
 import { recordSchema } from '@deepseek-ai/dsh-experimental-security-analysis/src/workbench/model.ts'
+import { analysisTaskIdSchema } from '@deepseek-ai/dsh-experimental-security-analysis/src/task-definitions.ts'
 import { DelegationList } from '../src/client/DelegationList.tsx'
 import { en, zh } from '../src/client/locales.ts'
 
@@ -79,6 +80,13 @@ it.each([
 it('shows an empty record list without claiming that no agents worked', () => {
   render(<DelegationList items={[]} view={empty} openChild={vi.fn()} t={makeTranslate(zh)} />)
   expect(screen.getByText('本方向暂无已记录的子任务')).toBeTruthy()
+})
+
+it('shows a plugin task identity when no built-in localized label exists', () => {
+  render(<DelegationList items={[delegation({ task: analysisTaskIdSchema.parse('fixture.audit') })]}
+    view={empty} openChild={vi.fn()} t={makeTranslate(en)} />)
+  expect(screen.getByText((_content, element) => element?.tagName === 'P'
+    && element.textContent === 'Reverse analysis · fixture.audit')).toBeTruthy()
 })
 
 it('shows scoped evidence context and preserves the limitation of a timed-out child', () => {

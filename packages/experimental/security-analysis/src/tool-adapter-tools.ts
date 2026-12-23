@@ -5,7 +5,7 @@ import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { z } from 'zod'
 import type { LocalToolConfiguration } from './tool-configuration.ts'
 import type { ToolboxAdapter } from './toolbox-types.ts'
-import { analysisModules, moduleAllowsOperation, type ModuleSelection } from './analysis-modules.ts'
+import { moduleAllowsOperation, type AnalysisModuleRegistry, type ModuleSelection } from './analysis-modules.ts'
 import { canObserve, type SecurityRole } from './workbench/roles.ts'
 import type { SecurityController } from './workbench/controller.ts'
 import { operationSchema } from './workbench/model.ts'
@@ -18,15 +18,15 @@ type AdapterHealth = (adapter: ToolboxAdapter) => ToolboxAdapter['status']
 
 /** The same operation name may refer to unrelated inputs in different modules. */
 function otherMethods(adapters: ToolboxAdapter[], health: AdapterHealth, selection: ModuleSelection | undefined,
-  role: SecurityRole, tool: string, operation: string, environmentId: string) {
+  role: SecurityRole, tool: string, operation: string, environmentId: string, modules: AnalysisModuleRegistry) {
   // Each bundled reader accepts a specific file format, even when the operation name also exists for native binaries.
   if (artifactReaders.has(tool)) return []
-  const peers = analysisModules.filter(module => selection?.modules.includes(module.id) && module.tools.includes(tool))
+  const peers = modules.list().filter(module => selection?.modules.includes(module.id) && module.tools.includes(tool))
   return adapters.flatMap((candidate) => {
     if (candidate.id === tool || artifactReaders.has(candidate.id) || candidate.provider !== 'tool-adapter' || candidate.environmentId !== environmentId
       || !candidate.operations.includes(operation) || !peers.some(module => module.tools.includes(candidate.id))) return []
     const action = candidate.id + '.' + operation
-    if (!moduleAllowsOperation(candidate.provider, action, selection) || !canObserve(role, candidate.provider, action)) return []
+    if (!moduleAllowsOperation(candidate.provider, action, selection, modules) || !canObserve(role, candidate.provider, action)) return []
     const status = health(candidate)
     return status === 'ready' || status === 'unchecked' ? [{ toolName: candidate.toolName, status }] : []
   })
@@ -110,7 +110,8 @@ export function registerToolAdapters(ctx: Context, options: {
           if (binding && page.total === 0 && !page.incomplete && !page.nextQueryOffset
             && !parameters.filter && !parameters.offset) {
             const alternatives = otherMethods(settings.taskAdapters(project.value.environmentIds), options.health,
-              controller.moduleSelection(sessionId), binding.role, adapter.id, operation, request.environmentId)
+              controller.moduleSelection(sessionId), binding.role, adapter.id, operation, request.environmentId,
+              controller.analysisModules)
             if (alternatives.length) {
               const advisory = { ...receipt, alternatives,
                 coverage: 'No observations for this query. If completeness matters, check scope and consider another listed method.' }

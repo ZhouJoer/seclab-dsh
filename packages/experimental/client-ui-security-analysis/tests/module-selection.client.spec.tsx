@@ -5,13 +5,15 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
 import { ProjectModules, ProjectUnseal } from '../src/client/ModuleSelection.tsx'
+import { analysisModules, type AnalysisModuleDescriptor } from '@deepseek-ai/dsh-experimental-security-analysis/client'
+import { analysisModuleIdSchema } from '@deepseek-ai/dsh-experimental-security-analysis/src/analysis-modules.ts'
 import { zh } from '../src/client/locales.ts'
 
 afterEach(cleanup)
 
 it('saves a manual combination and retains it when the server rejects the revision', async () => {
   const save = vi.fn(async () => { throw new Error('Revision changed') })
-  render(<ProjectModules value={undefined} save={save} t={makeTranslate(zh, commonZh)} />)
+  render(<ProjectModules value={undefined} modules={analysisModules} save={save} t={makeTranslate(zh, commonZh)} />)
   fireEvent.click(screen.getByText(zh.moduleTitle, { selector: 'summary' }))
   expect(screen.getByRole<HTMLInputElement>('checkbox', { name: zh.moduleAndroid }).disabled).toBe(true)
   fireEvent.change(screen.getByLabelText(zh.moduleMode), { target: { value: 'manual' } })
@@ -27,12 +29,30 @@ it('saves a manual combination and retains it when the server rejects the revisi
 
 it('returns a manual task to an empty automatic selection without probing tools', async () => {
   const save = vi.fn(async () => {})
-  render(<ProjectModules value={{ mode: 'manual', modules: ['reverse.android'], reason: 'APK' }} save={save} t={makeTranslate(zh, commonZh)} />)
+  render(<ProjectModules value={{ mode: 'manual', modules: ['reverse.android'], reason: 'APK' }}
+    modules={analysisModules} save={save} t={makeTranslate(zh, commonZh)} />)
   fireEvent.click(screen.getByText(zh.moduleTitle, { selector: 'summary' }))
   fireEvent.change(screen.getByLabelText(zh.moduleMode), { target: { value: 'auto' } })
   fireEvent.click(screen.getByRole('button', { name: zh.moduleSave }))
   await waitFor(() =>{  expect(save).toHaveBeenCalledWith({ mode: 'auto', modules: [], reason: '' }) })
   expect(screen.getByText(zh.modulePending)).toBeDefined()
+})
+
+it('renders plugin copy and retains a selected module whose owner is unavailable', () => {
+  const pluginId = analysisModuleIdSchema.parse('fixture.archive')
+  const unavailableId = analysisModuleIdSchema.parse('fixture.retired')
+  const plugin: AnalysisModuleDescriptor = {
+    id: pluginId, version: '1', description: 'Inspect fixture archives.', entrySkill: 'fixture-archive',
+    skills: ['fixture-archive'], tools: ['fixture-unpack'], modelTools: ['fixture_unpack'], scripts: [],
+    providerOperations: [], dependencies: [], status: 'active',
+    ui: { label: 'Fixture archive', description: 'Inspect fixture archives.' },
+  }
+  render(<ProjectModules value={{ mode: 'manual', modules: [pluginId, unavailableId], reason: 'fixture' }}
+    modules={[plugin]} save={vi.fn(async () => {})} t={makeTranslate(zh, commonZh)} />)
+  fireEvent.click(screen.getByText(zh.moduleTitle, { selector: 'summary' }))
+  expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Fixture archive' }).checked).toBe(true)
+  expect(screen.getByRole<HTMLInputElement>('checkbox',
+    { name: `${unavailableId} · ${zh.moduleUnavailable}` }).disabled).toBe(true)
 })
 
 it('toggles the direct-execution contract immediately and retains save errors', async () => {

@@ -1,6 +1,7 @@
 /** Browser-safe configuration returned by the security workbench. @module */
 import type { TaskContext } from './task-context.ts'
-import type { ModuleSelection } from './analysis-modules.ts'
+import type { AnalysisModuleDescriptor, ModuleSelection } from './analysis-modules.ts'
+import type { AnalysisTaskDescriptor } from './task-definitions.ts'
 
 /** Complete operator settings copied into a task at first send. */
 export interface FirstMessageSettings {
@@ -36,5 +37,9 @@ export interface WorkbenchConfiguration {
   /** One configured execution environment; `cwd` is its host working directory, which bounds container mining builds. */
   environments: { id: string; kind: 'local' | 'docker' | 'android'; label: string; tools: string[]; cwd: string }[]
   providers: { id: string; operations: readonly string[] }[]
+  /** Active module descriptors used by new-task selection and capability discovery. */
+  modules: AnalysisModuleDescriptor[]
+  /** Active task descriptors and ordered named steps. */
+  tasks: AnalysisTaskDescriptor[]
   knowledgeIntervalMs: number
 }

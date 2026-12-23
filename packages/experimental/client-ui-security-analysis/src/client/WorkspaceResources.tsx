@@ -14,11 +14,13 @@ import css from './Workbench.module.css'
  * @param props - resolved workspace, available environments and save action.
  * @returns workspace resource form.
  */
-export function WorkspaceResources({ workspace, environments, disabled, save, taskContextMaxBytes, environmentOnly, onEdit,
+export function WorkspaceResources({ workspace, environments, modules: availableModules = [], disabled, save,
+  taskContextMaxBytes, environmentOnly, onEdit,
   task, modified, taskSaved, cancel, cancelEdits, t }:
 PropsLocale<typeof NS> & {
   workspace: NonNullable<WorkbenchConfiguration['workspace']>
   environments: WorkbenchConfiguration['environments']
+  modules?: WorkbenchConfiguration['modules'] | undefined
   environmentOnly?: boolean
   onEdit?(this: void): void
   task?: boolean
@@ -86,7 +88,7 @@ PropsLocale<typeof NS> & {
       </label>
     </details>
     {task && <details><summary>{t('moduleTitle')} · {t(modules.mode === 'auto' ? 'moduleAuto' : 'moduleManual')}</summary>
-      <ModuleSelectionFields t={t} value={modules} disabled={disabled} compact
+      <ModuleSelectionFields t={t} value={modules} modules={availableModules} disabled={disabled} compact
         onChange={changeModules} />
     </details>}
     {!task && <p className={css.summaryHint}>{t('workspaceResourcesHint')}</p>}

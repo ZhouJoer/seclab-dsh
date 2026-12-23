@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.3.0-rc.2/security-analysis-registry-catalogs/guide.md
+/:
+  en: 1e136f71c0a35edc
+  zh: a85bdd0681269d8a
+/security-analysis-uses-registry-derived-catalogs:
+  en: a38ede38734ec616
+  zh: 7714656576dbb507
+/security-analysis-uses-registry-derived-catalogs/change:
+  en: 6a4f52672718c356
+  zh: 1e3af228faf0dd50
+/security-analysis-uses-registry-derived-catalogs/migration:
+  en: edc7254ac0d33413
+  zh: 2d2a908408c9d931

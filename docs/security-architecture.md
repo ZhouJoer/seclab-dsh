@@ -151,7 +151,9 @@ Experimental CVE mining applies the same approval and evidence model to sanitize
 <a id="extension-points"></a>
 ## Extension points
 
-An additional security method needs a coherent path from a question to interpretable evidence. Extend asset and check definitions, provider operations, environment requirements, role policies, method guidance and evidence consumers together as applicable. An executable adapter alone does not provide a complete investigation workflow.
+Ordinary-analysis plugins contribute metadata through `AnalysisModuleRegistry` and `TaskDefinitionRegistry`; concrete execution remains in the provider registry. Module descriptors own discovery metadata and provider-operation associations. Task definitions keep the Workbench role set fixed while adding tools and ordered named steps with typed JSON validation. Plugins register related contributions through Cordis effects so unloading removes them from active discovery without making persisted IDs undecodable.
+
+An executable task step can request only a static observation for the Host-fixed asset and environment. The Workbench validates its input, provider request and JSON output, then admits the adapted result through the existing evidence path. The step cannot commit a finding, review or report, and dynamic or programmable work still requires an approved plan. An additional security method needs a coherent path from a question to interpretable evidence; extend asset and check definitions, provider operations, environment requirements, role policies, method guidance and evidence consumers together as applicable.
 
 Keep security behavior in security plugins and reuse DSH model, Session, jobs, subprocess, storage and Remote services. Client views consume persisted domain records and authenticated Host APIs. Keep Host credentials and environment administration outside analyzed targets. Preserve the distinction between operator authority, model tool access and provider execution.
 

@@ -4661,6 +4661,16 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [],
       },
       {
+        signature: 'readonly analysisModules: AnalysisModuleRegistry = new AnalysisModuleRegistry()',
+        description: 'Ordinary module metadata and ownership contributed through reversible effects.',
+        parameters: [],
+      },
+      {
+        signature: 'readonly taskDefinitions: TaskDefinitionRegistry = new TaskDefinitionRegistry(this.analysisModules)',
+        description: 'Delegated task types and ordered evidence-step definitions.',
+        parameters: [],
+      },
+      {
         signature: 'getAnalysisPhase(agent: Agent): AnalysisPhase',
         description: 'Read the current in-memory analysis allowance without advancing it; reload does not reconstruct accounting.',
         parameters: [{ name: 'agent', description: 'Session owner whose live accounting and task binding are inspected.' }],
@@ -8442,8 +8452,28 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface AnalysisContext {\n    inputEvidence?: readonly Evidence[];\n    environment: SecurityEnvironment;\n    asset: Asset;\n    artifacts: ArtifactStore;\n    signal: AbortSignal;\n    durationMs: number;\n    maxOutputBytes: number;\n}',
   },
   {
+    name: 'AnalysisModule',
+    declaration: 'export type AnalysisModule = AnalysisModuleDescriptor;',
+  },
+  {
+    name: 'AnalysisModuleDescriptor',
+    declaration: 'export interface AnalysisModuleDescriptor {\n    id: AnalysisModuleId;\n    version: string;\n    description: string;\n    entrySkill: string;\n    skills: readonly string[];\n    tools: readonly string[];\n    modelTools: readonly string[];\n    scripts: readonly string[];\n    providerOperations: readonly AnalysisOperationOwnership[];\n    dependencies: readonly AnalysisModuleId[];\n    ui: {\n        label: string;\n        description: string;\n    };\n    status: \'active\' | \'historical\';\n}',
+  },
+  {
+    name: 'AnalysisModuleId',
+    declaration: 'export type AnalysisModuleId = Branded<\'AnalysisModule\'>;',
+  },
+  {
+    name: 'AnalysisModuleRegistry',
+    declaration: 'export class AnalysisModuleRegistry {\n    register(descriptor: AnalysisModuleDescriptor): () => void;\n    get(id: AnalysisModuleId): AnalysisModuleDescriptor;\n    find(id: AnalysisModuleId): AnalysisModuleDescriptor | undefined;\n    list(): AnalysisModuleDescriptor[];\n    hasActive(id: AnalysisModuleId): boolean;\n    validateSelection(selection: ModuleSelection, allowHistorical: boolean = false): void;\n    ownersOfOperation(provider: string, operation: string): AnalysisModuleDescriptor[];\n    ownersOfTool(name: string): AnalysisModuleDescriptor[];\n}',
+  },
+  {
     name: 'AnalysisOperation',
     declaration: 'export type AnalysisOperation = z.infer<typeof operationSchema>;',
+  },
+  {
+    name: 'AnalysisOperationOwnership',
+    declaration: 'export interface AnalysisOperationOwnership {\n    provider: string;\n    operations?: readonly string[] | undefined;\n    prefixes?: readonly string[] | undefined;\n    all?: boolean | undefined;\n}',
   },
   {
     name: 'AnalysisPhase',
@@ -8472,6 +8502,38 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'AnalysisScriptParameter',
     declaration: 'export interface AnalysisScriptParameter {\n    flag: \'--input\' | \'--output\' | \'--tshark\' | \'--timeout\' | \'--max-packets\' | \'--max-output-bytes\' | \'--max-decode-bytes\' | \'--filter\' | \'--stream\' | \'--field\' | \'--mqtt-port\' | \'--max-events\' | \'--module\' | \'--symbol\' | \'--stack-depth\' | \'--protocol\' | \'--mode\' | \'--operation\' | \'--max-items\';\n    required: boolean;\n    value: string;\n}',
+  },
+  {
+    name: 'AnalysisStepDefinition',
+    declaration: 'export interface AnalysisStepDefinition {\n    id: AnalysisStepId;\n    title: string;\n    description: string;\n    roles: readonly SecurityRole[];\n    moduleIds: readonly AnalysisModuleId[];\n    tools: readonly string[];\n    execution?: AnalysisStepExecution | undefined;\n}',
+  },
+  {
+    name: 'AnalysisStepExecution',
+    declaration: 'export interface AnalysisStepExecution {\n    inputSchema: z.ZodType<JsonValue>;\n    outputSchema: z.ZodType<JsonValue>;\n    operation(input: JsonValue, target: AnalysisStepTarget): AnalysisOperation;\n    evidenceAdapter(output: JsonValue, result: AnalysisResult): AnalysisResult;\n}',
+  },
+  {
+    name: 'AnalysisStepId',
+    declaration: 'export type AnalysisStepId = Branded<\'AnalysisStep\'>;',
+  },
+  {
+    name: 'AnalysisStepTarget',
+    declaration: 'export interface AnalysisStepTarget {\n    assetId: string;\n    environmentId: string;\n}',
+  },
+  {
+    name: 'AnalysisTaskCompletion',
+    declaration: 'export type AnalysisTaskCompletion = {\n    kind: \'delegation-report\';\n} | {\n    kind: \'all-evidence-steps\';\n};',
+  },
+  {
+    name: 'AnalysisTaskDefinition',
+    declaration: 'export interface AnalysisTaskDefinition {\n    id: AnalysisTaskId;\n    version: string;\n    description: string;\n    prompt: string;\n    roles: readonly SecurityRole[];\n    defaultFor: readonly DelegatedRole[];\n    moduleIds: readonly AnalysisModuleId[];\n    tools: readonly string[];\n    inputSchema: z.ZodType<JsonValue>;\n    outputSchema: z.ZodType<JsonValue>;\n    completion: AnalysisTaskCompletion;\n    steps: readonly AnalysisStepDefinition[];\n    status: \'active\' | \'historical\';\n}',
+  },
+  {
+    name: 'AnalysisTaskDescriptor',
+    declaration: 'export interface AnalysisTaskDescriptor {\n    id: AnalysisTaskId;\n    version: string;\n    description: string;\n    roles: readonly SecurityRole[];\n    moduleIds: readonly AnalysisModuleId[];\n    tools: readonly string[];\n    completion: AnalysisTaskCompletion;\n    steps: readonly {\n        id: AnalysisStepId;\n        title: string;\n        description: string;\n        roles: readonly SecurityRole[];\n        moduleIds: readonly AnalysisModuleId[];\n        tools: readonly string[];\n        executable: boolean;\n    }[];\n}',
+  },
+  {
+    name: 'AnalysisTaskId',
+    declaration: 'export type AnalysisTaskId = Branded<\'AnalysisTask\'>;',
   },
   {
     name: 'AnalyticsPreset',
@@ -9524,6 +9586,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'DeepSeekLlmApiJson',
     declaration: 'export type DeepSeekLlmApiJson = null | boolean | number | string | DeepSeekLlmApiJson[] | {\n    [key: string]: DeepSeekLlmApiJson;\n};',
+  },
+  {
+    name: 'DelegatedRole',
+    declaration: 'export type DelegatedRole = Exclude<SecurityRole, \'coordinator\'>;',
   },
   {
     name: 'DeliveryResponse',
@@ -13235,7 +13301,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SecurityController',
-    declaration: 'export class SecurityController {\n    readonly providers: ProviderRegistry<AnalysisProvider>;\n    readonly environments: ProviderRegistry<{\n        id: string;\n        manager: EnvironmentManager;\n    }>;\n    readonly laboratories: ProviderRegistry<{\n        id: string;\n        action(projectId: string, action: string, laboratoryId?: string): Promise<WorkbenchView>;\n    }>;\n    laboratoriesView(): Laboratory[];\n    async saveLaboratory(input: Laboratory): Promise<Laboratory>;\n    constructor(private readonly journal: SecurityJournal, readonly artifacts: ArtifactStore, readonly options: WorkbenchOptions, readonly activity?: SecurityActivityStore, private readonly removeImprovements?: (project: string) => Promise<void>, private readonly cancelImprovements?: (project: string) => Promise<void>, private readonly readCitation?: (sessionId: string, reference: CitationRequest, signal: AbortSignal) => Promise<ResolvedCitation>, private readonly requested?: (sessionId: string, project: Engagement) => WorkbenchView[\'objectiveSource\']);\n    checkpointId(sessionId: string, collecting?: boolean): string;\n    trackDelegation(project: string, controller: AbortController, done: Promise<unknown>): () => void;\n    async manageEnvironment<T>(environmentId: string, run: (signal: AbortSignal) => Promise<T>, project: string = \'\'): Promise<T>;\n    async releaseEnvironments(environmentIds: readonly string[], release: () => Promise<void>): Promise<void>;\n    binding(sessionId: string): SessionBinding  /* …truncated — full shape in source */',
+    declaration: 'export class SecurityController {\n    readonly providers: ProviderRegistry<AnalysisProvider>;\n    readonly environments: ProviderRegistry<{\n        id: string;\n        manager: EnvironmentManager;\n    }>;\n    readonly laboratories: ProviderRegistry<{\n        id: string;\n        action(projectId: string, action: string, laboratoryId?: string): Promise<WorkbenchView>;\n    }>;\n    laboratoriesView(): Laboratory[];\n    async saveLaboratory(input: Laboratory): Promise<Laboratory>;\n    constructor(private readonly journal: SecurityJournal, readonly artifacts: ArtifactStore, readonly options: WorkbenchOptions, readonly activity?: SecurityActivityStore, private readonly removeImprovements?: (project: string) => Promise<void>, private readonly cancelImprovements?: (project: string) => Promise<void>, private readonly readCitation?: (sessionId: string, reference: CitationRequest, signal: AbortSignal) => Promise<ResolvedCitation>, private readonly requested?: (sessionId: string, project: Engagement) => WorkbenchView[\'objectiveSource\'], readonly analysisModules: AnalysisModuleRegistry = createBuiltinAnalysisModuleRegistry(), readonly taskDefinitions: TaskDefinitionRegistry = createBuiltinTaskDefinitionRegistry(analysisModules));\n    checkpointId(sessionId: string, collecting?: boolean): string;\n    trackDelegation(project: string, controller: AbortController, done: Promise<unknown>): () => void;\n    async manageEnvironment<T>(environmentId: string, run: (signal: AbortSignal) => Promise<T> /* …truncated — full shape in source */',
   },
   {
     name: 'SecurityDirectionUsage',
@@ -13260,6 +13326,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SecurityRecord',
     declaration: 'export type SecurityRecord = z.infer<typeof recordSchema>;',
+  },
+  {
+    name: 'SecurityRole',
+    declaration: 'export type SecurityRole = SessionBinding[\'role\'];',
   },
   {
     name: 'SecuritySkillUsage',
@@ -14742,6 +14812,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type TaskContext = z.infer<typeof taskContextSchema>;',
   },
   {
+    name: 'TaskDefinitionRegistry',
+    declaration: 'export class TaskDefinitionRegistry {\n    constructor(private readonly modules: AnalysisModuleRegistry);\n    register(definition: AnalysisTaskDefinition): () => void;\n    get(id: AnalysisTaskId): AnalysisTaskDefinition;\n    resolve(role: DelegatedRole, requested?: AnalysisTaskId): AnalysisTaskId;\n    list(): AnalysisTaskDescriptor[];\n    executableStep(taskId: AnalysisTaskId, stepId: AnalysisStepId, role: SecurityRole, selection: ModuleSelection | undefined): AnalysisStepDefinition & {\n        execution: AnalysisStepExecution;\n    };\n    toolsForRole(role: SecurityRole, selection: ModuleSelection | undefined): string[];\n}',
+  },
+  {
     name: 'TeamTaskAction',
     declaration: 'export type TeamTaskAction = \'claim\' | \'release\' | \'edit\' | \'set_dependencies\' | \'complete\' | \'reopen\' | \'reassign\' | \'delete\';',
   },
@@ -15623,7 +15697,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WorkbenchConfiguration',
-    declaration: 'export interface WorkbenchConfiguration {\n    workspace: {\n        cwd: string;\n        revision: number;\n        configured: boolean;\n        environmentIds: string[];\n        maxAttempts?: number;\n        taskContext?: TaskContext | undefined;\n        unsealed?: boolean | undefined;\n        moduleSelection?: ModuleSelection | undefined;\n    } | null;\n    startup?: {\n        revision: number;\n        settings?: FirstMessageSettings | undefined;\n    };\n    materialLimits: {\n        bytes: number;\n        entries: number;\n    };\n    sourceLimits: {\n        bytes: number;\n        entries: number;\n        fileBytes: number;\n    };\n    importRoots: string[];\n    taskContextMaxBytes: number;\n    selectedProject?: string;\n    projects: {\n        id: string;\n        title: string;\n    }[];\n    environments: {\n        id: string;\n        kind: \'local\' | \'docker\' | \'android\';\n        label: string;\n        tools: string[];\n        cwd: string;\n    }[];\n    providers: {\n        id: string;\n        operations: readonly string[];\n    }[];\n    knowledgeIntervalMs: number;\n}',
+    declaration: 'export interface WorkbenchConfiguration {\n    workspace: {\n        cwd: string;\n        revision: number;\n        configured: boolean;\n        environmentIds: string[];\n        maxAttempts?: number;\n        taskContext?: TaskContext | undefined;\n        unsealed?: boolean | undefined;\n        moduleSelection?: ModuleSelection | undefined;\n    } | null;\n    startup?: {\n        revision: number;\n        settings?: FirstMessageSettings | undefined;\n    };\n    materialLimits: {\n        bytes: number;\n        entries: number;\n    };\n    sourceLimits: {\n        bytes: number;\n        entries: number;\n        fileBytes: number;\n    };\n    importRoots: string[];\n    taskContextMaxBytes: number;\n    selectedProject?: string;\n    projects: {\n        id: string;\n        title: string;\n    }[];\n    environments: {\n        id: string;\n        kind: \'local\' | \'docker\' | \'android\';\n        label: string;\n        tools: string[];\n        cwd: string;\n    }[];\n    providers: {\n        id: string;\n        operations: readonly string[];\n    }[];\n    modules: AnalysisModuleDescriptor[];\n    tasks: AnalysisTaskDescriptor[];\n    knowledgeIntervalMs: number;\n}',
   },
   {
     name: 'WorkbenchOptions',

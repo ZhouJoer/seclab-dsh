@@ -61,6 +61,7 @@ export function AnalysisCreation(props: AnalysisCreationActions & PropsLocale<ty
       ? Promise.resolve(configuration) : props.configurationForWorkspace(workspaceId))}>{t('dashboardRetry')}</button></p>}
     {configuration?.workspace && (!configuration.workspace.environmentIds.length || configuration.workspace.maxAttempts === undefined)
       && <WorkspaceResources environmentOnly t={t} workspace={configuration.workspace} environments={configuration.environments}
+        modules={configuration.modules}
         taskContextMaxBytes={configuration.taskContextMaxBytes} disabled={busy}
         save={save} />}
     {busy && <span role="status">{t('dashboardLoading')}</span>}

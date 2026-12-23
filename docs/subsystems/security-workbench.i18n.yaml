@@ -3,11 +3,11 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/security-workbench.md
 /security-workbench:
-  en: 488b977023d7cf24
-  zh: 8b524c391cb5340f
+  en: 9da11d2ca4769fe7
+  zh: 2103ab6ee69e0244
 /security-workbench/durable-records:
-  en: 369c0840642d0112
-  zh: 2ff42e2a89a56d75
+  en: 3614a50fbc6752b4
+  zh: 2768ebafba665a38
 /security-workbench/cordis-api-reference:
   en: 0a33d636e919108b
   zh: 3c1b85ccd48e6407

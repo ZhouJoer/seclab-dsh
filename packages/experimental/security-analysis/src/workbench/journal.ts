@@ -93,7 +93,8 @@ export async function openSecurityJournal(ctx: Context): Promise<SecurityJournal
   const domain = await ctx.storageDomain.open(
     defineDomain({
       name: 'security_workbench',
-      version: 1,
+      version: 2,
+      compatibleVersions: [1],
       tables: { commits: domainTable(commitSchema) },
     }),
   )

@@ -498,9 +498,11 @@ export function Dashboard(props: Props) {
             disabled={busy || stopping} sessionId={sessionId}
             toolPreferences={props.toolPreferences} toolPreferenceOptions={props.toolPreferenceOptions}
             close={closeRestart} restart={restart} />}
-          <details><summary>{t('analysisSettings')}</summary>
+          <details onToggle={(event) => { if (event.currentTarget.open && !contextSettings) prepareTaskContext() }}>
+            <summary>{t('analysisSettings')}</summary>
             <button disabled={busy || !!project.archived} onClick={() => void perform(() => connect(false, false, true))}>{t('environments')}</button>
-            <ProjectModules key={`modules:${project.id}:${JSON.stringify(project.moduleSelection)}`} t={t} value={project.moduleSelection}
+            <ProjectModules key={`modules:${project.id}:${JSON.stringify(project.moduleSelection)}`} t={t}
+              value={project.moduleSelection} modules={contextSettings?.config.modules ?? []}
               disabled={busy || !!project.archived} save={saveModules} />
             <ProjectTaskContext key={`context:${project.id}:${JSON.stringify(project.taskContext)}`} t={t}
               value={project.taskContext} maxBytes={contextSettings?.config.taskContextMaxBytes}

@@ -5,7 +5,6 @@ import { isReplacementSurfaceEvent, SessionSeq } from '@deepseek-ai/dsh-session'
 import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
 import { isModelInvocable, renderSkillContent } from '@deepseek-ai/dsh-skill'
 import { z } from 'zod'
-import { analysisModules } from './analysis-modules.ts'
 import type { SecurityController } from './workbench/controller.ts'
 
 declare module '@deepseek-ai/dsh-llm' {
@@ -73,8 +72,11 @@ export async function installMethodContext(ctx: Context, controller: SecurityCon
     const supplied = suppliedMethods(decision.messages)
     for (const item of state.retained) supplied.add(item.name)
     const selection = controller.moduleSelection(agent.id)
-    const names = ['security-investigation', ...analysisModules.filter(module => selection?.modules.includes(module.id))
-      .map(module => module.entrySkill)].filter(name => !supplied.has(name))
+    const entrySkills = selection?.modules.flatMap((id) => {
+      const module = controller.analysisModules.find(id)
+      return module ? [module.entrySkill] : []
+    }) ?? []
+    const names = ['security-investigation', ...entrySkills].filter(name => !supplied.has(name))
     if (!names.length) return decision
     const cwd = await ctx.get('workingDirectory')?.ensure(agent, signal) ?? agent.session.header.cwd
     const messages: UserMessage[] = []

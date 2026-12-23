@@ -135,10 +135,11 @@ export function MiningCreation(props: MiningCreationActions & PropsLocale<typeof
       preflight={props.preflightMining}
       defaultTaskContext={workspace?.taskContext}
       taskContextMaxBytes={configuration.taskContextMaxBytes}
-      limits={configuration.materialLimits} environments={configuration.environments}
+      limits={configuration.materialLimits} environments={configuration.environments} modules={configuration.modules}
       prepare={prepare} send={send} continueInChat={continueInChat} started={openStartedChat} />}
     {configuration?.workspace && (!configuration.workspace.environmentIds.length || workspace?.maxAttempts === undefined)
       && <WorkspaceResources environmentOnly t={t} workspace={configuration.workspace} environments={configuration.environments}
+        modules={configuration.modules}
         taskContextMaxBytes={configuration.taskContextMaxBytes} disabled={busy}
         save={saveWorkspace} />}
     {busy && <span role="status">{t('dashboardLoading')}</span>}
