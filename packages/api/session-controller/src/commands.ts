@@ -407,6 +407,7 @@ export class SessionCommandController {
         if (this.hasPromptRequest(agent.session, request.requestId)) return { accepted: true }
         const message: UserMessage = createUserMessage({ content, source })
         await this.ctx.serial('api-session/before-prompt', agent, message)
+        if (this.hasPromptRequest(agent.session, request.requestId)) return { accepted: true }
         if (this.ctx.agents.get(agent.id) !== agent) {
           throw new RemoteError(
             'session/not-found',

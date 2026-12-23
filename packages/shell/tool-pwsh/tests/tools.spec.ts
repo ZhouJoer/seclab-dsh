@@ -685,8 +685,8 @@ describe('sandbox escalation through ctx.approval', () => {
     const properties = schema.parameters.properties as Record<string, { enum?: string[]; description?: string }>
     expect(properties['sandbox_permissions']?.enum).toEqual(['workspace-write', 'danger-full-access'])
     expect(properties['sandbox_permissions']?.description).toContain('asks the user for approval')
-    expect(properties['justification']?.description).toContain('what is blocked')
-    expect(properties['justification']?.description).toContain('what it will change')
+    expect(properties['justification']?.description).toContain('why this exact command needs the wider access')
+    expect(properties['justification']?.description).toContain('language of the user’s current request')
     expect(schema.description).toContain('ConstrainedLanguage')
     expect(schema.description).toContain('workspace-write stays in FullLanguage')
     expect(schema.description).toContain('In both confined modes, programs cannot open named pipes')

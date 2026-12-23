@@ -195,7 +195,7 @@ describe('Session file uploads', () => {
     expect(followup).not.toHaveBeenCalled()
     pending.reject(new RemoteError('gateway/bad-request', 'Complete setup', {}))
     await rejected
-    expect(uploads.resolve(agent, receipt.receiptId)).toEqual(receipt.file)
+    expect(uploads.resolve(agent, receipt.receiptId)).toEqual({ type: 'file', attachment: receipt.file })
     off()
     await controller.prompt(request, USER_SOURCE)
     expect(followup).toHaveBeenCalledOnce()

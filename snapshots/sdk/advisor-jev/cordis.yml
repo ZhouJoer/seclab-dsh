@@ -4,6 +4,10 @@
   disabled: true
 
 - insert:
+    - id: snapshot-clock
+      name: './clock.mjs'
+
+- insert:
     - id: helper
       name: '@deepseek-ai/dsh-helper'
       config:
