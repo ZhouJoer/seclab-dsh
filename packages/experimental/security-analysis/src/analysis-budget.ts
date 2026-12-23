@@ -6,7 +6,6 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import type { EngagementId } from './workbench/model.ts'
 import { ProjectReview } from './analysis-review.ts'
 import type { ExperienceLibrary } from './experience.ts'
-import { miningProcessActionSchema } from './mining-process.ts'
 import { measurementReminder, registerMeasurementRecall } from './measurement-recall.ts'
 import { differingRows } from './measurement-review.ts'
 import { z } from 'zod'
@@ -320,11 +319,6 @@ export function installAnalysisBudget(ctx: Context, config: BudgetConfig,
         if (nativeRead.success && nativeRead.data.truncatedLines.length)
           hints.observe({ signal: 'incomplete' }, activeModules)
         for (const block of result.content) if (block.type === 'text') hints.observe({ text: block.text }, activeModules)
-      }
-      else if (exec.name === 'security_mining_process') {
-        // The action kind names the mining step that just settled; triage decisions follow register-queue.
-        const args = z.object({ action: miningProcessActionSchema }).safeParse(exec.arguments)
-        if (args.success) hints.observe({ miningAction: args.data.action.kind }, activeModules)
       }
       if ((exec.name === 'security_command' && contradictedJudgment.safeParse(exec.arguments).success)
         || (exec.name === 'premise_check' && contradictedPremise.safeParse(result.value).success))

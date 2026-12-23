@@ -181,6 +181,7 @@ export function MiningCreation(props: Props) {
       <CatalogRow label={t('availableAnalyzers')} values={catalog.analyzers.map(item => item.title)} empty={t('none')} />
       <CatalogRow label={t('availableValidators')} values={catalog.dynamicValidators.map(item => item.title)} empty={t('none')} />
       <CatalogRow label={t('availableReviewers')} values={catalog.reviewWorkers.map(item => item.title)} empty={t('none')} />
+      <p className={css.runtimePolicy}>{t('runtimePolicy')}</p>
     </section>}
   </section>
 }

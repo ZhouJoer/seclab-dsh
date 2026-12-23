@@ -99,6 +99,8 @@ export interface MiningJournalContext {
   readonly storageDomain: {
     open(spec: typeof miningDomain): Promise<MiningDomain>
   }
+  /** Notify live readers after one serialized journal operation settles successfully. */
+  readonly miningMutationCommitted?: () => void
 }
 
 /** Durable project journal; one instance is the sole writer of its open domain. */
@@ -1500,7 +1502,9 @@ export class MiningProjectJournal {
   private enqueue<T>(operation: () => Promise<T>): Promise<T> {
     const result = this.writes.then(async () => {
       try {
-        return await operation()
+        const value = await operation()
+        this.ctx.miningMutationCommitted?.()
+        return value
       } catch (cause) {
         if (cause instanceof MiningError) throw cause
         throw new MiningError(

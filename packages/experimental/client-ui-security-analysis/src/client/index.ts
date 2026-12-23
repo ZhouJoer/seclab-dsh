@@ -20,7 +20,7 @@ import { selectCoordinator } from './session-selection.ts'
 import type { DashboardActions } from './Dashboard.tsx'
 import { AnalysisHome, type AnalysisDestination } from './AnalysisHome.tsx'
 import { SecurityDirectory } from './directory.ts'
-import { MiningSessionNavigation, NewAnalysisMenu, SecuritySessionBadge, SecurityConversationNavigation, SecuritySessionMenu } from './SecurityNavigation.tsx'
+import { MiningSessionBadge, MiningSessionMenu, MiningSessionNavigation, NewAnalysisMenu, SecuritySessionBadge, SecurityConversationNavigation, SecuritySessionMenu } from './SecurityNavigation.tsx'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { ImprovementToast, improvementNotifications } from './Improvements.tsx'
 import { ConversationProgressLauncher, ConversationProgressTab, ConversationProgressTitle, type ConversationProgressActions, type ConversationProgressEntryActions } from './ConversationProgress.tsx'
@@ -35,10 +35,10 @@ import { IconShieldOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/
 import { FirstMessageSetup, type FirstMessageSetupInjected } from './FirstMessageSetup.tsx'
 import { FirstMessagePreparation } from './first-message.ts'
 import type { LegacyMiningActionsSlotOwner, LegacyMiningSuccessor, SecurityMiningCreationSlotOwner,
-  SecurityMiningProjectSlotOwner } from './mining-slots.ts'
+  SecurityMiningOverviewSlotOwner, SecurityMiningProjectSlotOwner } from './mining-slots.ts'
 
 export type { LegacyMiningActionsSlotOwner, LegacyMiningSuccessor, SecurityMiningCreationSlotOwner,
-  SecurityMiningProjectSlotOwner } from './mining-slots.ts'
+  SecurityMiningOverviewSlotOwner, SecurityMiningProjectSlotOwner } from './mining-slots.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface SlotMap {
@@ -48,6 +48,8 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
     'security.workbench.sidebar.session': { kind: 'single'; scope: 'session'; owner: DashboardSessionInput }
     /** Mining-v2 creation surface contributed without a feature runtime import. */
     'security.workbench.mining.creation': { kind: 'single'; scope: 'root'; owner: SecurityMiningCreationSlotOwner }
+    /** Live Mining-v2 task overview contributed without a feature runtime import. */
+    'security.workbench.mining.overview': { kind: 'single'; scope: 'root'; owner: SecurityMiningOverviewSlotOwner }
     /** Mining-v2 project surface contributed without a feature runtime import. */
     'security.workbench.mining.project': { kind: 'single'; scope: 'root'; owner: SecurityMiningProjectSlotOwner }
     /** Optional migration action that copies only legacy intake fields into Mining v2. */
@@ -233,8 +235,12 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
     }
     scoped.slots.inject('sidebar.session.row.badge', () => scoped.slots.register({ name: 'sidebar.session.row.badge',
       id: 'security-analysis', locale: NS, inject: navigation }, SecuritySessionBadge))
+    scoped.slots.inject('sidebar.session.row.badge', () => scoped.slots.register({ name: 'sidebar.session.row.badge',
+      id: 'security-mining-v2', order: 220, locale: NS, inject: () => ({ openMiningProject }) }, MiningSessionBadge))
     scoped.slots.inject('sidebar.workspaces.session.menu.item', () => scoped.slots.register({ name: 'sidebar.workspaces.session.menu.item',
       id: 'security-analysis', order: 210, locale: NS, inject: navigation }, SecuritySessionMenu))
+    scoped.slots.inject('sidebar.workspaces.session.menu.item', () => scoped.slots.register({ name: 'sidebar.workspaces.session.menu.item',
+      id: 'security-mining-v2', order: 220, locale: NS, inject: () => ({ openMiningProject }) }, MiningSessionMenu))
     scoped.slots.inject('conversation.session.header.navigation', () => scoped.slots.register({ name: 'conversation.session.header.navigation',
       id: 'security-analysis', locale: NS, inject: () => ({ hooks: { directory }, openWorkbench: openSidebarWorkbench }) }, SecurityConversationNavigation))
     scoped.slots.inject('conversation.session.header.navigation', () => scoped.slots.register({ name: 'conversation.session.header.navigation',
@@ -289,6 +295,7 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
         actions.command(id, JSON.stringify({ operationId: randomUUID(), expectedRevision: revision, action: { kind: 'report' } }))),
       beginAnalysis,
       beginMining,
+      openMiningProject,
       openChat: (id) => { scoped.uiWorkspace.openSession(id) },
       selectDestination: (id) => { openWorkbench(id) },
       configureWorkspace: (id, input) => actions.configureWorkspace(id, input),
@@ -346,6 +353,7 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
       name: 'main', key: panel, locale: NS,
       children: {
         'security.workbench.session': { kind: 'single', scope: 'session' },
+        'security.workbench.mining.overview': { kind: 'single', scope: 'root' },
         'security.workbench.mining.creation': { kind: 'single', scope: 'root' },
         'security.workbench.mining.project': { kind: 'single', scope: 'root' },
         'security.workbench.legacy-mining.actions': { kind: 'single', scope: 'root' },

@@ -1,11 +1,9 @@
 /** Project reviews for one coordinator turn. The budget owns turn boundaries and tool limits. @module */
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { investigationProgress, type InvestigationProgress } from './investigation-progress.ts'
-import { MINING_PROCESS_REMINDER } from './mining-process.ts'
 import { inventoryWarning, ResearchNotebook } from './research-notebook.ts'
 import type { SecurityController } from './workbench/controller.ts'
 import type { EngagementId } from './workbench/model.ts'
-import { LEGACY_MINING_MODULE_ID } from './analysis-modules.ts'
 
 /** Distinct records can quote the same result. Report the limit once per request without requiring a new save. */
 function sourceNotice({ current, linked, checklist, inventoryOnly }: InvestigationProgress): string | undefined {
@@ -92,12 +90,10 @@ export class ProjectReview {
     this.lastActivity = activity
     const text = notes + (include ? activity : '')
     if (mode === 'closing') return text
-    const project = view.records.find(row => row.kind === 'engagement')?.value
-    const reminder = project?.moduleSelection?.modules.includes(LEGACY_MINING_MODULE_ID) ? MINING_PROCESS_REMINDER : ''
     const intro = mode === 'resume' && notes
       ? 'Saved project data from earlier work. Apply recorded corrections to the current objective. Reuse existing observations unless the input changed or evidence conflicts. '
       : ''
-    return [reminder, intro + text].filter(Boolean).join(' ')
+    return intro + text
   }
 
   /** Combine one batch's source and progress notices without repeating restored notes.
@@ -153,8 +149,6 @@ export class ProjectReview {
         this.deferredHint = undefined
       }
       this.reviewed = true
-      const project = view.records.find(row => row.kind === 'engagement')?.value
-      if (project?.moduleSelection?.modules.includes(LEGACY_MINING_MODULE_ID)) notices.unshift(MINING_PROCESS_REMINDER)
     }
     if (!restoring && (scheduled || this.notebook.published)) {
       const notes = this.assessment(current)

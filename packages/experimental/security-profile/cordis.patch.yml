@@ -133,50 +133,6 @@
                 command: john
                 versionArgs: [--list=build-info]
                 source: Operator audit tools; inventory only
-          # Managed mining container for sanitizer builds and PoC differential runs.
-          # The operator builds the image and registers its tools before launching DSH.
-          - id: mining
-            kind: docker
-            label: Mining sanitizer builds
-            cwd: !!js process.cwd()
-            image: dsh-security-toolbox:latest
-            tools:
-              - id: docker
-                command: docker
-                versionArgs: [--version]
-                source: Operator Docker installation
-              - id: python
-                command: python3
-                versionArgs: [--version]
-                source: Toolbox image
-              - id: cmake
-                command: cmake
-                versionArgs: [--version]
-                source: Toolbox image
-              - id: make
-                command: make
-                versionArgs: [--version]
-                source: Toolbox image
-              - id: gcc
-                command: gcc
-                versionArgs: [--version]
-                source: Toolbox image
-              - id: clang
-                command: clang
-                versionArgs: [--version]
-                source: Toolbox image
-              - id: pkg-config
-                command: pkg-config
-                versionArgs: [--version]
-                source: Toolbox image
-              - id: sh
-                command: sh
-                versionArgs: [-c, 'echo ready']
-                source: Toolbox image
-              - id: cppcheck
-                command: cppcheck
-                versionArgs: [--version]
-                source: Toolbox image
     - id: security-environments
       name: '@deepseek-ai/dsh-experimental-security-analysis/environment'
     - id: security-native
@@ -185,8 +141,6 @@
       name: '@deepseek-ai/dsh-experimental-security-analysis/offline'
     - id: security-packet-capture
       name: '@deepseek-ai/dsh-experimental-security-analysis/packet-capture'
-    - id: security-mining
-      name: '@deepseek-ai/dsh-experimental-security-analysis/mining'
     - id: security-frida
       name: '@deepseek-ai/dsh-experimental-security-analysis/frida'
     - id: security-android

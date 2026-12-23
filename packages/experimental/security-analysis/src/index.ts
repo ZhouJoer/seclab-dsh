@@ -10,7 +10,7 @@ import './method-context.ts'
 import type { WorkbenchConfiguration } from './workbench-configuration-types.ts'
 import { uncheckedDevices } from './device-inventory.ts'
 import type { DeviceDirectory, DeviceInventory } from './device-types.ts'
-import { AnalysisModuleRegistry, LEGACY_MINING_MODULE_ID, analysisModules as builtinAnalysisModules, legacyMiningAnalysisModule,
+import { AnalysisModuleRegistry, analysisModules as builtinAnalysisModules, legacyMiningAnalysisModule,
   moduleAllowsDefinition, moduleAllowsTool, moduleAllowsOperation, resolveModuleSelection, moduleSelectionSchema } from './analysis-modules.ts'
 import { TaskDefinitionRegistry, builtinAnalysisTaskDefinitions } from './task-definitions.ts'
 import { installModuleRuntime } from './module-runtime.ts'
@@ -42,7 +42,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { archiveRequestSchema, installWorkspaceArchive } from './workspace-archive.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { SessionLogOffset, type SessionId } from '@deepseek-ai/dsh-session'
-import { HarnessError, type UserMessage, type ToolCallId } from '@deepseek-ai/dsh-llm'
+import type { UserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
 import { z } from 'zod'
@@ -109,7 +109,6 @@ import { readUnsealedPrompt, unsealedScopeContext } from './unsealed-prompt.ts'
 /** The prompt registry's fixed harness-identity section name, shadowed per agent while unsealed. */
 const HARNESS_IDENTITY_SECTION = 'harness:identity'
 import { SecurityEvolution, evolutionConfig, type EvolutionConfig } from './evolution.ts'
-import { MINING_PROCESS_REMINDER, miningProcessActionSchema, writeMiningProcessDocuments } from './mining-process.ts'
 import { EvolutionStore } from './evolution-store.ts'
 import type { EvolutionView, EvolutionBundle } from './evolution-model.ts'
 import type { ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
@@ -900,159 +899,6 @@ export default class SecurityWorkbench extends TypertRemoteService {
     )
     ctx.tools.register(
       defineTool({
-        name: 'security_mining_process',
-        description: 'Record authoritative mining progress and refresh the four process Markdown projections. Pass one action: stage-note; register-analyzer or record-analyzer; register-queue or record-queue; register-variant or record-variant. Every action uses checkId: register actions select their parent stage check, while record actions select the child check being updated. Queue results require code and callers, analyzer evidence or an exact unavailable reason, search scope, conclusion and final status. Cppcheck configuration-error keeps its analyzer check open for a configured rerun. The Host supplies revision and operation identity; do not edit projected process Markdown by hand.',
-        parameters: {
-          action: { type: 'object', required: true, additionalProperties: false, properties: {
-            kind: { type: 'string', required: true,
-              enum: ['stage-note', 'register-analyzer', 'record-analyzer', 'register-queue', 'record-queue', 'register-variant', 'record-variant'] },
-            checkId: { type: 'string', required: true, description: 'Register actions: parent stage check returned by the mining template. Other actions: stage, analyzer, queue-item or variant check being updated.' },
-            summary: { type: 'string', description: 'Current stage decisions and coverage.' },
-            blocker: { type: 'string', description: 'Exact blocker and operator action that resolves it.' },
-            languageFamilies: { type: 'array',
-              items: { type: 'string', enum: ['c-cpp', 'jvm', 'javascript', 'go', 'python', 'other'] },
-              description: 'Environment stage only: every detected source language family. Use other when no listed family applies.' },
-            tool: { type: 'string', description: 'Analyzer tool ID registered by the selected environment.' },
-            configuration: { type: 'string', description: 'Project include paths, defines or other analyzer configuration.' },
-            outcome: { type: 'string', enum: ['usable', 'configuration-error', 'unavailable'] },
-            evidenceId: { type: 'string', description: 'Execution evidence for an analyzer report.' },
-            detail: { type: 'string', description: 'Analyzer result, configuration correction or exact unavailable reason.' },
-            items: { type: 'array', description: 'Ranked queue items registered together.', items: { type: 'object', additionalProperties: false,
-              properties: { key: { type: 'string', required: true },
-                category: { type: 'string', required: true, enum: ['general', 'public-api-boundary'] },
-                entryPoint: { type: 'string', required: true }, untrustedInput: { type: 'string', required: true },
-                sensitiveOperation: { type: 'string', required: true }, exposure: { type: 'string', required: true },
-                complexity: { type: 'string', required: true }, source: { type: 'string', required: true },
-                rankReason: { type: 'string', required: true },
-                weaknessClasses: { type: 'array', required: true, items: { type: 'string' } } } } },
-            codeAndCallers: { type: 'string', description: 'Code read and every caller examined for this queue item.' },
-            analyzerEvidenceIds: { type: 'array', items: { type: 'string' } },
-            analyzerUnavailableReason: { type: 'string', description: 'Exact reason a registered analyzer was recorded unavailable.' },
-            searchScope: { type: 'string', description: 'Files, symbols and sibling APIs covered by the search.' },
-            conclusion: { type: 'string', description: 'Bounded queue or source-variant conclusion.' },
-            status: { type: 'string', enum: ['completed', 'blocked', 'skipped'] },
-            name: { type: 'string', description: 'Source variant name.' },
-            sourceAssetId: { type: 'string', description: 'Registered workspace asset for this source variant.' },
-            buildTag: { type: 'string', description: 'Unique isolated build identity for this source variant.' },
-            planIds: { type: 'array', items: { type: 'string' } },
-            evidenceIds: { type: 'array', items: { type: 'string' } },
-          } },
-        },
-        output,
-        execute: async (args, exec) => {
-          if (!exec.agent) throw new Error('Security tools require a session')
-          const controller = await this.ready
-          const binding = controller.binding(exec.agent.id)
-          if (binding?.role !== 'coordinator') throw new Error('Coordinator role required')
-          const before = controller.view(exec.agent.id)
-          const action = miningProcessActionSchema.parse(args.action)
-          const after = await controller.updateMiningProcess(exec.agent.id,
-            JSON.stringify(['mining-process', exec.agent.id, exec.callId]), action,
-            AbortSignal.any([exec.signal, this.shutdown.signal]))
-          const directory = analysisDirectory(exec.agent.session.header.cwd, binding)
-          let projection: 'updated' | 'unavailable' | 'failed' = directory ? 'updated' : 'unavailable'
-          let projectionDetail: string | undefined
-          if (directory) try { await writeMiningProcessDocuments(directory, after, binding.engagementId) }
-          catch (error) {
-            projection = 'failed'
-            projectionDetail = error instanceof Error ? error.message : String(error)
-          }
-          return json({ ...commandReceipt(before, after, Math.floor(config.modelResultBytes / 2)),
-            processDirectory: directory ? join(directory, 'process') : null, projection,
-            ...(projectionDetail ? { projectionDetail } : {}) })
-        },
-      }),
-    )
-    ctx.tools.register(
-      defineTool({
-        name: 'security_plan_mining',
-        description: 'Propose one mining build or run as structured fields; the Host wraps them into a pending validation plan on the same asset as the named check. Prefer this over hand-writing a plan command. Call security_execute on the returned planId: the operator is asked to approve it there, and an approved managed mining execution starts a stopped container automatically.',
-        parameters: {
-          checkId: { type: 'string', required: true, description: 'Validation check this plan belongs to; the plan runs against that check\'s asset.' },
-          hypothesis: { type: 'string', required: true, description: 'What the run will show and why it distinguishes the claim.' },
-          expectedObservation: { type: 'string', required: true, description: 'Observation that would support the hypothesis.' },
-          cleanup: { type: 'string', required: true, description: 'What the run leaves behind and how it is removed.' },
-          durationMs: { type: 'integer', required: true, description: 'Upper bound for every step together, within the deployment limit.' },
-          kind: { type: 'string', required: true, enum: ['build', 'run'], description: 'build runs the project\'s build steps; run executes an existing build.' },
-          buildTag: { type: 'string', required: true, description: 'Unique lowercase identity of this build tree, for example vulnerable-debug; one tag per source variant.' },
-          steps: { type: 'array', description: 'Build only: ordered steps. Each step is one tool call, not a shell line.', items: { type: 'object', properties: {
-            tool: { type: 'string', required: true, description: 'Tool id registered in the mining environment, for example a build tool, compiler, test runner or shell.' },
-            args: { type: 'array', required: true, items: { type: 'string' }, description: 'Literal argv. Write {sourceDir} and {buildRoot} as tokens; the Host replaces them with the paths the container sees, also inside a sh -c command string.' },
-          }, additionalProperties: false } },
-          program: { type: 'string', description: 'Run only: program path relative to the build root.' },
-          args: { type: 'array', items: { type: 'string' }, description: 'Run only: program arguments; {buildRoot} tokens are replaced.' },
-          input: { type: 'string', description: 'Run only: text supplied to the program on stdin.' },
-        },
-        output,
-        execute: async (args, exec) => {
-          if (!exec.agent) throw new Error('Security tools require a session')
-          const controller = await this.ready
-          const binding = controller.binding(exec.agent.id)
-          if (binding?.role !== 'coordinator') throw new Error('Coordinator role required')
-          const before = controller.view(exec.agent.id)
-          const check = before.records.find((record): record is Extract<typeof record, { kind: 'check' }> =>
-            record.kind === 'check' && record.value.engagementId === binding.engagementId && record.value.id === args.checkId)
-          if (!check) throw new Error('Unknown check for this task')
-          const target = before.records.filter((record): record is Extract<typeof record, { kind: 'asset' }> => record.kind === 'asset')
-            .find(record => record.value.engagementId === binding.engagementId && record.value.id === check.value.assetId
-              && 'kind' in record.value && (record.value.kind === 'workspace' || record.value.kind === 'source'))
-          if (!target) throw new Error('Mining requires the check asset to be a workspace or source target')
-          const steps = args.steps ?? []
-          if (args.kind === 'build' && steps.length === 0) throw new ToolArgsError(['A build plan requires at least one step.'])
-          if (args.kind === 'run' && !args.program) throw new Error('A run plan requires the program path')
-          const cppcheck = steps.filter((step: { tool: string }) => step.tool === 'cppcheck')
-          if (cppcheck.length) {
-            if (steps.length !== 1 || cppcheck.length !== 1)
-              throw new ToolArgsError(['Cppcheck must be the only step in an independent mining build plan.'])
-            const argv = cppcheck[0]?.args ?? []
-            if (argv.some((arg: string) => arg === '--exclude' || arg.startsWith('--exclude=')))
-              throw new ToolArgsError(['Cppcheck does not support --exclude. Exclude a path with one literal -iPATH argument, for example -i{sourceDir}/third_party.'])
-            if (argv.some((arg: string) => arg.startsWith('--error-exitcode')))
-              throw new ToolArgsError(['Cppcheck plans must not use --error-exitcode; diagnostics are evidence, not build failure.'])
-            if (!argv.includes('--xml') || !argv.includes('--xml-version=2'))
-              throw new ToolArgsError(['Cppcheck plans require --xml and --xml-version=2 so the Host retains a structured primary report.'])
-            if (check.value.mining?.kind !== 'analyzer' || check.value.mining.tool !== 'cppcheck')
-              throw new ToolArgsError(['Register a Cppcheck analyzer check with security_mining_process and bind the plan to that check.'])
-          }
-          if (args.kind === 'build' && check.value.mining?.kind === 'variant'
-            && check.value.mining.buildTag !== args.buildTag)
-            throw new ToolArgsError(['The buildTag must match the source variant registered with security_mining_process.'])
-          const project = before.records.find(record => record.kind === 'engagement' && record.value.id === binding.engagementId)
-          if (project?.kind !== 'engagement') throw new Error('Unknown task')
-          const environmentId = project.value.mining?.environmentId
-            ?? project.value.environmentIds.find(id => config.environments.some(environment => environment.id === id && environment.kind === 'docker'))
-          if (!environmentId) throw new HarnessError('No Docker mining environment belongs to this task', 'MINING_ENVIRONMENT_REQUIRED')
-          let sourceDir: string | undefined
-          if ('kind' in target.value && target.value.kind === 'workspace') sourceDir = target.value.root
-          if ('kind' in target.value && target.value.kind === 'source'
-            && target.value.inputSource?.kind === 'path') sourceDir = target.value.inputSource.path
-          if (args.kind === 'build' && !sourceDir)
-            throw new HarnessError('The check asset has no Host source directory for a mining build', 'MINING_SOURCE_UNAVAILABLE')
-          const base = { provider: 'mining', environmentId, assetId: check.value.assetId,
-            approvalUse: 'single-execution', impact: 'analysis-write' }
-          const operation = args.kind === 'build'
-            ? { ...base, operation: 'build', parameters: { sourceDir, buildTag: args.buildTag,
-              steps: steps.map((step: { tool: string; args: string[] }) => ({ tool: step.tool, args: step.args })) } }
-            : { ...base, operation: 'run', parameters: { buildTag: args.buildTag, program: args.program, args: args.args ?? [],
-              ...(args.input ? { input: args.input } : {}) } }
-          const after = await controller.command(exec.agent.id, {
-            operationId: JSON.stringify(['plan-mining', exec.agent.id, exec.callId]),
-            expectedRevision: before.revision,
-            action: { kind: 'plan', checkId: args.checkId, operation, hypothesis: args.hypothesis,
-              expectedObservation: args.expectedObservation, impact: 'Build and run outputs stay inside the isolated build root',
-              cleanup: args.cleanup, durationMs: args.durationMs } },
-          false, AbortSignal.any([exec.signal, this.shutdown.signal])).catch((error: unknown) => { throw analysisFailure(error) })
-          const fresh = after.records.filter((record): record is Extract<typeof record, { kind: 'plan' }> => record.kind === 'plan'
-            && record.value.engagementId === binding.engagementId
-            && !before.records.some(prior => prior.kind === 'plan' && prior.value.id === record.value.id))
-          return json({ ...commandReceipt(before, after, Math.floor(config.modelResultBytes / 2)),
-            planId: fresh.at(-1)?.value.id ?? null, status: fresh.at(-1)?.value.status ?? null,
-            next: 'The plan is pending. Call security_execute with this planId; the operator is asked to approve it there.' })
-        },
-      }),
-    )
-    ctx.tools.register(
-      defineTool({
         name: 'security_execute',
         description:
           'Execute one validation plan; returns a managed job. Collect it through job_output. The Host checks current dependencies, scope, module state, asset, attempt budget and single-use state before asking for approval, and supplies revision and execution identity. A pending plan asks the operator to approve it inside this call; an approved plan runs at once. A session the operator already placed in danger-full-access runs a pending plan without asking again.',
@@ -1306,9 +1152,9 @@ export default class SecurityWorkbench extends TypertRemoteService {
     ctx.tools.register(
       defineTool({
         name: 'security_help',
-        description: 'Read one security_command or security_mining_process action schema, or one optional experience note. Set action to the needed action kind, such as import-source, check, finding or register-analyzer, to receive only its fields. Pass the returned action to the tool that owns that kind: mining-process actions use security_mining_process; all other returned action schemas use security_command. The Host supplies revision and operation identity. Use security_complete for task outcomes. For finding, evidenceIds reference saved security observations. Citations can reference an existing native call with {kind:"tool",callId} or source lines with {kind:"source",path,startLine,endLine}. Add sessionId only for an accessible different session. Paths and call IDs are not evidenceIds.',
+        description: 'Read one security_command action schema or one optional experience note. Set action to the needed action kind, such as import-source, check or finding, to receive only its fields. Pass the returned action to security_command. The Host supplies revision and operation identity. Use security_complete for task outcomes. For finding, evidenceIds reference saved security observations. Citations can reference an existing native call with {kind:"tool",callId} or source lines with {kind:"source",path,startLine,endLine}. Add sessionId only for an accessible different session. Paths and call IDs are not evidenceIds.',
         parameters: {
-          action: { type: 'string', description: 'Command or mining-process action kind to inspect. Omit both selectors for the full command schema.' },
+          action: { type: 'string', description: 'Command action kind to inspect. Omit both selectors for the full command schema.' },
           experience: { type: 'string', description: 'Read one optional method by the key from a reminder or a method note. Omit action.' },
         },
         output,
@@ -1327,9 +1173,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
             z.object({ action: commandSchema.shape.action }).strict(), { io: 'input', reused: 'ref' })))
           const action = commandSchema.shape.action.options.find(option => option.shape.kind.value === args.action)
           if (action) return Promise.resolve(json(z.toJSONSchema(z.object({ action }).strict(), { io: 'input' })))
-          const miningAction = miningProcessActionSchema.options.find(option => option.shape.kind.value === args.action)
-          if (miningAction) return Promise.resolve(json(z.toJSONSchema(z.object({ action: miningAction }).strict(), { io: 'input' })))
-          throw new ToolArgsError([`Unknown security command or mining-process action: ${args.action}`])
+          throw new ToolArgsError([`Unknown security command action: ${args.action}`])
         },
       }),
     )
@@ -1733,9 +1577,6 @@ export default class SecurityWorkbench extends TypertRemoteService {
     const view = this.controller.view(agent.id)
     const project = view.records.find(row => row.kind === 'engagement')?.value
     if (!project || project.stopped || project.archived) return ''
-    const mining = project.moduleSelection?.modules.includes(LEGACY_MINING_MODULE_ID) === true
-    if (mining && !view.records.some(row => row.kind === 'check' && row.value.mining?.kind === 'stage'))
-      return 'Before further collection, use security_command with the template action for the task source asset, then record the current stage with security_mining_process.'
     if (!project.requirements && !project.completion && this.taskSources?.(agent, project).objectiveSource
       && view.records.some(row => row.kind === 'asset'))
       return 'Before further collection, use security_command requirements with the original keys in the requested items. Declare actual dependencies.'
@@ -1754,9 +1595,8 @@ export default class SecurityWorkbench extends TypertRemoteService {
     } else if (linked) {
       action = 'use security_progress on the item you worked on. Cite verified results now. If stalled, name the unresolved assumption and switch to an independent item or a distinguishing check.'
     }
-    const reminder = mining ? ' ' + MINING_PROCESS_REMINDER : ''
     return 'Research progress has unsaved observations. Before more collection, ' + action
-      + ' Update the same item while the question holds. Record what changed, its source, remaining uncertainty and the next check or unblock condition. Correct earlier claims explicitly. Repetition cannot rule out alternatives, and invocation counts do not establish a new phase.' + reminder
+      + ' Update the same item while the question holds. Record what changed, its source, remaining uncertainty and the next check or unblock condition. Correct earlier claims explicitly. Repetition cannot rule out alternatives, and invocation counts do not establish a new phase.'
   }
 
   /** Scoped persona shadows installed while an agent's engagement stays unsealed. */

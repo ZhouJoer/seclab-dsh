@@ -10,8 +10,9 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type {} from '@deepseek-ai/dsh-experimental-client-ui-security-analysis/client'
 import { MiningCreation, type MiningCreationInjected } from './MiningCreation.tsx'
+import { MiningOverview } from './MiningOverview.tsx'
 import { MiningProject, type MiningProjectInjected } from './MiningProject.tsx'
-import { miningProjectResource } from './resource.ts'
+import { miningListResource, miningProjectResource } from './resource.ts'
 import { en, NS, zh } from './locales.ts'
 
 /** Client services required by the mining-v2 Remote, resource, and workbench slots. */
@@ -33,8 +34,10 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
   const ui = ctx.inject(['remote.securityMining', 'slots', 'locale', 'resources', 'uiWorkspace'], (scoped) => {
     scoped.effect(() => scoped.locale.register(NS, { zh, en }))
     const live = miningProjectResource(scoped.remote.securityMining)
+    const list = miningListResource(scoped.remote.securityMining)
     scoped.effect(() => scoped.resources.register(live.provider))
-    scoped.on('connection/reset', live.refresh)
+    scoped.effect(() => scoped.resources.register(list.provider))
+    scoped.on('connection/reset', () => { live.refresh(); list.refresh() })
 
     const creation: MiningCreationInjected = {
       preflight: request => unwrap(scoped.remote.securityMining.preflight(request)),
@@ -56,6 +59,9 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
     scoped.slots.inject('security.workbench.mining.creation', () => scoped.slots.register({
       name: 'security.workbench.mining.creation', locale: NS, inject: () => creation,
     }, MiningCreation))
+    scoped.slots.inject('security.workbench.mining.overview', () => scoped.slots.register({
+      name: 'security.workbench.mining.overview', locale: NS,
+    }, MiningOverview))
     scoped.slots.inject('security.workbench.mining.project', () => scoped.slots.register({
       name: 'security.workbench.mining.project', locale: NS, inject: () => project,
     }, MiningProject))

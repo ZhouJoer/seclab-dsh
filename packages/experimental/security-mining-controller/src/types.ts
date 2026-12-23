@@ -142,6 +142,11 @@ export interface MiningListValue {
   readonly items: readonly MiningProjectView[]
 }
 
+/** Opening list snapshot or complete replacement after any visible project mutation. */
+export type MiningListFollowFrame =
+  | { readonly type: 'snapshot'; readonly value: MiningListValue }
+  | { readonly type: 'update'; readonly value: MiningListValue }
+
 /** Early v2 projects that remain cold-readable until an operator adopts them. */
 export interface MiningUnboundListValue {
   readonly items: readonly MiningProject[]

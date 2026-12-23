@@ -46,6 +46,36 @@ export function MiningSessionNavigation(props: Pick<PropsRuntime<'conversation.s
   </nav>
 }
 
+type MiningEntryProps = Pick<PropsRuntime<'conversation.session.header.navigation'>,
+  'sessionId' | 'useSessions'> & PropsLocale<typeof NS> & { openMiningProject(sessionId: SessionId): void }
+
+/** Persistent Mining-v2 association mark in the native Session row. */
+export function MiningSessionBadge(props: MiningEntryProps) {
+  const preset = props.useSessions(snapshot => snapshot.byId[props.sessionId]?.projectionValues?.agentPreset)
+  if (preset !== 'security-mining') return null
+  return <Tooltip label={`${props.t('dashboardEntry')} · ${props.t('miningV2Project')}`} portal>
+    <button className={css.badge} aria-label={`${props.t('dashboardEntry')} · ${props.t('miningV2Project')}`}
+      onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') event.stopPropagation() }}
+      onClick={(event) => { event.stopPropagation(); props.openMiningProject(props.sessionId) }}>
+      <IconShieldOutlineRegular size={14} />
+    </button>
+  </Tooltip>
+}
+
+/** Mining-v2 task entry in the native Session menu. */
+export function MiningSessionMenu(props: MiningEntryProps & {
+  useMenuOpenState(): readonly [boolean, (open: boolean) => void]
+}) {
+  const preset = props.useSessions(snapshot => snapshot.byId[props.sessionId]?.projectionValues?.agentPreset)
+  const [, setOpen] = props.useMenuOpenState()
+  const open = useCallback(() => {
+    setOpen(false)
+    props.openMiningProject(props.sessionId)
+  }, [props.openMiningProject, props.sessionId, setOpen])
+  if (preset !== 'security-mining') return null
+  return <MenuItemButton onSelect={open}>{props.t('dashboardEntry')} · {props.t('miningV2Project')}</MenuItemButton>
+}
+
 /** Persistent association mark; opening it never starts or resumes an analysis.
  * @param props - row identity, shared directory and localized actions.
  * @returns association button, or nothing for an ordinary conversation. */

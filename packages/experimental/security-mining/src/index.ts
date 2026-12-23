@@ -19,6 +19,7 @@ import { MiningExtensionPipeline } from './pipeline.ts'
 import { PythonCommandInjectionInspector } from './python-command-injection.ts'
 import { renderMiningReport } from './report.ts'
 import { MiningReviewWorkerRegistry, runMiningReviewPool } from './review-worker.ts'
+import { createMiningSnapshotReader } from './stage-run.ts'
 import { MiningSnapshotter } from './snapshot.ts'
 import type {
   CancelMiningProjectRequest, CaptureMiningSnapshotRequest, CompleteMiningAcquisitionRequest,
@@ -149,6 +150,13 @@ declare module '@deepseek-ai/cordis' {
     /** Restart-safe source security review project controller. */
     securityMining: SecurityMining
   }
+
+  interface Events {
+    /** A serialized mining journal operation committed and live readers should reload their bounded views.
+     * @mode parallel
+     */
+    'security-mining/mutated'(): void
+  }
 }
 
 /** Cordis service for durable mining project state and guarded mutations. */
@@ -234,7 +242,13 @@ export class SecurityMining extends Service {
    */
   constructor(ctx: Context, config: Config) {
     super(ctx, 'securityMining')
-    this.journal = new MiningProjectJournal(ctx)
+    this.journal = new MiningProjectJournal({
+      storageDomain: ctx.storageDomain,
+      miningMutationCommitted: () => {
+        try { ctx.emit('security-mining/mutated') }
+        catch (error) { ctx.logger.warn(`security-mining: live-view notification failed after commit: ${String(error)}`) }
+      },
+    })
     this.snapshotter = new MiningSnapshotter(ctx, config)
     this.pythonCommandInjection = new PythonCommandInjectionInspector(ctx, config)
     this.analyzerRunner = new MiningAnalyzerRunner(ctx, config)
@@ -968,7 +982,6 @@ export class SecurityMining extends Service {
       this.journal.findings(project.id),
       prior?.findingIds,
     )
-    const reviewSnapshot = detachedReviewSnapshot(snapshot)
     const signal = request.signal === undefined
       ? this.analysisLifetime.signal
       : AbortSignal.any([request.signal, this.analysisLifetime.signal])
@@ -985,7 +998,7 @@ export class SecurityMining extends Service {
         findings,
         this.reviewConcurrency,
         signal,
-        async finding => await this.reviewOne(started.batch.id, adapter, project, reviewSnapshot, finding, signal),
+        async finding => await this.reviewOne(started.batch.id, adapter, project, snapshot, finding, signal),
       )
       return await this.journal.finishReviewBatch(started.batch.id, signal.aborted
         ? { kind: 'cancelled', startedAt, cancelledAt: Date.now(), results }
@@ -1038,7 +1051,7 @@ export class SecurityMining extends Service {
     batchId: MiningReviewBatchId,
     adapter: MiningReviewWorkerAdapter,
     project: MiningProject,
-    snapshot: MiningReviewSnapshot,
+    snapshot: MiningSnapshot,
     finding: MiningFinding,
     signal: AbortSignal,
   ): Promise<MiningReviewTaskResult> {
@@ -1066,7 +1079,15 @@ export class SecurityMining extends Service {
     }
     let decision: Awaited<ReturnType<MiningReviewWorkerAdapter['review']>>
     try {
-      decision = await adapter.review({ reviewerRunId, project, snapshot, finding, signal })
+      const snapshotReader = await createMiningSnapshotReader(snapshot)
+      decision = await adapter.review({
+        reviewerRunId,
+        project,
+        snapshot: detachedReviewSnapshot(snapshot),
+        snapshotReader,
+        finding,
+        signal,
+      })
       signal.throwIfAborted()
     } catch (cause) {
       if (signal.aborted) {

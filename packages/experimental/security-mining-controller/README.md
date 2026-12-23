@@ -44,7 +44,7 @@ Creation may include an optional branded `legacy-workbench-mining` origin. The o
 
 Projects created by an earlier v2 core before dedicated Session ownership remain available through the read-only `securityMining.unbound` Remote. Startup never rewrites or adopts them. An operator calls `securityMining.adopt` with a stable operation ID, objective, and Session directory; the controller requires the locked extension plan, creates a deterministic Session, and persists its binding without replacing project facts.
 
-The Remote namespace provides `preflight`, `create`, `adopt`, `project`, `projectById`, `list`, `unbound`, `follow`, `run`, `cancel`, `resume`, `findings`, `signoff`, and `report`. Session-selected calls carry the existing `session` Remote resource; project-selected reads carry the independent `mining-project` resource. `run` accepts only the fixed acquisition, analyzer, locked-extension, dynamic-validation, finding, lifecycle, and machine-review actions. It never accepts a caller-supplied project id when invoked through a Session. `signoff` rejects in-process calls without an authenticated Remote peer and derives the durable reviewer id from that peer identity.
+The Remote namespace provides `preflight`, `create`, `adopt`, `project`, `projectById`, `list`, `unbound`, `followList`, `follow`, `run`, `cancel`, `resume`, `findings`, `signoff`, and `report`. Session-selected calls carry the existing `session` Remote resource; project-selected reads carry the independent `mining-project` resource. `followList` publishes the live project list, and committed core mutations publish both list and selected-project frames. `run` accepts only the fixed acquisition, analyzer, locked-extension, dynamic-validation, finding, lifecycle, and machine-review actions. It never accepts a caller-supplied project id when invoked through a Session. `signoff` rejects in-process calls without an authenticated Remote peer and derives the durable reviewer id from that peer identity.
 
 The controller registers the `securityMiningProject` Session projection. Its fold validates the binding record, returns the same state reference for unrelated events, and exposes only project id and title to clients. The complete binding remains available to the owning Host service. The initial objective uses the typed `security-mining-objective` message source, so retries detect the already-queued prompt and do not duplicate it.
 
@@ -80,7 +80,7 @@ Creation writes the binding table before marking its operation bound. A crash be
 
 #### What the model sees
 
-The initial user message contains the project title and operator objective. The `security-mining` preset supplies only its selected reading, planning, and mining-v2 tools; final human signoff is absent. Tool results and their arguments remain in the Session log, while the binding record retains source selection and the locked extension plan.
+The initial user message contains the project title and operator objective. When the dedicated Agent starts, the controller masks inherited tools and rejects unexpected preset-owned tools; only the declared Mining reading, planning, and mining-v2 tools remain. Final human signoff is absent. Tool results and their arguments remain in the Session log, while the binding record retains source selection and the locked extension plan.
 
 #### Token effect
 
@@ -97,7 +97,7 @@ The preset and tool schemas remain stable across turns. Project updates append a
 - **One project per Session** — a bound Session cannot be reassigned, and a project cannot acquire a second controller binding.
 - **Startup reconciliation is asynchronous** — the service becomes available while incomplete creations continue reconciling; their exact create operation remains safely retryable when an external dependency is unavailable.
 - **Remote authorization is composition-owned** — the package declares `session` and `mining-project` resources, but non-owner policies decide which principals receive either resource.
-- **Project updates outside the controller do not publish follow frames** — direct calls to the lower-level mining core remain possible for infrastructure plugins, but product flows should use the controller.
+- **Mutation delivery is process-local** — committed core mutations publish follow frames while the Host is running; reconnecting clients reload durable state rather than replaying missed frames.
 
 <a id="dev-note"></a>
 ### Dev Note

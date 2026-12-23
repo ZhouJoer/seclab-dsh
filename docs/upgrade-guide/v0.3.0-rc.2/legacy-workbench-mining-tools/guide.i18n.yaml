@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.3.0-rc.2/legacy-workbench-mining-tools/guide.md
+/:
+  en: c963139506b6b6a2
+  zh: 6ac435f20066a40b
+/mining-v2-replaces-historical-workbench-mining-tools:
+  en: 5debc2d17f2534a1
+  zh: 3f7299b592182a66
+/mining-v2-replaces-historical-workbench-mining-tools/change:
+  en: 070a51627dd49b4f
+  zh: efc3bbc5ad5de20e
+/mining-v2-replaces-historical-workbench-mining-tools/migration:
+  en: 4d6d3754ee8a988f
+  zh: 466e6a101fb15644

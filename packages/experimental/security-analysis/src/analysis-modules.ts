@@ -232,8 +232,8 @@ export const analysisModules: readonly AnalysisModuleDescriptor[] = [
 export const legacyMiningAnalysisModule: AnalysisModuleDescriptor = {
   id: LEGACY_MINING_MODULE_ID, version: '1',
   description: 'Dedicated Workbench vulnerability mining retained outside ordinary analysis discovery.',
-  entrySkill: 'security-cve-mining', skills: ['security-cve-mining'], tools: ['plan-mining', 'mining-process'],
-  modelTools: [], scripts: [], providerOperations: [{ provider: 'mining', all: true }], dependencies: [], status: 'historical',
+  entrySkill: 'security-cve-mining', skills: ['security-cve-mining'], tools: [],
+  modelTools: [], scripts: [], providerOperations: [], dependencies: [], status: 'historical',
   ui: { label: 'Dedicated source vulnerability mining', description: 'Compatibility metadata for dedicated Workbench mining tasks.' },
 }
 

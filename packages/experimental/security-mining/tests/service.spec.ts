@@ -1722,8 +1722,9 @@ describe('SecurityMining project journal', () => {
     const adapter: MiningReviewWorkerAdapter = {
       id,
       title: 'Fixture review worker',
-      review: async ({ finding, snapshot }) => {
+      review: async ({ finding, snapshot, snapshotReader }) => {
         expect(snapshot).not.toHaveProperty('directory')
+        expect(new TextDecoder().decode(await snapshotReader.read('audit.c'))).toContain('audit_fixture')
         active += 1
         maximumActive = Math.max(maximumActive, active)
         started += 1

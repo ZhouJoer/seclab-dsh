@@ -9,6 +9,7 @@ import type {
   MiningFinding,
   MiningFindingDisposition,
   MiningProjectState,
+  MiningReviewBatch,
   MiningReport,
   MiningStageRunState,
 } from '@deepseek-ai/dsh-security-mining/types'
@@ -67,6 +68,20 @@ function runMessage(state: MiningStageRunState): string | undefined {
   return state.kind === 'failed' || state.kind === 'blocked' ? state.message : undefined
 }
 
+function attemptMessage(state: { readonly kind: string
+  readonly message?: string
+  readonly result?: { readonly kind: string; readonly reason?: string } }): string | undefined {
+  if (state.message) return state.message
+  return state.result?.kind === 'not-confirmed' ? state.result.reason : undefined
+}
+
+function reviewMessages(batch: MiningReviewBatch, cancelled: string): string[] {
+  if (batch.state.kind !== 'completed' && batch.state.kind !== 'cancelled') return []
+  return batch.state.results.flatMap(result => result.kind === 'failed'
+    ? [`${result.findingId}: ${result.message}`]
+    : result.kind === 'cancelled' ? [`${result.findingId}: ${cancelled}`] : [])
+}
+
 /**
  * Render one live mining-v2 project while retaining loaded data through failed reads and retries.
  * @param props - dedicated Session, live resource hook, Remote actions, and localized copy.
@@ -108,7 +123,8 @@ export function MiningProject(props: Props) {
   const { project } = view
   const findings = freshFindings?.revision === project.revision ? freshFindings.value : view.findings
   const report = freshReport?.revision === project.revision ? freshReport.value : view.report
-  const completeBatch = [...view.reviewBatches].reverse().find(batch => batch.state.kind === 'completed')
+  const completeBatch = [...view.reviewBatches].reverse().find(batch => batch.state.kind === 'completed'
+    && batch.state.results.every(result => result.kind === 'reviewed'))
   const signoffFindings = findings.filter(finding => finding.disposition.kind === 'awaiting-human-signoff')
   const terminal = project.state.kind === 'completed' || project.state.kind === 'cancelled'
 
@@ -170,6 +186,18 @@ export function MiningProject(props: Props) {
       <div><dt>{t('attempts')}</dt><dd>{view.analyzerRuns.length + view.dynamicValidationRuns.length + view.stageRuns.length + view.reviewBatches.length}</dd></div>
     </dl>
 
+    <ol className={css.projectPhases} aria-label={t('lifecycle')}>
+      {(['acquisition', 'analyzers', 'validationPhase', 'machineReview', 'humanSignoff', 'stateCompleted'] as const)
+        .map((key, index) => {
+          const active = project.state.kind === 'draft' || project.state.kind === 'acquiring' ? 0
+            : project.state.kind === 'reviewing' ? 1 : project.state.kind === 'validating' ? 2
+              : project.state.kind === 'awaiting-machine-review' ? 3 : project.state.kind === 'awaiting-signoff' ? 4
+                : project.state.kind === 'completed' ? 5 : undefined
+          return <li key={key} data-state={active === undefined ? 'pending'
+            : index < active ? 'complete' : index === active ? 'current' : 'pending'}>{t(key)}</li>
+        })}
+    </ol>
+
     <section className={css.card} aria-labelledby="mining-lifecycle-heading">
       <div className={css.sectionHeading}><h3 id="mining-lifecycle-heading">{t('lifecycle')}</h3>
         <div className={css.actions}><button disabled={busy} onClick={refreshFindings}>{t('refreshFindings')}</button>
@@ -186,10 +214,13 @@ export function MiningProject(props: Props) {
         <button className={css.primary} disabled={busy} onClick={() => { run({ kind: 'complete-analysis', expectedRevision: project.revision }) }}>
           {t('completeAnalysis')}</button>
       </div>}
-      {project.state.kind === 'validating' && <div className={css.actionStack}><p>{t('validationCatalog')}</p>
+      {project.state.kind === 'validating' && <div className={css.actionStack}>
+        {catalog?.dynamicValidators.length ? <><p>{t('validationCatalog')}</p><p>{catalog.dynamicValidators.map(item => item.title).join(', ')}</p></>
+          : <><p>{t('noDynamicValidators')}</p><p>{t('staticProofValidation')}</p></>}
         <button className={css.primary} disabled={busy} onClick={() => { run({ kind: 'complete-validation', expectedRevision: project.revision }) }}>
           {t('completeValidation')}</button></div>}
       {project.state.kind === 'awaiting-machine-review' && <div className={css.actionStack}><h4>{t('machineReview')}</h4>
+        <p>{t('reviewMethodHint')}</p>
         {completeBatch ? <button className={css.primary} disabled={busy} onClick={() => { run({ kind: 'complete-machine-review',
           expectedRevision: project.revision, reviewBatchId: completeBatch.id }) }}>{t('completeMachineReview')}</button>
           : catalog?.reviewWorkers.length ? <div className={css.buttonGrid}>{catalog.reviewWorkers.map(worker =>
@@ -242,12 +273,15 @@ export function MiningProject(props: Props) {
           </article>)}
           {view.analyzerRuns.map(run => <article key={run.id} className={css.runRow}>
             <div><strong>{run.analyzerId}</strong><span>{run.state.kind}</span></div>
+            {attemptMessage(run.state) && <p>{attemptMessage(run.state)}</p>}
           </article>)}
           {view.dynamicValidationRuns.map(run => <article key={run.id} className={css.runRow}>
             <div><strong>{run.validatorId}</strong><span>{run.state.kind}</span></div>
+            {attemptMessage(run.state) && <p>{attemptMessage(run.state)}</p>}
           </article>)}
           {view.reviewBatches.map(batch => <article key={batch.id} className={css.runRow}>
             <div><strong>{batch.workerId}</strong><span>{batch.state.kind}</span></div>
+            {reviewMessages(batch, t('stageCancelled')).map(message => <p key={message}>{message}</p>)}
           </article>)}
         </div>}
     </section>
@@ -259,5 +293,6 @@ export function MiningProject(props: Props) {
         <div><dt>{t('reportOmitted')}</dt><dd>{report.omittedFindings}</dd></div>
       </dl>
     </section>}
+    <p className={css.runtimePolicy}>{t('runtimePolicy')}</p>
   </section>
 }

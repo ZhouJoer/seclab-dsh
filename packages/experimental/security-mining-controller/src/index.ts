@@ -8,6 +8,7 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-api-remote-access'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
+import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import { MiningError } from '@deepseek-ai/dsh-security-mining'
 import {
   type MiningHumanReviewerId,
@@ -28,6 +29,7 @@ import {
 } from '@deepseek-ai/dsh-typert-protocol'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace'
+import type {} from '@deepseek-ai/dsh-tools'
 import { MiningControllerError } from './error.ts'
 import { MiningSessionJournal } from './journal.ts'
 import {
@@ -42,6 +44,7 @@ import type {
   CreateMiningSessionRequest,
   CreateMiningSessionValue,
   MiningFollowFrame,
+  MiningListFollowFrame,
   MiningListRequest,
   MiningListValue,
   MiningUnboundListValue,
@@ -65,6 +68,19 @@ export type { MiningSessionProjectionState, MiningSessionProjectionValue } from 
 export type * from './types.ts'
 
 const SECURITY_MINING_AGENT_PRESET = 'security-mining'
+const SECURITY_MINING_REQUIRED_TOOLS = ['security_mining_scope', 'security_mining_run'] as const
+const SECURITY_MINING_ALLOWED_TOOLS = new Set([
+  ...SECURITY_MINING_REQUIRED_TOOLS,
+  'read',
+  'read_image',
+  'glob',
+  'grep',
+  'skill',
+  'create_goal',
+  'update_goal',
+  'get_goal',
+  'todo_write',
+])
 
 /** One coalescing project follower. */
 class MiningFollower {
@@ -128,12 +144,15 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
 /** Product-level controller that keeps core project state separate from Session ownership. */
 export class SecurityMiningController extends TypertRemoteService {
   static inject = [
+    'agents',
+    'agentPresets',
     'remoteAccess',
     'securityMining',
     'sessionController',
     'sessionProjections',
     'storageDomain',
     'typert',
+    'tools',
     'workspaceRegistry',
   ]
 
@@ -142,6 +161,7 @@ export class SecurityMiningController extends TypertRemoteService {
   private readonly pending = new Set<Promise<unknown>>()
   private readonly creations = new Map<MiningSessionOperationId, Promise<CreateMiningSessionValue>>()
   private readonly adoptions = new Map<MiningSessionOperationId, Promise<AdoptMiningSessionValue>>()
+  private readonly restrictedAgents = new WeakSet<Agent>()
   private bindingProjection!: ProjectionHandle<MiningSessionProjectionState>
 
   /** @param ctx - Host services for storage, Sessions, mining core, projections, and Remote transport. */
@@ -166,20 +186,31 @@ export class SecurityMiningController extends TypertRemoteService {
       'security-mining-controller.session-ownership',
     )
     this.bindingProjection = await this.ctx.sessionProjections.register(miningSessionProjection)
+    this.ctx.on('agent/created', ({ agent }) => {
+      if (this.ctx.agentPresets.composedPreset(agent.ctx) === SECURITY_MINING_AGENT_PRESET) this.prepareMiningAgent(agent)
+    })
+    for (const agent of this.ctx.agents.list()) {
+      if (this.ctx.agentPresets.composedPreset(agent.ctx) === SECURITY_MINING_AGENT_PRESET) this.prepareMiningAgent(agent)
+    }
+    this.ctx.on('security-mining/mutated', () => { this.changedAll() })
     for (const operation of this.journal.operations()) {
-      const task = this.reconcile(operation.operationId).catch((error: unknown) => {
-        this.ctx.logger.error(
-          `security-mining-controller: creation '${operation.operationId}' remains pending: ${errorMessage(error)}`,
-        )
-      })
+      const task = this.reconcile(operation.operationId)
+        .then((value) => { this.changed(value.binding.sessionId) })
+        .catch((error: unknown) => {
+          this.ctx.logger.error(
+            `security-mining-controller: creation '${operation.operationId}' remains pending: ${errorMessage(error)}`,
+          )
+        })
       this.track(task)
     }
     for (const operation of this.journal.adoptions()) {
-      const task = this.reconcileAdoption(operation.operationId).catch((error: unknown) => {
-        this.ctx.logger.error(
-          `security-mining-controller: adoption '${operation.operationId}' remains pending: ${errorMessage(error)}`,
-        )
-      })
+      const task = this.reconcileAdoption(operation.operationId)
+        .then((value) => { this.changed(value.binding.sessionId) })
+        .catch((error: unknown) => {
+          this.ctx.logger.error(
+            `security-mining-controller: adoption '${operation.operationId}' remains pending: ${errorMessage(error)}`,
+          )
+        })
       this.track(task)
     }
   }
@@ -226,7 +257,9 @@ export class SecurityMiningController extends TypertRemoteService {
     try {
       const resolved = resolveCreateRequest(request)
       await this.journal.reserve(resolved, Date.now())
-      return await this.reconcile(resolved.operationId)
+      const value = await this.reconcile(resolved.operationId)
+      this.changed(value.binding.sessionId)
+      return value
     } catch (error) {
       throw remoteFailure(error)
     }
@@ -247,7 +280,9 @@ export class SecurityMiningController extends TypertRemoteService {
           `Mining project '${project.id}' has no locked extension plan and cannot be adopted.`)
       }
       await this.journal.reserveAdoption(resolved, Date.now())
-      return await this.reconcileAdoption(resolved.operationId)
+      const value = await this.reconcileAdoption(resolved.operationId)
+      this.changed(value.binding.sessionId)
+      return value
     } catch (error) {
       throw remoteFailure(error)
     }
@@ -293,6 +328,24 @@ export class SecurityMiningController extends TypertRemoteService {
         && this.ctx.remoteAccess.allows({ kind: 'mining-project', id: binding.projectId }))
       .map(binding => this.view(binding))
     return { items }
+  }
+
+  /**
+   * Follow complete visible task-list replacements without resuming their Agents.
+   * @param _request - Reserved future list filters.
+   * @param signal - browser generation cancellation.
+   * @returns opening snapshot followed by replacements after durable mining mutations.
+   */
+  @Remote({ mode: 'stream' })
+  async *followList(_request: MiningListRequest, signal: AbortSignal): AsyncIterable<MiningListFollowFrame> {
+    const follower = new MiningFollower()
+    const dispose = this.ctx.on('security-mining/changed', () => { follower.touch() })
+    try {
+      yield { type: 'snapshot', value: this.list({}) }
+      while (await follower.changed(signal)) yield { type: 'update', value: this.list({}) }
+    } finally {
+      dispose()
+    }
   }
 
   /**
@@ -464,6 +517,22 @@ export class SecurityMiningController extends TypertRemoteService {
    */
   binding(sessionId: import('@deepseek-ai/dsh-session').SessionId): MiningSessionBinding {
     return this.requireBinding(sessionId)
+  }
+
+  /**
+   * Resolve the dedicated Session binding for a project-owned Host adapter.
+   * @param projectId - Mining project that owns the operation.
+   * @returns detached binding to its dedicated Session.
+   */
+  bindingForProject(projectId: MiningProjectId): MiningSessionBinding {
+    const binding = this.journal.bindingByProject(projectId)
+    if (binding === undefined) {
+      throw new MiningControllerError(
+        'MINING_SESSION_NOT_FOUND',
+        `Mining project '${projectId}' has no dedicated Session binding.`,
+      )
+    }
+    return binding
   }
 
   /**
@@ -699,6 +768,7 @@ export class SecurityMiningController extends TypertRemoteService {
           )
         }
       }
+      this.prepareMiningAgent(resolved.agent)
       return resolved.agent
     }
     if (resolved.error.code !== 'session/not-found') throw resolved.error
@@ -717,7 +787,39 @@ export class SecurityMiningController extends TypertRemoteService {
     }
     const live = await this.ctx.sessionController.resolveAgent(sessionId)
     if ('error' in live) throw live.error
+    this.prepareMiningAgent(live.agent)
     return live.agent
+  }
+
+  private prepareMiningAgent(agent: Agent): void {
+    const preset = this.ctx.agentPresets.composedPreset(agent.ctx)
+    if (preset !== SECURITY_MINING_AGENT_PRESET) {
+      throw new MiningControllerError(
+        'MINING_SESSION_TOOLSET_UNAVAILABLE',
+        `Mining Session '${agent.id}' composed preset '${preset ?? 'none'}', not '${SECURITY_MINING_AGENT_PRESET}'.`,
+      )
+    }
+    const tools = this.ctx.tools.getAll(agent)
+    const names = new Set(tools.map(tool => tool.name))
+    const missing = SECURITY_MINING_REQUIRED_TOOLS.filter(name => !names.has(name))
+    if (missing.length > 0) {
+      throw new MiningControllerError(
+        'MINING_SESSION_TOOLSET_UNAVAILABLE',
+        `Mining Session '${agent.id}' is missing required tools: ${missing.join(', ')}. Rebuild artifacts and restart the security profile.`,
+      )
+    }
+    if (!this.restrictedAgents.has(agent)) {
+      agent.ctx.tools.restrict({ allow: [] })
+      this.restrictedAgents.add(agent)
+    }
+    const unexpected = this.ctx.tools.getAll(agent).map(tool => tool.name)
+      .filter(name => !SECURITY_MINING_ALLOWED_TOOLS.has(name))
+    if (unexpected.length > 0) {
+      throw new MiningControllerError(
+        'MINING_SESSION_TOOLSET_UNAVAILABLE',
+        `Mining Session '${agent.id}' still exposes tools outside its fixed lifecycle: ${unexpected.join(', ')}.`,
+      )
+    }
   }
 
   private ensureBindingRecord(agent: Agent, binding: MiningSessionBinding): void {
@@ -838,6 +940,10 @@ export class SecurityMiningController extends TypertRemoteService {
 
   private changed(sessionId: import('@deepseek-ai/dsh-session').SessionId): void {
     this.ctx.emit('security-mining/changed', sessionId)
+  }
+
+  private changedAll(): void {
+    for (const binding of this.journal.bindings()) this.changed(binding.sessionId)
   }
 
   private track<T>(task: Promise<T>): void {

@@ -22,6 +22,12 @@
       "path": "../../core/tools"
     },
     {
+      "path": "../../core/agent"
+    },
+    {
+      "path": "../../util/brand"
+    },
+    {
       "path": "../../core/session"
     },
     {
@@ -35,6 +41,15 @@
     },
     {
       "path": "../../subagent/helper"
+    },
+    {
+      "path": "../../api/session-controller/tsconfig.host.json"
+    },
+    {
+      "path": "../security-mining"
+    },
+    {
+      "path": "../security-mining-controller"
     },
     {
       "path": "../../../vendor/include"

@@ -664,6 +664,8 @@ export interface MiningReviewWorkerContext {
   readonly reviewerRunId: MiningMachineRunId
   readonly project: MiningProject
   readonly snapshot: MiningReviewSnapshot
+  /** Manifest-checked access to exact files in the immutable snapshot. */
+  readonly snapshotReader: MiningExtensionSnapshotReader
   readonly finding: MiningFinding
   readonly signal: AbortSignal
 }

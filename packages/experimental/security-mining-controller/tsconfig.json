@@ -27,6 +27,9 @@
       "path": "../../core/agent"
     },
     {
+      "path": "../../core/tools"
+    },
+    {
       "path": "../../core/session"
     },
     {
@@ -46,6 +49,9 @@
     },
     {
       "path": "../../api/remote-access/tsconfig.host.json"
+    },
+    {
+      "path": "../../preset/agent-preset-registry"
     },
     {
       "path": "../../workspace/workspace"

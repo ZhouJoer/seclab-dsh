@@ -3,7 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { ResourceProvider } from '@deepseek-ai/dsh-client-resources/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { RemoteError, remoteErrorOf, type RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
-import type { MiningPreflightValue, MiningProjectView } from '@deepseek-ai/dsh-security-mining-controller/types'
+import type { MiningListValue, MiningPreflightValue, MiningProjectView } from '@deepseek-ai/dsh-security-mining-controller/types'
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import type {} from '@deepseek-ai/dsh-security-mining-controller/remote'
 
@@ -17,10 +17,13 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface ResourceProtocolMap {
     /** Live mining-v2 project selected through its dedicated Session. */
     'security-mining-project': MiningProjectResource
+    /** Complete live list of Mining-v2 projects with dedicated Sessions. */
+    'security-mining-list': MiningListValue
   }
 }
 
 const PREFIX = 'dsh-resource://security-mining-project/'
+const LIST_PREFIX = 'dsh-resource://security-mining-list'
 
 /**
  * Address one mining-v2 project by its dedicated Session.
@@ -40,6 +43,67 @@ function sessionFromAddress(address: string): SessionId | undefined {
 }
 
 type MiningRemote = Pick<Context['remote']['securityMining'], 'follow' | 'preflight'>
+type MiningListRemote = Pick<Context['remote']['securityMining'], 'followList'>
+
+/**
+ * Address the complete Mining-v2 task list.
+ * @param retry - caller-owned resource retry generation.
+ * @returns resource address for the live list.
+ */
+export function miningListAddress(retry = 0): string {
+  return `${LIST_PREFIX}?retry=${retry}`
+}
+
+/**
+ * Serve complete list replacements and reopen active streams after a connection reset.
+ * @param remote - generated mining-v2 Remote namespace.
+ * @returns provider and active-stream refresh action.
+ */
+export function miningListResource(remote: MiningListRemote): {
+  readonly provider: ResourceProvider<'security-mining-list'>
+  readonly refresh: () => void
+} {
+  const active = new Set<() => void>()
+  const provider: ResourceProvider<'security-mining-list'> = {
+    protocol: 'security-mining-list',
+    async *open(address, { signal }): AsyncIterable<RemoteResult<MiningListValue>> {
+      if (!address.startsWith(LIST_PREFIX)) {
+        yield { ok: false, error: new RemoteError('gateway/bad-request', 'Invalid mining list resource address.', {}) }
+        return
+      }
+      let wake = Promise.withResolvers<undefined>()
+      let attempt = new AbortController()
+      const reconnect = (): void => { attempt.abort(); wake.resolve(undefined) }
+      active.add(reconnect)
+      signal.addEventListener('abort', reconnect, { once: true })
+      try {
+        while (!signal.aborted) {
+          wake = Promise.withResolvers<undefined>()
+          attempt = new AbortController()
+          try {
+            for await (const frame of remote.followList({}, attempt.signal)) {
+              if (signal.aborted) return
+              yield { ok: true, value: frame.value }
+            }
+            if (signal.aborted) return
+            if (attempt.signal.aborted) continue
+          } catch (error) {
+            if (signal.aborted) return
+            if (attempt.signal.aborted) continue
+            yield { ok: false, error: remoteErrorOf(error)
+              ?? new RemoteError('gateway/internal', `Could not load mining tasks: ${String(error)}`, {}) }
+          }
+          await wake.promise
+        }
+      } finally {
+        attempt.abort()
+        active.delete(reconnect)
+        signal.removeEventListener('abort', reconnect)
+      }
+    },
+  }
+  return { provider, refresh: () => { for (const reconnect of [...active]) reconnect() } }
+}
 
 /**
  * Serve live project frames and reopen active streams after a connection reset.

@@ -28,7 +28,7 @@ export interface AnalysisHomeInjected {
  * @returns the selected analysis surface. */
 export function AnalysisHome(props: DashboardActions & AnalysisCreationActions & InjectFace<AnalysisHomeInjected>
   & PropsRenderFactories & PropsLocale<typeof NS> & PropsRuntime<'main'>
-  & PropsRenderSlots<'security.workbench.session' | 'security.workbench.mining.creation'
+  & PropsRenderSlots<'security.workbench.session' | 'security.workbench.mining.overview' | 'security.workbench.mining.creation'
     | 'security.workbench.mining.project' | 'security.workbench.legacy-mining.actions'>) {
   const destination = props.useDestination(value => value)
   const workspaces = props.useWorkspaces(value => value.items)

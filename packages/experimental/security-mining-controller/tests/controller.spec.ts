@@ -85,6 +85,14 @@ describe('SecurityMiningController', () => {
     ctx.provide('remoteAccess', { allows: () => true } as never)
 
     const agents = new Map<SessionIdType, Agent>()
+    const restrictedAgents = new WeakSet<Agent>()
+    const fixedTools = [{ name: 'security_mining_scope' }, { name: 'security_mining_run' }]
+    const inheritedTools = [{ name: 'security_mining_process' }, { name: 'bash' }]
+    ctx.provide('agents', { list: () => [...agents.values()] } as never)
+    ctx.provide('agentPresets', { composedPreset: () => 'security-mining' } as never)
+    ctx.provide('tools', {
+      getAll: (agent: Agent) => restrictedAgents.has(agent) ? fixedTools : [...fixedTools, ...inheritedTools],
+    } as never)
     const workspaceId = brandString<WorkspaceId>('controller-workspace')
     const attachSession = vi.fn(async (_sessionId: SessionIdType) => {})
     const workspace = { id: workspaceId, path: process.cwd(), sessionIds: [], attachSession }
@@ -102,13 +110,18 @@ describe('SecurityMiningController', () => {
       const session = await createLiveSession(ctx, {
         id: sessionId, meta: { cwd: request.cwd ?? process.cwd() },
       })
-      const agent = {
+      const restrict = vi.fn((filter: { allow?: readonly string[] }) => {
+        expect(filter).toEqual({ allow: [] })
+        restrictedAgents.add(agent)
+      })
+      const agent: Agent = {
         id: sessionId,
         session,
+        ctx: { tools: { restrict } },
         followup(message: UserMessage) {
           session.append('user/message', message, { surfaceOp: 'append' })
         },
-      } as Agent
+      } as never
       agents.set(sessionId, agent)
       if (request.workspaceId !== undefined) await attachSession(sessionId)
       return { sessionId, agentPreset: request.agentPreset }
@@ -153,6 +166,8 @@ describe('SecurityMiningController', () => {
     expect(createSession.mock.calls[0]?.[0]).not.toHaveProperty('cwd')
     expect(attachSession).toHaveBeenCalledTimes(2)
     expect(createProject).toHaveBeenCalledTimes(2)
+    expect(ctx.tools.getAll(agents.get(first.binding.sessionId)).map(tool => tool.name))
+      .toEqual(['security_mining_scope', 'security_mining_run'])
     expect(reuseGuard?.(first.binding.sessionId)).toBe(false)
     const events = agents.get(first.binding.sessionId)!.session.snapshotEvents()
     expect(events.filter(event => pluginRecordOf(event)?.type === MINING_PROJECT_BOUND_RECORD)).toHaveLength(1)

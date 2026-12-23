@@ -9,6 +9,7 @@ export type MiningControllerErrorCode =
   | 'MINING_SESSION_BINDING_CONFLICT'
   | 'MINING_SESSION_AUTH_REQUIRED'
   | 'MINING_SESSION_INVALID_REQUEST'
+  | 'MINING_SESSION_TOOLSET_UNAVAILABLE'
 
 /** Machine-routable control-plane failure. */
 export class MiningControllerError extends HarnessError {

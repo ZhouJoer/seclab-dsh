@@ -21,6 +21,12 @@ export interface SecurityMiningProjectSlotOwner {
   readonly sessionId: SessionId
 }
 
+/** Workbench task list actions for dedicated Mining v2 Sessions. */
+export interface SecurityMiningOverviewSlotOwner {
+  openProject(this: void, sessionId: SessionId): void
+  openChat(this: void, sessionId: SessionId): void
+}
+
 /** Typed bridge owner for the optional legacy-to-v2 successor action. */
 export interface LegacyMiningActionsSlotOwner {
   readonly successor: LegacyMiningSuccessor

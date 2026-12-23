@@ -35,7 +35,7 @@ import type { DirectoryHooks } from './directory.ts'
 import type { DashboardSessionInput } from './DashboardSession.tsx'
 import type { ComponentProps, ReactNode } from 'react'
 import { isLegacyMiningProject, legacyMiningSuccessor } from './legacy-mining.ts'
-import type { LegacyMiningSuccessor } from './mining-slots.ts'
+import type { LegacyMiningSuccessor, SecurityMiningOverviewSlotOwner } from './mining-slots.ts'
 
 type Project = Extract<WorkbenchView['records'][number], { kind: 'engagement' }>['value']
 type Tab = 'graphTitle' | 'overview' | 'activityEntry' | 'assets' | 'findings' | 'evidence' | 'reports' | 'laboratories' | 'improvements' | 'httpTitle'
@@ -44,6 +44,7 @@ type Section = 'tasks' | 'removed' | 'toolbox' | 'improvements'
 export interface DashboardActions extends ProjectActions, ActivityActions, ImprovementActions, HttpActions, ToolPreferenceActions {
   beginAnalysis(): void
   beginMining(this: void, successor?: LegacyMiningSuccessor): void
+  openMiningProject(this: void, sessionId: SessionId): void
   openChat(this: void, id: SessionId): void
   selectDestination(this: void, projectId: string): void
   generateReport(this: void, sessionId: SessionId, revision: number): Promise<WorkbenchView>
@@ -66,7 +67,7 @@ export interface DashboardActions extends ProjectActions, ActivityActions, Impro
 }
 type Props = InjectFace<{ hooks: DirectoryHooks }> & PropsRenderFactories & DashboardActions & PropsLocale<typeof NS>
   & Pick<PropsRuntime<'main'>, 'useWorkspaces' | 'useResource'>
-  & Pick<PropsRenderSlots<'security.workbench.session' | 'security.workbench.legacy-mining.actions'>,
+  & Pick<PropsRenderSlots<'security.workbench.session' | 'security.workbench.mining.overview' | 'security.workbench.legacy-mining.actions'>,
     'SessionProvider' | 'renderSlot'>
   & { renderSettings(input: DashboardSessionInput): ReactNode
     /** Standalone workbench section selected by native navigation. */
@@ -460,6 +461,10 @@ export function Dashboard(props: Props) {
         <button disabled={busy} onClick={() => void restoreProject(deletedProject)}>{t('deleteProjectUndo')}</button><button onClick={() => { setDeletedProject(undefined) }}>{t('close')}</button></div>}
       {purgedTitle && <div className={css.deletionNotice} role="status"><span>{t('purgeProjectDone')} · {purgedTitle}</span><button onClick={() => { setPurgedTitle('') }}>{t('close')}</button></div>}
       {section === 'improvements' ? <Improvements {...props} tasks={projects} /> : section === 'toolbox' ? toolbox : !selected ? <>
+        {section === 'tasks' && props.renderSlot('security.workbench.mining.overview', {
+          openProject: props.openMiningProject,
+          openChat: props.openChat,
+        } satisfies SecurityMiningOverviewSlotOwner, { fallback: null })}
         <div className={css.stats}>{([['dashboardTotal', projects.length], ['dashboardStopped', projects.filter(item => !item.archived && item.stopped).length], ['dashboardRemoved', projects.filter(item => item.archived).length]] as const).map(([label, count]) => <article key={label}><span>{t(label)}</span><strong>{count}</strong></article>)}</div>
         <section className={css.panel}><div className={css.listHeader}><h2 ref={listHeading} tabIndex={-1}>{t(section === 'removed' ? 'removedProjects' : 'dashboardTasks')} <span>{visible.length}</span></h2><div className={css.filters}><input aria-label={t('dashboardSearch')} placeholder={t('dashboardSearch')} value={query} onChange={(event) => { setQuery(event.target.value) }} /><select aria-label={t('dashboardStatus')} value={status} onChange={(event) => { setStatus(event.target.value) }}><option value="all">{t('dashboardAll')}</option>{Object.entries(states).map(([state, key]) => <option key={state} value={state}>{t(key)}</option>)}</select></div></div>
           {!received ? (directoryError ? null : <p className={css.empty} role="status">{t('dashboardLoading')}</p>) : !visible.length ? <div className={css.empty}><span className={css.emptyIcon} aria-hidden="true">◇</span><h3>{t(query || status !== 'all' ? 'dashboardNoResults' : 'dashboardEmpty')}</h3><p>{t(query || status !== 'all' ? 'dashboardFilterHint' : 'dashboardEmptyHint')}</p></div> :
