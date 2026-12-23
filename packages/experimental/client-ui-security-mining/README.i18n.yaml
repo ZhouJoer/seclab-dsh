@@ -1,0 +1,34 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/experimental/client-ui-security-mining/README.md
+/:
+  en: 545b7b937b8b15a1
+  zh: 1238d19cdd94ff26
+/deepseek-ai-dsh-client-ui-security-mining:
+  en: 687f665b572661d9
+  zh: 5099d74039afdd46
+/deepseek-ai-dsh-client-ui-security-mining/summary:
+  en: d576d2136c602f9e
+  zh: d8cf29fae93c7267
+/deepseek-ai-dsh-client-ui-security-mining/use-this-package:
+  en: c8286405aea83133
+  zh: 2426861b9cb4a351
+/deepseek-ai-dsh-client-ui-security-mining/implementation:
+  en: 40495042f2ec669c
+  zh: a9afdb848b53240c
+/deepseek-ai-dsh-client-ui-security-mining/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-client-ui-security-mining/model-experience/what-the-model-sees:
+  en: e3e9b7c39add98c6
+  zh: cd2e8e9cf0e81e16
+/deepseek-ai-dsh-client-ui-security-mining/model-experience/token-effect:
+  en: 3258a9c83630759b
+  zh: d64f1a3ff6896921
+/deepseek-ai-dsh-client-ui-security-mining/model-experience/kv-cache-effect:
+  en: 3ffbab28c52f6c4e
+  zh: 974f1f5cf2b705e4
+/deepseek-ai-dsh-client-ui-security-mining/known-limitations-and-deferred-work:
+  en: ea55e9c5d210a8a5
+  zh: 6518ebc108d1d841

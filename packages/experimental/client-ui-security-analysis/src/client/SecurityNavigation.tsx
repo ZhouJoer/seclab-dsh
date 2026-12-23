@@ -1,6 +1,6 @@
 /** Native conversation and sidebar entries addressing the exact security task. @module */
 import { useCallback } from 'react'
-import type { InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { MenuItemButton, Tooltip, IconShieldOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { DirectoryHooks, SecurityDirectorySnapshot } from './directory.ts'
@@ -30,6 +30,20 @@ export function NewAnalysisMenu(props: PropsLocale<typeof NS> & { close: () => v
     <MenuItemButton onSelect={analyze}>{t('newAnalysis')}</MenuItemButton>
     <MenuItemButton onSelect={mine}>{t('newMiningTask')}</MenuItemButton>
   </>
+}
+
+/** Open the mining-v2 project surface from its dedicated Session.
+ * @param props - current Session projection and workbench navigation action.
+ * @returns navigation for a mining-v2 Session, or nothing for another preset. */
+export function MiningSessionNavigation(props: Pick<PropsRuntime<'conversation.session.header.navigation'>,
+  'sessionId' | 'useSessions'> & PropsLocale<typeof NS> & { openMiningProject(sessionId: SessionId): void }) {
+  const preset = props.useSessions(snapshot => snapshot.byId[props.sessionId]?.projectionValues?.agentPreset)
+  if (preset !== 'security-mining') return null
+  return <nav className={css.views} aria-label={props.t('analysisViews')}>
+    <span>{props.t('miningV2Project')}</span>
+    <button aria-current="page">{props.t('analysisChat')}</button>
+    <button onClick={() => { props.openMiningProject(props.sessionId) }}>{props.t('dashboardEntry')}</button>
+  </nav>
 }
 
 /** Persistent association mark; opening it never starts or resumes an analysis.

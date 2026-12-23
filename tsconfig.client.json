@@ -69,6 +69,7 @@
     { "path": "./packages/experimental/research-security" },
     { "path": "./packages/experimental/research-runtime" },
     { "path": "./packages/experimental/client-ui-security-analysis" },
+    { "path": "./packages/experimental/client-ui-security-mining" },
     { "path": "./packages/experimental/client-ui-cot-translation/tsconfig.client.json" },
     { "path": "./packages/client/product-analytics/tsconfig.client.json" },
     { "path": "./packages/shared-texture/shared-texture/tsconfig.client.json" },

@@ -6,16 +6,17 @@ import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/clie
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { Dashboard, type DashboardActions } from './Dashboard.tsx'
 import type { DashboardSessionInput } from './DashboardSession.tsx'
-import { AnalysisCreation } from './AnalysisCreation.tsx'
-import { MiningCreation, type MiningCreationActions } from './MiningCreation.tsx'
+import { AnalysisCreation, type AnalysisCreationActions } from './AnalysisCreation.tsx'
 import type { DirectoryHooks } from './directory.ts'
 import type { NS } from './locales.ts'
+import type { SecurityMiningCreationSlotOwner, SecurityMiningProjectSlotOwner } from './mining-slots.ts'
 import css from './Dashboard.module.css'
 
 /** View selection owned by this client plugin instance. */
 export type AnalysisDestination = { kind: 'overview' }
   | { kind: 'toolbox'; environmentId?: string; focus?: 'mining' }
   | { kind: 'create'; workspaceId?: WorkspaceId; mode?: 'mining' }
+  | { kind: 'mining-project'; sessionId: SessionId }
   | { kind: 'project'; projectId: string; sessionId?: SessionId }
 /** Navigation source bound by the renderer. */
 export interface AnalysisHomeInjected {
@@ -25,8 +26,9 @@ export interface AnalysisHomeInjected {
 /** Render creation or the exact task requested by native navigation; successful creation returns the global destination to overview.
  * @param props - native workspace facts, task actions and shared destination.
  * @returns the selected analysis surface. */
-export function AnalysisHome(props: DashboardActions & MiningCreationActions & InjectFace<AnalysisHomeInjected>
-  & PropsRenderFactories & PropsLocale<typeof NS> & PropsRuntime<'main'> & PropsRenderSlots<'security.workbench.session'>) {
+export function AnalysisHome(props: DashboardActions & AnalysisCreationActions & InjectFace<AnalysisHomeInjected>
+  & PropsRenderFactories & PropsLocale<typeof NS> & PropsRuntime<'main'>
+  & PropsRenderSlots<'security.workbench.session' | 'security.workbench.mining.creation' | 'security.workbench.mining.project'>) {
   const destination = props.useDestination(value => value)
   const workspaces = props.useWorkspaces(value => value.items)
   const [selected, setSelected] = useState<WorkspaceId>()
@@ -39,6 +41,16 @@ export function AnalysisHome(props: DashboardActions & MiningCreationActions & I
     props.selectDestination('')
     props.openChat(id)
   }, [props.selectDestination, props.openChat])
+  if (destination.kind === 'mining-project') return <section className={css.root}>
+    <div className={css.main}>
+      <button onClick={() => { props.selectDestination('') }}>{props.t('dashboardBack')}</button>
+      {props.renderSlot('security.workbench.mining.project', {
+        sessionId: destination.sessionId,
+      } satisfies SecurityMiningProjectSlotOwner, {
+        fallback: <MiningUnavailable t={props.t} />,
+      })}
+    </div>
+  </section>
   if (destination.kind !== 'create') return <Dashboard {...props}
     initialSection={destination.kind === 'toolbox' ? 'toolbox' : 'tasks'}
     {...destination.kind === 'toolbox' && destination.environmentId
@@ -51,8 +63,11 @@ export function AnalysisHome(props: DashboardActions & MiningCreationActions & I
     <div className={css.main}>
       <button onClick={() => { props.selectDestination('') }}>{props.t('dashboardBack')}</button>
       {workspaceId ? (destination.mode === 'mining'
-        ? <MiningCreation key={`mining:${workspaceId}`} {...props} workspaceId={workspaceId}
-          openChat={openCreatedChat} />
+        ? props.renderSlot('security.workbench.mining.creation', {
+          workspaceId,
+        } satisfies SecurityMiningCreationSlotOwner, {
+          fallback: <MiningUnavailable t={props.t} />,
+        })
         : <AnalysisCreation key={workspaceId} {...props} workspaceId={workspaceId}
           openChat={openCreatedChat} />) : <section className={css.creation}>
         <h2>{props.t('newAnalysis')}</h2><p>{props.t('dashboardNoWorkspace')}</p>
@@ -65,5 +80,12 @@ export function AnalysisHome(props: DashboardActions & MiningCreationActions & I
         }}>{props.t('dashboardAddWorkspace')}</button>
       </section>}
     </div>
+  </section>
+}
+
+function MiningUnavailable({ t }: Pick<PropsLocale<typeof NS>, 't'>) {
+  return <section className={css.creation} role="status">
+    <h2>{t('newMiningTask')}</h2>
+    <p>{t('miningV2Unavailable')}</p>
   </section>
 }

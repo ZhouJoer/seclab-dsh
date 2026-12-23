@@ -20,7 +20,7 @@ import { selectCoordinator } from './session-selection.ts'
 import type { DashboardActions } from './Dashboard.tsx'
 import { AnalysisHome, type AnalysisDestination } from './AnalysisHome.tsx'
 import { SecurityDirectory } from './directory.ts'
-import { NewAnalysisMenu, SecuritySessionBadge, SecurityConversationNavigation, SecuritySessionMenu } from './SecurityNavigation.tsx'
+import { MiningSessionNavigation, NewAnalysisMenu, SecuritySessionBadge, SecurityConversationNavigation, SecuritySessionMenu } from './SecurityNavigation.tsx'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { ImprovementToast, improvementNotifications } from './Improvements.tsx'
 import { ConversationProgressLauncher, ConversationProgressTab, ConversationProgressTitle, type ConversationProgressActions, type ConversationProgressEntryActions } from './ConversationProgress.tsx'
@@ -34,6 +34,9 @@ import { SidebarWorkbench, SidebarWorkbenchTitle } from './SidebarWorkbench.tsx'
 import { IconShieldOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { FirstMessageSetup, type FirstMessageSetupInjected } from './FirstMessageSetup.tsx'
 import { FirstMessagePreparation } from './first-message.ts'
+import type { SecurityMiningCreationSlotOwner, SecurityMiningProjectSlotOwner } from './mining-slots.ts'
+
+export type { SecurityMiningCreationSlotOwner, SecurityMiningProjectSlotOwner } from './mining-slots.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface SlotMap {
@@ -41,6 +44,10 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
     'security.workbench.session': { kind: 'single'; scope: 'session'; owner: DashboardSessionInput }
     /** Retained settings scoped to the workbench's sidebar occurrence. */
     'security.workbench.sidebar.session': { kind: 'single'; scope: 'session'; owner: DashboardSessionInput }
+    /** Mining-v2 creation surface contributed without a feature runtime import. */
+    'security.workbench.mining.creation': { kind: 'single'; scope: 'root'; owner: SecurityMiningCreationSlotOwner }
+    /** Mining-v2 project surface contributed without a feature runtime import. */
+    'security.workbench.mining.project': { kind: 'single'; scope: 'root'; owner: SecurityMiningProjectSlotOwner }
   }
   interface LocaleNamespaceMap {
     /** Security workbench operator-facing copy. */
@@ -205,6 +212,11 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
       destination.set({ kind: 'create', mode: 'mining', ...(workspaceId ? { workspaceId } : {}) })
       scoped.layout.selectPanel(panel)
     }
+    const openMiningProject = (sessionId: SessionId) => {
+      scoped.layout.beginNavigation()
+      destination.set({ kind: 'mining-project', sessionId })
+      scoped.layout.selectPanel(panel)
+    }
     const openToolbox = (environmentId?: string, focus?: 'mining') => {
       scoped.layout.beginNavigation()
       destination.set({ kind: 'toolbox', ...(environmentId ? { environmentId } : {}), ...(focus ? { focus } : {}) })
@@ -220,6 +232,8 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
       id: 'security-analysis', order: 210, locale: NS, inject: navigation }, SecuritySessionMenu))
     scoped.slots.inject('conversation.session.header.navigation', () => scoped.slots.register({ name: 'conversation.session.header.navigation',
       id: 'security-analysis', locale: NS, inject: () => ({ hooks: { directory }, openWorkbench: openSidebarWorkbench }) }, SecurityConversationNavigation))
+    scoped.slots.inject('conversation.session.header.navigation', () => scoped.slots.register({ name: 'conversation.session.header.navigation',
+      id: 'security-mining-v2', order: 220, locale: NS, inject: () => ({ openMiningProject }) }, MiningSessionNavigation))
     scoped.slots.inject('sidebar.new.item', () => scoped.slots.register({ name: 'sidebar.new.item',
       id: 'security-analysis', locale: NS, inject: () => ({ beginAnalysis, beginMining }) }, NewAnalysisMenu))
     scoped.slots.inject('sidebar.panellist', () => scoped.slots.register({ name: 'sidebar.panellist', id: panel, order: 30, label: () => scoped.locale.bind(NS)('title'), locale: NS }, ProjectIcon))
@@ -325,12 +339,14 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
     }
     scoped.slots.inject('main', () => scoped.slots.register({
       name: 'main', key: panel, locale: NS,
-      children: { 'security.workbench.session': { kind: 'single', scope: 'session' } },
+      children: {
+        'security.workbench.session': { kind: 'single', scope: 'session' },
+        'security.workbench.mining.creation': { kind: 'single', scope: 'root' },
+        'security.workbench.mining.project': { kind: 'single', scope: 'root' },
+      },
       inject: () => ({ ...dashboardActions, hooks: { destination, directory },
         openToolbox,
         configurationForWorkspace: (id: import('@deepseek-ai/dsh-api-workspace-controller/client').WorkspaceId) => unwrap(remote.configurationForWorkspace(id)),
-        preflightMining: (input: import('@deepseek-ai/dsh-experimental-security-analysis/client').MiningPreflightRequest) =>
-          unwrap(remote.preflightMining(JSON.stringify(input))),
         configureAnalysisWorkspace: (id: import('@deepseek-ai/dsh-api-workspace-controller/client').WorkspaceId, input: string) => unwrap(remote.configureAnalysisWorkspace(id, input)),
         startAnalysis: async (id: import('@deepseek-ai/dsh-api-workspace-controller/client').WorkspaceId, input: string) => {
           const result = await unwrap(remote.startAnalysis(id, input))

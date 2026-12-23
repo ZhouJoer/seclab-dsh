@@ -1,0 +1,111 @@
+// @vitest-environment jsdom
+/** Mining-v2 creation keeps source admission and idempotent retry identity in the browser flow. */
+import type { ComponentProps } from 'react'
+import { afterEach, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
+import type { WorkspaceId, WorkspaceSnapshot } from '@deepseek-ai/dsh-api-workspace-controller/client'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { MiningProject, MiningProjectId } from '@deepseek-ai/dsh-security-mining/types'
+import type {
+  CreateMiningSessionValue,
+  MiningSessionOperationId,
+} from '@deepseek-ai/dsh-security-mining-controller/types'
+import { MiningCreation, type MiningCreationInjected } from '../src/client/MiningCreation.tsx'
+import { zh } from '../src/client/locales.ts'
+
+type Props = ComponentProps<typeof MiningCreation>
+
+const workspaceId = brandString<WorkspaceId>('workspace')
+const sessionId = brandString<SessionId>('mining-session')
+const projectId = brandString<MiningProjectId>('mining-project')
+const project: MiningProject = {
+  id: projectId,
+  title: 'Parser audit',
+  source: { kind: 'local-directory', path: 'D:\\source' },
+  mode: 'full',
+  checks: ['c-cpp-use-after-free', 'c-cpp-out-of-bounds', 'python-command-injection'],
+  lifecycleVersion: 3,
+  extensionPlan: { version: 1, entries: [], digest: '0'.repeat(64) },
+  revision: 1,
+  state: { kind: 'draft' },
+  createdAt: 1,
+  updatedAt: 1,
+}
+const created: CreateMiningSessionValue = {
+  binding: {
+    operationId: brandString<MiningSessionOperationId>('bound-operation'),
+    sessionId,
+    projectId,
+    title: project.title,
+    objective: 'Find major vulnerabilities.',
+    source: project.source,
+    extensionPlan: project.extensionPlan!,
+    boundAt: 1,
+  },
+  project,
+}
+const workspaceState: WorkspaceSnapshot = {
+  items: [{ workspaceId, path: 'D:\\workspace', title: 'Workspace', sessionIds: [],
+    createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' }],
+  archivedSessionIds: [],
+  pinnedSessionIds: [],
+  state: 'idle',
+  phase: 'ready',
+  error: null,
+}
+
+function mount(overrides: Partial<MiningCreationInjected> = {}) {
+  const preflight = vi.fn<MiningCreationInjected['preflight']>(async request => ({
+    source: request.source,
+    extensions: [],
+    analyzers: [],
+    dynamicValidators: [],
+    reviewWorkers: [],
+  }))
+  const create = vi.fn<MiningCreationInjected['create']>(async () => created)
+  const run = vi.fn<MiningCreationInjected['run']>(async () => ({ kind: 'project', project }))
+  const finish = vi.fn<MiningCreationInjected['finish']>(async () => {})
+  const api = { preflight, create, run, finish, ...overrides }
+  const useWorkspaces: Props['useWorkspaces'] = selector => selector(workspaceState)
+  render(<MiningCreation t={makeTranslate(zh)} workspaceId={workspaceId} useWorkspaces={useWorkspaces} {...api} />)
+  return api
+}
+
+afterEach(cleanup)
+
+it('retries creation and snapshot capture with the exact locked operation identities', async () => {
+  const run = vi.fn<MiningCreationInjected['run']>()
+    .mockRejectedValueOnce(new Error('capture disconnected'))
+    .mockResolvedValueOnce({ kind: 'project', project })
+  const api = mount({ run })
+  fireEvent.change(screen.getByLabelText(zh.projectTitle), { target: { value: 'Parser audit' } })
+  fireEvent.change(screen.getByLabelText(zh.sourcePath), { target: { value: 'D:\\source' } })
+  fireEvent.change(screen.getByLabelText(zh.goal), { target: { value: 'Find parser memory corruption.' } })
+
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: zh.preflight })) })
+  await screen.findByText(zh.sourceReady)
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: zh.start })) })
+  await screen.findByText('capture disconnected')
+  await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: zh.retry })[0]!) })
+  await waitFor(() => { expect(api.finish).toHaveBeenCalledWith(sessionId, workspaceId) })
+
+  expect(api.create).toHaveBeenCalledTimes(2)
+  expect(api.create.mock.calls[0]).toEqual(api.create.mock.calls[1])
+  expect(api.run).toHaveBeenCalledTimes(2)
+  expect(api.run.mock.calls[0]).toEqual(api.run.mock.calls[1])
+  expect(api.run.mock.calls[0]?.[0]).toMatchObject({ sessionId, action: { kind: 'acquire' } })
+  expect(screen.getByLabelText<HTMLInputElement>(zh.projectTitle).disabled).toBe(true)
+})
+
+it('preflights an HTTPS Git revision through the v2 source request', async () => {
+  const api = mount()
+  fireEvent.click(screen.getByLabelText(zh.gitRevision))
+  fireEvent.change(screen.getByLabelText(zh.gitUrl), { target: { value: 'https://example.com/repository.git' } })
+  fireEvent.change(screen.getByLabelText(zh.gitRevisionField), { target: { value: 'release-1' } })
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: zh.preflight })) })
+  await waitFor(() => { expect(api.preflight).toHaveBeenCalledWith({
+    source: { kind: 'git', url: 'https://example.com/repository.git', revision: 'release-1' },
+  }) })
+})
