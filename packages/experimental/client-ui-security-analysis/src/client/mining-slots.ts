@@ -10,7 +10,7 @@ export interface LegacyMiningSuccessor {
   readonly sourcePath?: string
 }
 
-/** Workspace used only to group the dedicated mining Session. */
+/** Initial Workspace selection; the mining form may select another before creation. */
 export interface SecurityMiningCreationSlotOwner {
   readonly workspaceId: WorkspaceId
   readonly successor?: LegacyMiningSuccessor

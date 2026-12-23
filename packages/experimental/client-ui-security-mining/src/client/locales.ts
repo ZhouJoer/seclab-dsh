@@ -5,6 +5,7 @@ export const NS = 'security-mining'
 export const zh = {
   title: '漏洞挖掘', productMark: 'Mining v2', subtitle: 'Mining v2 使用不可变源码快照和独立 Session 完成固定复核流程',
   createTitle: '新建挖掘任务', createHint: '源码会先复制为不可变快照；原目录和 Git 仓库不会作为实时分析工作区',
+  targetWorkspace: '任务工作区', workspaceUnavailable: '工作区不可用',
   projectTitle: '任务名称', sourceType: '源码类型', localDirectory: '本地目录', gitRevision: 'HTTPS Git',
   sourcePath: '绝对目录路径', sourcePathPlaceholder: '例如 D:\\project\\src', gitUrl: 'Git URL',
   gitUrlPlaceholder: 'https://example.com/repository.git', gitRevisionField: 'Commit、tag 或 branch',
@@ -40,6 +41,7 @@ export const zh = {
 export const en: Record<keyof typeof zh, string> = {
   title: 'Vulnerability mining', productMark: 'Mining v2', subtitle: 'Mining v2 uses an immutable source snapshot and a dedicated Session with fixed review stages.',
   createTitle: 'New mining task', createHint: 'The source is copied into an immutable snapshot. The original directory or Git repository is never a live analysis workspace.',
+  targetWorkspace: 'Task workspace', workspaceUnavailable: 'Workspace unavailable',
   projectTitle: 'Task name', sourceType: 'Source type', localDirectory: 'Local directory', gitRevision: 'HTTPS Git',
   sourcePath: 'Absolute directory path', sourcePathPlaceholder: 'For example D:\\project\\src', gitUrl: 'Git URL',
   gitUrlPlaceholder: 'https://example.com/repository.git', gitRevisionField: 'Commit, tag, or branch',

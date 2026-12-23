@@ -17,7 +17,7 @@ kind: "package-reference"
 
 通过 `dsh` profile 组合 `@deepseek-ai/dsh-experimental-security-profile`、`@deepseek-ai/dsh-experimental-security-web-profile` 和受支持的 Web 应用。安全 Web profile 在通用安全工作台贡献之后包含本包。应用仍必须通过 `dsh` 启动；本包没有受支持的独立入口。
 
-从现有安全工作台入口选择**新建挖掘任务**。创建前必须通过源码预检查。首次创建尝试后，表单会锁定输入，重试复用相同的项目、Session 和快照操作标识。创建成功后，独立 Session 会加入所选 Workspace 并打开。
+从现有安全工作台入口选择**新建挖掘任务**。表单会显示继承的 Workspace 名称和完整目录，并允许操作者在创建前选择另一个已注册 Workspace。创建前必须通过源码预检查。首次创建尝试后，表单会锁定输入，重试复用相同的 Workspace、项目、Session 和快照操作标识。成功响应会保证独立 Session 已归入该 Workspace，之后界面才会打开它。
 
 项目控制跟随持久化的 Mining v2 投影。读取失败时保留最后加载的项目并提供重新加载。变更失败时保留完全相同的请求用于重试。中断项目需要显式恢复；受阻扩展尝试继续显示已保存的原因。只有完成机器复核的发现才可进行最终人工签核。
 
@@ -25,19 +25,21 @@ kind: "package-reference"
 
 本包挂载生成的 `securityMining` Remote，注册 `security-mining-project` 实时资源，并向 `security.workbench.mining.creation` 和 `security.workbench.mining.project` 提供稳定组件。产品状态保存在 `@deepseek-ai/dsh-security-mining` 和 `@deepseek-ai/dsh-security-mining-controller`；React 状态只包含草稿、保留的读取结果，以及当前浏览器流程使用的请求标识。
 
-创建流程把目标、可选构建提示和可选范围说明格式化为带版本的 Session 目标。因此所有模型可见目标都会保留在 Session 日志中。扩展执行只使用项目计划中已锁定的条目，并通过类型化控制器 action 发送 JSON 输入。
+创建流程把目标、可选构建提示和可选范围说明格式化为带版本的 Session 目标，并把操作者明确选择的 Workspace 身份发送到 Host。因此所有模型可见目标都会保留在 Session 日志中，而 Workspace 归属仍属于可重试的 Host 创建操作。扩展执行只使用项目计划中已锁定的条目，并通过类型化控制器 action 发送 JSON 输入。
 
 ## 模型体验
 
-### 模型看到的内容
+### 独立挖掘 Session
 
-模型会收到创建独立 Session 时记录的版本化目标、安全 profile 提供的 Mining v2 工具定义，以及 Session 保留的工具结果。仅存在于浏览器的标签、表单草稿和重新加载错误不会成为模型输入。
+#### 模型看到的内容
 
-### Token 影响
+模型会收到创建独立 Session 时记录的版本化 `security-mining-objective` 消息、安全 profile 提供的 Mining v2 工具定义，以及 Session 保留的工具结果。仅存在于浏览器的标签、表单草稿和重新加载错误不会成为模型输入。
+
+#### Token 影响
 
 初始目标和后续 Mining v2 工具调用按照已记录文本与结果大小占用上下文。本 UI 包不会加入隐藏提示词。
 
-### KV Cache 影响
+#### KV Cache 影响
 
 固定的 Mining v2 工具定义保持稳定。项目状态通过已记录工具结果进入上下文，不改变系统提示词。
 

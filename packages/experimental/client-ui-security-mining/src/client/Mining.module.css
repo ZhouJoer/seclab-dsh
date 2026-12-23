@@ -68,6 +68,7 @@
 .formGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
 .formGrid label { display: grid; align-content: start; gap: 7px; min-width: 0; color: var(--dsw-alias-label-secondary); }
 .formGrid input,
+.formGrid select,
 .formGrid textarea,
 .signoffRow select,
 .signoffRow textarea,
@@ -82,6 +83,7 @@
   border-radius: 8px;
 }
 .formGrid textarea { min-height: 96px; resize: vertical; }
+.fieldHint { color: var(--dsw-alias-label-secondary); font-size: 12px; }
 .wide { grid-column: 1 / -1; }
 .formGrid fieldset { min-width: 0; margin: 0; padding: 12px; border: 0.5px solid var(--dsw-alias-border-l2); border-radius: 8px; }
 .formGrid legend { padding: 0 5px; color: var(--dsw-alias-label-secondary); }

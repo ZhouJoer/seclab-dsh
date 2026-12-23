@@ -12,23 +12,26 @@
   en: d576d2136c602f9e
   zh: d8cf29fae93c7267
 /deepseek-ai-dsh-client-ui-security-mining/use-this-package:
-  en: c8286405aea83133
-  zh: 2426861b9cb4a351
+  en: 4ff49a7450c8982d
+  zh: 70cfecd601faffe6
 /deepseek-ai-dsh-client-ui-security-mining/implementation:
-  en: 40495042f2ec669c
-  zh: a9afdb848b53240c
+  en: 431b764076e907a5
+  zh: 96961eee38fd16c2
 /deepseek-ai-dsh-client-ui-security-mining/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
-/deepseek-ai-dsh-client-ui-security-mining/model-experience/what-the-model-sees:
-  en: e3e9b7c39add98c6
-  zh: cd2e8e9cf0e81e16
-/deepseek-ai-dsh-client-ui-security-mining/model-experience/token-effect:
-  en: 3258a9c83630759b
-  zh: d64f1a3ff6896921
-/deepseek-ai-dsh-client-ui-security-mining/model-experience/kv-cache-effect:
-  en: 3ffbab28c52f6c4e
-  zh: 974f1f5cf2b705e4
+/deepseek-ai-dsh-client-ui-security-mining/model-experience/dedicated-mining-session:
+  en: ad2e5802e861bbd3
+  zh: f81f8d042809be56
+/deepseek-ai-dsh-client-ui-security-mining/model-experience/dedicated-mining-session/what-the-model-sees:
+  en: bc1ad3423b7b4148
+  zh: 9aaf8adfba32a259
+/deepseek-ai-dsh-client-ui-security-mining/model-experience/dedicated-mining-session/token-effect:
+  en: d3e9d10a06505d65
+  zh: 265d73ad66b9eed0
+/deepseek-ai-dsh-client-ui-security-mining/model-experience/dedicated-mining-session/kv-cache-effect:
+  en: 452ea9604ae7c335
+  zh: 96a9f0af3cff6912
 /deepseek-ai-dsh-client-ui-security-mining/known-limitations-and-deferred-work:
   en: ea55e9c5d210a8a5
   zh: 6518ebc108d1d841

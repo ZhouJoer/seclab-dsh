@@ -27,6 +27,7 @@ import {
   type TypertResource,
 } from '@deepseek-ai/dsh-typert-protocol'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
+import type { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import { MiningControllerError } from './error.ts'
 import { MiningSessionJournal } from './journal.ts'
 import {
@@ -133,6 +134,7 @@ export class SecurityMiningController extends TypertRemoteService {
     'sessionProjections',
     'storageDomain',
     'typert',
+    'workspaceRegistry',
   ]
 
   private readonly journal: MiningSessionJournal
@@ -606,7 +608,7 @@ export class SecurityMiningController extends TypertRemoteService {
       throw new MiningControllerError('MINING_SESSION_BINDING_CONFLICT',
         `Mining project '${project.id}' already belongs to Session '${current.sessionId}'.`)
     }
-    const agent = await this.resolveCreationAgent(operation.sessionId, operation.request.cwd ?? process.cwd())
+    const agent = await this.resolveCreationAgent(operation.sessionId, operation.request)
     const binding = current ?? await this.journal.bindAdoption(operationId, {
       operationId,
       sessionId: operation.sessionId,
@@ -643,7 +645,7 @@ export class SecurityMiningController extends TypertRemoteService {
         `Mining Session operation '${operationId}' is not reserved.`,
       )
     }
-    const agent = await this.resolveCreationAgent(operation.sessionId, operation.request.cwd ?? process.cwd())
+    const agent = await this.resolveCreationAgent(operation.sessionId, operation.request)
     const project = await this.ctx.securityMining.createProject({
       operationId: miningOperation(operationId, 'create-project'),
       title: operation.request.title,
@@ -675,14 +677,36 @@ export class SecurityMiningController extends TypertRemoteService {
 
   private async resolveCreationAgent(
     sessionId: import('@deepseek-ai/dsh-session').SessionId,
-    cwd: string,
+    placement: { readonly workspaceId?: WorkspaceId; readonly cwd?: string },
   ): Promise<Agent> {
     const resolved = await this.ctx.sessionController.resolveAgent(sessionId)
-    if ('agent' in resolved) return resolved.agent
+    if ('agent' in resolved) {
+      if (placement.workspaceId !== undefined) {
+        const workspace = this.ctx.workspaceRegistry.get(placement.workspaceId)
+        if (workspace === undefined) {
+          throw new RemoteError('workspace/not-found', `workspace "${placement.workspaceId}" not found`, {
+            workspaceId: placement.workspaceId,
+          })
+        }
+        try {
+          await workspace.attachSession(sessionId)
+        } catch (error) {
+          throw new RemoteError(
+            'session/workspace-attach-failed',
+            `session "${sessionId}" exists but could not attach to workspace "${workspace.id}": ${String(error)}`,
+            { sessionId, workspaceId: workspace.id },
+            { cause: error },
+          )
+        }
+      }
+      return resolved.agent
+    }
     if (resolved.error.code !== 'session/not-found') throw resolved.error
     const created = await this.ctx.sessionController.create({
       sessionId,
-      cwd,
+      ...(placement.workspaceId === undefined
+        ? { cwd: placement.cwd ?? process.cwd() }
+        : { workspaceId: placement.workspaceId }),
       agentPreset: SECURITY_MINING_AGENT_PRESET,
     })
     if (created.sessionId !== sessionId) {
@@ -831,9 +855,21 @@ function resolveCreateRequest(request: CreateMiningSessionRequest): CreateMining
       'Mining project title and objective must not be empty.',
     )
   }
-  const cwd = request.cwd?.trim() || process.cwd()
-  if (!isAbsolute(cwd)) {
-    throw new MiningControllerError('MINING_SESSION_INVALID_REQUEST', 'Mining Session cwd must be absolute.')
+  if (request.workspaceId !== undefined && request.cwd !== undefined) {
+    throw new MiningControllerError(
+      'MINING_SESSION_INVALID_REQUEST',
+      'Mining Session creation accepts workspaceId or cwd, not both.',
+    )
+  }
+  let placement: Pick<CreateMiningSessionRequest, 'workspaceId' | 'cwd'>
+  if (request.workspaceId !== undefined) {
+    placement = { workspaceId: request.workspaceId }
+  } else {
+    const cwd = request.cwd?.trim() || process.cwd()
+    if (!isAbsolute(cwd)) {
+      throw new MiningControllerError('MINING_SESSION_INVALID_REQUEST', 'Mining Session cwd must be absolute.')
+    }
+    placement = { cwd }
   }
   return {
     operationId: request.operationId,
@@ -842,7 +878,7 @@ function resolveCreateRequest(request: CreateMiningSessionRequest): CreateMining
     source: resolveSource(request.source),
     ...(request.origin === undefined ? {} : { origin: request.origin }),
     extensions: request.extensions ?? [],
-    cwd,
+    ...placement,
   }
 }
 

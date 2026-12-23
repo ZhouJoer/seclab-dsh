@@ -3,7 +3,6 @@ import miningRemote from '@deepseek-ai/dsh-security-mining-controller/remote'
 import type { Context } from '@deepseek-ai/cordis'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
-import type {} from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type {} from '@deepseek-ai/dsh-client-connection/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-resources/client'
@@ -16,7 +15,7 @@ import { miningProjectResource } from './resource.ts'
 import { en, NS, zh } from './locales.ts'
 
 /** Client services required by the mining-v2 Remote, resource, and workbench slots. */
-export const inject = ['remote', 'slots', 'locale', 'resources', 'workspaces', 'uiWorkspace']
+export const inject = ['remote', 'slots', 'locale', 'resources', 'uiWorkspace']
 
 async function unwrap<T>(pending: Promise<RemoteResult<T>>): Promise<T> {
   const result = await pending
@@ -31,7 +30,7 @@ async function unwrap<T>(pending: Promise<RemoteResult<T>>): Promise<T> {
  */
 export async function apply(ctx: Context): Promise<() => Promise<void>> {
   const disposeRemote = await ctx.remote.$mount(miningRemote)
-  const ui = ctx.inject(['remote.securityMining', 'slots', 'locale', 'resources', 'workspaces', 'uiWorkspace'], (scoped) => {
+  const ui = ctx.inject(['remote.securityMining', 'slots', 'locale', 'resources', 'uiWorkspace'], (scoped) => {
     scoped.effect(() => scoped.locale.register(NS, { zh, en }))
     const live = miningProjectResource(scoped.remote.securityMining)
     scoped.effect(() => scoped.resources.register(live.provider))
@@ -41,9 +40,9 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
       preflight: request => unwrap(scoped.remote.securityMining.preflight(request)),
       create: request => unwrap(scoped.remote.securityMining.create(request)),
       run: request => unwrap(scoped.remote.securityMining.run(request)),
-      finish: async (sessionId, workspaceId) => {
-        await scoped.workspaces.insertSessionBefore(workspaceId, sessionId)
+      finish: (sessionId) => {
         scoped.uiWorkspace.openSession(sessionId)
+        return Promise.resolve()
       },
     }
     const project: MiningProjectInjected = {

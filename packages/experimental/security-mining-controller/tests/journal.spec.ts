@@ -6,6 +6,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import Storage from '@deepseek-ai/dsh-storage'
 import { DomainFacility } from '@deepseek-ai/dsh-storage-domain'
 import type { MiningProjectId } from '@deepseek-ai/dsh-security-mining'
+import type { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import { MemoryMediaPool, MemoryStorageBackend } from '../../../storage/storage-domain/tests/helpers/memory-backend.ts'
 import { MiningSessionJournal } from '../src/journal.ts'
 import type { MiningSessionOperationId } from '../src/types.ts'
@@ -18,6 +19,7 @@ afterEach(async () => {
 
 const operationId = (value: string): MiningSessionOperationId => brandString<MiningSessionOperationId>(value)
 const projectId = (value: string): MiningProjectId => brandString<MiningProjectId>(value)
+const workspaceId = (value: string): WorkspaceId => brandString<WorkspaceId>(value)
 
 async function journal(pool = new MemoryMediaPool()): Promise<{ ctx: Context; journal: MiningSessionJournal; pool: MemoryMediaPool }> {
   const ctx = new Context()
@@ -59,7 +61,7 @@ describe('MiningSessionJournal', () => {
       objective: 'Audit.',
       source: { kind: 'git', url: 'https://example.test/repo.git', revision: 'abc' },
       extensions: [],
-      cwd: 'C:\\source',
+      workspaceId: workspaceId('workspace-bound'),
     }, 10)
     const binding = {
       operationId: operation.operationId,

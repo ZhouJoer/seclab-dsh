@@ -48,6 +48,9 @@
       "path": "../../api/remote-access/tsconfig.host.json"
     },
     {
+      "path": "../../workspace/workspace"
+    },
+    {
       "path": "../security-mining"
     }
   ]

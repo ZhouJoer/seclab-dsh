@@ -16,6 +16,7 @@ import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import Storage from '@deepseek-ai/dsh-storage'
 import { DomainFacility } from '@deepseek-ai/dsh-storage-domain'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
+import type { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
 import {
   createLiveSession,
@@ -84,12 +85,22 @@ describe('SecurityMiningController', () => {
     ctx.provide('remoteAccess', { allows: () => true } as never)
 
     const agents = new Map<SessionIdType, Agent>()
+    const workspaceId = brandString<WorkspaceId>('controller-workspace')
+    const attachSession = vi.fn(async (_sessionId: SessionIdType) => {})
+    const workspace = { id: workspaceId, path: process.cwd(), sessionIds: [], attachSession }
+    ctx.provide('workspaceRegistry', {
+      get: (id: WorkspaceId) => id === workspaceId ? workspace : undefined,
+    } as never)
     let reuseGuard: ((sessionId: SessionIdType) => boolean) | undefined
-    const createSession = vi.fn(async (request: { sessionId?: SessionIdType; cwd?: string; agentPreset?: string }) => {
+    const createSession = vi.fn(async (request: {
+      sessionId?: SessionIdType
+      workspaceId?: WorkspaceId
+      cwd?: string
+      agentPreset?: string
+    }) => {
       const sessionId = request.sessionId ?? SessionId('unexpected')
       const session = await createLiveSession(ctx, {
-        id: sessionId,
-        meta: request.cwd === undefined ? {} : { cwd: request.cwd },
+        id: sessionId, meta: { cwd: request.cwd ?? process.cwd() },
       })
       const agent = {
         id: sessionId,
@@ -99,6 +110,7 @@ describe('SecurityMiningController', () => {
         },
       } as Agent
       agents.set(sessionId, agent)
+      if (request.workspaceId !== undefined) await attachSession(sessionId)
       return { sessionId, agentPreset: request.agentPreset }
     })
     ctx.provide('sessionController', {
@@ -125,7 +137,7 @@ describe('SecurityMiningController', () => {
       source: { kind: 'local-directory' as const, path: process.cwd() },
       origin: { kind: 'legacy-workbench-mining' as const,
         projectId: brandString<LegacyMiningProjectId>('legacy-project') },
-      cwd: process.cwd(),
+      workspaceId,
     }
     const first = await ctx.securityMiningController.create(request)
     const retry = await ctx.securityMiningController.create(request)
@@ -135,8 +147,11 @@ describe('SecurityMiningController', () => {
     expect(createSession).toHaveBeenCalledTimes(1)
     expect(createSession).toHaveBeenCalledWith(expect.objectContaining({
       sessionId: first.binding.sessionId,
+      workspaceId,
       agentPreset: 'security-mining',
     }))
+    expect(createSession.mock.calls[0]?.[0]).not.toHaveProperty('cwd')
+    expect(attachSession).toHaveBeenCalledTimes(2)
     expect(createProject).toHaveBeenCalledTimes(2)
     expect(reuseGuard?.(first.binding.sessionId)).toBe(false)
     const events = agents.get(first.binding.sessionId)!.session.snapshotEvents()

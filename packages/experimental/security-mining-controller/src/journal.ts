@@ -294,6 +294,7 @@ function requestFingerprint(request: CreateMiningSessionRequest): string {
     origin: request.origin ?? null,
     extensions: request.extensions ?? [],
     cwd: request.cwd ?? null,
+    ...(request.workspaceId === undefined ? {} : { workspaceId: request.workspaceId }),
   })).digest('hex')
 }
 

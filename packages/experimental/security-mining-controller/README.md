@@ -9,11 +9,11 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Create every mining-v2 project with one dedicated Session, retain the binding in the `security_mining_sessions` storage domain, and expose project reads, fixed lifecycle operations, cancellation, recovery, findings, reports, and human signoff through the `securityMining` Remote namespace. The controller owns orchestration receipts and Session identity; [`@deepseek-ai/dsh-security-mining`](../security-mining/README.md) remains the only owner of project, finding, run, and report facts.
+Create each mining-v2 project with a dedicated Session, keep its restart-safe binding receipt, and expose lifecycle operations through the `securityMining` Remote namespace. The controller owns Session identity and orchestration; [`@deepseek-ai/dsh-security-mining`](../security-mining/README.md) owns project, finding, run, and report facts.
 
-Creation may include an optional branded `legacy-workbench-mining` origin. The origin is included in idempotency, the durable binding and the Session projection, but grants no access to the old Workbench domain. Successor creation still allocates a new project and Session and captures a new snapshot.
+Creation can retain a legacy successor identity without granting access to the old Workbench domain.
 
-Projects created by an earlier v2 core before dedicated Session ownership remain available through the read-only `securityMining.unbound` Remote. They are never rewritten or adopted during startup. An operator explicitly calls `securityMining.adopt` with a stable operation ID, objective and Session directory; the controller requires the project's existing locked extension plan, creates one deterministic Session and persists the binding without replacing project facts.
+Operators can explicitly adopt an early v2 project that predates dedicated Sessions; startup never adopts it automatically.
 
 ## Table of Contents
 
@@ -29,7 +29,7 @@ Projects created by an earlier v2 core before dedicated Session ownership remain
 <a id="use-this-package"></a>
 ## Use this package
 
-Mount the controller after the mining core, Session controller, Session projection registry, Typert registry, Remote access service, and routed storage-domain facility.
+Mount the controller after the mining core, Session controller, Workspace registry, Session projection registry, Typert registry, Remote access service, and routed storage-domain facility.
 
 ```yaml
 - name: '@deepseek-ai/dsh-security-mining'
@@ -38,9 +38,13 @@ Mount the controller after the mining core, Session controller, Session projecti
 - name: '@deepseek-ai/dsh-security-mining-controller'
 ```
 
-`securityMining.create` reserves a deterministic Session id from the caller operation id, creates that Session under the `security-mining` agent preset, creates the core project with a derived operation id, commits the binding, writes `plugin:security-mining/project-bound`, and queues the initial objective. An exact retry returns the same Session and project. Startup reconciles every durable creation receipt left between these steps. Ordinary Session creation cannot reuse a reserved or bound identity.
+`securityMining.create` reserves a deterministic Session id from the caller operation id, creates that Session under the `security-mining` agent preset, creates the core project with a derived operation id, commits the binding, writes `plugin:security-mining/project-bound`, and queues the initial objective. A request may name one Workspace or an explicit Session directory, but never both; Workspace creation succeeds only after the Session is accounted there. An exact retry returns the same Session and project, and repairs a missing Workspace attachment for an already-created Session. Startup reconciles every durable creation receipt left between these steps. Ordinary Session creation cannot reuse a reserved or bound identity.
 
-The Remote namespace provides `preflight`, `create`, `project`, `projectById`, `list`, `follow`, `run`, `cancel`, `resume`, `findings`, `signoff`, and `report`. Session-selected calls carry the existing `session` Remote resource; project-selected reads carry the independent `mining-project` resource. `run` accepts only the fixed acquisition, analyzer, locked-extension, dynamic-validation, finding, lifecycle, and machine-review actions. It never accepts a caller-supplied project id when invoked through a Session. `signoff` rejects in-process calls without an authenticated Remote peer and derives the durable reviewer id from that peer identity.
+Creation may include an optional branded `legacy-workbench-mining` origin. The origin participates in idempotency and remains in the durable binding and Session projection, but grants no access to the old Workbench domain. A successor still receives a new project, Session, and source snapshot.
+
+Projects created by an earlier v2 core before dedicated Session ownership remain available through the read-only `securityMining.unbound` Remote. Startup never rewrites or adopts them. An operator calls `securityMining.adopt` with a stable operation ID, objective, and Session directory; the controller requires the locked extension plan, creates a deterministic Session, and persists its binding without replacing project facts.
+
+The Remote namespace provides `preflight`, `create`, `adopt`, `project`, `projectById`, `list`, `unbound`, `follow`, `run`, `cancel`, `resume`, `findings`, `signoff`, and `report`. Session-selected calls carry the existing `session` Remote resource; project-selected reads carry the independent `mining-project` resource. `run` accepts only the fixed acquisition, analyzer, locked-extension, dynamic-validation, finding, lifecycle, and machine-review actions. It never accepts a caller-supplied project id when invoked through a Session. `signoff` rejects in-process calls without an authenticated Remote peer and derives the durable reviewer id from that peer identity.
 
 The controller registers the `securityMiningProject` Session projection. Its fold validates the binding record, returns the same state reference for unrelated events, and exposes only project id and title to clients. The complete binding remains available to the owning Host service. The initial objective uses the typed `security-mining-objective` message source, so retries detect the already-queued prompt and do not duplicate it.
 
@@ -52,7 +56,7 @@ The controller registers the `securityMiningProject` Session projection. Its fol
 <details>
 <summary>Implementation internals — click to expand</summary>
 
-[`src/journal.ts`](src/journal.ts) serializes creation and adoption reservations and binding commits. [`src/domain.ts`](src/domain.ts) writes version-two durable records while accepting version one for compatible reads. [`src/projection.ts`](src/projection.ts) owns the plugin record, message source, and pure Session fold. [`src/index.ts`](src/index.ts) reconciles crash points, routes Remote calls, and translates expected controller and mining errors into `security-mining/failed`.
+[`src/journal.ts`](src/journal.ts) serializes creation and adoption reservations and binding commits. [`src/domain.ts`](src/domain.ts) writes version-three durable records while accepting versions one and two for compatible reads. [`src/projection.ts`](src/projection.ts) owns the plugin record, message source, and pure Session fold. [`src/index.ts`](src/index.ts) reconciles crash points, routes Remote calls, and translates expected controller and mining errors into `security-mining/failed`.
 
 Creation writes the binding table before marking its operation bound. A crash between those writes is safe because retry accepts the matching binding and completes the receipt. Session and core project identities derive from the same caller operation but use separate namespaced digests. The controller never stores a second copy of mutable project state.
 

@@ -17,7 +17,7 @@ The general security-analysis UI owns only typed creation and project slots. If 
 
 Compose `@deepseek-ai/dsh-experimental-security-profile`, `@deepseek-ai/dsh-experimental-security-web-profile`, and the supported Web application through a `dsh` profile. The security Web profile includes this package after the general security workbench contribution. Applications must still launch through `dsh`; this package has no supported standalone entry point.
 
-Choose **New mining task** from the existing security workbench entry. Source preflight must succeed before creation. After the first creation attempt, the form locks its intake and retries with the same project, Session, and snapshot operation identities. A successful creation adds the dedicated Session to the selected Workspace and opens it.
+Choose **New mining task** from the existing security workbench entry. The form shows the inherited Workspace name and full directory and lets the operator select another registered Workspace before creation. Source preflight must succeed before creation. After the first creation attempt, the form locks its intake and retries with the same Workspace, project, Session, and snapshot operation identities. A successful response guarantees the dedicated Session is accounted in that Workspace before the UI opens it.
 
 Project controls follow the persisted Mining v2 projection. Failed reads keep the last loaded project visible and expose reload. Failed mutations keep their exact request for retry. Interrupted projects require explicit resume; blocked extension attempts remain visible with their saved reason. Final human signoff is available only for findings that completed machine review.
 
@@ -25,19 +25,21 @@ Project controls follow the persisted Mining v2 projection. Failed reads keep th
 
 The package mounts the generated `securityMining` Remote, registers the `security-mining-project` live resource, and contributes stable components to `security.workbench.mining.creation` and `security.workbench.mining.project`. Product state remains in `@deepseek-ai/dsh-security-mining` and `@deepseek-ai/dsh-security-mining-controller`; React state contains only drafts, retained reads, and request identities used by the current browser flow.
 
-Creation formats the goal, optional build hint, and optional scope note as a versioned Session objective. Every model-visible objective is therefore retained in the Session log. Extension execution uses only entries locked into the project plan and sends JSON input through the typed controller action.
+Creation formats the goal, optional build hint, and optional scope note as a versioned Session objective and sends the explicitly selected Workspace identity to the Host. Every model-visible objective is therefore retained in the Session log, while Workspace attachment remains part of the retryable Host creation operation. Extension execution uses only entries locked into the project plan and sends JSON input through the typed controller action.
 
 ## Model Experience
 
-### What the model sees
+### Dedicated mining Session
 
-The model receives the versioned objective recorded when the dedicated Session is created, the Mining v2 tool definitions from the security profile, and tool results retained by the Session. Browser-only labels, form drafts, and reload errors are not model input.
+#### What the model sees
 
-### Token effect
+The model receives the versioned `security-mining-objective` message recorded when the dedicated Session is created, the Mining v2 tool definitions from the security profile, and tool results retained by the Session. Browser-only labels, form drafts, and reload errors are not model input.
+
+#### Token effect
 
 The initial objective and later Mining v2 tool calls consume context according to their recorded text and result sizes. This UI package adds no hidden prompt text.
 
-### KV cache effect
+#### KV Cache effect
 
 The fixed Mining v2 tool definitions remain stable. Project-specific state enters context through recorded tool results instead of changing the system prompt.
 

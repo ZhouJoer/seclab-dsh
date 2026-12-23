@@ -9,11 +9,11 @@ kind: "package-reference"
 
 ## 概述
 
-为每个 mining-v2 项目创建独立 Session，在 `security_mining_sessions` 存储域中保留绑定，并通过 `securityMining` Remote 命名空间提供项目读取、固定生命周期操作、取消、恢复、发现项、报告和人工签核。Controller 只拥有编排回执和 Session 身份；[`@deepseek-ai/dsh-security-mining`](../security-mining/README.zh.md)仍是项目、发现项、运行和报告事实的唯一所有者。
+为每个 mining-v2 项目创建独立 Session，保留可从重启恢复的绑定回执，并通过 `securityMining` Remote 命名空间提供生命周期操作。Controller 拥有 Session 身份和编排；[`@deepseek-ai/dsh-security-mining`](../security-mining/README.zh.md)拥有项目、发现项、运行和报告事实。
 
-创建请求可以包含可选的品牌化 `legacy-workbench-mining` 来源。该来源参与幂等校验并保存在持久绑定与 Session 投影中，但不会授予旧 Workbench domain 的访问权限。后继任务仍会创建新项目和 Session，并重新捕获快照。
+创建流程可以保留旧任务的后继来源身份，但不会授予旧 Workbench domain 的访问权限。
 
-在独立 Session 机制之前由早期 v2 core 创建的项目可通过只读 `securityMining.unbound` Remote 查询。启动过程不会重写或自动接管它们。操作者需使用稳定操作 ID、目标和 Session 目录显式调用 `securityMining.adopt`；controller 会要求项目已有锁定扩展计划，创建一个确定性的 Session 并保存绑定，而不替换项目事实。
+操作者可以显式接管早于独立 Session 机制的 v2 项目；启动过程不会自动接管它们。
 
 ## 目录
 
@@ -29,7 +29,7 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用此包
 
-在 mining 核心、Session controller、Session projection 注册表、Typert 注册表、Remote 访问服务和已路由的 storage-domain facility 之后挂载 Controller。
+在 mining 核心、Session controller、Workspace 注册表、Session projection 注册表、Typert 注册表、Remote 访问服务和已路由的 storage-domain facility 之后挂载 Controller。
 
 ```yaml
 - name: '@deepseek-ai/dsh-security-mining'
@@ -38,9 +38,13 @@ kind: "package-reference"
 - name: '@deepseek-ai/dsh-security-mining-controller'
 ```
 
-`securityMining.create` 根据调用方操作 ID 预留确定性的 Session ID，以 `security-mining` Agent preset 创建该 Session，使用派生的操作 ID 创建核心项目，提交绑定，写入 `plugin:security-mining/project-bound`，并将初始目标加入队列。完全相同的重试返回同一个 Session 和项目。启动时会协调这些步骤之间遗留的每条持久创建回执。普通 Session 创建不能复用已预留或已绑定的身份。
+`securityMining.create` 根据调用方操作 ID 预留确定性的 Session ID，以 `security-mining` Agent preset 创建该 Session，使用派生的操作 ID 创建核心项目，提交绑定，写入 `plugin:security-mining/project-bound`，并将初始目标加入队列。请求可以指定一个 Workspace 或显式 Session 目录，但不能同时指定两者；使用 Workspace 的创建只有在 Session 已归入其中后才会成功。完全相同的重试返回同一个 Session 和项目，并会修复已创建 Session 所缺失的 Workspace 归属。启动时会协调这些步骤之间遗留的每条持久创建回执。普通 Session 创建不能复用已预留或已绑定的身份。
 
-Remote 命名空间提供 `preflight`、`create`、`project`、`projectById`、`list`、`follow`、`run`、`cancel`、`resume`、`findings`、`signoff` 和 `report`。按 Session 选择的调用携带现有 `session` Remote 资源；按项目选择的读取携带独立 `mining-project` 资源。`run` 只接受固定的采集、分析器、锁定扩展、动态验证、发现项、生命周期和机器审查操作。通过 Session 调用时，它不接受调用方提供的项目 ID。`signoff` 拒绝没有已认证 Remote peer 的进程内调用，并根据该 peer 身份派生持久 reviewer ID。
+创建请求可以包含可选的品牌化 `legacy-workbench-mining` 来源。该来源参与幂等校验并保存在持久绑定与 Session 投影中，但不会授予旧 Workbench domain 的访问权限。后继任务仍会获得新项目和 Session，并重新捕获源码快照。
+
+在独立 Session 机制之前由早期 v2 core 创建的项目可通过只读 `securityMining.unbound` Remote 查询。启动过程不会重写或接管它们。操作者需使用稳定操作 ID、目标和 Session 目录调用 `securityMining.adopt`；controller 会要求项目已有锁定扩展计划，创建一个确定性的 Session 并保存绑定，而不替换项目事实。
+
+Remote 命名空间提供 `preflight`、`create`、`adopt`、`project`、`projectById`、`list`、`unbound`、`follow`、`run`、`cancel`、`resume`、`findings`、`signoff` 和 `report`。按 Session 选择的调用携带现有 `session` Remote 资源；按项目选择的读取携带独立 `mining-project` 资源。`run` 只接受固定的采集、分析器、锁定扩展、动态验证、发现项、生命周期和机器审查操作。通过 Session 调用时，它不接受调用方提供的项目 ID。`signoff` 拒绝没有已认证 Remote peer 的进程内调用，并根据该 peer 身份派生持久 reviewer ID。
 
 Controller 注册 `securityMiningProject` Session projection。其 fold 会验证绑定记录，对无关事件返回同一状态引用，并只向客户端公开项目 ID 和标题。完整绑定仅供拥有该数据的 Host 服务读取。初始目标使用类型化的 `security-mining-objective` 消息来源，因此重试可以识别已入队的提示而不会重复写入。
 
@@ -52,7 +56,7 @@ Controller 注册 `securityMiningProject` Session projection。其 fold 会验�
 <details>
 <summary>实现内部细节——点击展开</summary>
 
-[`src/journal.ts`](src/journal.ts)串行化创建与接管预留及绑定提交。[`src/domain.ts`](src/domain.ts)写入版本二持久记录，同时兼容读取版本一。[`src/projection.ts`](src/projection.ts)拥有插件记录、消息来源和纯 Session fold。[`src/index.ts`](src/index.ts)协调崩溃点、路由 Remote 调用，并将预期的 Controller 和 mining 错误转换为 `security-mining/failed`。
+[`src/journal.ts`](src/journal.ts)串行化创建与接管预留及绑定提交。[`src/domain.ts`](src/domain.ts)写入版本三持久记录，同时兼容读取版本一和版本二。[`src/projection.ts`](src/projection.ts)拥有插件记录、消息来源和纯 Session fold。[`src/index.ts`](src/index.ts)协调崩溃点、路由 Remote 调用，并将预期的 Controller 和 mining 错误转换为 `security-mining/failed`。
 
 创建流程先写绑定表，再将操作标记为已绑定。若在两次写入之间崩溃，重试会接受相同绑定并完成回执，因此仍然安全。Session 和核心项目身份来自同一调用方操作，但使用不同命名空间的摘要。Controller 不保存可变项目状态的第二份副本。
 

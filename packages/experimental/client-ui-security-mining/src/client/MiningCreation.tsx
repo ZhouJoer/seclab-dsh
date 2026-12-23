@@ -32,7 +32,7 @@ export interface MiningCreationInjected {
   preflight(request: MiningPreflightRequest): Promise<MiningPreflightValue>
   create(request: CreateMiningSessionRequest): Promise<CreateMiningSessionValue>
   run(request: MiningRunRequest): Promise<MiningRunValue>
-  finish(sessionId: SessionId, workspaceId: WorkspaceId): Promise<void>
+  finish(sessionId: SessionId): Promise<void>
 }
 
 type Props = PropsRuntime<'security.workbench.mining.creation'> & PropsLocale<typeof NS> & InjectFace<MiningCreationInjected>
@@ -70,12 +70,14 @@ function inputSource(kind: 'local-directory' | 'git', localPath: string, gitUrl:
 
 /**
  * Render a creation form whose retries reuse one operation and snapshot acquisition.
- * @param props - selected Workspace, generated Remote actions, and localized copy.
+ * @param props - initial Workspace, generated Remote actions, and localized copy.
  * @returns mining-v2 intake and preflight surface.
  */
 export function MiningCreation(props: Props) {
   const { t } = props
-  const workspace = props.useWorkspaces(value => value.items.find(item => item.workspaceId === props.workspaceId))
+  const workspaces = props.useWorkspaces(value => value.items)
+  const [workspaceId, setWorkspaceId] = useState<WorkspaceId>(props.workspaceId)
+  const workspace = workspaces.find(item => item.workspaceId === workspaceId)
   const [title, setTitle] = useState(props.successor?.title ?? '')
   const [sourceKind, setSourceKind] = useState<'local-directory' | 'git'>('local-directory')
   const [localPath, setLocalPath] = useState(props.successor?.sourcePath ?? '')
@@ -107,22 +109,24 @@ export function MiningCreation(props: Props) {
     finally { setBusy(undefined) }
   }
   const create = async (): Promise<void> => {
-    if ((!canCreate && request.current === undefined) || workspace === undefined) return
-    setBusy('create'); setError('')
-    try {
-      request.current ??= {
+    if (request.current === undefined) {
+      if (!canCreate) return
+      request.current = {
         operationId: identities.current.create,
         title: title.trim(),
         objective: formatMiningObjective({ version: 1, goal: goal.trim(), buildHint: buildHint.trim(), scopeNote: scopeNote.trim() }),
-        source: catalog?.source ?? source,
-        cwd: workspace.path,
+        source: catalog.source,
+        workspaceId: workspace.workspaceId,
         ...(props.successor ? { origin: { kind: 'legacy-workbench-mining' as const,
           projectId: brandString<LegacyMiningProjectId>(props.successor.projectId) } } : {}),
       }
+    }
+    setBusy('create'); setError('')
+    try {
       setLocked(true)
       const created = await props.create(request.current)
       await props.run({ sessionId: created.binding.sessionId, operationId: identities.current.acquire, action: { kind: 'acquire' } })
-      await props.finish(created.binding.sessionId, props.workspaceId)
+      await props.finish(created.binding.sessionId)
     } catch (error) { setError(error instanceof Error ? error.message : String(error)) }
     finally { setBusy(undefined) }
   }
@@ -139,6 +143,11 @@ export function MiningCreation(props: Props) {
       <p>{t('successorHint')}</p><label><input type="checkbox" checked={successorConfirmed} disabled={locked}
         onChange={(event) => { setSuccessorConfirmed(event.target.checked) }} />{t('successorConfirm')}</label></div>}
     <div className={css.formGrid}>
+      <label className={css.wide}>{t('targetWorkspace')}<select aria-label={t('targetWorkspace')} value={workspaceId}
+        disabled={locked} onChange={(event) => { setWorkspaceId(brandString<WorkspaceId>(event.target.value)) }}>
+        {workspace === undefined && <option value={workspaceId}>{t('workspaceUnavailable')}</option>}
+        {workspaces.map(item => <option key={item.workspaceId} value={item.workspaceId}>{item.title} · {item.path}</option>)}
+      </select><small className={css.fieldHint}>{workspace?.path ?? t('workspaceUnavailable')}</small></label>
       <label className={css.wide}>{t('projectTitle')}<input value={title} disabled={locked}
         onChange={(event) => { setTitle(event.target.value) }} /></label>
       <fieldset className={css.wide} disabled={locked}><legend>{t('sourceType')}</legend><div className={css.choiceRow}>

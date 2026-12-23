@@ -2,6 +2,7 @@
 
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import type { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import {
   MINING_EXTENSION_SLOTS,
   type MiningExtensionId,
@@ -68,6 +69,7 @@ const creationRequestSchema: z.ZodType<CreateMiningSessionRequest> = z.object({
   source: sourceSchema,
   origin: legacyMiningOriginSchema.exactOptional(),
   extensions: z.array(extensionActivationSchema).readonly().exactOptional(),
+  workspaceId: z.string().min(1).transform(brandString<WorkspaceId>).exactOptional(),
   cwd: z.string().min(1).exactOptional(),
 }).strict()
 
@@ -135,11 +137,11 @@ export const miningSessionBindingSchema: z.ZodType<MiningSessionBinding> = z.obj
   boundAt: z.number().int().nonnegative(),
 }).strict()
 
-/** Version-one journal of product-level mining Session ownership. */
+/** Version-three journal of product-level mining Session ownership. */
 export const miningSessionDomain = defineDomain({
   name: 'security_mining_sessions',
-  version: 2,
-  compatibleVersions: [1],
+  version: 3,
+  compatibleVersions: [1, 2],
   tables: {
     operations: domainTable<MiningSessionOperationId, StoredMiningSessionOperation>(operationSchema),
     adoptions: domainTable<MiningSessionOperationId, StoredMiningSessionAdoption>(adoptionSchema),

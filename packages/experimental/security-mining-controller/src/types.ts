@@ -3,6 +3,7 @@
 import type { Branded } from '@deepseek-ai/dsh-brand'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
+import type { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import type {
   MiningAnalyzerId,
   MiningAnalyzerDescriptor,
@@ -42,7 +43,7 @@ export type MiningSessionOperationId = Branded<'MiningSessionOperationId'>
 /** Opaque identity of a historical Workbench mining task used only for successor traceability. */
 export type LegacyMiningProjectId = Branded<'LegacyMiningProjectId'>
 
-/** Narrow provenance retained when an operator creates a v2 successor. */
+/** Narrow source identity retained when an operator creates a v2 successor. */
 export interface LegacyMiningOrigin {
   readonly kind: 'legacy-workbench-mining'
   readonly projectId: LegacyMiningProjectId
@@ -69,7 +70,9 @@ export interface CreateMiningSessionRequest {
   readonly source: MiningSource
   readonly origin?: LegacyMiningOrigin
   readonly extensions?: readonly MiningExtensionActivation[]
-  /** Directory owned by the dedicated Session; the Host process directory when omitted. */
+  /** Workspace that owns the dedicated Session; mutually exclusive with {@link cwd}. */
+  readonly workspaceId?: WorkspaceId
+  /** Directory owned by an unaccounted dedicated Session; the Host process directory when both locations are omitted. */
   readonly cwd?: string
 }
 
