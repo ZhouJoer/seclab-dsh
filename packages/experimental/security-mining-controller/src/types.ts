@@ -39,6 +39,15 @@ import type {
 /** Caller-owned idempotency key for one mining control operation. */
 export type MiningSessionOperationId = Branded<'MiningSessionOperationId'>
 
+/** Opaque identity of a historical Workbench mining task used only for successor traceability. */
+export type LegacyMiningProjectId = Branded<'LegacyMiningProjectId'>
+
+/** Narrow provenance retained when an operator creates a v2 successor. */
+export interface LegacyMiningOrigin {
+  readonly kind: 'legacy-workbench-mining'
+  readonly projectId: LegacyMiningProjectId
+}
+
 /** Durable ownership link between one dedicated Session and one mining-v2 project. */
 export interface MiningSessionBinding {
   readonly operationId: MiningSessionOperationId
@@ -47,6 +56,7 @@ export interface MiningSessionBinding {
   readonly title: string
   readonly objective: string
   readonly source: MiningSource
+  readonly origin?: LegacyMiningOrigin
   readonly extensionPlan: MiningExtensionPlan
   readonly boundAt: number
 }
@@ -57,6 +67,7 @@ export interface CreateMiningSessionRequest {
   readonly title: string
   readonly objective: string
   readonly source: MiningSource
+  readonly origin?: LegacyMiningOrigin
   readonly extensions?: readonly MiningExtensionActivation[]
   /** Directory owned by the dedicated Session; the Host process directory when omitted. */
   readonly cwd?: string
@@ -64,6 +75,21 @@ export interface CreateMiningSessionRequest {
 
 /** Receipt returned after project and Session binding reconciliation completes. */
 export interface CreateMiningSessionValue {
+  readonly binding: MiningSessionBinding
+  readonly project: MiningProject
+}
+
+/** Explicit operator request to attach an early v2 project that predates dedicated Sessions. */
+export interface AdoptMiningSessionRequest {
+  readonly operationId: MiningSessionOperationId
+  readonly projectId: MiningProjectId
+  readonly objective: string
+  /** Directory owned by the new dedicated Session; the Host process directory when omitted. */
+  readonly cwd?: string
+}
+
+/** Receipt returned after an early v2 project receives its dedicated Session. */
+export interface AdoptMiningSessionValue {
   readonly binding: MiningSessionBinding
   readonly project: MiningProject
 }
@@ -111,6 +137,11 @@ export interface MiningListRequest {}
 /** Durable projects visible to the current Remote caller. */
 export interface MiningListValue {
   readonly items: readonly MiningProjectView[]
+}
+
+/** Early v2 projects that remain cold-readable until an operator adopts them. */
+export interface MiningUnboundListValue {
+  readonly items: readonly MiningProject[]
 }
 
 /** One live follow generation frame. */

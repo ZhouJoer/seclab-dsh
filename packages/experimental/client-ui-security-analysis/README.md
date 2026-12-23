@@ -11,6 +11,8 @@ English | [中文](README.zh.md)
 
 Start an analysis from the native New chat menu or the workbench. Configured workspaces open a blank native chat directly; missing environment settings are collected first. Starting does not send a message. After creation, reopening the global workbench shows the task overview without creating another task. A shield before each associated sidebar conversation title opens its exact workbench and stays in place when row actions appear. The conversation header switches between chat and workbench. The primary conversation shares the task name; historical conversations keep their own names.
 
+The existing **New mining task** navigation renders the Mining v2 contribution; the general analysis client does not import its Remote or state. Historical Workbench mining tasks render as read-only terminated history: reports, evidence, materials and transcripts remain readable, while restart, resume, settings, execution, report regeneration, archive and purge controls are absent. A typed optional bridge can open a prefilled successor form with only the old title, objective and source reference; the operator confirms a new v2 project, dedicated Session and snapshot.
+
 ## Table of Contents
 
 - [Use this package](#use-this-package)

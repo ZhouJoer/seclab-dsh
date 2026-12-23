@@ -47,7 +47,7 @@ import { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
 import { z } from 'zod'
 import type {} from '@deepseek-ai/dsh-subagent'
-import { mkdir, realpath } from 'node:fs/promises'
+import { mkdir } from 'node:fs/promises'
 import { DatabaseSync } from 'node:sqlite'
 import { isAbsolute, join } from 'node:path'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
@@ -110,8 +110,6 @@ import { readUnsealedPrompt, unsealedScopeContext } from './unsealed-prompt.ts'
 const HARNESS_IDENTITY_SECTION = 'harness:identity'
 import { SecurityEvolution, evolutionConfig, type EvolutionConfig } from './evolution.ts'
 import { MINING_PROCESS_REMINDER, miningProcessActionSchema, writeMiningProcessDocuments } from './mining-process.ts'
-import { miningTaskInputSchema, miningPreflightRequestSchema, preflightMining as resolveMiningPreflight,
-  type MiningPreflightResult } from './mining-intake.ts'
 import { EvolutionStore } from './evolution-store.ts'
 import type { EvolutionView, EvolutionBundle } from './evolution-model.ts'
 import type { ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
@@ -1424,6 +1422,8 @@ export default class SecurityWorkbench extends TypertRemoteService {
     })
     ctx.on('api-session/before-prompt', async (agent, message) => {
       if (message.source.kind !== 'user' || !('rpcId' in message.source)) return
+      const controller = await this.ready
+      controller.assertSessionWritable(agent.id)
       await this.prepareAnalysis(agent)
     })
     // Current-turn results already reach the model directly. Keep the earlier evidence index stable between tool calls.
@@ -2201,6 +2201,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
   @Remote('refineKnowledge')
   async refineProjectKnowledge(agent: Agent): Promise<WorkbenchView> {
     const controller = await this.ready
+    controller.assertSessionWritable(agent.id)
     const binding = controller.binding(agent.id)
     if (binding?.role !== 'coordinator') throw new Error('Coordinator role required')
     const project = controller.projects().find(item => item.id === binding.engagementId)
@@ -2217,6 +2218,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
   @Remote('manageProject')
   async manageProject(projectId: string, input: string): Promise<void> {
     const controller = await this.ready
+    controller.assertProjectWritable(projectId)
     const request: unknown = JSON.parse(input)
     const archive = archiveRequestSchema.safeParse(request)
     const workspaces = this.ctx.get('workspaceRegistry')
@@ -2235,6 +2237,8 @@ export default class SecurityWorkbench extends TypertRemoteService {
    */
   @Remote('restartTask')
   async restartTask(agent: Agent, input: string): Promise<{ sessionId: SessionId; projectId: string; objective: string }> {
+    const controller = await this.ready
+    controller.assertSessionWritable(agent.id)
     const existing = this.restarting.get(agent.id)
     if (existing) return existing
     const replacements = z.record(z.string(), z.string().trim().min(1).nullable()).parse(JSON.parse(input))
@@ -2364,6 +2368,8 @@ export default class SecurityWorkbench extends TypertRemoteService {
    * @returns the new version description, never its values. */
   @Remote('configureHttpIdentity')
   async configureHttpIdentity(projectId: string, targetId: string, input: string): Promise<HttpIdentityDescription> {
+    const controller = await this.ready
+    controller.assertProjectWritable(projectId)
     await this.requireHttpTarget(projectId, targetId)
     if (Buffer.byteLength(input) > this.config.maxOutputBytes) throw new Error('HTTP identity configuration exceeds the byte limit')
     let value: unknown
@@ -2376,6 +2382,8 @@ export default class SecurityWorkbench extends TypertRemoteService {
    * @param identityId - profile to remove. */
   @Remote('removeHttpIdentity')
   async removeHttpIdentity(projectId: string, targetId: string, identityId: HttpIdentityId): Promise<void> {
+    const controller = await this.ready
+    controller.assertProjectWritable(projectId)
     await this.requireHttpTarget(projectId, targetId)
     await this.httpOwner().identities.remove(targetId, identityId)
   }
@@ -2541,8 +2549,9 @@ export default class SecurityWorkbench extends TypertRemoteService {
    */
   @Remote('toolPreferences')
   async toolPreferences(agent: Agent, input?: string): Promise<ToolPreferences> {
-    await this.ready
+    const ready = await this.ready
     if (input !== undefined) {
+      ready.assertSessionWritable(agent.id)
       const preferences = toolPreferencesSchema.parse(JSON.parse(input))
       const catalog = this.toolCatalog()
       const previous = this.preferences.get(agent.id)
@@ -2814,6 +2823,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
   @Remote('laboratory')
   async laboratory(projectId: string, action: string, laboratoryId: string): Promise<WorkbenchView> {
     const controller = await this.ready
+    controller.assertProjectWritable(projectId)
     this.shutdown.signal.throwIfAborted()
     const pending = controller.laboratories.get('local').action(projectId, action, laboratoryId)
     this.pending.add(pending)
@@ -3000,21 +3010,6 @@ export default class SecurityWorkbench extends TypertRemoteService {
     return this.configurationForCwd(workspace.path)
   }
 
-  /** Resolve mining source paths against the configured environment without starting it.
-   * @param input - JSON mining environment, source path and optional fix reference.
-   * @returns canonical paths and the validation mode the configured layout supports.
-   */
-  @Remote('preflightMining')
-  async preflightMining(input: string): Promise<MiningPreflightResult> {
-    const request = miningPreflightRequestSchema.parse(JSON.parse(input))
-    const environment = this.config.environments.find(item => item.id === request.environmentId && item.kind === 'docker')
-    if (!environment) throw new HarnessError('Select a configured Docker mining environment', 'MINING_ENVIRONMENT_REQUIRED')
-    try { return await resolveMiningPreflight(request, environment.cwd) }
-    catch (error) {
-      throw new HarnessError(error instanceof Error ? error.message : String(error), 'MINING_PATH_INVALID', { cause: error })
-    }
-  }
-
   /** Save the default environment selection before creating a task.
    * @param workspaceId - existing native workspace identity.
    * @param input - revision-checked workspace settings.
@@ -3037,45 +3032,19 @@ export default class SecurityWorkbench extends TypertRemoteService {
   async startAnalysis(workspaceId: string, input: string): Promise<{ sessionId: SessionId; projectId: string }> {
     const request = z.object({ operationId: z.uuid(), sessionId: z.uuid(), title: z.string().trim().min(1),
       environmentIds: z.array(z.string().min(1)).min(1),
-      moduleSelection: moduleSelectionSchema.optional(), mining: miningTaskInputSchema.optional() }).strict().parse(JSON.parse(input))
+      moduleSelection: moduleSelectionSchema.optional() }).strict().parse(JSON.parse(input))
     const controller = await this.ready
     const workspace = this.ctx.get('workspaceRegistry')?.get(brandString<WorkspaceId>(workspaceId))
     const sessions = this.ctx.get('sessionController')
     if (!workspace || !sessions) throw new Error('Select an existing workspace')
-    let taskRoot = workspace.path
-    let mining: { preflight: MiningPreflightResult; confirmations: z.infer<typeof miningTaskInputSchema>['confirmations'] } | undefined
-    if (request.mining) {
-      if (request.moduleSelection?.modules.includes(LEGACY_MINING_MODULE_ID) !== true)
-        throw new HarnessError('A preflighted mining task must enable the mining module', 'MINING_MODULE_REQUIRED')
-      if (!request.environmentIds.includes(request.mining.environmentId))
-        throw new HarnessError('The preflighted mining environment is outside the selected task environments', 'MINING_ENVIRONMENT_REQUIRED')
-      const environment = this.config.environments.find(item => item.id === request.mining?.environmentId && item.kind === 'docker')
-      if (!environment) throw new HarnessError('Select a configured Docker mining environment', 'MINING_ENVIRONMENT_REQUIRED')
-      let preflight: MiningPreflightResult
-      let workspaceRoot: string
-      try {
-        preflight = await resolveMiningPreflight(request.mining, environment.cwd)
-        workspaceRoot = await realpath(workspace.path)
-      } catch (error) {
-        throw new HarnessError(error instanceof Error ? error.message : String(error), 'MINING_PATH_INVALID', { cause: error })
-      }
-      if (workspaceRoot !== preflight.source.path)
-        throw new HarnessError('The registered workspace no longer matches the preflighted source directory', 'MINING_WORKSPACE_MISMATCH')
-      if (preflight.requiresStaticOnlyConfirmation && !request.mining.confirmations.staticOnly)
-        throw new HarnessError('Confirm static-only analysis before creating this task', 'MINING_STATIC_CONFIRMATION_REQUIRED')
-      if (preflight.requiresNoDifferentialConfirmation && !request.mining.confirmations.noDifferential)
-        throw new HarnessError('Confirm that the fixed directory will not be built before creating this task', 'MINING_DIFFERENTIAL_CONFIRMATION_REQUIRED')
-      mining = { preflight, confirmations: request.mining.confirmations }
-      taskRoot = preflight.source.path
-    }
     const sessionId = brandString<SessionId>(request.sessionId)
     if (!controller.binding(sessionId)) {
       const created = await sessions.create({ workspaceId: workspace.id, sessionId, agentPreset: 'security' })
       if (created.sessionId !== sessionId) throw new Error('The requested conversation is no longer available for this analysis')
     }
-    const view = await controller.createWorkspaceTask(sessionId, request.operationId, taskRoot,
-      { title: request.title, environmentIds: request.environmentIds, ...(mining ? { mining } : {}) }, async () => {
-        const configuration = await this.configurationForCwd(taskRoot)
+    const view = await controller.createWorkspaceTask(sessionId, request.operationId, workspace.path,
+      { title: request.title, environmentIds: request.environmentIds }, async () => {
+        const configuration = await this.configurationForCwd(workspace.path)
         const maxAttempts = configuration.workspace?.maxAttempts
         if (maxAttempts === undefined) throw new Error('Configure the workspace attempt limit before creating an analysis')
         if (request.environmentIds.some(id => !configuration.environments.some(item => item.id === id)))
@@ -3096,6 +3065,8 @@ export default class SecurityWorkbench extends TypertRemoteService {
    */
   @Remote('prepareAnalysis')
   async prepareAnalysis(agent: Agent): Promise<void> {
+    const controller = await this.ready
+    controller.assertSessionWritable(agent.id)
     await this.withStartup(agent.id, () => this.prepareAnalysisImpl(agent))
   }
 
@@ -3141,8 +3112,9 @@ export default class SecurityWorkbench extends TypertRemoteService {
    */
   @Remote('configureStartup')
   async configureStartup(agent: Agent, input: string): Promise<WorkbenchConfiguration> {
+    const controller = await this.ready
+    controller.assertSessionWritable(agent.id)
     return this.withStartup(agent.id, async () => {
-      const controller = await this.ready
       if (agent.session.header.origin === 'subagent' || controller.binding(agent.id))
         throw new Error('Startup settings are only available before a task is associated')
       const cwd = agent.session.header.cwd
@@ -3208,6 +3180,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
   @Remote('configureWorkspace')
   async configureWorkspace(agent: Agent, input: string): Promise<WorkbenchConfiguration> {
     const controller = await this.ready
+    controller.assertSessionWritable(agent.id)
     const binding = controller.binding(agent.id)
     if (agent.session.header.origin === 'subagent' || (binding && binding.role !== 'coordinator'))
       throw new Error('Delegated sessions cannot configure workspace resources')

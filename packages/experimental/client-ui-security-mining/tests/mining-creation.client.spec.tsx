@@ -56,7 +56,7 @@ const workspaceState: WorkspaceSnapshot = {
   error: null,
 }
 
-function mount(overrides: Partial<MiningCreationInjected> = {}) {
+function mount(overrides: Partial<MiningCreationInjected> = {}, owner: Pick<Props, 'successor'> = {}) {
   const preflight = vi.fn<MiningCreationInjected['preflight']>(async request => ({
     source: request.source,
     extensions: [],
@@ -69,7 +69,7 @@ function mount(overrides: Partial<MiningCreationInjected> = {}) {
   const finish = vi.fn<MiningCreationInjected['finish']>(async () => {})
   const api = { preflight, create, run, finish, ...overrides }
   const useWorkspaces: Props['useWorkspaces'] = selector => selector(workspaceState)
-  render(<MiningCreation t={makeTranslate(zh)} workspaceId={workspaceId} useWorkspaces={useWorkspaces} {...api} />)
+  render(<MiningCreation t={makeTranslate(zh)} workspaceId={workspaceId} useWorkspaces={useWorkspaces} {...owner} {...api} />)
   return api
 }
 
@@ -108,4 +108,24 @@ it('preflights an HTTPS Git revision through the v2 source request', async () =>
   await waitFor(() => { expect(api.preflight).toHaveBeenCalledWith({
     source: { kind: 'git', url: 'https://example.com/repository.git', revision: 'release-1' },
   }) })
+})
+
+it('copies only confirmed legacy intake and records its origin on the new binding request', async () => {
+  const api = mount({}, { successor: {
+    projectId: 'legacy-project', title: 'Legacy parser audit', objective: 'Find parser flaws.', sourcePath: 'D:\\legacy',
+  } })
+  expect(screen.getByLabelText<HTMLInputElement>(zh.projectTitle).value).toBe('Legacy parser audit')
+  expect(screen.getByLabelText<HTMLTextAreaElement>(zh.goal).value).toBe('Find parser flaws.')
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: zh.start }).disabled).toBe(true)
+
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: zh.preflight })) })
+  fireEvent.click(screen.getByLabelText(zh.successorConfirm))
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: zh.start })) })
+  await waitFor(() => { expect(api.finish).toHaveBeenCalled() })
+
+  expect(api.create).toHaveBeenCalledWith(expect.objectContaining({
+    title: 'Legacy parser audit',
+    source: { kind: 'local-directory', path: 'D:\\legacy' },
+    origin: { kind: 'legacy-workbench-mining', projectId: 'legacy-project' },
+  }))
 })

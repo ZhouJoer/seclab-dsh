@@ -10,6 +10,7 @@ import { EvolutionStore, evolutionHash } from './evolution-store.ts'
 import { evolutionOutputSchema, type EvolutionInput, type EvolutionSource, type EvolutionRunId } from './evolution-model.ts'
 import type { SecurityController } from './workbench/controller.ts'
 import type { SecurityJournal } from './workbench/journal.ts'
+import { isLegacyMiningProject } from './workbench/legacy-mining.ts'
 import { synthesize } from './synthesis.ts'
 
 const metadata = z.object({ version: z.string() }).parse(createRequire(import.meta.url)('@deepseek-ai/dsh-experimental-security-analysis/package.json'))
@@ -311,6 +312,7 @@ export class SecurityEvolution {
       expectedRevision: z.number().int().nonnegative() }).strict().parse(input)
     const project = this.controller.projects(true).find(item => item.id === request.projectId)
     if (!project || project.stopped || project.archived) throw new Error('Resume the security task before requesting improvement analysis')
+    this.controller.assertProjectWritable(project.id)
     await this.store.update((draft) => {
       const hash = evolutionHash(request)
       if (draft.operations[request.operationId]) {
@@ -346,7 +348,8 @@ export class SecurityEvolution {
       for (const task of this.store.snapshot().tasks.filter(item => item.requested).sort((a, b) => a.changedAt - b.changedAt)) {
         if (this.active.size >= this.config.concurrency) break
         const project = this.controller.projects(true).find(item => item.id === task.projectId)
-        if (!project || project.stopped || project.archived || this.active.has(task.projectId) || this.busy(task.projectId)) continue
+        if (!project || isLegacyMiningProject(project) || project.stopped || project.archived
+          || this.active.has(task.projectId) || this.busy(task.projectId)) continue
         const delay = task.manual ? 0 : task.changedAt + this.config.idleMs - Date.now()
         if (delay > 0) { next = Math.min(next, delay); continue }
         const abort = new AbortController()

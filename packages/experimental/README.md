@@ -102,6 +102,7 @@ Promotion requires a named product role, documented public behavior and limitati
 | [`security-web-profile`](security-web-profile/README.md) | Optional Web workbench composition | — |
 | [`client-ui-security-analysis`](client-ui-security-analysis/README.md) | Project, evidence, environment and validation controls | — |
 | [`client-ui-security-mining`](client-ui-security-mining/README.md) | Mining v2 creation, lifecycle, review, signoff and report controls | — |
+| [`client-ui-security-mining-legacy-bridge`](client-ui-security-mining-legacy-bridge/README.md) | Intake-only successor action from historical Workbench mining to Mining v2 | — |
 | [`session-inspector`](session-inspector/README.md) | Sidebar tables for raw Session logs and Chat nodes | — |
 | [`client-ui-slot-inspector`](client-ui-slot-inspector/README.md) | Developer tools tab for the live Slot tree and page bound highlights | — |
 | [`inspector-profile`](inspector-profile/README.md) | Optional Web bundle for Session log and Chat node inspection | — |

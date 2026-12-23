@@ -11,6 +11,10 @@ kind: "package-reference"
 
 为每个 mining-v2 项目创建独立 Session，在 `security_mining_sessions` 存储域中保留绑定，并通过 `securityMining` Remote 命名空间提供项目读取、固定生命周期操作、取消、恢复、发现项、报告和人工签核。Controller 只拥有编排回执和 Session 身份；[`@deepseek-ai/dsh-security-mining`](../security-mining/README.zh.md)仍是项目、发现项、运行和报告事实的唯一所有者。
 
+创建请求可以包含可选的品牌化 `legacy-workbench-mining` 来源。该来源参与幂等校验并保存在持久绑定与 Session 投影中，但不会授予旧 Workbench domain 的访问权限。后继任务仍会创建新项目和 Session，并重新捕获快照。
+
+在独立 Session 机制之前由早期 v2 core 创建的项目可通过只读 `securityMining.unbound` Remote 查询。启动过程不会重写或自动接管它们。操作者需使用稳定操作 ID、目标和 Session 目录显式调用 `securityMining.adopt`；controller 会要求项目已有锁定扩展计划，创建一个确定性的 Session 并保存绑定，而不替换项目事实。
+
 ## 目录
 
 - [使用此包](#use-this-package)
@@ -48,7 +52,7 @@ Controller 注册 `securityMiningProject` Session projection。其 fold 会验�
 <details>
 <summary>实现内部细节——点击展开</summary>
 
-[`src/journal.ts`](src/journal.ts)串行化创建预留和绑定提交。[`src/domain.ts`](src/domain.ts)验证版本一持久记录。[`src/projection.ts`](src/projection.ts)拥有插件记录、消息来源和纯 Session fold。[`src/index.ts`](src/index.ts)协调崩溃点、路由 Remote 调用，并将预期的 Controller 和 mining 错误转换为 `security-mining/failed`。
+[`src/journal.ts`](src/journal.ts)串行化创建与接管预留及绑定提交。[`src/domain.ts`](src/domain.ts)写入版本二持久记录，同时兼容读取版本一。[`src/projection.ts`](src/projection.ts)拥有插件记录、消息来源和纯 Session fold。[`src/index.ts`](src/index.ts)协调崩溃点、路由 Remote 调用，并将预期的 Controller 和 mining 错误转换为 `security-mining/failed`。
 
 创建流程先写绑定表，再将操作标记为已绑定。若在两次写入之间崩溃，重试会接受相同绑定并完成回执，因此仍然安全。Session 和核心项目身份来自同一调用方操作，但使用不同命名空间的摘要。Controller 不保存可变项目状态的第二份副本。
 

@@ -23,6 +23,8 @@
       name: '@deepseek-ai/dsh-experimental-client-ui-security-analysis'
     - id: ui-security-mining
       name: '@deepseek-ai/dsh-client-ui-security-mining'
+    - id: ui-security-mining-legacy-bridge
+      name: '@deepseek-ai/dsh-client-ui-security-mining-legacy-bridge'
     - id: helper
       name: '@deepseek-ai/dsh-helper'
       config:

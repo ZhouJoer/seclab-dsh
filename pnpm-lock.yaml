@@ -13085,6 +13085,27 @@ importers:
         specifier: ^19.3.1
         version: 19.3.1(react@19.3.1)
 
+  packages/experimental/client-ui-security-mining-legacy-bridge:
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../vendor/cordis
+      '@deepseek-ai/dsh-client-locale':
+        specifier: workspace:*
+        version: link:../../client/locale
+      '@deepseek-ai/dsh-client-ui-renderer':
+        specifier: workspace:*
+        version: link:../../client/ui-renderer
+      '@deepseek-ai/dsh-client-ui-slots':
+        specifier: workspace:*
+        version: link:../../client/ui-slots
+      '@deepseek-ai/dsh-experimental-client-ui-security-analysis':
+        specifier: workspace:*
+        version: link:../client-ui-security-analysis
+      react:
+        specifier: ^19.3.1
+        version: 19.3.1
+
   packages/experimental/client-ui-sidechat:
     dependencies:
       '@deepseek-ai/dsh-brand':
@@ -15817,6 +15838,9 @@ importers:
       '@deepseek-ai/dsh-client-ui-security-mining':
         specifier: workspace:*
         version: link:../client-ui-security-mining
+      '@deepseek-ai/dsh-client-ui-security-mining-legacy-bridge':
+        specifier: workspace:*
+        version: link:../client-ui-security-mining-legacy-bridge
       '@deepseek-ai/dsh-experimental-client-ui-security-analysis':
         specifier: workspace:*
         version: link:../client-ui-security-analysis

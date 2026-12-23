@@ -9,13 +9,13 @@ import type { DashboardSessionInput } from './DashboardSession.tsx'
 import { AnalysisCreation, type AnalysisCreationActions } from './AnalysisCreation.tsx'
 import type { DirectoryHooks } from './directory.ts'
 import type { NS } from './locales.ts'
-import type { SecurityMiningCreationSlotOwner, SecurityMiningProjectSlotOwner } from './mining-slots.ts'
+import type { LegacyMiningSuccessor, SecurityMiningCreationSlotOwner, SecurityMiningProjectSlotOwner } from './mining-slots.ts'
 import css from './Dashboard.module.css'
 
 /** View selection owned by this client plugin instance. */
 export type AnalysisDestination = { kind: 'overview' }
   | { kind: 'toolbox'; environmentId?: string; focus?: 'mining' }
-  | { kind: 'create'; workspaceId?: WorkspaceId; mode?: 'mining' }
+  | { kind: 'create'; workspaceId?: WorkspaceId; mode?: 'mining'; successor?: LegacyMiningSuccessor }
   | { kind: 'mining-project'; sessionId: SessionId }
   | { kind: 'project'; projectId: string; sessionId?: SessionId }
 /** Navigation source bound by the renderer. */
@@ -28,7 +28,8 @@ export interface AnalysisHomeInjected {
  * @returns the selected analysis surface. */
 export function AnalysisHome(props: DashboardActions & AnalysisCreationActions & InjectFace<AnalysisHomeInjected>
   & PropsRenderFactories & PropsLocale<typeof NS> & PropsRuntime<'main'>
-  & PropsRenderSlots<'security.workbench.session' | 'security.workbench.mining.creation' | 'security.workbench.mining.project'>) {
+  & PropsRenderSlots<'security.workbench.session' | 'security.workbench.mining.creation'
+    | 'security.workbench.mining.project' | 'security.workbench.legacy-mining.actions'>) {
   const destination = props.useDestination(value => value)
   const workspaces = props.useWorkspaces(value => value.items)
   const [selected, setSelected] = useState<WorkspaceId>()
@@ -65,6 +66,7 @@ export function AnalysisHome(props: DashboardActions & AnalysisCreationActions &
       {workspaceId ? (destination.mode === 'mining'
         ? props.renderSlot('security.workbench.mining.creation', {
           workspaceId,
+          ...(destination.successor ? { successor: destination.successor } : {}),
         } satisfies SecurityMiningCreationSlotOwner, {
           fallback: <MiningUnavailable t={props.t} />,
         })

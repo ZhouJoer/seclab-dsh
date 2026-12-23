@@ -23,6 +23,7 @@ import {
 } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { MemoryStorageBackend } from '../../../storage/storage-domain/tests/helpers/memory-backend.ts'
 import SecurityMiningController, {
+  type LegacyMiningProjectId,
   type MiningSessionOperationId,
 } from '../src/index.ts'
 import { MINING_PROJECT_BOUND_RECORD } from '../src/projection.ts'
@@ -73,6 +74,7 @@ describe('SecurityMiningController', () => {
       dynamicValidators: () => [],
       reviewWorkerCatalog: () => [],
       project: (id: MiningProjectId) => projects.get(id),
+      projects: () => [...projects.values()],
       findings: () => [],
       analyzerRuns: () => [],
       dynamicValidationRuns: () => [],
@@ -118,12 +120,15 @@ describe('SecurityMiningController', () => {
       title: 'Controller test',
       objective: 'Find major vulnerabilities.',
       source: { kind: 'local-directory' as const, path: process.cwd() },
+      origin: { kind: 'legacy-workbench-mining' as const,
+        projectId: brandString<LegacyMiningProjectId>('legacy-project') },
       cwd: process.cwd(),
     }
     const first = await ctx.securityMiningController.create(request)
     const retry = await ctx.securityMiningController.create(request)
 
     expect(retry).toEqual(first)
+    expect(first.binding.origin).toEqual(request.origin)
     expect(createSession).toHaveBeenCalledTimes(1)
     expect(createSession).toHaveBeenCalledWith(expect.objectContaining({
       sessionId: first.binding.sessionId,
@@ -140,5 +145,37 @@ describe('SecurityMiningController', () => {
       projectId: first.project.id,
       title: first.project.title,
     })
+
+    const early: MiningProject = { ...projectFixture('early-project'), title: 'Early v2 project' }
+    projects.set(early.id, early)
+    expect(ctx.securityMiningController.unbound({}).items.map(project => project.id)).toContain(early.id)
+    const adoption = {
+      operationId: brandString<MiningSessionOperationId>('adopt-early-project'),
+      projectId: early.id,
+      objective: 'Continue the early v2 project in a dedicated Session.',
+      cwd: process.cwd(),
+    }
+    const adopted = await ctx.securityMiningController.adopt(adoption)
+    expect(await ctx.securityMiningController.adopt(adoption)).toEqual(adopted)
+    expect(adopted.project).toEqual(early)
+    expect(adopted.binding).toMatchObject({ projectId: early.id, objective: adoption.objective })
+    expect(ctx.securityMiningController.unbound({}).items).toEqual([])
+    expect(createSession).toHaveBeenCalledTimes(2)
   })
 })
+
+function projectFixture(id: string): MiningProject {
+  return {
+    id: brandString<MiningProjectId>(id),
+    title: id,
+    source: { kind: 'local-directory', path: process.cwd() },
+    mode: 'full',
+    checks: ['c-cpp-use-after-free', 'c-cpp-out-of-bounds', 'python-command-injection'],
+    lifecycleVersion: 3,
+    extensionPlan: { version: 1, entries: [], digest: '0'.repeat(64) },
+    revision: 1,
+    state: { kind: 'draft' },
+    createdAt: 1,
+    updatedAt: 1,
+  }
+}

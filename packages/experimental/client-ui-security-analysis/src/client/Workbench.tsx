@@ -20,6 +20,8 @@ import { KnowledgePanel } from './KnowledgePanel.tsx'
 import { ActivityPanel, type ActivityActions } from './ActivityPanel.tsx'
 import { PlanReview } from './PlanReview.tsx'
 import { TechnicalDetails } from './TechnicalDetails.tsx'
+import { isLegacyMiningProject, legacyMiningSuccessor } from './legacy-mining.ts'
+import type { LegacyMiningSuccessor } from './mining-slots.ts'
 
 /** Service actions injected by the Cordis browser plugin. */
 export interface WorkbenchActions extends ActivityActions, ToolPreferenceActions {
@@ -49,7 +51,7 @@ export type WorkbenchProps = Pick<PropsRuntime<'security.workbench.session'>, 's
     initialTab: 'overview' | 'planApprovals' | 'checks' | 'environments'
     focusCheckId?: string | undefined
     /** Open the mining creation page; supplied where the host owns task navigation. */
-    beginMining?: (() => void) | undefined
+    beginMining?: ((successor?: LegacyMiningSuccessor) => void) | undefined
   }
 const settingsTabKeys = ['environments', 'checks', 'planApprovals', 'reviews', 'knowledge'] as const
 type Tab = typeof settingsTabKeys[number] | 'overview' | 'findings' | 'reports'
@@ -236,6 +238,7 @@ export function Workbench(props: WorkbenchProps) {
   const assets = view.records.filter(item => item.kind === 'asset')
   const checks = view.records.filter(item => item.kind === 'check')
   const project = view.records.find(item => item.kind === 'engagement')
+  const legacyMining = project?.kind === 'engagement' && isLegacyMiningProject(project.value)
   const findings = view.records.filter(item => item.kind === 'finding')
   const evidence = view.records.filter(item => item.kind === 'evidence')
   const blockedChecks = checks.filter(item => item.value.status === 'blocked' || item.value.status === 'interrupted')
@@ -351,7 +354,25 @@ export function Workbench(props: WorkbenchProps) {
       {open && !configuration && (error ? <p role="alert">{error}
         <button disabled={busy > 0} onClick={() => void perform(load)}>{t('refresh')}</button>
       </p> : <progress aria-label={t('dashboardLoading')} />)}
-      {open && configuration && (
+      {open && configuration && legacyMining ? <section className={css.panel} role="region" aria-label={t('legacyMiningReadOnly')}>
+        <header className={css.header}><strong>{t('legacyMiningReadOnly')} · {project.value.title}</strong>
+          <button disabled={busy > 0} onClick={() => void perform(load)}>{t('refresh')}</button></header>
+        <div className={css.body}><p role="status">{t('legacyMiningReadOnlyHint')}</p>
+          <p>{project.value.objective}</p>
+          {props.beginMining && <button onClick={() => { props.beginMining?.(legacyMiningSuccessor(project.value)) }}>
+            {t('newMiningTask')}</button>}
+          {view.records.filter(item => item.kind === 'report').map(item => <article key={item.value.id} className={css.card}>
+            <strong>{t('revision')} {item.value.revision}</strong>
+            <button onClick={() => void perform(() => preview(
+              props.report(item.value.engagementId, item.value.id, 'markdown'), 'markdown'))}>{t('markdownReport')}</button>
+            <button onClick={() => void perform(() => preview(
+              props.report(item.value.engagementId, item.value.id, 'json')))}>{t('jsonReport')}</button>
+          </article>)}
+          {detail && (detailFormat === 'markdown'
+            ? <div className={css.report}><MarkdownText text={detail} labels={{ code: { copyLabel: t('markdownCopy'), copiedLabel: t('markdownCopied') }, footnotes: t('markdownFootnotes') }} /></div>
+            : <pre className={css.detail}>{detail}</pre>)}
+        </div>
+      </section> : open && configuration && (
         <section className={`${css.panel} ${project?.kind === 'engagement' && project.value.unsealed ? css.unsealed : ''}`} role="region"
           aria-label={t('advancedDetails')}>
           <header className={css.header}>
@@ -442,7 +463,7 @@ export function Workbench(props: WorkbenchProps) {
                               await command({ kind: 'report' })
                               if (activeSession.current === sessionId) setTab('reports')
                             })}>{t('generateReport')}</button>
-                            {props.beginMining && <button disabled={busy > 0} onClick={props.beginMining}>{t('newMiningTask')}</button>}
+                            {props.beginMining && <button disabled={busy > 0} onClick={() => { props.beginMining?.() }}>{t('newMiningTask')}</button>}
                             <button onClick={() => { setOpen(false) }}>{t('backToConversation')}</button>
                           </div>
                         </section>
@@ -498,7 +519,7 @@ export function Workbench(props: WorkbenchProps) {
                         <details className={css.secondaryDetails}>
                           <summary>{t('miningTaskTitle')}</summary>
                           <p>{t('miningInPlaceHint')}</p>
-                          {props.beginMining && <button disabled={busy > 0} onClick={props.beginMining}>{t('newMiningTask')}</button>}
+                          {props.beginMining && <button disabled={busy > 0} onClick={() => { props.beginMining?.() }}>{t('newMiningTask')}</button>}
                         </details>
                         <button onClick={() => { setOpen(false) }}>{t('backToConversation')}</button>
                       </>

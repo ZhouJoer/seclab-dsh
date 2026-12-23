@@ -7,9 +7,11 @@ import { SessionId, type SessionId as SessionIdType } from '@deepseek-ai/dsh-ses
 import { MiningControllerError } from './error.ts'
 import {
   miningSessionDomain,
+  type StoredMiningSessionAdoption,
   type StoredMiningSessionOperation,
 } from './domain.ts'
 import type {
+  AdoptMiningSessionRequest,
   CreateMiningSessionRequest,
   MiningSessionBinding,
   MiningSessionOperationId,
@@ -79,6 +81,40 @@ export class MiningSessionJournal {
   }
 
   /**
+   * Reserve deterministic Session ownership for an explicit early-project adoption.
+   * @param request - Normalized adoption fields.
+   * @param now - Host-owned timestamp.
+   * @returns the existing or newly durable adoption operation.
+   */
+  reserveAdoption(request: AdoptMiningSessionRequest, now: number): Promise<StoredMiningSessionAdoption> {
+    return this.enqueue(async () => {
+      const adoptions = this.adoptionsTable()
+      const fingerprint = adoptionFingerprint(request)
+      const existing = adoptions.get(request.operationId)
+      if (existing !== undefined) {
+        if (existing.fingerprint !== fingerprint) {
+          throw new MiningControllerError(
+            'MINING_SESSION_OPERATION_REUSED',
+            `Mining Session operation '${request.operationId}' was already used for different adoption input.`,
+          )
+        }
+        return structuredClone(existing)
+      }
+      const adoption: StoredMiningSessionAdoption = {
+        operationId: request.operationId,
+        fingerprint,
+        request,
+        sessionId: sessionIdFor(request.operationId, 'mining_adopt_'),
+        state: 'reserved',
+        createdAt: now,
+        updatedAt: now,
+      }
+      await adoptions.put(adoption.operationId, adoption)
+      return structuredClone(adoption)
+    })
+  }
+
+  /**
    * Commit a Session-to-project binding and finish the creation receipt.
    * @param operationId - Reserved creation identity.
    * @param binding - Reconciled Session and project facts.
@@ -123,6 +159,39 @@ export class MiningSessionJournal {
         })
       }
       return snapshotBinding(existing ?? binding)
+    })
+  }
+
+  /**
+   * Commit the dedicated Session binding for an explicit adoption operation.
+   * @param operationId - Reserved adoption identity.
+   * @param binding - Reconciled Session and existing project facts.
+   * @param now - Host-owned timestamp.
+   * @returns the durable binding.
+   */
+  bindAdoption(operationId: MiningSessionOperationId, binding: MiningSessionBinding, now: number): Promise<MiningSessionBinding> {
+    return this.enqueue(async () => {
+      const adoptions = this.adoptionsTable()
+      const adoption = adoptions.get(operationId)
+      if (adoption === undefined) {
+        throw new MiningControllerError('MINING_SESSION_NOT_FOUND',
+          `Mining Session adoption '${operationId}' is not reserved.`)
+      }
+      if (adoption.sessionId !== binding.sessionId || adoption.request.projectId !== binding.projectId) {
+        throw new MiningControllerError('MINING_SESSION_BINDING_CONFLICT',
+          `Mining Session adoption '${operationId}' cannot bind a different Session or project.`)
+      }
+      const bindings = this.bindingsTable()
+      const existingSession = bindings.get(binding.sessionId)
+      const existingProject = this.bindingByProject(binding.projectId)
+      if (existingSession !== undefined && existingSession.projectId !== binding.projectId
+        || existingProject !== undefined && existingProject.sessionId !== binding.sessionId) {
+        throw new MiningControllerError('MINING_SESSION_BINDING_CONFLICT',
+          `Mining project '${binding.projectId}' already has a different dedicated Session.`)
+      }
+      if (existingSession === undefined) await bindings.put(binding.sessionId, binding)
+      if (adoption.state !== 'bound') await adoptions.put(operationId, { ...adoption, state: 'bound', updatedAt: now })
+      return snapshotBinding(existingSession ?? binding)
     })
   }
 
@@ -174,6 +243,12 @@ export class MiningSessionJournal {
     return [...this.operationsTable().entries()].map(([, operation]) => snapshotOperation(operation))
   }
 
+  /** List explicit adoption operations requiring reconciliation or serving retries.
+   * @returns detached adoption operations. */
+  adoptions(): StoredMiningSessionAdoption[] {
+    return [...this.adoptionsTable().entries()].map(([, adoption]) => structuredClone(adoption))
+  }
+
   /**
    * Whether ordinary Session creation must not adopt this identity.
    * @param sessionId - Candidate Session.
@@ -182,6 +257,7 @@ export class MiningSessionJournal {
   ownsSession(sessionId: SessionIdType): boolean {
     return this.binding(sessionId) !== undefined
       || this.operations().some(operation => operation.sessionId === sessionId)
+      || this.adoptions().some(adoption => adoption.sessionId === sessionId)
   }
 
   private requireDomain(): MiningSessionDomain {
@@ -193,6 +269,10 @@ export class MiningSessionJournal {
 
   private operationsTable(): KvTable<MiningSessionOperationId, StoredMiningSessionOperation> {
     return this.requireDomain().table('operations')
+  }
+
+  private adoptionsTable(): KvTable<MiningSessionOperationId, StoredMiningSessionAdoption> {
+    return this.requireDomain().table('adoptions')
   }
 
   private bindingsTable(): KvTable<SessionIdType, MiningSessionBinding> {
@@ -211,14 +291,23 @@ function requestFingerprint(request: CreateMiningSessionRequest): string {
     title: request.title,
     objective: request.objective,
     source: request.source,
+    origin: request.origin ?? null,
     extensions: request.extensions ?? [],
     cwd: request.cwd ?? null,
   })).digest('hex')
 }
 
-function sessionIdFor(operationId: MiningSessionOperationId): SessionIdType {
+function adoptionFingerprint(request: AdoptMiningSessionRequest): string {
+  return createHash('sha256').update(canonicalJson({
+    projectId: request.projectId,
+    objective: request.objective,
+    cwd: request.cwd ?? null,
+  })).digest('hex')
+}
+
+function sessionIdFor(operationId: MiningSessionOperationId, prefix: string = 'mining_'): SessionIdType {
   const digest = createHash('sha256').update(operationId).digest('hex').slice(0, 24)
-  return SessionId(`mining_${digest}`)
+  return SessionId(prefix + digest)
 }
 
 function canonicalJson(value: unknown): string {

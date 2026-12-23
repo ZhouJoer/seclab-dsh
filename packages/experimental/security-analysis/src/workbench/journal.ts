@@ -5,6 +5,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
 import { z } from 'zod'
 import { checkpointObservationLimit, recordSchema, type CheckpointObservationHistory, type SecurityCheckpoint, type SecurityRecord, type WorkbenchView } from './model.ts'
+import { assertProjectWritable } from './legacy-mining.ts'
 
 const commitSchema = z
   .object({
@@ -246,6 +247,13 @@ export async function openSecurityJournal(ctx: Context): Promise<SecurityJournal
           .array(recordSchema)
           .min(1)
           .parse(await produce(view()))
+        for (const projectId of new Set(changed.map(projectOf))) {
+          const replacement = changed.find(item => item.kind === 'engagement' && item.value.id === projectId)
+          const retained = records.get('engagement:' + projectId)
+          const project = replacement?.kind === 'engagement' ? replacement.value
+            : retained?.kind === 'engagement' ? retained.value : undefined
+          if (project) assertProjectWritable(project)
+        }
         const commit = commitSchema.parse({ revision: revision + 1, operationId, fingerprint, records: changed })
         await table.put(String(commit.revision), commit)
         apply(commit, changed)
@@ -258,6 +266,7 @@ export async function openSecurityJournal(ctx: Context): Promise<SecurityJournal
         if (revision !== expectedRevision) throw new Error('Security state changed; reload before retrying')
         const project = records.get('engagement:' + projectId)
         if (project?.kind !== 'engagement') throw new Error('Unknown project')
+        assertProjectWritable(project.value)
         if (!project.value.archived) throw new Error('Delete the task before permanently deleting it')
         if ([...records.values()].some(item => item.kind === 'laboratory' && item.value.engagementId === projectId && item.value.state !== 'stopped'))
           throw new Error('Stop or reset owned laboratories before permanently deleting the task')

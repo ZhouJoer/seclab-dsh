@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/experimental/client-ui-security-mining-legacy-bridge/README.md
+/:
+  en: 961cfee906be12e1
+  zh: 1befff7aef357edf
+/deepseek-ai-dsh-client-ui-security-mining-legacy-bridge:
+  en: b1c23b8117aae466
+  zh: f98e963c66e06c17
+/deepseek-ai-dsh-client-ui-security-mining-legacy-bridge/summary:
+  en: e7fa77dd357f0107
+  zh: 61f780d42b7d959b
+/deepseek-ai-dsh-client-ui-security-mining-legacy-bridge/configuration-and-extension-points:
+  en: 53f65d2771739475
+  zh: 415d70dc7c307c95
+/deepseek-ai-dsh-client-ui-security-mining-legacy-bridge/model-experience:
+  en: 74cdac9f1e67846e
+  zh: 452e68520e5d66f8
+/deepseek-ai-dsh-client-ui-security-mining-legacy-bridge/known-limitations-and-deferred-work:
+  en: 90a0f6c6be035c73
+  zh: 42755d3d30f8a1a6

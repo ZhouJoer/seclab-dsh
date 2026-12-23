@@ -196,6 +196,8 @@
       "@deepseek-ai/dsh-experimental-client-ui-security-analysis/client": ["./packages/experimental/client-ui-security-analysis/src/client/index.ts"],
       "@deepseek-ai/dsh-client-ui-security-mining": ["./packages/experimental/client-ui-security-mining/src/index.ts"],
       "@deepseek-ai/dsh-client-ui-security-mining/client": ["./packages/experimental/client-ui-security-mining/src/client/index.ts"],
+      "@deepseek-ai/dsh-client-ui-security-mining-legacy-bridge": ["./packages/experimental/client-ui-security-mining-legacy-bridge/src/index.ts"],
+      "@deepseek-ai/dsh-client-ui-security-mining-legacy-bridge/client": ["./packages/experimental/client-ui-security-mining-legacy-bridge/src/client/index.tsx"],
       "@deepseek-ai/dsh-experimental-security-profile": ["./packages/experimental/security-profile/src/index.ts"],
       "@deepseek-ai/dsh-experimental-security-profile/review": ["./packages/experimental/security-profile/src/review.ts"],
       "@deepseek-ai/dsh-experimental-security-web-profile": ["./packages/experimental/security-web-profile/src/index.ts"],

@@ -11,6 +11,8 @@ import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
 import { z } from 'zod'
 import type {
   CreateMiningSessionRequest,
+  AdoptMiningSessionRequest,
+  LegacyMiningOrigin,
   MiningSessionBinding,
   MiningSessionOperationId,
 } from './types.ts'
@@ -54,11 +56,17 @@ const extensionPlanSchema = z.object({
   digest: z.string().regex(/^[0-9a-f]{64}$/),
 }).strict()
 
+const legacyMiningOriginSchema: z.ZodType<LegacyMiningOrigin> = z.object({
+  kind: z.literal('legacy-workbench-mining'),
+  projectId: z.string().min(1).transform(value => brandString<LegacyMiningOrigin['projectId']>(value)),
+}).strict()
+
 const creationRequestSchema: z.ZodType<CreateMiningSessionRequest> = z.object({
   operationId: z.string().min(1).transform(brandString<MiningSessionOperationId>),
   title: z.string().min(1),
   objective: z.string().min(1),
   source: sourceSchema,
+  origin: legacyMiningOriginSchema.exactOptional(),
   extensions: z.array(extensionActivationSchema).readonly().exactOptional(),
   cwd: z.string().min(1).exactOptional(),
 }).strict()
@@ -86,6 +94,34 @@ const operationSchema: z.ZodType<StoredMiningSessionOperation> = z.object({
   updatedAt: z.number().int().nonnegative(),
 }).strict()
 
+/** Durable state of one explicit early-project adoption request. */
+export interface StoredMiningSessionAdoption {
+  readonly operationId: MiningSessionOperationId
+  readonly fingerprint: string
+  readonly request: AdoptMiningSessionRequest
+  readonly sessionId: ReturnType<typeof SessionId>
+  readonly state: 'reserved' | 'bound'
+  readonly createdAt: number
+  readonly updatedAt: number
+}
+
+const adoptionRequestSchema: z.ZodType<AdoptMiningSessionRequest> = z.object({
+  operationId: z.string().min(1).transform(brandString<MiningSessionOperationId>),
+  projectId: z.string().min(1).transform(brandString<MiningProjectId>),
+  objective: z.string().min(1),
+  cwd: z.string().min(1).exactOptional(),
+}).strict()
+
+const adoptionSchema: z.ZodType<StoredMiningSessionAdoption> = z.object({
+  operationId: z.string().min(1).transform(brandString<MiningSessionOperationId>),
+  fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
+  request: adoptionRequestSchema,
+  sessionId: z.string().min(1).transform(SessionId),
+  state: z.enum(['reserved', 'bound']),
+  createdAt: z.number().int().nonnegative(),
+  updatedAt: z.number().int().nonnegative(),
+}).strict()
+
 /** Schema used by storage and Session-log projection readers. */
 export const miningSessionBindingSchema: z.ZodType<MiningSessionBinding> = z.object({
   operationId: z.string().min(1).transform(brandString<MiningSessionOperationId>),
@@ -94,6 +130,7 @@ export const miningSessionBindingSchema: z.ZodType<MiningSessionBinding> = z.obj
   title: z.string().min(1),
   objective: z.string().min(1),
   source: sourceSchema,
+  origin: legacyMiningOriginSchema.exactOptional(),
   extensionPlan: extensionPlanSchema,
   boundAt: z.number().int().nonnegative(),
 }).strict()
@@ -101,9 +138,11 @@ export const miningSessionBindingSchema: z.ZodType<MiningSessionBinding> = z.obj
 /** Version-one journal of product-level mining Session ownership. */
 export const miningSessionDomain = defineDomain({
   name: 'security_mining_sessions',
-  version: 1,
+  version: 2,
+  compatibleVersions: [1],
   tables: {
     operations: domainTable<MiningSessionOperationId, StoredMiningSessionOperation>(operationSchema),
+    adoptions: domainTable<MiningSessionOperationId, StoredMiningSessionAdoption>(adoptionSchema),
     bindings: domainTable<ReturnType<typeof SessionId>, MiningSessionBinding>(miningSessionBindingSchema),
   },
 })

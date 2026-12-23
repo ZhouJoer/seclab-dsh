@@ -11,6 +11,10 @@ English | [中文](README.zh.md)
 
 Create every mining-v2 project with one dedicated Session, retain the binding in the `security_mining_sessions` storage domain, and expose project reads, fixed lifecycle operations, cancellation, recovery, findings, reports, and human signoff through the `securityMining` Remote namespace. The controller owns orchestration receipts and Session identity; [`@deepseek-ai/dsh-security-mining`](../security-mining/README.md) remains the only owner of project, finding, run, and report facts.
 
+Creation may include an optional branded `legacy-workbench-mining` origin. The origin is included in idempotency, the durable binding and the Session projection, but grants no access to the old Workbench domain. Successor creation still allocates a new project and Session and captures a new snapshot.
+
+Projects created by an earlier v2 core before dedicated Session ownership remain available through the read-only `securityMining.unbound` Remote. They are never rewritten or adopted during startup. An operator explicitly calls `securityMining.adopt` with a stable operation ID, objective and Session directory; the controller requires the project's existing locked extension plan, creates one deterministic Session and persists the binding without replacing project facts.
+
 ## Table of Contents
 
 - [Use this package](#use-this-package)
@@ -48,7 +52,7 @@ The controller registers the `securityMiningProject` Session projection. Its fol
 <details>
 <summary>Implementation internals — click to expand</summary>
 
-[`src/journal.ts`](src/journal.ts) serializes creation reservations and binding commits. [`src/domain.ts`](src/domain.ts) validates version-one durable records. [`src/projection.ts`](src/projection.ts) owns the plugin record, message source, and pure Session fold. [`src/index.ts`](src/index.ts) reconciles crash points, routes Remote calls, and translates expected controller and mining errors into `security-mining/failed`.
+[`src/journal.ts`](src/journal.ts) serializes creation and adoption reservations and binding commits. [`src/domain.ts`](src/domain.ts) writes version-two durable records while accepting version one for compatible reads. [`src/projection.ts`](src/projection.ts) owns the plugin record, message source, and pure Session fold. [`src/index.ts`](src/index.ts) reconciles crash points, routes Remote calls, and translates expected controller and mining errors into `security-mining/failed`.
 
 Creation writes the binding table before marking its operation bound. A crash between those writes is safe because retry accepts the matching binding and completes the receipt. Session and core project identities derive from the same caller operation but use separate namespaced digests. The controller never stores a second copy of mutable project state.
 

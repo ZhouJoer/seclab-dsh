@@ -35,12 +35,15 @@ import {
   type MiningSessionProjectionState,
 } from './projection.ts'
 import type {
+  AdoptMiningSessionRequest,
+  AdoptMiningSessionValue,
   CancelMiningSessionRequest,
   CreateMiningSessionRequest,
   CreateMiningSessionValue,
   MiningFollowFrame,
   MiningListRequest,
   MiningListValue,
+  MiningUnboundListValue,
   MiningPreflightRequest,
   MiningPreflightValue,
   MiningProjectRequest,
@@ -136,6 +139,7 @@ export class SecurityMiningController extends TypertRemoteService {
   private readonly lifetime = new AbortController()
   private readonly pending = new Set<Promise<unknown>>()
   private readonly creations = new Map<MiningSessionOperationId, Promise<CreateMiningSessionValue>>()
+  private readonly adoptions = new Map<MiningSessionOperationId, Promise<AdoptMiningSessionValue>>()
   private bindingProjection!: ProjectionHandle<MiningSessionProjectionState>
 
   /** @param ctx - Host services for storage, Sessions, mining core, projections, and Remote transport. */
@@ -164,6 +168,14 @@ export class SecurityMiningController extends TypertRemoteService {
       const task = this.reconcile(operation.operationId).catch((error: unknown) => {
         this.ctx.logger.error(
           `security-mining-controller: creation '${operation.operationId}' remains pending: ${errorMessage(error)}`,
+        )
+      })
+      this.track(task)
+    }
+    for (const operation of this.journal.adoptions()) {
+      const task = this.reconcileAdoption(operation.operationId).catch((error: unknown) => {
+        this.ctx.logger.error(
+          `security-mining-controller: adoption '${operation.operationId}' remains pending: ${errorMessage(error)}`,
         )
       })
       this.track(task)
@@ -219,6 +231,27 @@ export class SecurityMiningController extends TypertRemoteService {
   }
 
   /**
+   * Explicitly attach a dedicated Session to an early v2 project without rewriting the project.
+   * @param request - Existing project, objective, Session directory, and retry identity.
+   * @returns the durable binding and unchanged project.
+   */
+  @Remote({ resources: { 'mining-project': (request: AdoptMiningSessionRequest) => request.projectId } })
+  async adopt(request: AdoptMiningSessionRequest): Promise<AdoptMiningSessionValue> {
+    try {
+      const resolved = resolveAdoptionRequest(request)
+      const project = this.requireProject(resolved.projectId)
+      if (project.extensionPlan === undefined) {
+        throw new MiningControllerError('MINING_SESSION_BINDING_CONFLICT',
+          `Mining project '${project.id}' has no locked extension plan and cannot be adopted.`)
+      }
+      await this.journal.reserveAdoption(resolved, Date.now())
+      return await this.reconcileAdoption(resolved.operationId)
+    } catch (error) {
+      throw remoteFailure(error)
+    }
+  }
+
+  /**
    * Read one Session-owned project without activating another Session.
    * @param request - Dedicated Session identity.
    * @returns current project and durable attempts.
@@ -258,6 +291,18 @@ export class SecurityMiningController extends TypertRemoteService {
         && this.ctx.remoteAccess.allows({ kind: 'mining-project', id: binding.projectId }))
       .map(binding => this.view(binding))
     return { items }
+  }
+
+  /**
+   * List early v2 projects that have not received a dedicated Session.
+   * @param _request - Reserved future list filters.
+   * @returns cold-readable projects authorized by their project resources.
+   */
+  @Remote('unbound')
+  unbound(_request: MiningListRequest): MiningUnboundListValue {
+    return { items: this.ctx.securityMining.projects()
+      .filter(project => this.journal.bindingByProject(project.id) === undefined)
+      .filter(project => this.ctx.remoteAccess.allows({ kind: 'mining-project', id: project.id })) }
   }
 
   /**
@@ -532,6 +577,51 @@ export class SecurityMiningController extends TypertRemoteService {
     }
   }
 
+  private async reconcileAdoption(operationId: MiningSessionOperationId): Promise<AdoptMiningSessionValue> {
+    const existing = this.adoptions.get(operationId)
+    if (existing !== undefined) return existing
+    const adoption = this.reconcileAdoptionOnce(operationId)
+    this.adoptions.set(operationId, adoption)
+    this.track(adoption)
+    try {
+      return await adoption
+    } finally {
+      if (this.adoptions.get(operationId) === adoption) this.adoptions.delete(operationId)
+    }
+  }
+
+  private async reconcileAdoptionOnce(operationId: MiningSessionOperationId): Promise<AdoptMiningSessionValue> {
+    const operation = this.journal.adoptions().find(candidate => candidate.operationId === operationId)
+    if (operation === undefined) {
+      throw new MiningControllerError('MINING_SESSION_NOT_FOUND',
+        `Mining Session adoption '${operationId}' is not reserved.`)
+    }
+    const project = this.requireProject(operation.request.projectId)
+    if (project.extensionPlan === undefined) {
+      throw new MiningControllerError('MINING_SESSION_BINDING_CONFLICT',
+        `Mining project '${project.id}' has no locked extension plan and cannot be adopted.`)
+    }
+    const current = this.journal.bindingByProject(project.id)
+    if (current !== undefined && (current.sessionId !== operation.sessionId || current.operationId !== operationId)) {
+      throw new MiningControllerError('MINING_SESSION_BINDING_CONFLICT',
+        `Mining project '${project.id}' already belongs to Session '${current.sessionId}'.`)
+    }
+    const agent = await this.resolveCreationAgent(operation.sessionId, operation.request.cwd ?? process.cwd())
+    const binding = current ?? await this.journal.bindAdoption(operationId, {
+      operationId,
+      sessionId: operation.sessionId,
+      projectId: project.id,
+      title: project.title,
+      objective: operation.request.objective,
+      source: project.source,
+      extensionPlan: project.extensionPlan,
+      boundAt: Date.now(),
+    }, Date.now())
+    this.ensureBindingRecord(agent, binding)
+    this.ensureObjective(agent, binding)
+    return { binding, project }
+  }
+
   private async reconcile(operationId: MiningSessionOperationId): Promise<CreateMiningSessionValue> {
     const existing = this.creations.get(operationId)
     if (existing !== undefined) return existing
@@ -574,6 +664,7 @@ export class SecurityMiningController extends TypertRemoteService {
       title: operation.request.title,
       objective: operation.request.objective,
       source: operation.request.source,
+      ...(operation.request.origin === undefined ? {} : { origin: operation.request.origin }),
       extensionPlan: project.extensionPlan,
       boundAt: Date.now(),
     }, Date.now())
@@ -749,9 +840,22 @@ function resolveCreateRequest(request: CreateMiningSessionRequest): CreateMining
     title,
     objective,
     source: resolveSource(request.source),
+    ...(request.origin === undefined ? {} : { origin: request.origin }),
     extensions: request.extensions ?? [],
     cwd,
   }
+}
+
+function resolveAdoptionRequest(request: AdoptMiningSessionRequest): AdoptMiningSessionRequest {
+  const objective = request.objective.trim()
+  if (objective.length === 0) {
+    throw new MiningControllerError('MINING_SESSION_INVALID_REQUEST', 'Mining adoption objective must not be empty.')
+  }
+  const cwd = request.cwd?.trim() || process.cwd()
+  if (!isAbsolute(cwd)) {
+    throw new MiningControllerError('MINING_SESSION_INVALID_REQUEST', 'Mining Session cwd must be absolute.')
+  }
+  return { operationId: request.operationId, projectId: request.projectId, objective, cwd }
 }
 
 function resolveSource(source: MiningSource): MiningSource {

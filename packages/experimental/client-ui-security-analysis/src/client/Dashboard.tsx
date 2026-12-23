@@ -34,6 +34,8 @@ import { HttpHistory } from './HttpHistory.tsx'
 import type { DirectoryHooks } from './directory.ts'
 import type { DashboardSessionInput } from './DashboardSession.tsx'
 import type { ComponentProps, ReactNode } from 'react'
+import { isLegacyMiningProject, legacyMiningSuccessor } from './legacy-mining.ts'
+import type { LegacyMiningSuccessor } from './mining-slots.ts'
 
 type Project = Extract<WorkbenchView['records'][number], { kind: 'engagement' }>['value']
 type Tab = 'graphTitle' | 'overview' | 'activityEntry' | 'assets' | 'findings' | 'evidence' | 'reports' | 'laboratories' | 'improvements' | 'httpTitle'
@@ -41,7 +43,7 @@ type Section = 'tasks' | 'removed' | 'toolbox' | 'improvements'
 /** Native Session ownership and project-scoped reads injected by the plugin. */
 export interface DashboardActions extends ProjectActions, ActivityActions, ImprovementActions, HttpActions, ToolPreferenceActions {
   beginAnalysis(): void
-  beginMining(this: void): void
+  beginMining(this: void, successor?: LegacyMiningSuccessor): void
   openChat(this: void, id: SessionId): void
   selectDestination(this: void, projectId: string): void
   generateReport(this: void, sessionId: SessionId, revision: number): Promise<WorkbenchView>
@@ -64,7 +66,8 @@ export interface DashboardActions extends ProjectActions, ActivityActions, Impro
 }
 type Props = InjectFace<{ hooks: DirectoryHooks }> & PropsRenderFactories & DashboardActions & PropsLocale<typeof NS>
   & Pick<PropsRuntime<'main'>, 'useWorkspaces' | 'useResource'>
-  & Pick<PropsRenderSlots<'security.workbench.session'>, 'SessionProvider'>
+  & Pick<PropsRenderSlots<'security.workbench.session' | 'security.workbench.legacy-mining.actions'>,
+    'SessionProvider' | 'renderSlot'>
   & { renderSettings(input: DashboardSessionInput): ReactNode
     /** Standalone workbench section selected by native navigation. */
     initialSection?: Section
@@ -153,6 +156,7 @@ export function Dashboard(props: Props) {
   const refreshGeneration = useRef(0)
   const selectedWorkspace = workspace ?? workspaces[0]?.workspaceId
   const project = view.records.find(item => item.kind === 'engagement')?.value
+  const legacyMining = project !== undefined && isLegacyMiningProject(project)
   const besideAssociatedChat = props.sidebarSessionId !== undefined && directory.some(item =>
     item.project.id === selected && item.sessions.some(binding => binding.sessionId === props.sidebarSessionId))
   const updateView = useCallback((next: WorkbenchView) => {
@@ -443,7 +447,7 @@ export function Dashboard(props: Props) {
     <div className={css.main}>
       <header className={css.topbar}><h1>{t('dashboardTitle')}</h1>
         <div className={css.actions}><button disabled={busy} onClick={() => { props.refreshDirectory(); void perform(refresh) }}>{t('refresh')}</button><button className={css.primary} onClick={() => { props.beginAnalysis() }}>{t('newAnalysis')}</button><button onClick={() => { props.beginMining() }}>{t('newMiningTask')}</button>
-          {project && <ProjectUnseal key={`unseal:${project.id}`} t={t} value={project.unsealed}
+          {project && !legacyMining && <ProjectUnseal key={`unseal:${project.id}`} t={t} value={project.unsealed}
             disabled={busy || !!project.archived} save={saveUnsealed} />}
         </div>
       </header>
@@ -464,8 +468,10 @@ export function Dashboard(props: Props) {
               onAnimationEnd={(event) => { if (event.target === event.currentTarget && deleting === item.id) finishRemoval(item) }}>
               <div className={css.taskClip}><div className={css.taskCard} data-archived={!!item.archived}>
                 <button className={css.taskRow} disabled={deleting === item.id} onClick={() => { navigate(item.id); props.selectDestination(item.id) }}><span className={css.taskIcon} aria-hidden="true">◇</span><span className={css.taskText}><strong>{item.title}</strong><span>{item.objective}</span></span><span className={item.stopped ? css.stopped : css.badge}>{directoryError ? t('taskDirectoryUnavailable') : t(states[directory.find(entry => entry.project.id === item.id)?.state ?? (item.stopped ? 'stopped' : 'idle')])}{!!directory.find(entry => entry.project.id === item.id)?.pendingPlanIds.length && <> · {t('taskApproval')}</>}</span><span aria-hidden="true">→</span></button>
-                {item.archived && <button disabled={busy || !!deleting} onClick={() => void restoreProject(item)}>{t('restoreProject')}</button>}
-                <TaskDeletion t={t} project={item} index={index} disabled={busy || !!deleting} removeFromList={removeFromList} />
+                {item.archived && !isLegacyMiningProject(item)
+                  && <button disabled={busy || !!deleting} onClick={() => void restoreProject(item)}>{t('restoreProject')}</button>}
+                {!isLegacyMiningProject(item)
+                  && <TaskDeletion t={t} project={item} index={index} disabled={busy || !!deleting} removeFromList={removeFromList} />}
               </div></div>
             </article>)}</div>}
         </section>
@@ -473,7 +479,15 @@ export function Dashboard(props: Props) {
         <button className={css.back} onClick={() =>{ props.selectDestination(''); navigate() }}>{t('dashboardBack')}</button>
         {loading && <p role="status">{t('dashboardLoading')}</p>}
         {project && <>
-          <header className={css.detailHeader}><div><span className={project.stopped ? css.stopped : css.badge}>{t(states[directory.find(entry => entry.project.id === project.id)?.state ?? (project.stopped ? 'stopped' : 'idle')])}</span><h2 title={project.title}>{project.title}</h2>{!!project.objective && project.objective !== project.title && <p title={project.objective}>{project.objective}</p>}</div></header><div className={css.intervention}>
+          <header className={css.detailHeader}><div><span className={project.stopped ? css.stopped : css.badge}>{legacyMining ? t('legacyMiningReadOnly') : t(states[directory.find(entry => entry.project.id === project.id)?.state ?? (project.stopped ? 'stopped' : 'idle')])}</span><h2 title={project.title}>{project.title}</h2>{!!project.objective && project.objective !== project.title && <p title={project.objective}>{project.objective}</p>}</div></header>
+          {legacyMining && <div className={css.notice} role="status"><strong>{t('legacyMiningReadOnly')}</strong>
+            <p>{t('legacyMiningReadOnlyHint')}</p>
+            {props.renderSlot('security.workbench.legacy-mining.actions', {
+              successor: legacyMiningSuccessor(project),
+              beginSuccessor: () => { props.beginMining(legacyMiningSuccessor(project)) },
+            }, { fallback: <button onClick={() => { props.beginMining(legacyMiningSuccessor(project)) }}>{t('newMiningTask')}</button> })}
+          </div>}
+          {!legacyMining && <><div className={css.intervention}>
             {!project.archived && <>{project.objective && <button disabled={stopping || project.stopped} onClick={() => {
               const current = generation.current
               setStopping(true)
@@ -508,37 +522,37 @@ export function Dashboard(props: Props) {
               value={project.taskContext} maxBytes={contextSettings?.config.taskContextMaxBytes}
               workspace={contextSettings?.config.workspace ?? undefined} disabled={busy || !!project.archived} loading={busy}
               prepare={prepareTaskContext} saveDefaults={saveDefaults} save={saveTaskContext} />
-          </details>
-          {!project.archived && pendingPlans.length > 0 && <div className={css.notice}>
+          </details></>}
+          {!legacyMining && !project.archived && pendingPlans.length > 0 && <div className={css.notice}>
             <p role="status">{t('pendingPlanHint')} ({pendingPlans.length})</p>
             <button disabled={busy} onClick={openPlans}>{t('planApprovals')}</button>
           </div>}
-          {project.stopped && !project.archived && <div className={css.notice}><p>{t('dashboardStoppedHint')}</p><button disabled={busy} onClick={() => void perform(() => connect(true, true))}>{t('resume')}</button></div>}
-          {missingSession && <div className={css.notice}><p>{t('dashboardMissingSession')}</p>{workspacePicker}<button className={css.primary} disabled={busy || !selectedWorkspace} onClick={() => void perform(() => connect(true, project.stopped))}>{t('dashboardContinue')}</button></div>}
+          {!legacyMining && project.stopped && !project.archived && <div className={css.notice}><p>{t('dashboardStoppedHint')}</p><button disabled={busy} onClick={() => void perform(() => connect(true, true))}>{t('resume')}</button></div>}
+          {!legacyMining && missingSession && <div className={css.notice}><p>{t('dashboardMissingSession')}</p>{workspacePicker}<button className={css.primary} disabled={busy || !selectedWorkspace} onClick={() => void perform(() => connect(true, project.stopped))}>{t('dashboardContinue')}</button></div>}
           <TaskReportStatus completion={project.completion} t={t}
-            disabled={busy || !sessionId || project.stopped || !!project.archived}
+            disabled={legacyMining || busy || !sessionId || project.stopped || !!project.archived}
             retry={retryReport} />
-          <nav className={css.detailTabs} aria-label={t('dashboardDetailNavigation')}>{(['overview', 'assets', 'findings', 'evidence', 'reports'] as const).map(key => <button key={key} aria-pressed={tab === key} onClick={() => { setTab(key); setEvidenceId('') }}>{t(key === 'overview' ? 'dashboardOverview' : key === 'assets' ? 'dashboardMaterials' : key)}</button>)}</nav><details><summary>{t('analysisMore')}</summary><div className={css.actions}>{(['graphTitle', 'activityEntry', 'httpTitle', 'laboratories', 'improvements'] as const).map(key => <button key={key} onClick={() => { if (key === 'graphTitle') setGraphOpened(true); setTab(key) }}>{t(key === 'improvements' ? 'evoTitle' : key)}</button>)}</div></details>
-          {tab === 'httpTitle' && <HttpWorkbench key={project.id} {...props} project={selected} session={sessionId} view={view}
+          <nav className={css.detailTabs} aria-label={t('dashboardDetailNavigation')}>{(['overview', 'assets', 'findings', 'evidence', 'reports'] as const).map(key => <button key={key} aria-pressed={tab === key} onClick={() => { setTab(key); setEvidenceId('') }}>{t(key === 'overview' ? 'dashboardOverview' : key === 'assets' ? 'dashboardMaterials' : key)}</button>)}</nav>{!legacyMining && <details><summary>{t('analysisMore')}</summary><div className={css.actions}>{(['graphTitle', 'activityEntry', 'httpTitle', 'laboratories', 'improvements'] as const).map(key => <button key={key} onClick={() => { if (key === 'graphTitle') setGraphOpened(true); setTab(key) }}>{t(key === 'improvements' ? 'evoTitle' : key)}</button>)}</div></details>}
+          {!legacyMining && tab === 'httpTitle' && <HttpWorkbench key={project.id} {...props} project={selected} session={sessionId} view={view}
             disabled={project.stopped || !!project.archived} connect={connectHttp} changed={setView} />}
-          {tab === 'laboratories' && <ProjectLaboratories t={t} view={view} busy={busy} run={runLaboratory} />}
+          {!legacyMining && tab === 'laboratories' && <ProjectLaboratories t={t} view={view} busy={busy} run={runLaboratory} />}
           <div hidden={tab !== 'graphTitle'}>{graphOpened && <><button onClick={() => { setTab('overview'); requestAnimationFrame(() => root.current?.querySelector<HTMLElement>('#security-check-coverage')?.focus()) }}>{t('coverageTitle')}</button><InvestigationGraph key={project.id} {...props} httpRead={props} view={view} activity={activity} project={project.id}
             openPlans={openPlans} /></>}</div>
           {tab === 'activityEntry' && <ActivityTimeline key={project.id} {...props} activity={activity} project={project.id} view={view}
             openEvidence={openEvidence} openFinding={openFinding} openPlans={openPlans} />}
-          {tab === 'improvements' && <Improvements key={project.id} {...props} projectId={project.id} disabled={project.stopped || !!project.archived} />}
-          {workspaceRoot && (tab === 'overview' || tab === 'assets') && <section className={css.workspaceSource}><h3>{t('workspaceMaterials')}</h3><span>{workspaceRoot}</span><p>{t('workspaceBrowseHint')}</p>{!project.archived && <button disabled={busy} onClick={() => void perform(() => connect(false))}>{t('workspaceOpenChat')}</button>}</section>}
+          {!legacyMining && tab === 'improvements' && <Improvements key={project.id} {...props} projectId={project.id} disabled={project.stopped || !!project.archived} />}
+          {workspaceRoot && (tab === 'overview' || tab === 'assets') && <section className={css.workspaceSource}><h3>{t('workspaceMaterials')}</h3><span>{workspaceRoot}</span><p>{t('workspaceBrowseHint')}</p>{!legacyMining && !project.archived && <button disabled={busy} onClick={() => void perform(() => connect(false))}>{t('workspaceOpenChat')}</button>}</section>}
           {tab === 'overview' && !project.objective && <p className={css.empty}>{t('analysisEmptyHint')}</p>}
           {tab === 'overview' && <>
             {(!!project.objective || findings.length > 0 || evidence.length > 0) && <><div className={css.stats}>{([['confirmedFindings', findings.filter(item => item.value.status === 'confirmed').length], ['pendingFindings', findings.filter(item => ['suspected', 'inconclusive'].includes(item.value.status)).length], ['evidence', evidence.length], ['blockedChecks', blocked.length]] as const).map(([label, count]) => <article key={label}><span>{t(label)}</span><strong>{count}</strong></article>)}</div>
-              <div className={css.overviewGrid}><section className={css.panel}><h3>{t('findings')}</h3>{findings.length ? findings.slice(0, 5).map(item => <button className={css.summaryRow} key={item.value.id} onClick={openFinding}><strong>{item.value.title}</strong><span className={css.badge}>{t(item.value.status)}</span></button>) : <p className={css.muted}>{t('dashboardNoFindings')}</p>}</section><CoveragePanel t={t} evidence={evidence} coverage={activity.coverage} revision={view.revision} disabled={busy || !!project.archived}
+              <div className={css.overviewGrid}><section className={css.panel}><h3>{t('findings')}</h3>{findings.length ? findings.slice(0, 5).map(item => <button className={css.summaryRow} key={item.value.id} onClick={openFinding}><strong>{item.value.title}</strong><span className={css.badge}>{t(item.value.status)}</span></button>) : <p className={css.muted}>{t('dashboardNoFindings')}</p>}</section><CoveragePanel t={t} evidence={evidence} coverage={activity.coverage} revision={view.revision} disabled={legacyMining || busy || !!project.archived}
                 openCheck={openCheck} openEvidence={openEvidence} /></div></>}
-            <div className={css.panel}><ProjectManagement key={project.id + project.title} t={t} title={project.title}
-              archived={project.archived} disabled={busy} manage={manage} /></div>
+            {!legacyMining && <div className={css.panel}><ProjectManagement key={project.id + project.title} t={t} title={project.title}
+              archived={project.archived} disabled={busy} manage={manage} /></div>}
           </>}
           {tab === 'assets' && <section className={css.panel}>{materialAssets.length ? materialAssets.map(item => <article className={css.record} key={project.workspaceMaterials?.assetId === item.value.id ? 'workspace-materials' : item.value.id}>
             {'artifact' in item.value ? <MaterialBrowser sourceRoot={project.workspaceMaterials?.assetId === item.value.id ? project.workspaceMaterials.root : undefined} renderFactorySlot={props.renderFactorySlot} sessionId={sessionId} t={t} useResource={props.useResource} project={project.id} asset={item.value.id} label={item.value.label} directory={'kind' in item.value} /> : <><h3>{item.value.label}</h3><span className={css.muted}>{item.value.kind}</span></>}
-            {!('kind' in item.value) && <AssetCapture t={t} disabled={busy || project.stopped || Boolean(project.archived)}
+            {!('kind' in item.value) && <AssetCapture t={t} disabled={legacyMining || busy || project.stopped || Boolean(project.archived)}
               environments={projectEnvironments} assetId={item.value.id} analyzeAsset={analyzeAsset} />}
           </article>) : !workspaceRoot && <p className={css.empty}>{t('dashboardNoMaterials')}</p>}</section>}
           {tab === 'findings' && <section className={css.panel}>{findings.length ? findings.map(item => <article className={css.record} key={item.value.id}><span className={css.badge}>{t(item.value.status)}</span><h3>{item.value.title}</h3><p>{item.value.explanation}</p><details><summary>{t('advancedDetails')}</summary><p>{item.value.conditions}</p><p>{item.value.review}</p><div className={css.actions}>{item.value.evidenceIds.map(id => <button key={id} onClick={() => { setTab('evidence'); setEvidenceId(id) }}>{evidence.find(entry => entry.value.id === id)?.value.title ?? t('unavailableReference')}</button>)}</div></details></article>) : <p className={css.empty}>{t('dashboardNoFindings')}</p>}</section>}
@@ -551,7 +565,7 @@ export function Dashboard(props: Props) {
         </>}
       </>}
     </div>
-    {reference && reference.sessionId === sessionId && <aside className={css.assistant} data-expanded={expanded}
+    {!legacyMining && reference && reference.sessionId === sessionId && <aside className={css.assistant} data-expanded={expanded}
       style={{ width: `${expanded ? 100 : assistantWidth}%` }} hidden={!advanced} aria-label={t('analysisSettings')}>
       {!expanded && <div className={css.assistantResize} role="separator" tabIndex={0} aria-orientation="vertical"
         aria-label={t('resizeAssistant')} aria-valuemin={25} aria-valuemax={85} aria-valuenow={assistantWidth}

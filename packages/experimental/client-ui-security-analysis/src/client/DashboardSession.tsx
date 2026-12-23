@@ -2,6 +2,7 @@
 import type { WorkbenchView } from '@deepseek-ai/dsh-experimental-security-analysis/client'
 import { Workbench, type WorkbenchProps } from './Workbench.tsx'
 import css from './Dashboard.module.css'
+import type { LegacyMiningSuccessor } from './mining-slots.ts'
 
 /** Owner inputs for a retained settings occurrence. */
 export interface DashboardSessionInput {
@@ -9,7 +10,7 @@ export interface DashboardSessionInput {
   reviewOpen?: boolean
   focusCheckId?: string | undefined
   /** Open the mining creation page; supplied where the host owns task navigation. */
-  beginMining?: (() => void) | undefined
+  beginMining?: ((successor?: LegacyMiningSuccessor) => void) | undefined
   /** Current task facts shared with the parent workbench. */
   snapshot?: WorkbenchView
 }

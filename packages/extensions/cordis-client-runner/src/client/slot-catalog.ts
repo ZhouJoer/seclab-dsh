@@ -5155,6 +5155,47 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     source: 'packages/experimental/client-ui-security-analysis/src/client/ResourceActions.tsx:15',
   },
   {
+    key: 'security.workbench.legacy-mining.actions',
+    kind: 'single',
+    scope: 'root',
+    summary: 'Optional migration action that copies only legacy intake fields into Mining v2.',
+    doc: 'Optional migration action that copies only legacy intake fields into Mining v2.',
+    registerOptions: [],
+    ownerProps: [
+      '/** Typed bridge owner for the optional legacy-to-v2 successor action. */\nexport interface LegacyMiningActionsSlotOwner {\n  readonly successor: LegacyMiningSuccessor\n  beginSuccessor(this: void): void\n}',
+    ],
+    ownerPropsReferences: [
+      'LegacyMiningSuccessor',
+    ],
+    standardProps: [
+      'useRemoteAccess: (action: RemoteEndpoint) => boolean',
+      'useResource: UseResource',
+      'useContextMenu: UseContextMenu',
+      'useWorkspaces: SnapshotSelectorHook<WorkspaceSnapshot>',
+      'usePanelInfo: UsePanelInfo',
+      'useDocumentPortal: () => FC<DocumentPortalProps>',
+      'useDocumentViewport: () => DocumentViewport',
+      'useMediaQuery: (query: string) => boolean',
+      'useMobile: () => boolean',
+      'useSessionStatus: UseSessionStatus',
+      'useSessions: UseSessions',
+      'useSessionRetainInfo: UseSessionRetainInfo',
+      'useSessionAccess: (sessionId: SessionId, action: RemoteEndpoint) => boolean',
+      'useTheme: SnapshotSelectorHook<ThemeSnapshot>',
+      'useWorkspaceAccess: (workspaceId: WorkspaceId, action: RemoteEndpoint) => boolean',
+    ],
+    keyDomain: '',
+    hookContext: '',
+    slotInject: '',
+    declaredBy: 'an entry in \'main\' (experimental-client-ui-security-analysis), so it exists while that entry is mounted',
+    occupants: [
+      'client-ui-security-mining-legacy-bridge LegacyMiningSuccessorAction',
+    ],
+    replaceRisk: 'shadows-shipped-ui',
+    example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'security.workbench.legacy-mining.actions\', () => ctx.slots.register(\n      { name: \'security.workbench.legacy-mining.actions\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
+    source: 'packages/experimental/client-ui-security-analysis/src/client/index.ts:54',
+  },
+  {
     key: 'security.workbench.mining.creation',
     kind: 'single',
     scope: 'root',
@@ -5162,9 +5203,11 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     doc: 'Mining-v2 creation surface contributed without a feature runtime import.',
     registerOptions: [],
     ownerProps: [
-      '/** Workspace used only to group the dedicated mining Session. */\nexport interface SecurityMiningCreationSlotOwner {\n  readonly workspaceId: WorkspaceId\n}',
+      '/** Workspace used only to group the dedicated mining Session. */\nexport interface SecurityMiningCreationSlotOwner {\n  readonly workspaceId: WorkspaceId\n  readonly successor?: LegacyMiningSuccessor\n}',
     ],
-    ownerPropsReferences: [],
+    ownerPropsReferences: [
+      'LegacyMiningSuccessor',
+    ],
     standardProps: [
       'useRemoteAccess: (action: RemoteEndpoint) => boolean',
       'useResource: UseResource',
@@ -5191,7 +5234,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'shadows-shipped-ui',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'security.workbench.mining.creation\', () => ctx.slots.register(\n      { name: \'security.workbench.mining.creation\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/experimental/client-ui-security-analysis/src/client/index.ts:48',
+    source: 'packages/experimental/client-ui-security-analysis/src/client/index.ts:50',
   },
   {
     key: 'security.workbench.mining.project',
@@ -5232,7 +5275,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'shadows-shipped-ui',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'security.workbench.mining.project\', () => ctx.slots.register(\n      { name: \'security.workbench.mining.project\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/experimental/client-ui-security-analysis/src/client/index.ts:50',
+    source: 'packages/experimental/client-ui-security-analysis/src/client/index.ts:52',
   },
   {
     key: 'security.workbench.session',
@@ -5242,9 +5285,10 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     doc: 'Retained coordinator Session hosted within the security task detail.',
     registerOptions: [],
     ownerProps: [
-      '/** Owner inputs for a retained settings occurrence. */\nexport interface DashboardSessionInput {\n  advancedOpen: boolean\n  reviewOpen?: boolean\n  focusCheckId?: string | undefined\n  /** Open the mining creation page; supplied where the host owns task navigation. */\n  beginMining?: (() => void) | undefined\n  /** Current task facts shared with the parent workbench. */\n  snapshot?: WorkbenchView\n}',
+      '/** Owner inputs for a retained settings occurrence. */\nexport interface DashboardSessionInput {\n  advancedOpen: boolean\n  reviewOpen?: boolean\n  focusCheckId?: string | undefined\n  /** Open the mining creation page; supplied where the host owns task navigation. */\n  beginMining?: ((successor?: LegacyMiningSuccessor) => void) | undefined\n  /** Current task facts shared with the parent workbench. */\n  snapshot?: WorkbenchView\n}',
     ],
     ownerPropsReferences: [
+      'LegacyMiningSuccessor',
       'WorkbenchView',
     ],
     standardProps: [
@@ -5282,7 +5326,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'shadows-shipped-ui',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'security.workbench.session\', () => ctx.slots.register(\n      { name: \'security.workbench.session\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/experimental/client-ui-security-analysis/src/client/index.ts:44',
+    source: 'packages/experimental/client-ui-security-analysis/src/client/index.ts:46',
   },
   {
     key: 'security.workbench.sidebar.session',
@@ -5292,9 +5336,10 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     doc: 'Retained settings scoped to the workbench\'s sidebar occurrence.',
     registerOptions: [],
     ownerProps: [
-      '/** Owner inputs for a retained settings occurrence. */\nexport interface DashboardSessionInput {\n  advancedOpen: boolean\n  reviewOpen?: boolean\n  focusCheckId?: string | undefined\n  /** Open the mining creation page; supplied where the host owns task navigation. */\n  beginMining?: (() => void) | undefined\n  /** Current task facts shared with the parent workbench. */\n  snapshot?: WorkbenchView\n}',
+      '/** Owner inputs for a retained settings occurrence. */\nexport interface DashboardSessionInput {\n  advancedOpen: boolean\n  reviewOpen?: boolean\n  focusCheckId?: string | undefined\n  /** Open the mining creation page; supplied where the host owns task navigation. */\n  beginMining?: ((successor?: LegacyMiningSuccessor) => void) | undefined\n  /** Current task facts shared with the parent workbench. */\n  snapshot?: WorkbenchView\n}',
     ],
     ownerPropsReferences: [
+      'LegacyMiningSuccessor',
       'WorkbenchView',
     ],
     standardProps: [
@@ -5332,7 +5377,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'shadows-shipped-ui',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'security.workbench.sidebar.session\', () => ctx.slots.register(\n      { name: \'security.workbench.sidebar.session\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/experimental/client-ui-security-analysis/src/client/index.ts:46',
+    source: 'packages/experimental/client-ui-security-analysis/src/client/index.ts:48',
   },
   {
     key: 'settings.action',

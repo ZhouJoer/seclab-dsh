@@ -34,9 +34,11 @@ import { SidebarWorkbench, SidebarWorkbenchTitle } from './SidebarWorkbench.tsx'
 import { IconShieldOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { FirstMessageSetup, type FirstMessageSetupInjected } from './FirstMessageSetup.tsx'
 import { FirstMessagePreparation } from './first-message.ts'
-import type { SecurityMiningCreationSlotOwner, SecurityMiningProjectSlotOwner } from './mining-slots.ts'
+import type { LegacyMiningActionsSlotOwner, LegacyMiningSuccessor, SecurityMiningCreationSlotOwner,
+  SecurityMiningProjectSlotOwner } from './mining-slots.ts'
 
-export type { SecurityMiningCreationSlotOwner, SecurityMiningProjectSlotOwner } from './mining-slots.ts'
+export type { LegacyMiningActionsSlotOwner, LegacyMiningSuccessor, SecurityMiningCreationSlotOwner,
+  SecurityMiningProjectSlotOwner } from './mining-slots.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface SlotMap {
@@ -48,6 +50,8 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
     'security.workbench.mining.creation': { kind: 'single'; scope: 'root'; owner: SecurityMiningCreationSlotOwner }
     /** Mining-v2 project surface contributed without a feature runtime import. */
     'security.workbench.mining.project': { kind: 'single'; scope: 'root'; owner: SecurityMiningProjectSlotOwner }
+    /** Optional migration action that copies only legacy intake fields into Mining v2. */
+    'security.workbench.legacy-mining.actions': { kind: 'single'; scope: 'root'; owner: LegacyMiningActionsSlotOwner }
   }
   interface LocaleNamespaceMap {
     /** Security workbench operator-facing copy. */
@@ -203,13 +207,14 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
       destination.set({ kind: 'create', ...(workspaceId ? { workspaceId } : {}) })
       scoped.layout.selectPanel(panel)
     }
-    const beginMining = () => {
+    const beginMining = (successor?: LegacyMiningSuccessor) => {
       scoped.layout.beginNavigation()
       const sessions = scoped.sessions.list.getSnapshot()
       const current = sessions.ids.find(id => sessions.byId[id]?.retainedBy.mainView)
       const workspaces = scoped.workspaces.list.getSnapshot().items
       const workspaceId = workspaces.find(item => current && item.sessionIds.includes(current))?.workspaceId ?? workspaces[0]?.workspaceId
-      destination.set({ kind: 'create', mode: 'mining', ...(workspaceId ? { workspaceId } : {}) })
+      destination.set({ kind: 'create', mode: 'mining', ...(workspaceId ? { workspaceId } : {}),
+        ...(successor ? { successor } : {}) })
       scoped.layout.selectPanel(panel)
     }
     const openMiningProject = (sessionId: SessionId) => {
@@ -343,6 +348,7 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
         'security.workbench.session': { kind: 'single', scope: 'session' },
         'security.workbench.mining.creation': { kind: 'single', scope: 'root' },
         'security.workbench.mining.project': { kind: 'single', scope: 'root' },
+        'security.workbench.legacy-mining.actions': { kind: 'single', scope: 'root' },
       },
       inject: () => ({ ...dashboardActions, hooks: { destination, directory },
         openToolbox,

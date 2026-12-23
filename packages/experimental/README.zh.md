@@ -102,6 +102,7 @@ kind: "package-group"
 | [`security-web-profile`](security-web-profile/README.zh.md) | 可选的 Web 工作台组合 | — |
 | [`client-ui-security-analysis`](client-ui-security-analysis/README.zh.md) | 项目、证据、环境及验证交互 | — |
 | [`client-ui-security-mining`](client-ui-security-mining/README.zh.md) | Mining v2 的创建、生命周期、复核、签核和报告控制 | — |
+| [`client-ui-security-mining-legacy-bridge`](client-ui-security-mining-legacy-bridge/README.zh.md) | 从历史 Workbench mining 进入 Mining v2 的仅输入后继操作 | — |
 | [`session-inspector`](session-inspector/README.zh.md) | 展示原始 Session 日志与 Chat 节点的 Sidebar 表格 | — |
 | [`client-ui-slot-inspector`](client-ui-slot-inspector/README.zh.md) | 开发者工具页签：实时 Slot 树与页面边界高亮 | — |
 | [`inspector-profile`](inspector-profile/README.zh.md) | 用于 Session 日志与 Chat 节点检查的可选 Web 组合包 | — |

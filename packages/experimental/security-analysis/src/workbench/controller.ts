@@ -60,6 +60,7 @@ import {
 } from './model.ts'
 import { primaryProjectId, type SecurityJournal } from './journal.ts'
 import type { SecurityActivityStore } from './activity.ts'
+import { assertProjectWritable as assertWritableProject, isLegacyMiningProject } from './legacy-mining.ts'
 import { canObserve, toolsForRole } from './roles.ts'
 import { findingHash } from './assessment.ts'
 import { renderReport, type ReportLimits } from './report.ts'
@@ -178,6 +179,7 @@ export class SecurityController {
    * @returns committed record. */
   async saveLaboratory(input: Laboratory): Promise<Laboratory> {
     const laboratory = laboratorySchema.parse(input)
+    this.assertProjectWritable(laboratory.engagementId)
     await this.journal.commit(randomUUID(), undefined, { laboratory }, (view) => {
       const project = this.project(view, laboratory.engagementId)
       return [{ kind: 'laboratory', value: laboratory }, { kind: 'engagement', value: {
@@ -291,6 +293,7 @@ export class SecurityController {
    */
   trackDelegation(project: string, controller: AbortController, done: Promise<unknown>): () => void {
     if (this.disposed) throw new Error('Security workbench is closing')
+    this.assertProjectWritable(project)
     if (this.project(this.journal.view(), project).stopped) controller.abort(new Error('Project is stopped'))
     this.delegated.set(controller, { project, done })
     return () => { this.delegated.delete(controller) }
@@ -303,6 +306,7 @@ export class SecurityController {
    * @returns the lifecycle result.
    */
   async manageEnvironment<T>(environmentId: string, run: (signal: AbortSignal) => Promise<T>, project: string = ''): Promise<T> {
+    if (project) this.assertProjectWritable(project)
     if (this.disposed || this.releasingEnvironments.has(environmentId)) throw new Error('Security environment is closing')
     if ([...this.active.values()].some(run => run.environment === environmentId)) throw new Error('Environment is already leased by another operation')
     const controller = new AbortController()
@@ -344,6 +348,20 @@ export class SecurityController {
       .records.find(item => item.kind === 'binding' && item.value.sessionId === sessionId)
     return record?.kind === 'binding' && record.value.active !== false ? record.value : undefined
   }
+  /** Reject mutations for a Session bound to historical Workbench mining.
+   * Unbound Sessions remain available for ordinary task creation.
+   * @param sessionId - authenticated Session identity.
+   */
+  assertSessionWritable(sessionId: string): void {
+    const binding = this.binding(sessionId)
+    if (binding) assertWritableProject(this.project(this.journal.view(), binding.engagementId))
+  }
+  /** Reject mutations for a historical Workbench mining project.
+   * @param projectId - persisted project identity.
+   */
+  assertProjectWritable(projectId: string): void {
+    assertWritableProject(this.project(this.journal.view(), projectId))
+  }
   /** Resolve native execution against the saved binding, including inactive projects.
    * @param sessionId - executing Session.
    * @returns active project identity, or undefined before project selection.
@@ -353,6 +371,7 @@ export class SecurityController {
     const record = view.records.find(item => item.kind === 'binding' && item.value.sessionId === sessionId)
     if (record?.kind !== 'binding') return undefined
     const project = this.project(view, record.value.engagementId)
+    assertWritableProject(project)
     if (record.value.active === false || project.stopped || project.archived) throw new Error('Security project is inactive or stopped')
     return project.id
   }
@@ -583,6 +602,10 @@ export class SecurityController {
     },
     resolve: () => Promise<Pick<Extract<SecurityCommand['action'], { kind: 'create' }>, 'maxAttempts' | 'moduleSelection' | 'taskContext' | 'unsealed'>
       & { environmentIds?: string[] }>): Promise<WorkbenchView> {
+    if (input.mining) throw new HarnessError(
+      'Workbench mining creation has retired. Create this task through Mining v2.',
+      'LEGACY_MINING_CREATION_RETIRED',
+    )
     await this.journal.commit(operationId, undefined, { sessionId, root, input }, async (view) => {
       if (view.records.some(item => item.kind === 'binding' && item.value.sessionId === sessionId))
         throw new Error('Conversation already belongs to an analysis task')
@@ -634,6 +657,7 @@ export class SecurityController {
    */
   async updateMiningProcess(sessionId: string, operationId: string, action: MiningProcessAction,
     signal: AbortSignal): Promise<WorkbenchView> {
+    this.assertSessionWritable(sessionId)
     const input = miningProcessActionSchema.parse(action)
     await this.journal.commit(operationId, undefined, { sessionId, input }, async (view) => {
       signal.throwIfAborted()
@@ -830,6 +854,7 @@ export class SecurityController {
     const binding = this.binding(sessionId)
     if (!binding || binding.role !== 'coordinator') return
     const project = this.project(this.journal.view(), binding.engagementId)
+    if (isLegacyMiningProject(project)) return
     if (!project.workspaceMaterials || project.archived || project.stopped) return
     const root = project.workspaceMaterials.root
     if (this.projectView(project.id).records.some(item => item.kind === 'asset' && 'kind' in item.value
@@ -883,6 +908,7 @@ export class SecurityController {
    * @returns completion of the requested change.
    */
   async manageProject(projectId: string, input: unknown, deferSettlement?: (settled: Promise<void>) => void): Promise<void> {
+    this.assertProjectWritable(projectId)
     const request = z.object({ operationId: text, expectedRevision: z.number().int().nonnegative(),
       action: z.discriminatedUnion('kind', [
         z.object({ kind: z.literal('rename'), title: text }).strict(),
@@ -910,7 +936,10 @@ export class SecurityController {
         return [{ kind: 'engagement', value: { ...project,
           environmentIds: [...new Set([...project.environmentIds, ...request.action.environmentIds])] } }]
       }
-      if (request.action.kind === 'modules') return [{ kind: 'engagement', value: { ...project, moduleSelection: request.action.selection } }]
+      if (request.action.kind === 'modules') {
+        this.analysisModules.validateSelection(request.action.selection)
+        return [{ kind: 'engagement', value: { ...project, moduleSelection: request.action.selection } }]
+      }
       if (request.action.kind === 'task-context') {
         const taskContext = resolveTaskContext(request.action.taskContext === undefined ? project.taskContext : request.action.taskContext,
           this.options.taskContextMaxBytes)
@@ -938,6 +967,7 @@ export class SecurityController {
    * @returns the committed Session scope with measured materials.
    */
   async importMaterials(sessionId: string, input: unknown, defaultTaskContext?: TaskContext): Promise<WorkbenchView> {
+    this.assertSessionWritable(sessionId)
     return this.withArtifactWrite(() => this.importMaterialsImpl(sessionId, input, defaultTaskContext))
   }
   /** Start a fresh project from user inputs after draining the old round.
@@ -956,6 +986,7 @@ export class SecurityController {
       const view = this.restartView(sessionId)
       const project = view.records.find(item => item.kind === 'engagement')?.value
       if (!project) throw new Error('Select a coordinator task before restarting')
+      assertWritableProject(project)
       if (project.environmentIds.some(id => !this.options.environments.some(environment => environment.id === id)))
         throw new Error('Restore the task analysis environments before restarting')
       const samples = view.records.filter(item => item.kind === 'asset')
@@ -1159,7 +1190,7 @@ export class SecurityController {
 
   private createRecords(sessionId: string, action: Extract<SecurityCommand['action'], { kind: 'create' }>): SecurityRecord[] {
     const taskContext = resolveTaskContext(action.taskContext, this.options.taskContextMaxBytes)
-    if (action.moduleSelection) this.analysisModules.validateSelection(action.moduleSelection, true)
+    if (action.moduleSelection) this.analysisModules.validateSelection(action.moduleSelection)
     if (action.environmentIds.some(id => !this.options.environments.some(env => env.id === id)))
       throw new Error('Unknown environment')
     const targetEnvironment = action.target
@@ -1212,6 +1243,7 @@ export class SecurityController {
   async command(sessionId: string, input: unknown, operator: boolean = false,
     signal: AbortSignal = new AbortController().signal, onStopped?: (project: string) => void,
     defaultTaskContext?: TaskContext): Promise<WorkbenchView> {
+    this.assertSessionWritable(sessionId)
     return this.withArtifactWrite(() => this.commandImpl(sessionId, input, operator, signal, onStopped, defaultTaskContext))
   }
   private async checkpointNotes(sessionId: string, projectId: string,
@@ -1337,7 +1369,7 @@ export class SecurityController {
             if (!operator && (project.moduleSelection?.mode === 'manual' || action.selection.mode !== 'auto'))
               throw new Error('Manual module selection can only be changed by the operator')
             if (!operator && !action.selection.reason) throw new Error('Explain the module selection')
-            this.analysisModules.validateSelection(action.selection, true)
+            this.analysisModules.validateSelection(action.selection)
             return [{ kind: 'engagement', value: { ...project, moduleSelection: action.selection } }]
           }
           case 'external-web-target': {
@@ -2301,8 +2333,13 @@ export class SecurityController {
   async recover(): Promise<void> {
     await this.withArtifactCleanup(() => this.finishPurges())
     const view = this.journal.view()
+    const legacyProjects = new Set<string>(view.records.flatMap(item => item.kind === 'engagement' && isLegacyMiningProject(item.value)
+      ? [item.value.id] : []))
+    const writable = (item: SecurityRecord): boolean => !legacyProjects.has(
+      item.kind === 'engagement' ? item.value.id : item.value.engagementId,
+    )
     const records: SecurityRecord[] = view.records
-      .filter(item => item.kind === 'check' && item.value.status === 'running')
+      .filter(item => writable(item) && item.kind === 'check' && item.value.status === 'running')
       .map(item =>
         item.kind === 'check'
           ? {
@@ -2316,6 +2353,7 @@ export class SecurityController {
           : item,
       )
     for (const item of view.records) {
+      if (!writable(item)) continue
       if (item.kind === 'engagement' && item.value.completion?.status === 'running')
         records.push({ kind: 'engagement', value: { ...item.value, completion: { ...item.value.completion,
           status: 'interrupted', detail: 'Host restarted before report publication; retry the saved outcomes', updatedAt: Date.now(),
@@ -2366,6 +2404,7 @@ export class SecurityController {
     const binding = this.requireBinding(view, sessionId)
     if (binding.role !== 'coordinator') throw new HarnessError('Only the coordinator executes validation plans', 'PLAN_NOT_EXECUTABLE')
     const project = this.project(view, binding.engagementId)
+    assertWritableProject(project)
     if (project.stopped || project.archived) throw new HarnessError('The analysis task is inactive or stopped', 'PLAN_NOT_EXECUTABLE')
     const record = view.records.find(item => item.kind === 'plan' && item.value.id === planId
       && item.value.engagementId === binding.engagementId)
@@ -2677,6 +2716,7 @@ export class SecurityController {
    */
   async observeWithSource(sessionId: string, operation: AnalysisOperation, callId: string,
     signal: AbortSignal, reuseOfflineMetadata?: boolean): Promise<ObservationResult> {
+    this.assertSessionWritable(sessionId)
     const reuse = reuseOfflineMetadata === true && operation.provider === 'tool-adapter'
       && offlineMetadataTools.has(operation.operation.slice(0, operation.operation.indexOf('.')))
     return this.withArtifactWrite(() => this.observeImpl(sessionId, operation, callId, signal, reuse))
@@ -2696,6 +2736,7 @@ export class SecurityController {
     environmentId: string
     input: JsonValue
   }, callId: string, signal: AbortSignal): Promise<SecurityRecord> {
+    this.assertSessionWritable(sessionId)
     const binding = this.binding(sessionId)
     if (!binding) throw new Error('Select a security project first')
     const taskId = analysisTaskIdSchema.parse(request.taskId)

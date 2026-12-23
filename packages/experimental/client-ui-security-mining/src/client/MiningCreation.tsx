@@ -14,6 +14,7 @@ import type {
   MiningRunRequest,
   MiningRunValue,
   MiningSessionOperationId,
+  LegacyMiningProjectId,
 } from '@deepseek-ai/dsh-security-mining-controller/types'
 import type { NS } from './locales.ts'
 import css from './Mining.module.css'
@@ -35,6 +36,14 @@ export interface MiningCreationInjected {
 }
 
 type Props = PropsRuntime<'security.workbench.mining.creation'> & PropsLocale<typeof NS> & InjectFace<MiningCreationInjected>
+  & {
+    readonly successor?: {
+      readonly projectId: string
+      readonly title: string
+      readonly objective: string
+      readonly sourcePath?: string
+    }
+  }
 
 function operationId(): MiningSessionOperationId {
   return brandString<MiningSessionOperationId>(randomUUID())
@@ -67,25 +76,27 @@ function inputSource(kind: 'local-directory' | 'git', localPath: string, gitUrl:
 export function MiningCreation(props: Props) {
   const { t } = props
   const workspace = props.useWorkspaces(value => value.items.find(item => item.workspaceId === props.workspaceId))
-  const [title, setTitle] = useState('')
+  const [title, setTitle] = useState(props.successor?.title ?? '')
   const [sourceKind, setSourceKind] = useState<'local-directory' | 'git'>('local-directory')
-  const [localPath, setLocalPath] = useState('')
+  const [localPath, setLocalPath] = useState(props.successor?.sourcePath ?? '')
   const [gitUrl, setGitUrl] = useState('')
   const [revision, setRevision] = useState('')
-  const [goal, setGoal] = useState('')
+  const [goal, setGoal] = useState(props.successor?.objective ?? '')
   const [buildHint, setBuildHint] = useState('')
   const [scopeNote, setScopeNote] = useState('')
   const [catalog, setCatalog] = useState<MiningPreflightValue>()
   const [busy, setBusy] = useState<'preflight' | 'create' | undefined>(undefined)
   const [error, setError] = useState('')
   const [locked, setLocked] = useState(false)
+  const [successorConfirmed, setSuccessorConfirmed] = useState(props.successor === undefined)
   const identities = useRef({ create: operationId(), acquire: operationId() })
   const request = useRef<CreateMiningSessionRequest | undefined>(undefined)
 
   const source = inputSource(sourceKind, localPath.trim(), gitUrl.trim(), revision.trim())
   const sourceReady = source.kind === 'local-directory' ? source.path.length > 0 : source.url.length > 0 && source.revision.length > 0
   const canPreflight = !busy && !locked && sourceReady
-  const canCreate = !busy && catalog !== undefined && title.trim().length > 0 && goal.trim().length > 0 && workspace !== undefined
+  const canCreate = !busy && catalog !== undefined && title.trim().length > 0 && goal.trim().length > 0
+    && workspace !== undefined && successorConfirmed
   const clearPreflight = (): void => { if (!locked) setCatalog(undefined) }
 
   const preflight = async (): Promise<void> => {
@@ -105,6 +116,8 @@ export function MiningCreation(props: Props) {
         objective: formatMiningObjective({ version: 1, goal: goal.trim(), buildHint: buildHint.trim(), scopeNote: scopeNote.trim() }),
         source: catalog?.source ?? source,
         cwd: workspace.path,
+        ...(props.successor ? { origin: { kind: 'legacy-workbench-mining' as const,
+          projectId: brandString<LegacyMiningProjectId>(props.successor.projectId) } } : {}),
       }
       setLocked(true)
       const created = await props.create(request.current)
@@ -122,6 +135,9 @@ export function MiningCreation(props: Props) {
     {error && <div className={css.notice} data-tone="error" role="alert"><span>{error}</span>
       {locked && <button disabled={busy !== undefined} onClick={() => { void create() }}>{t('retry')}</button>}</div>}
     {locked && <p className={css.notice} role="status">{t('lockedRetry')}</p>}
+    {props.successor && <div className={css.notice} role="status"><strong>{t('successorTitle')}</strong>
+      <p>{t('successorHint')}</p><label><input type="checkbox" checked={successorConfirmed} disabled={locked}
+        onChange={(event) => { setSuccessorConfirmed(event.target.checked) }} />{t('successorConfirm')}</label></div>}
     <div className={css.formGrid}>
       <label className={css.wide}>{t('projectTitle')}<input value={title} disabled={locked}
         onChange={(event) => { setTitle(event.target.value) }} /></label>
