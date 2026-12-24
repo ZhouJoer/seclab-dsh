@@ -139,6 +139,7 @@
     { "path": "./packages/client/ui-approval" },
     { "path": "./packages/client/ui-chat/tsconfig.client.json" },
     { "path": "./packages/client/ui-conversation/tsconfig.client.json" },
+    { "path": "./packages/client/ui-conversation-context" },
     { "path": "./packages/client/ui-tool/tsconfig.client.json" },
     { "path": "./packages/client/ui-deliverables/tsconfig.client.json" },
     { "path": "./packages/client/ui-workspace/tsconfig.client.json" },

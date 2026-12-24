@@ -18,7 +18,6 @@ import type {
   SidebarSectionOwnerProps,
 } from './contract/slots.ts'
 import { FIXED_PANEL_ID } from './panel-pins.ts'
-import { ChatReturn } from './ChatReturn.tsx'
 import { createScrollHandoff } from './scroll-handoff.ts'
 import css from './SidebarRoot.module.css'
 
@@ -147,7 +146,6 @@ export function SidebarRoot({
   useEntryActions,
   useShortcuts,
   usePanelInfo,
-  useSessions,
   t,
   renderSlot, renderFactorySlot,
 }: SidebarRootComponentProps) {
@@ -409,8 +407,9 @@ export function SidebarRoot({
                   renderSlot={renderSlot}
                 />
               )}
-              <ChatReturn inPanel={activePanelId !== null} wide={wide} label={t('panels.backToChat')}
-                useSessions={useSessions} selectPanel={selectPanel} />
+              {renderSlot('sidebar.panellist.after', {
+                wide, rowClass: css.panelRow, glyphClass: css.panelGlyph, titleClass: clsx(css.panelTitle, css.wide),
+              })}
             </nav>
           )}
           <div className={css.regionArea}>

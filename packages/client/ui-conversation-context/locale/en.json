@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Conversation context",
+    "description": "Show read-only conversation details, unsent draft status and a return to the current chat."
+  }
+}

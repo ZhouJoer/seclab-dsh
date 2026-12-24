@@ -63,6 +63,7 @@ const SENTENCE_MODEL_EXPERIENCE: Readonly<Record<string, SentenceContract>> = {
   'packages/client/ui-context-menu': { kind: 'none', reason: 'Client menu presentation and contributed callbacks add no model input.' },
   'packages/client/ui-file-actions': { kind: 'none', reason: 'Explicit user file saves and clipboard operations add no model input.' },
   'packages/experimental/office-frame-forwarding-bundle': { kind: 'none', reason: 'Desktop preview composition adds no model inputs or Session events.' },
+  'packages/client/ui-conversation-context': { kind: 'none', reason: 'Displays conversation context and navigation without adding model input or changing the Session log.' },
   'packages/client/ui-entry-customization': { kind: 'none', reason: 'Controls browser launchers and prepares a reviewable Creator draft without submitting model input.' },
   'packages/experimental/client-ui-cot-translation': { kind: 'indirect', reason: 'The translator owns optional paid queries; normal Session activation delegates startup context to the preset.' },
   'packages/experimental/client-ui-exec-host': { kind: 'indirect', reason: 'The bundle mounts exec-host-policy, which routes supported tool calls to the execution host of the Session\'s workspace.' },

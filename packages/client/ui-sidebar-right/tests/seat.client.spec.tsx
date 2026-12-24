@@ -15,6 +15,7 @@ import type { PaneId, SplitId, TabId } from '@deepseek-ai/dsh-client-ui-dockkit/
 import { dockPaneIds, getPane } from '@deepseek-ai/dsh-client-ui-dockkit/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { apply, inject } from '../src/client/index.ts'
+import * as contextPlugin from '@deepseek-ai/dsh-client-ui-conversation-context/client'
 import { intentsFor } from '../src/client/shell/SidebarRight.tsx'
 import { registerSidebarShortcuts } from '../src/client/shortcuts.ts'
 import { ShortcutRegistry } from '@deepseek-ai/dsh-client-shortcuts/src/client/registry.ts'
@@ -98,6 +99,7 @@ async function mountSeat(viewportWidth = 1440, canShow = true, entryCount = 0, o
   await runtime.sessions.add({ id: SESSION })
   let reference = runtime.sessions.retainFor(runtime.ctx, SESSION, { source: 'mainView', facets: { conversation: true } })
   const feature = await runtime.mount({ inject: [...inject], apply })
+  const context = await runtime.mount(contextPlugin)
   // The frame mounts the Conversation column before the right column, so a
   // Conversation component's mount effect runs before the seat's. The opener
   // stands in for one that opens a resource as soon as a seat is mounted — it
@@ -172,7 +174,7 @@ async function mountSeat(viewportWidth = 1440, canShow = true, entryCount = 0, o
     reference = next
   }
   return {
-    runtime, feature, controller, instance, actions: instance.actions, layout,
+    runtime, feature, context, controller, instance, actions: instance.actions, layout,
     renderCorner: () => runtime.renderSlot('conversation.session.header.corner', {}, { session: reference }),
     open, selectSession, frame, pin, bodies, titles, hooks, view, arm, opened, registerPage, catalog,
     openerView: () => openerView!,
@@ -801,6 +803,24 @@ describe('RightbarSeat presentation', () => {
     expect(h.frame.closeRightbar).toHaveBeenCalled()
   })
 
+  it('waits for the optional information page and respects a collapse across plugin reloads', async () => {
+    const h = await mountSeat()
+    await h.context.dispose()
+    await h.runtime.sessions.updateSummary(SESSION, { reserved: true })
+    expect(Object.keys(h.layout().tabs)).toHaveLength(0)
+    expect(h.layout().expanded).toBe(false)
+    const plugin = await h.runtime.mount(contextPlugin)
+    expect(h.layout().expanded).toBe(true)
+    expect(h.controller.active()?.kind).toBe('conversation-info')
+    await plugin.dispose()
+    expect(h.layout().expanded).toBe(false)
+    await h.runtime.mount(contextPlugin)
+    expect(h.layout().expanded).toBe(false)
+    act(() => { h.controller.toggleExpanded() })
+    expect(h.view.container.querySelector('section[aria-label="Current conversation"]')).toBeTruthy()
+    expect(Object.keys(h.layout().tabs)).toHaveLength(1)
+  })
+
   it.each([390, 767, 768, 1280])('initializes only the first linked visit at %i px without taking focus', async (width) => {
     const h = await mountSeat(width, width >= 768)
     expect(h.layout().expanded).toBe(false)
@@ -868,7 +888,7 @@ describe('RightbarSeat presentation', () => {
 
   it('keeps a restored information tab closed when the conversation is no longer linked', async () => {
     const saved = createSidebarRightStore(() => ({ kind: 'guide', title: 'Start' })).create(SESSION)
-    saved.actions.initializeConversation(SESSION, 'Current conversation', true)
+    saved.actions.initializePage(SESSION, { kind: 'conversation-info', title: 'Current conversation' }, true)
     const h = await mountSeat()
     expect(h.layout().expanded).toBe(false)
     expect(h.frame.openRightbar).not.toHaveBeenCalled()

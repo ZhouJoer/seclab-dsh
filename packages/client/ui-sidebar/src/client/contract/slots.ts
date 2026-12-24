@@ -70,6 +70,8 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
     'sidebar.panellist.trailing': { kind: 'list'; scope: 'root'; inline: true; owner: SidebarPanelTrailingOwnerProps }
     /** Rows of the panel list's More menu; the sidebar shows More only while this list has registrations. */
     'sidebar.panellist.actions': { kind: 'list'; scope: 'root'; owner: SidebarPanelActionsOwnerProps }
+    /** Optional rows after the panel launchers, sharing the shell's row geometry. */
+    'sidebar.panellist.after': { kind: 'list'; scope: 'root'; owner: SidebarPanelRowOwnerProps }
     /**
      * The workspace/session browsing region: section header, search, the
      * grouped/flat session list, and every workspace dialog. Declared by this
@@ -119,6 +121,14 @@ export interface SidebarBrandMarkOwnerProps {
 export interface SidebarBrandNameOwnerProps {
   /** Marker field: the occupant owns its own content and width. */
   children?: never
+}
+
+/** Layout and styles for an optional row below the panel launchers. */
+export interface SidebarPanelRowOwnerProps {
+  wide: boolean
+  rowClass: string | undefined
+  glyphClass: string | undefined
+  titleClass: string
 }
 
 /** Icon presentation supplied by the global panel row. */
@@ -249,8 +259,8 @@ export type SidebarRootInjected = {
   startSession: (workspaceId?: WorkspaceId) => void
   /** Toggle the sidebar column through the layout service. */
   toggleSidebar: () => void
-  /** Select a global panel or reveal the retained conversation with null. */
-  selectPanel: (id: MainPanelId | null) => void
+  /** Select the global panel addressed by a sidebar row. */
+  selectPanel: (id: MainPanelId) => void
   /**
    * Show or unpin one panel launcher; Plugins is ignored.
    * @param id - Panel id.
@@ -282,6 +292,7 @@ export type SidebarRootComponentProps =
     | 'sidebar.brand.name'
     | 'sidebar.toggle.badge'
     | 'sidebar.panellist.actions'
+    | 'sidebar.panellist.after'
     | 'sidebar.workspaces'
     | 'sidebar.settings'
     | 'sidebar.footer.action'

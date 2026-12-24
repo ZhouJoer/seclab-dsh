@@ -32,7 +32,6 @@ import { RightbarRoot, type RightbarRootInjected } from '../src/client/shell/Rig
 import { ExpandButton } from '../src/client/shell/ExpandButton.tsx'
 import { GuideBody } from '../src/client/tabs/guide/GuideBody.tsx'
 import { GuideTitle } from '../src/client/tabs/guide/GuideTitle.tsx'
-import { ConversationInfo, CONVERSATION_INFO_ID } from '../src/client/tabs/ConversationInfo.tsx'
 import { GUIDE_ID } from '../src/client/tabs/guide/definition.ts'
 import { en, ja, zh, es, fr, de, ru, pt } from '../src/client/locales.ts'
 
@@ -150,7 +149,6 @@ describe('ui-sidebar-right apply', () => {
       ['conversation.session.header.corner', undefined, 'sidebarRight', ExpandButton],
       ['sidebar.right.pane.tab', GUIDE_ID, 'sidebarRight', GuideBody],
       ['sidebar.right.pane.tab.title', GUIDE_ID, undefined, GuideTitle],
-      ['sidebar.right.pane.tab', CONVERSATION_INFO_ID, 'sidebarRight', ConversationInfo],
     ])
     // The panel declares the extension seats; the guide declares its chain child.
     expect(Object.keys(seat('rightbar.session').children as object)).toEqual([
@@ -438,7 +436,7 @@ describe('ui-sidebar-right apply', () => {
     expect(dictionaries.size).toBe(0)
     await ctx.plugin({ inject: [...inject], apply }).await()
     expect(ctx.sidebarRightTabs.get('guide')?.id).toBe(GUIDE_ID)
-    expect(registered).toHaveLength(8)
+    expect(registered).toHaveLength(7)
   })
 })
 

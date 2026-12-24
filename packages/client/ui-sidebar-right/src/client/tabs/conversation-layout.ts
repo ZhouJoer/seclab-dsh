@@ -1,15 +1,12 @@
-/** Entry and restoration rules for read-only conversation information. */
+/** Inspect a restored column without disturbing unrelated tabs or floating windows. */
 import type { LayoutState } from '@deepseek-ai/dsh-client-ui-dockkit/client'
-
-/** Stable key for the read-only page in saved layouts. */
-export const CONVERSATION_KIND = 'conversation-info'
 
 /**
  * @param layout - dock and floating windows for one Session.
- * @returns whether hiding the column affects only the conversation information page.
+ * @returns the only tab kind when collapsing the column would hide just that tab.
  */
-export function isConversationOnly(layout: LayoutState): boolean {
-  if (layout.floats.length) return false
+export function soleDockedKind(layout: LayoutState): string | undefined {
+  if (layout.floats.length) return undefined
   const [only, ...others] = Object.values(layout.tabs)
-  return only?.kind === CONVERSATION_KIND && !others.length
+  return others.length ? undefined : only?.kind
 }

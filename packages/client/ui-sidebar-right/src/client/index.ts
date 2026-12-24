@@ -21,8 +21,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type {} from './contract/slots.ts'
 import { GuideBody, type GuideInjected } from './tabs/guide/GuideBody.tsx'
 import { GuideTitle } from './tabs/guide/GuideTitle.tsx'
-import { registerConversationInfo } from './tabs/ConversationInfo.tsx'
-import { isConversationOnly } from './tabs/conversation-layout.ts'
+import { soleDockedKind } from './tabs/conversation-layout.ts'
 import { ExpandButton } from './shell/ExpandButton.tsx'
 import { RightbarSeat, type SidebarRightInjected } from './shell/SidebarRight.tsx'
 import { closeWithPaneFocus } from './shell/close-focus.ts'
@@ -159,9 +158,12 @@ export function apply(ctx: ClientContext): void {
     const present = (sessionId: SessionId | undefined): void => {
       if (!show(sessionId)) return
       const arriving = sessionId !== undefined && drawn('rightbar') && drawn('rightbar.session') ? recorded(sessionId) : undefined
-      const unlinked = sessionId !== undefined && arriving?.expanded && isConversationOnly(arriving)
-        && ctx.sessions.list.getSnapshot().byId[sessionId]?.reserved !== true
-      if (arriving?.expanded === true && !unlinked) layout.openRightbar(!autoFullscreen, autoFullscreen || arriving.mode === 'fullscreen', true)
+      const kind = arriving?.expanded ? soleDockedKind(arriving) : undefined
+      // A lone page can register after the frame. Let the seat present it once it knows the entry policy.
+      const page = kind === undefined ? undefined : tabs.get(kind)
+      const defer = kind !== undefined && (page === undefined || (page.initialForReservedSession
+        && sessionId !== undefined && ctx.sessions.list.getSnapshot().byId[sessionId]?.reserved !== true))
+      if (arriving?.expanded === true && !defer) layout.openRightbar(!autoFullscreen, autoFullscreen || arriving.mode === 'fullscreen', true)
       else layout.closeRightbar(true)
     }
     const sync = (): void => {
@@ -317,5 +319,4 @@ export function apply(ctx: ClientContext): void {
       adoptions.clear()
     }
   }, 'ui-sidebar-right: seats and shipped tab type')
-  registerConversationInfo(ctx)
 }

@@ -86,6 +86,8 @@ export interface SidebarRightTabDefinition {
   readonly multiple?: boolean
   /** Lazily keep a visited body mounted through hiding, Session changes and docking; default false. */
   readonly keepMounted?: boolean
+  /** The first page with this flag seeds an unused right sidebar for a reserved Session. */
+  readonly initialForReservedSession?: boolean
   /** Keep the chat in front on narrow Session entry when this tab would cover it. Explicit opens still use fullscreen. */
   readonly collapseOnNarrowEntry?: boolean
   /**

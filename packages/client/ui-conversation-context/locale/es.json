@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Contexto de la conversación",
+    "description": "Muestra los detalles de la conversación, el estado del borrador y un botón para volver al chat."
+  }
+}

@@ -395,7 +395,7 @@ export function RightbarSeat({
   const surface = useStore(state => state.bySession[sessionId])
   const autoFullscreen = isAutoFullscreen(viewportWidth)
   const collapseOnEntry = useConversationEntry({
-    active, sessionId, viewportWidth, canShow, actions, useSessions, useTabTypes, t,
+    active, sessionId, viewportWidth, canShow, actions, useSessions, useTabTypes,
   }, surface?.layout, autoFullscreen)
   const shown = active && !collapseOnEntry && surface?.layout.expanded === true
   const fullscreen = autoFullscreen || surface?.layout.mode === 'fullscreen'

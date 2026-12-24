@@ -351,6 +351,14 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
     subscribe: listener => slots.subscribe('conversation.hero.workspace.mark', listener),
   }
 
+  const homeHint: ConversationInjected['hooks']['homeHint'] = {
+    getSnapshot: () => resolveSlotLabel(slots.entries('conversation.hero.status')[0]?.options.label),
+    subscribe(listener) {
+      const entries = slots.subscribe('conversation.hero.status', listener)
+      const locale = ctx.locale.subscribe(listener)
+      return () => { entries(); locale() }
+    },
+  }
   const registerConversationContent = () => slots.registerFactory({
     name: 'conversation.content',
     scope: 'session-maybe',
@@ -367,6 +375,7 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
       'conversation.hero.workspace.mark': { kind: 'list', scope: 'session', inline: true },
       'conversation.hero.agentPreset': { kind: 'single', scope: 'session-maybe' },
       'conversation.hero.options': { kind: 'list', scope: 'session' },
+      'conversation.hero.status': { kind: 'list', scope: 'session', inline: true },
     },
     slots: {
       views: { scope: 'session' },
@@ -376,6 +385,7 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
       hooks: {
         composerBlock: sessionId === undefined ? ABSENT_BLOCK : composerBlocks.storeFor(sessionId),
         workspaceMark,
+        homeHint,
       },
       moveDraft: (nextId) => {
         if (sessionId !== undefined && nextId !== sessionId) {

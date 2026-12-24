@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { DraftStatus } from '@deepseek-ai/dsh-client-ui-conversation-context/src/client/DraftStatus.tsx'
+import { zh as contextZh } from '@deepseek-ai/dsh-client-ui-conversation-context/src/client/locales.ts'
 import { contextMenuHook, responsiveHooks, themeHooks } from '@deepseek-ai/dsh-client-test-runtime'
 import type { GlobalStandardProps, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -102,6 +104,7 @@ beforeEach(() => {
 })
 
 const t: ConversationContentProps['t'] = makeTranslate(zh, commonZh)
+const contextT = makeTranslate(contextZh, commonZh)
 
 const sid = (id: string) => id as SessionId
 const wid = (id: string) => id as WorkspaceId
@@ -146,6 +149,8 @@ function mount(
     nestedSubagent?: boolean
     /** A composer block another plugin raised for this session. */
     composerBlock?: { reason: string }
+    /** Omit the optional reserved home contribution. */
+    withoutContext?: boolean
     /** What a registered mark of the workspace control renders; absent while no mark is registered. */
     workspaceMark?: ReactNode
     /** Mutable view ledger used by registration-order regressions. */
@@ -217,6 +222,7 @@ function mount(
   const setPinned = vi.fn<(id: string, pinned: boolean) => void>()
   const renderSlot = ((key: string, owner: object, opts?: { only?: string; fallback?: ReactNode; children?: ReactNode }) => {
     slotCalls.push(key)
+    if (key === 'conversation.hero.status') return <DraftStatus useSession={useSession} useInput={useInput} t={contextT} />
     if (key === 'conversation.input.model' || key === 'conversation.input.plan') {
       seatOwners.push({ key, owner })
     }
@@ -391,6 +397,7 @@ function mount(
       useProjection: (() => undefined),
       useComposerBlock: select => select(options.composerBlock),
       useWorkspaceMark: select => select('workspaceMark' in options),
+      useHomeHint: select => select(options.withoutContext ? undefined : contextT('placeholder.reserved')),
       useInput,
       inputActions,
       renderSlot,
@@ -752,6 +759,14 @@ describe('ConversationRoot resident composer', () => {
     const headline = b.view.getByTestId('hero-headline')
     expect(headline.textContent).toBe('探索未至之境')
     expect(b.view.getByText('预览版').parentElement).toBe(headline.parentElement)
+  })
+
+  it('uses the normal home for a reserved Session without a context contribution', () => {
+    const b = mount(sessionSnapshotOf({ blank: true }), undefined, undefined, { summaryBlank: true, withoutContext: true })
+    act(() => { b.sessions.update((state) => { state.byId[SID]!.reserved = true }) })
+    expect(b.view.getByTestId('hero-headline')).toBeTruthy()
+    expect(b.view.getByRole('textbox').getAttribute('data-placeholder')).toBe(t('placeholder.hero'))
+    expect(b.slotCalls).not.toContain('conversation.hero.status')
   })
 
   it('keeps an empty reserved conversation quiet and labels only real unsent drafts', () => {

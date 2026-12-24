@@ -80,7 +80,7 @@ The empty-conversation layout centers content while it fits; expanded content ta
 
 Before a normal send creates its local echo, `conversation/before-send` lets plugins prepare Session-owned state. Rejection preserves the draft and attachments through the existing submission recovery. A Session presentation may supply a composer placeholder; a blocked input keeps its blocking explanation.
 
-In a reserved blank Session, the main conversation omits the default welcome headline and preview badge. The composer uses a short message hint unless the owner supplies one. **Draft** appears beside the workspace for unsent text or attachments once the Session opens. The label disappears while submitting or after clearing the draft. The [conversation home](src/client/skeleton/conversation-home.tsx) derives these details from the Session and input snapshots without replacing the editor.
+In a blank reserved main conversation, the first `conversation.hero.status` entry can supply a localized composer hint. With a hint, the status appears beside the workspace and the default headline stays hidden. Without one, the welcome screen stays intact. [Conversation context](../ui-conversation-context/README.md) uses this slot for **Draft**.
 
 The root-scoped `conversation.hero.headline` hoc Slot wraps the default headline text of the standalone blank home. A layer that omits its `children` replaces that text; what it renders becomes an item of the title group, inherits the headline type, and is followed by the preview badge. An owner `headline` and embedded occurrences render outside this Slot. With no layer, the headline is unchanged.
 

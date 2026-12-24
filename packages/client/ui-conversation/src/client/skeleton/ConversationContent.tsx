@@ -4,7 +4,6 @@ import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 import { workspaceDisplayTitle } from '@deepseek-ai/dsh-api-workspace-controller/default-workspace'
 import type { ConversationContentProps, ConversationViewsProps, InputZone } from '../contract/slots.ts'
 import { HeroShell, WorkspaceChip, workspaceLabel } from './EmptyHero.tsx'
-import { useConversationHome } from './conversation-home.tsx'
 import css from './ConversationRoot.module.css'
 
 function ConversationSessionView({ renderSlot }: ConversationViewsProps) {
@@ -34,6 +33,9 @@ export function ConversationContent(props: ConversationContentProps) {
     sessionId === undefined ? undefined : snapshot.get(sessionId)?.pendingInteraction)
   const inputState = useInput(s => s)
   const cwd = useSessions(s => sessionId === undefined ? undefined : s.byId[sessionId]?.cwd)
+  const composerPlaceholder = useSessions(s => sessionId === undefined ? undefined : s.byId[sessionId]?.composerPlaceholder)
+  const reserved = useSessions(s => sessionId !== undefined && s.byId[sessionId]?.reserved === true)
+  const homeHint = props.useHomeHint(hint => hero && props.variant === 'main' && reserved ? hint : undefined)
   const workspaces = useWorkspaces(s => s)
   // A plugin this package cannot import (ui-model-selection) says this session cannot
   // send; its reason is already localized by whoever raised it.
@@ -101,7 +103,6 @@ export function ConversationContent(props: ConversationContentProps) {
 
   const zone: InputZone | undefined =
     session === undefined || inputState === undefined ? undefined : { session, input: inputState }
-  const home = useConversationHome(props, zone)
 
   // Prefer a pending choice. Use the directory name only while workspace data loads. Once loaded, show
   // the placeholder for a missing workspace so a deleted name cannot reappear.
@@ -144,7 +145,7 @@ export function ConversationContent(props: ConversationContentProps) {
         onClose: () => { setPickerOpen(false) },
       })}
       {renderSlot('conversation.hero.agentPreset', {})}
-      {home.draftLabel}
+      {homeHint !== undefined && renderSlot('conversation.hero.status', {})}
       {sessionId === undefined ? null : <div className={css.heroOptions}>{renderSlot('conversation.hero.options', {})}</div>}
     </div>
   )
@@ -159,6 +160,7 @@ export function ConversationContent(props: ConversationContentProps) {
   // one disabled textarea, never a second tree. The no-workspace state wins
   // when both hold — picking a workspace is the earlier prerequisite.
   const blocked = !inert && composerBlock !== undefined
+  const placeholder = composerPlaceholder || (hero ? homeHint ?? t('placeholder.hero') : undefined)
   const inputBar = renderSlot('conversation.composer.bar', {
     variant: hero ? 'hero' : 'composer',
     occurrence: props.variant,
@@ -174,12 +176,13 @@ export function ConversationContent(props: ConversationContentProps) {
         // block keeps the model seat live because choosing a model is how the
         // user clears it.
         ? { blocked: composerBlock, placeholder: composerBlock.reason }
-        : home.placeholder ? { placeholder: home.placeholder } : {}),
+        : placeholder ? { placeholder } : {}),
   })
 
   const composerBar = (
     <div className={clsx(css.composerStack, hero && css.composerHero)}>
-      {home.showHeadline && <HeroShell t={t} renderSlot={renderSlot} headline={props.headline} standalone={props.variant !== 'embedded'} />}
+      {hero && (homeHint === undefined || props.headline !== undefined) &&
+        <HeroShell t={t} renderSlot={renderSlot} headline={props.headline} standalone={props.variant !== 'embedded'} />}
       {hero && heroWorkspaceRow}
       {zone !== undefined && renderSlot('conversation.input.dock', zone)}
       {inputBar}

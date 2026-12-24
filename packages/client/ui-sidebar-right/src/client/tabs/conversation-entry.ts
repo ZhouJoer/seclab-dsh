@@ -2,10 +2,11 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { dockPaneIds, getPane, type LayoutState } from '@deepseek-ai/dsh-client-ui-dockkit/client'
 import type { RightbarSeatProps } from '../shell/SidebarRight.tsx'
-import { isConversationOnly } from './conversation-layout.ts'
+import { pageAddress } from '../contract/seed.ts'
+import { soleDockedKind } from './conversation-layout.ts'
 
 type EntryProps = Pick<RightbarSeatProps,
-  'active' | 'sessionId' | 'viewportWidth' | 'canShow' | 'actions' | 'useSessions' | 'useTabTypes' | 't'>
+  'active' | 'sessionId' | 'viewportWidth' | 'canShow' | 'actions' | 'useSessions' | 'useTabTypes'>
 
 /**
  * @param props - Session-scoped readers and sidebar actions.
@@ -14,16 +15,19 @@ type EntryProps = Pick<RightbarSeatProps,
  * @returns whether the first render must withhold the dock while it collapses.
  */
 export function useConversationEntry(
-  { active, sessionId, viewportWidth, canShow, actions, useSessions, useTabTypes, t }: EntryProps,
+  { active, sessionId, viewportWidth, canShow, actions, useSessions, useTabTypes }: EntryProps,
   layout: LayoutState | undefined,
   narrow: boolean,
 ): boolean {
-  const linked = useSessions(list => list.byId[sessionId]?.reserved === true)
+  const page = useTabTypes(types => types.find(type => type.initialForReservedSession))
+  const only = layout && soleDockedKind(layout)
+  const reserved = useSessions(list => list.byId[sessionId]?.reserved === true)
+  const linked = reserved && page !== undefined
   const ready = active && linked && viewportWidth > 0 && (narrow || canShow)
   const [entered, setEntered] = useState(false)
   const collapse = useTabTypes((types) => {
     if (!active || entered || !layout?.expanded) return false
-    if (!linked && isConversationOnly(layout)) return true
+    if (!reserved && types.some(type => type.kind === only && type.initialForReservedSession)) return true
     if (!narrow) return false
     return dockPaneIds(layout).some((id) => {
       const tabId = getPane(layout, id).activeTabId
@@ -31,15 +35,16 @@ export function useConversationEntry(
     })
   })
   useLayoutEffect(() => {
-    if (ready) actions.initializeConversation(sessionId, t('conversation.title'), !narrow)
-  }, [actions, sessionId, ready, narrow, t])
+    if (ready) actions.initializePage(sessionId, { kind: page.kind, title: page.title(pageAddress(page.kind)) }, !narrow)
+  }, [actions, sessionId, ready, narrow, page])
 
-  const wasLinked = useRef(linked)
+  const initialKind = linked ? page.kind : undefined
+  const previousKind = useRef(initialKind)
   useLayoutEffect(() => {
-    const lost = wasLinked.current && !linked
-    wasLinked.current = linked
+    const lost = only !== undefined && previousKind.current === only && initialKind !== only
+    previousKind.current = initialKind
     if (active !== entered) setEntered(active)
-    if (collapse || (lost && layout?.expanded && isConversationOnly(layout))) actions.setExpanded(sessionId, false)
-  }, [actions, sessionId, active, entered, collapse, linked, layout])
+    if (collapse || (lost && layout?.expanded)) actions.setExpanded(sessionId, false)
+  }, [actions, sessionId, active, entered, collapse, initialKind, only, layout?.expanded])
   return collapse
 }

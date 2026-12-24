@@ -13,6 +13,7 @@ import type { ILayout, MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/cli
 import type { PropsRenderSlots, PropsRuntime, SlotLabel } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { TrackProductEvent } from '@deepseek-ai/dsh-client-product-analytics/client'
 import { apply, inject } from '../src/client/index.ts'
+import * as contextPlugin from '@deepseek-ai/dsh-client-ui-conversation-context/client'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
@@ -82,8 +83,9 @@ async function bench(collapsed = false, track?: TrackProductEvent) {
     main: { kind: 'keyed', scope: 'root' },
   }, Frame)
   const sidebar = await runtime.mount({ inject: [...inject], apply })
+  const context = await runtime.mount(contextPlugin)
   const view = runtime.renderRoot()
-  return { runtime, locale, layout, sidebar, view }
+  return { runtime, locale, layout, sidebar, context, view }
 }
 
 /** A More menu occupant that exposes each owner callback as a plain button. */
@@ -171,6 +173,20 @@ async function mountPanels(runtime: SlotTestRuntime, locale: LocaleRuntime, beta
 }
 
 describe('sidebar global panels', () => {
+  it('removes only the chat return row when the context plugin leaves an open panel', async () => {
+    const { runtime, view, locale, context } = await bench()
+    await mountPanels(runtime, locale)
+    const id = await runtime.sessions.add({ id: 'visible-chat' })
+    const chat = runtime.sessions.retainFor(runtime.ctx, id, { source: 'mainView', facets: { conversation: true } })
+    await act(async () => { await chat.ready })
+    fireEvent.click(view.getByRole('button', { name: 'Alpha panel' }))
+    expect(view.getByRole('button', { name: 'Back to chat' })).toBeTruthy()
+    await context.dispose()
+    expect(view.queryByRole('button', { name: 'Back to chat' })).toBeNull()
+    expect(view.getByText('Alpha content')).toBeTruthy()
+    act(() => { chat.release() })
+  })
+
   it.each([false, true])('returns from a panel to the same chat without reopening it (collapsed %s)', async (collapsed) => {
     const { runtime, layout, view, locale } = await bench(collapsed)
     await mountPanels(runtime, locale)

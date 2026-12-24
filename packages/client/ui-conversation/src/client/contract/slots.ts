@@ -337,6 +337,8 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
     'conversation.hero.workspace.mark': { kind: 'list'; scope: 'session'; inline: true }
     /** Compact options right-aligned in the New Session row after the workspace and preset controls; rendered only with a Session. */
     'conversation.hero.options': { kind: 'list'; scope: 'session' }
+    /** Inline status for a reserved main conversation. The first entry label supplies its empty composer hint. */
+    'conversation.hero.status': { kind: 'list'; scope: 'session'; inline: true }
     /**
      * Full-width entries above the composer card; fixed overlays must portal to the document body
      * because the docked composer contains them.
@@ -428,6 +430,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
         'conversation.hero.workspace.mark': { kind: 'list'; scope: 'session'; inline: true }
         'conversation.hero.agentPreset': { kind: 'single'; scope: 'session-maybe' }
         'conversation.hero.options': { kind: 'list'; scope: 'session' }
+        'conversation.hero.status': { kind: 'list'; scope: 'session'; inline: true }
       }
       inject: ConversationInjected
       locale: 'conversation'
@@ -550,6 +553,8 @@ export interface ConversationInjected {
     composerBlock: ObservableSnapshot<ComposerBlock | undefined>
     /** True while a mark is registered for the New Session workspace control. */
     workspaceMark: ObservableSnapshot<boolean>
+    /** Localized hint supplied by the active home status contribution, if installed. */
+    homeHint: ObservableSnapshot<string | undefined>
   }
 }
 
