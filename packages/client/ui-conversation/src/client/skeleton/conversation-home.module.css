@@ -1,0 +1,7 @@
+.draftLabel {
+  flex: none;
+  margin-inline: 6px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
