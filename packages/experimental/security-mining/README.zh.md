@@ -100,6 +100,8 @@ kind: "package-reference"
 | [`src/report.ts`](src/report.ts) | 仅含已确认问题的人工评审 Markdown 投影 |
 | [`resources/python-command-injection.py`](resources/python-command-injection.py) | 保守的外部输入到 shell 数据流分析 |
 
+在工作区根目录运行 `pnpm exec vitest run packages/experimental/security-mining/tests/pipeline-lifecycle.spec.ts`，执行[扩展生命周期检查](tests/pipeline-lifecycle.spec.ts)。测试通过一个 worker 验证线程退出后才释放并发名额。固定种子的属性测试使用合成任务检查并发、取消和清理。属性测试失败时会输出种子和缩减后的反例。
+
 </details>
 
 -----

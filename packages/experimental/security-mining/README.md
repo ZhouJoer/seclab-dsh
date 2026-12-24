@@ -100,6 +100,8 @@ The service is the only writer of the `security_mining_v2` storage domain. Domai
 | [`src/report.ts`](src/report.ts) | Confirmed-only human-review Markdown projection |
 | [`resources/python-command-injection.py`](resources/python-command-injection.py) | Conservative source-to-shell data-flow analysis |
 
+Run the [extension lifecycle checks](tests/pipeline-lifecycle.spec.ts) from the workspace root with `pnpm exec vitest run packages/experimental/security-mining/tests/pipeline-lifecycle.spec.ts`. A test worker checks that an execution permit stays held until the worker exits. The fixed-seed property test checks concurrency, cancellation, and cleanup with synthetic attempts. A property failure reports the seed and the shrunk counterexample.
+
 </details>
 
 -----

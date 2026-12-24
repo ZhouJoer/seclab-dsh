@@ -1,5 +1,6 @@
 /** Bounded execution for locked mining extension stage attempts. */
 
+import { addAbortListener } from 'node:events'
 import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import { MiningCommandExecutor, withVerifiedMiningCopy } from './execution-runtime.ts'
 import { MiningError, type MiningErrorCode } from './error.ts'
@@ -192,30 +193,27 @@ class ExtensionLimiter {
   private readonly waiters: {
     readonly signal: AbortSignal
     readonly resolve: (release: () => void) => void
-    readonly reject: (cause: unknown) => void
   }[] = []
 
   /** @param maximum - Most implementation calls active at once. */
   constructor(private readonly maximum: number) {}
 
-  /** Acquire one execution permit or reject on cancellation. */
-  acquire(signal: AbortSignal): Promise<() => void> {
+  /** Acquire one execution permit. The abort listener is scoped to the queue wait. */
+  async acquire(signal: AbortSignal): Promise<() => void> {
     signal.throwIfAborted()
     if (this.active < this.maximum) {
       this.active += 1
-      return Promise.resolve(this.releaseHandle())
+      return this.releaseHandle()
     }
-    return new Promise((resolve, reject) => {
-      const waiter = { signal, resolve, reject }
-      this.waiters.push(waiter)
-      signal.addEventListener('abort', () => {
-        const index = this.waiters.indexOf(waiter)
-        if (index >= 0) this.waiters.splice(index, 1)
-        reject(signal.reason instanceof Error
-          ? signal.reason
-          : new Error('Mining extension execution was cancelled.', { cause: signal.reason }))
-      }, { once: true })
+    const { promise, resolve, reject } = Promise.withResolvers<() => void>()
+    const waiter = { signal, resolve }
+    this.waiters.push(waiter)
+    using _listener = addAbortListener(signal, () => {
+      const index = this.waiters.indexOf(waiter)
+      if (index >= 0) this.waiters.splice(index, 1)
+      reject(signal.reason)
     })
+    return await promise
   }
 
   private releaseHandle(): () => void {
