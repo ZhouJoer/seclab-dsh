@@ -29,7 +29,7 @@ import { RightbarRoot, type RightbarRootInjected } from './shell/RightbarRoot.ts
 import { SidebarSessionViews } from './session-views.ts'
 import { createSidebarRightController, type SidebarRightController } from './service.ts'
 import { SidebarRightTabRegistry } from './tab-registry.ts'
-import { createSidebarRightStore } from './stores.ts'
+import { createSidebarRightStore, isConversationOnly } from './stores.ts'
 import { en, ja, es, fr, de, ru, pt, zh } from './locales.ts'
 import { GUIDE_ID, guideDefinition } from './tabs/guide/definition.ts'
 import { createGuidePins } from './tabs/guide/guide-pins.ts'
@@ -157,7 +157,9 @@ export function apply(ctx: ClientContext): void {
     const present = (sessionId: SessionId | undefined): void => {
       if (!show(sessionId)) return
       const arriving = sessionId !== undefined && drawn('rightbar') && drawn('rightbar.session') ? recorded(sessionId) : undefined
-      if (arriving?.expanded === true) layout.openRightbar(!autoFullscreen, autoFullscreen || arriving.mode === 'fullscreen', true)
+      const unlinked = sessionId !== undefined && arriving?.expanded && isConversationOnly(arriving)
+        && ctx.sessions.list.getSnapshot().byId[sessionId]?.reserved !== true
+      if (arriving?.expanded === true && !unlinked) layout.openRightbar(!autoFullscreen, autoFullscreen || arriving.mode === 'fullscreen', true)
       else layout.closeRightbar(true)
     }
     const sync = (): void => {

@@ -19,7 +19,7 @@ import { intentsFor } from '../src/client/shell/SidebarRight.tsx'
 import { registerSidebarShortcuts } from '../src/client/shortcuts.ts'
 import { ShortcutRegistry } from '@deepseek-ai/dsh-client-shortcuts/src/client/registry.ts'
 import type { SidebarRightTabInfo, SidebarRightTabMenuOwnerProps } from '../src/client/contract/slots.ts'
-import type { createSidebarRightStore } from '../src/client/stores.ts'
+import { createSidebarRightStore } from '../src/client/stores.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-sidebar-right/client' {
   interface SidebarRightTabParamsMap {
@@ -825,6 +825,18 @@ describe('RightbarSeat presentation', () => {
     await h.runtime.sessions.updateSummary(OTHER, { reserved: false })
     expect(h.controller.isExpanded()).toBe(false)
     expect(h.view.container.textContent).not.toContain('Second conversation')
+  })
+
+  it('keeps a restored information tab closed when the conversation is no longer linked', async () => {
+    const saved = createSidebarRightStore(() => ({ kind: 'guide', title: 'Start' })).create(SESSION)
+    saved.actions.initializeConversation(SESSION, 'Current conversation', true)
+    const h = await mountSeat()
+    expect(h.layout().expanded).toBe(false)
+    expect(h.frame.openRightbar).not.toHaveBeenCalled()
+    expect(h.view.container.querySelector('section[aria-label="Current conversation"]')).toBeNull()
+    act(() => { h.controller.toggleExpanded() })
+    expect(h.layout().expanded).toBe(true)
+    expect(h.controller.active()?.kind).toBe('conversation-info')
   })
 
   it('waits for a measured width and space for both columns before opening', async () => {

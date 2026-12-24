@@ -17,12 +17,12 @@ import type { DockIntents, DockMode, DockSurfaceProps, FloatRect, TabId, TabReco
 import { canSplit, dockPaneIds, DockLayout, findPaneContentTab, getPane } from '@deepseek-ai/dsh-client-ui-dockkit/client'
 import type { HalvesFit, LayoutState, PaneId } from '@deepseek-ai/dsh-client-ui-dockkit/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import { CONVERSATION_KIND, GUIDE_KIND, isContentTab, pageAddress } from '../contract/seed.ts'
+import { GUIDE_KIND, isContentTab, pageAddress } from '../contract/seed.ts'
 import { dockLabels } from '../labels.ts'
 import type { SidebarRightFlash, SidebarRightOpenTabOptions } from '../service.ts'
 import type { SidebarRightTabDefinition } from '../tab-registry.ts'
 import type { createSidebarRightStore, SurfaceState } from '../stores.ts'
-import { canCloseTab } from '../stores.ts'
+import { canCloseTab, isConversationOnly } from '../stores.ts'
 import type { TabOccurrence } from '../tab-domain.ts'
 import type { SidebarRightTabNavigation } from '../contract/slots.ts'
 import type { TabHookContext } from '../tab-info.ts'
@@ -395,8 +395,10 @@ export function RightbarSeat({
   const ready = active && linked && viewportWidth > 0 && (autoFullscreen || canShow)
   const [entered, setEntered] = useState(false)
   const collapseOnEntry = useTabTypes((types) => {
-    if (!active || entered || !autoFullscreen || !surface?.layout.expanded) return false
+    if (!active || entered || !surface?.layout.expanded) return false
     const { layout } = surface
+    if (!linked && isConversationOnly(layout)) return true
+    if (!autoFullscreen) return false
     return dockPaneIds(layout).some((id) => {
       const tabId = getPane(layout, id).activeTabId
       return tabId !== undefined && types.some(type => type.kind === layout.tabs[tabId]?.kind && type.collapseOnNarrowEntry)
@@ -419,9 +421,7 @@ export function RightbarSeat({
   useLayoutEffect(() => {
     const lost = wasLinked.current && !linked
     wasLinked.current = linked
-    if (!lost || !surface?.layout.expanded || surface.layout.floats.length) return
-    const [only, ...others] = Object.values(surface.layout.tabs)
-    if (only?.kind === CONVERSATION_KIND && !others.length) actions.setExpanded(sessionId, false)
+    if (lost && surface?.layout.expanded && isConversationOnly(surface.layout)) actions.setExpanded(sessionId, false)
   }, [actions, sessionId, linked, surface])
 
   useEffect(() => {

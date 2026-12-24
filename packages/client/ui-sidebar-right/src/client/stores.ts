@@ -160,6 +160,16 @@ export function createSurface(): SurfaceState {
 // Closing the last tab and undoing its creation both preserve the id counter.
 const initialMinted = createSurface().minted
 
+/**
+ * @param layout - current or restored sidebar layout.
+ * @returns whether collapsing the conversation information would leave all other pages untouched.
+ */
+export function isConversationOnly(layout: LayoutState): boolean {
+  if (layout.floats.length) return false
+  const [only, ...others] = Object.values(layout.tabs)
+  return only?.kind === CONVERSATION_KIND && !others.length
+}
+
 /** The tab showing `kind`'s page in a pane, if any. */
 function panePage(state: LayoutState, paneId: PaneId, kind: string): TabId | undefined {
   return findPaneContentTab(state, paneId, pageAddress(kind), kind)
