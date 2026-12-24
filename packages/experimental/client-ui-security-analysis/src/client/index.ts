@@ -137,6 +137,25 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
     }
     const panel = 'security-projects' as MainPanelId
     const destination = createSnapshotStore<AnalysisDestination>({ kind: 'overview' })
+    const detailOrigin = () => {
+      if (scoped.layout.panelInfo.getSnapshot().activePanelId !== null) return {}
+      const sessions = scoped.sessions.list.getSnapshot()
+      const returnSessionId = sessions.ids.find(id => sessions.byId[id]?.retainedBy.mainView)
+      return returnSessionId ? { returnSessionId } : {}
+    }
+    scoped.effect(() => scoped.layout.panelInfo.subscribe(() => {
+      if (scoped.layout.panelInfo.getSnapshot().activePanelId !== panel && 'returnSessionId' in destination.getSnapshot()) {
+        destination.set({ kind: 'overview' })
+      }
+    }))
+    const returnToConversation = (detail: AnalysisDestination) => {
+      if (destination.getSnapshot() !== detail || scoped.layout.panelInfo.getSnapshot().activePanelId !== panel) return
+      if ('returnSessionId' in detail && scoped.sessions.list.getSnapshot().byId[detail.returnSessionId]?.retainedBy.mainView) {
+        scoped.layout.selectPanel(null)
+      } else {
+        destination.set({ kind: 'overview' })
+      }
+    }
     const directory = new SecurityDirectory(signal => remote.followProjects(signal), async (id, title) => {
       const snapshot = await unwrap(remote.project(id))
       await unwrap(remote.manageProject(id, JSON.stringify({ operationId: randomUUID(), expectedRevision: snapshot.revision,
@@ -196,7 +215,7 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
     }, FirstMessageSetup))
     const openWorkbench = (projectId: string, sessionId?: SessionId) => {
       scoped.layout.beginNavigation()
-      destination.set(projectId ? { kind: 'project', projectId, ...(sessionId ? { sessionId } : {}) } : { kind: 'overview' })
+      destination.set(projectId ? { kind: 'project', projectId, ...detailOrigin(), ...(sessionId ? { sessionId } : {}) } : { kind: 'overview' })
       scoped.layout.selectPanel(panel)
     }
     const beginAnalysis = () => {
@@ -220,7 +239,7 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
     }
     const openMiningProject = (sessionId: SessionId) => {
       scoped.layout.beginNavigation()
-      destination.set({ kind: 'mining-project', sessionId })
+      destination.set({ kind: 'mining-project', sessionId, ...detailOrigin() })
       scoped.layout.selectPanel(panel)
     }
     const openToolbox = (environmentId?: string, focus?: 'mining') => {
@@ -357,7 +376,7 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
         'security.workbench.mining.project': { kind: 'single', scope: 'root' },
         'security.workbench.legacy-mining.actions': { kind: 'single', scope: 'root' },
       },
-      inject: () => ({ ...dashboardActions, hooks: { destination, directory },
+      inject: () => ({ ...dashboardActions, returnToConversation, hooks: { destination, directory },
         openToolbox,
         configurationForWorkspace: (id: import('@deepseek-ai/dsh-api-workspace-controller/client').WorkspaceId) => unwrap(remote.configurationForWorkspace(id)),
         configureAnalysisWorkspace: (id: import('@deepseek-ai/dsh-api-workspace-controller/client').WorkspaceId, input: string) => unwrap(remote.configureAnalysisWorkspace(id, input)),

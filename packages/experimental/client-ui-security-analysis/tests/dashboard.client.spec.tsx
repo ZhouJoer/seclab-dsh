@@ -14,6 +14,7 @@ import { engagementSchema, recordSchema } from '@deepseek-ai/dsh-experimental-se
 import type { TaskContext, WorkbenchView } from '@deepseek-ai/dsh-experimental-security-analysis/client'
 import { SecurityDirectory, type SecurityDirectorySnapshot } from '../src/client/directory.ts'
 import { Dashboard } from '../src/client/Dashboard.tsx'
+import { AnalysisHome, type AnalysisDestination } from '../src/client/AnalysisHome.tsx'
 import { SidebarWorkbench } from '../src/client/SidebarWorkbench.tsx'
 import { deviceActions } from './device-fixture.client.ts'
 import { workbenchConfiguration } from './configuration-fixture.client.ts'
@@ -198,6 +199,40 @@ it('keeps one execution-mode card through refreshes and preserves its action aft
   fireEvent.click(screen.getByRole('button', { name: en.refresh }))
   await waitFor(() => { expect(api.project).toHaveBeenCalledTimes(3) })
   expect(screen.getAllByRole('region', { name: en.unsealTitle })).toHaveLength(1)
+})
+
+it.each(['project', 'mining-project'] as const)('exits a %s detail only to its original live chat or the list', async (kind) => {
+  const { api, props } = harness()
+  const origin = SessionId('original')
+  const target = SessionId('s1')
+  const detail: AnalysisDestination = kind === 'project'
+    ? { kind, projectId: 'Alpha', sessionId: target, returnSessionId: origin }
+    : { kind, sessionId: target, returnSessionId: origin }
+  const returnToConversation = vi.fn()
+  const page = (current: SessionId, destination: AnalysisDestination) => {
+    const home = { ...props, returnToConversation,
+      useDestination: () => destination,
+      useSessions: (select: (value: object) => boolean) => select({ byId: { [current]: { retainedBy: { mainView: 1 } } } }),
+    } as Parameters<typeof AnalysisHome>[0]
+    return <AnalysisHome {...home} />
+  }
+  const view = render(page(origin, detail))
+  fireEvent.click(await screen.findByRole('button', { name: en.backToConversation }))
+  expect(returnToConversation).toHaveBeenCalledWith(detail)
+  expect(api.selectDestination).not.toHaveBeenCalled()
+  view.rerender(page(target, detail))
+  expect(screen.queryByRole('button', { name: en.backToConversation })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: en.dashboardBack }))
+  expect(api.selectDestination).toHaveBeenCalledWith('')
+  expect(returnToConversation).toHaveBeenCalledTimes(1)
+  const fromList: AnalysisDestination = kind === 'project'
+    ? { kind, projectId: 'Alpha', sessionId: target }
+    : { kind, sessionId: target }
+  view.rerender(page(target, fromList))
+  expect(screen.queryByRole('button', { name: en.backToConversation })).toBeNull()
+  expect(await screen.findByRole('button', { name: en.dashboardBack })).toBeTruthy()
+  expect(api.openChat).not.toHaveBeenCalled()
+  expect(api.createSession).not.toHaveBeenCalled()
 })
 
 it('withholds unrelated records from a chat, including restored tabs and delayed reads', async () => {

@@ -16,11 +16,12 @@ import css from './Dashboard.module.css'
 export type AnalysisDestination = { kind: 'overview' }
   | { kind: 'toolbox'; environmentId?: string; focus?: 'mining' }
   | { kind: 'create'; workspaceId?: WorkspaceId; mode?: 'mining'; successor?: LegacyMiningSuccessor }
-  | { kind: 'mining-project'; sessionId: SessionId }
-  | { kind: 'project'; projectId: string; sessionId?: SessionId }
+  | { kind: 'mining-project'; sessionId: SessionId; returnSessionId?: SessionId }
+  | { kind: 'project'; projectId: string; sessionId?: SessionId; returnSessionId?: SessionId }
 /** Navigation source bound by the renderer. */
 export interface AnalysisHomeInjected {
   hooks: DirectoryHooks & { destination: ObservableSnapshot<AnalysisDestination> }
+  returnToConversation(this: void, detail: AnalysisDestination): void
 }
 
 /** Render creation or the exact task requested by native navigation; successful creation returns the global destination to overview.
@@ -31,6 +32,10 @@ export function AnalysisHome(props: DashboardActions & AnalysisCreationActions &
   & PropsRenderSlots<'security.workbench.session' | 'security.workbench.mining.overview' | 'security.workbench.mining.creation'
     | 'security.workbench.mining.project' | 'security.workbench.legacy-mining.actions'>) {
   const destination = props.useDestination(value => value)
+  const origin = 'returnSessionId' in destination ? destination.returnSessionId : undefined
+  const canReturn = props.useSessions(list => origin !== undefined && (list.byId[origin]?.retainedBy.mainView ?? 0) > 0)
+  const closeDetail = useCallback(() => { props.returnToConversation(destination) }, [props.returnToConversation, destination])
+  const returnToChat = canReturn ? closeDetail : undefined
   const workspaces = props.useWorkspaces(value => value.items)
   const [selected, setSelected] = useState<WorkspaceId>()
   const [path, setPath] = useState('')
@@ -44,7 +49,9 @@ export function AnalysisHome(props: DashboardActions & AnalysisCreationActions &
   }, [props.selectDestination, props.openChat])
   if (destination.kind === 'mining-project') return <section className={css.root}>
     <div className={css.main}>
-      <button onClick={() => { props.selectDestination('') }}>{props.t('dashboardBack')}</button>
+      <button onClick={returnToChat ?? (() => { props.selectDestination('') })}>
+        {props.t(returnToChat ? 'backToConversation' : 'dashboardBack')}
+      </button>
       {props.renderSlot('security.workbench.mining.project', {
         sessionId: destination.sessionId,
       } satisfies SecurityMiningProjectSlotOwner, {
@@ -53,6 +60,7 @@ export function AnalysisHome(props: DashboardActions & AnalysisCreationActions &
     </div>
   </section>
   if (destination.kind !== 'create') return <Dashboard {...props}
+    returnToChat={returnToChat}
     initialSection={destination.kind === 'toolbox' ? 'toolbox' : 'tasks'}
     {...destination.kind === 'toolbox' && destination.environmentId
       ? { toolboxEnvironmentId: destination.environmentId } : {}}
