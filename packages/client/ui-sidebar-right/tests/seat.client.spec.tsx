@@ -762,6 +762,92 @@ describe('RightbarSeat presentation', () => {
     expect(h.frame.closeRightbar).toHaveBeenCalled()
   })
 
+  it.each([390, 767, 768, 1280])('initializes only the first linked visit at %i px without taking focus', async (width) => {
+    const h = await mountSeat(width, width >= 768)
+    expect(h.layout().expanded).toBe(false)
+    expect(Object.keys(h.layout().tabs)).toHaveLength(0)
+    const composer = document.body.appendChild(document.createElement('textarea'))
+    try {
+      composer.value = 'Unsent text'
+      composer.focus()
+      composer.setSelectionRange(2, 6)
+      await h.runtime.sessions.updateSummary(SESSION, { reserved: true, displayTitle: 'First conversation' })
+      expect(h.layout().expanded).toBe(width >= 768)
+      expect(Object.values(h.layout().tabs).map(tab => tab.kind)).toEqual(['conversation-info'])
+      expect(document.activeElement).toBe(composer)
+      expect([composer.selectionStart, composer.selectionEnd]).toEqual([2, 6])
+      if (width < 768) {
+        expect(h.view.container.textContent).not.toContain('First conversation')
+        act(() => { h.controller.toggleExpanded() })
+        expect(h.frame.openRightbar).toHaveBeenLastCalledWith(false, true)
+      }
+      expect(h.view.container.textContent).toContain('First conversation')
+      expect(localStorage.getItem(`dsh.sidebar-right.v1.${SESSION}`)).not.toContain('First conversation')
+      fireEvent.click(element(h.view.container, '[data-sidebar-right-toggle]'))
+      await h.runtime.sessions.updateSummary(SESSION, { reserved: false })
+      await h.runtime.sessions.updateSummary(SESSION, { reserved: true, displayTitle: 'Renamed' })
+      await h.runtime.sessions.add({ id: OTHER })
+      act(() => { h.selectSession(OTHER) })
+      expect(h.controller.isExpanded()).toBe(false)
+      expect(h.view.container.textContent).not.toContain('Renamed')
+      h.view.update({ width: 420, viewportWidth: 1440, canShow: true })
+      act(() => { h.selectSession(SESSION) })
+      expect(h.layout().expanded).toBe(false)
+      act(() => { h.controller.toggleExpanded() })
+      expect(h.view.container.textContent).toContain('Renamed')
+    } finally {
+      composer.remove()
+    }
+  })
+
+  it('waits for a foreground conversation and closes its sole information tab when the link disappears', async () => {
+    const h = await mountSeat()
+    await h.runtime.sessions.add({ id: OTHER })
+    const workspace = await h.runtime.workspaces.create({ path: '/example' })
+    await h.runtime.workspaces.update((draft) => {
+      draft.items = [{ ...workspace, title: 'Shared notes', sessionIds: [OTHER] }]
+    })
+    await h.runtime.sessions.updateSummary(OTHER, { reserved: true, displayTitle: 'Second conversation', blank: true })
+    expect(h.controller.isExpanded()).toBe(false)
+    act(() => { h.selectSession(OTHER) })
+    expect(h.controller.isExpanded()).toBe(true)
+    const info = element(h.view.container, 'section[aria-label="Current conversation"]')
+    expect(Array.from(info.querySelectorAll('h2, p, dt, dd'), item => item.textContent)).toMatchInlineSnapshot(`
+      [
+        "Second conversation",
+        "No messages yet",
+        "Workspace",
+        "Shared notes",
+      ]
+    `)
+    expect(info.querySelector('button, textarea, input')).toBeNull()
+    expect(info.textContent).not.toContain('/example')
+    await h.runtime.sessions.updateSummary(OTHER, { reserved: false })
+    expect(h.controller.isExpanded()).toBe(false)
+    expect(h.view.container.textContent).not.toContain('Second conversation')
+  })
+
+  it('waits for a measured width and space for both columns before opening', async () => {
+    const h = await mountSeat(0, false)
+    await h.runtime.sessions.updateSummary(SESSION, { reserved: true })
+    h.view.update({ width: 0, viewportWidth: 768, canShow: false })
+    expect(h.layout().expanded).toBe(false)
+    expect(Object.keys(h.layout().tabs)).toHaveLength(0)
+    h.view.update({ width: 312, viewportWidth: 768, canShow: true })
+    expect(h.layout().expanded).toBe(true)
+    expect(h.frame.openRightbar).toHaveBeenLastCalledWith(true, false)
+  })
+
+  it('does not replace an existing tab when the Session becomes linked', async () => {
+    const h = await mountSeat()
+    const tab = h.open()
+    const layout = h.layout()
+    await h.runtime.sessions.updateSummary(SESSION, { reserved: true })
+    await h.runtime.sessions.updateSummary(SESSION, { reserved: false })
+    expect(h.layout()).toBe(layout)
+    expect(h.controller.active()?.id).toBe(tab.id)
+  })
+
   it.each([390, 767, 768, 1280])('protects the chat on entry with a contextual tab at %i px', async (width) => {
     const h = await mountSeat(width, width >= 768)
     await act(async () => {

@@ -17,7 +17,7 @@ import type { DockIntents, DockMode, DockSurfaceProps, FloatRect, TabId, TabReco
 import { canSplit, dockPaneIds, DockLayout, findPaneContentTab, getPane } from '@deepseek-ai/dsh-client-ui-dockkit/client'
 import type { HalvesFit, LayoutState, PaneId } from '@deepseek-ai/dsh-client-ui-dockkit/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import { GUIDE_KIND, isContentTab, pageAddress } from '../contract/seed.ts'
+import { CONVERSATION_KIND, GUIDE_KIND, isContentTab, pageAddress } from '../contract/seed.ts'
 import { dockLabels } from '../labels.ts'
 import type { SidebarRightFlash, SidebarRightOpenTabOptions } from '../service.ts'
 import type { SidebarRightTabDefinition } from '../tab-registry.ts'
@@ -381,7 +381,7 @@ function SidebarPanel(panel: PanelProps & { width: number; panelRef: RefObject<H
 export function RightbarSeat({
   sessionId, width, viewportWidth, canShow, useStore, actions, t, renderSlot, syncPresentation, measureRoom,
   openTab, closeTab, useContextMenu, useContextMenuTarget, useTabTypes, useTabNavigation, occurrence, retainTab,
-  active, useShortcuts, splitPane, toggleFullscreen, useFlash,
+  active, useShortcuts, splitPane, toggleFullscreen, useFlash, useSessions,
 }: RightbarSeatProps): ReactNode {
   const { getTriggerProps } = useContextMenu()
   const getTabTriggerProps: PanelProps['getTabTriggerProps'] = (tab, paneId, handlers) =>
@@ -390,7 +390,9 @@ export function RightbarSeat({
   const tabMenuOpen = useContextMenuTarget(target => target?.kind === 'tab' && target.value.sessionId === sessionId)
   const shortcuts = useShortcuts(entries => entries)
   const surface = useStore(state => state.bySession[sessionId])
+  const linked = useSessions(list => list.byId[sessionId]?.reserved === true)
   const autoFullscreen = isAutoFullscreen(viewportWidth)
+  const ready = active && linked && viewportWidth > 0 && (autoFullscreen || canShow)
   const [entered, setEntered] = useState(false)
   const collapseOnEntry = useTabTypes((types) => {
     if (!active || entered || !autoFullscreen || !surface?.layout.expanded) return false
@@ -408,6 +410,19 @@ export function RightbarSeat({
     measureRoom(paneId => fits.get(paneId)?.row !== false)
   }, [measureRoom])
   const track = shown && !autoFullscreen
+
+  useLayoutEffect(() => {
+    if (ready) actions.initializeConversation(sessionId, t('conversation.title'), !autoFullscreen)
+  }, [actions, sessionId, ready, autoFullscreen, t])
+
+  const wasLinked = useRef(linked)
+  useLayoutEffect(() => {
+    const lost = wasLinked.current && !linked
+    wasLinked.current = linked
+    if (!lost || !surface?.layout.expanded || surface.layout.floats.length) return
+    const [only, ...others] = Object.values(surface.layout.tabs)
+    if (only?.kind === CONVERSATION_KIND && !others.length) actions.setExpanded(sessionId, false)
+  }, [actions, sessionId, linked, surface])
 
   useEffect(() => {
     if (active && surface === undefined) actions.open(sessionId)

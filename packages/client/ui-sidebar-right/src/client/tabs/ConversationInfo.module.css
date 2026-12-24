@@ -1,0 +1,30 @@
+.info {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 20px;
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.info h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.info p, .info dt {
+  color: var(--dsw-alias-label-secondary);
+}
+
+.info dt {
+  margin-top: 20px;
+  font-size: 13px;
+}
+
+.info dd {
+  margin: 4px 0 0;
+}
