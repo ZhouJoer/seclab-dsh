@@ -6,7 +6,7 @@ import { useSyncExternalStore, type ReactNode } from 'react'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { SidebarRightTabInfo, PaneId, TabId } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
-import type { SessionBinding } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { SessionBinding, SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import { en as common } from '@deepseek-ai/dsh-client-locale/src/locales/en.ts'
@@ -209,12 +209,16 @@ it.each(['project', 'mining-project'] as const)('exits a %s detail only to its o
     ? { kind, projectId: 'Alpha', sessionId: target, returnSessionId: origin }
     : { kind, sessionId: target, returnSessionId: origin }
   const returnToConversation = vi.fn()
+  const unexpectedCreation = () => { throw new Error('Leaving a detail must not start a task') }
+  type HomeProps = Parameters<typeof AnalysisHome>[0]
   const page = (current: SessionId, destination: AnalysisDestination) => {
-    const home = { ...props, returnToConversation,
-      useDestination: () => destination,
-      useSessions: (select: (value: object) => boolean) => select({ byId: { [current]: { retainedBy: { mainView: 1 } } } }),
-    } as Parameters<typeof AnalysisHome>[0]
-    return <AnalysisHome {...home} />
+    const sessions: SessionListState = { ids: [current], phase: 'ready', projectionsBySession: {},
+      byId: { [current]: { id: current, displayTitle: '', running: false, blank: false, updatedAt: 0, retainedBy: { mainView: 1 } } } }
+    const home: Partial<HomeProps> = { ...props, returnToConversation, renderSlot: () => null,
+      configurationForWorkspace: unexpectedCreation, configureAnalysisWorkspace: unexpectedCreation, startAnalysis: unexpectedCreation,
+      useDestination: select => select(destination), useSessions: select => select(sessions),
+    }
+    return <AnalysisHome {...home as HomeProps} />
   }
   const view = render(page(origin, detail))
   fireEvent.click(await screen.findByRole('button', { name: en.backToConversation }))
