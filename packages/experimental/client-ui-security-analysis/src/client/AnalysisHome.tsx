@@ -50,7 +50,7 @@ export function AnalysisHome(props: DashboardActions & AnalysisCreationActions &
   if (destination.kind === 'mining-project') return <section className={css.root}>
     <div className={css.main}>
       <button onClick={returnToChat ?? (() => { props.selectDestination('') })}>
-        {props.t(returnToChat ? 'backToConversation' : 'dashboardBack')}
+        {props.t(returnToChat === null ? 'viewTaskList' : returnToChat ? 'backToConversation' : 'dashboardBack')}
       </button>
       {returnToChat === null && <p role="status">{props.t('returnChatUnavailable')}</p>}
       {props.renderSlot('security.workbench.mining.project', {

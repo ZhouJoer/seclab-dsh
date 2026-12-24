@@ -278,7 +278,8 @@ it.each(['project', 'mining-project'] as const)('exits a %s detail only to its o
   view.rerender(page(target, detail))
   expect(screen.queryByRole('button', { name: en.backToConversation })).toBeNull()
   expect(screen.getByText(en.returnChatUnavailable)).toBeTruthy()
-  fireEvent.click(screen.getByRole('button', { name: en.dashboardBack }))
+  expect(screen.queryByRole('button', { name: en.dashboardBack })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: en.viewTaskList }))
   expect(api.selectDestination).toHaveBeenCalledWith('')
   expect(returnToConversation).toHaveBeenCalledTimes(1)
   const fromList: AnalysisDestination = kind === 'project'

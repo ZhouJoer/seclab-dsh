@@ -546,7 +546,7 @@ export function Dashboard(props: Props) {
         </section>
       </> : <>
         {!inChat && <button ref={back} className={css.back} onClick={props.returnToChat ?? (() => { props.selectDestination(''); navigate() })}>
-          {t(props.returnToChat ? 'backToConversation' : 'dashboardBack')}
+          {t(props.returnToChat === null ? 'viewTaskList' : props.returnToChat ? 'backToConversation' : 'dashboardBack')}
         </button>}
         {!inChat && props.returnToChat === null && <p role="status">{t('returnChatUnavailable')}</p>}
         {loading && <p role="status">{t('dashboardLoading')}</p>}
