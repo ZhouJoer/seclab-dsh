@@ -8,7 +8,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import type { PointerEvent as ReactPointerEvent } from 'react'
 import clsx from 'clsx'
 import {
-  FishLogo, IconAppsAddOutlineRegular, IconChevronLeftOutlineRegular, IconNewChatOutlineMedium, IconNewChatOutlineRegular,
+  FishLogo, IconAppsAddOutlineRegular, IconNewChatOutlineMedium, IconNewChatOutlineRegular,
   IconPanelLeftOutlineRegular, IconPinFillRegular, focusWithoutRing, isBehindModal, isDarwinDesktop, Menu, ShortcutKeys, Toast,
   Tooltip, useModalLayer, writeClipboard,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
@@ -18,6 +18,7 @@ import type {
   SidebarSectionOwnerProps,
 } from './contract/slots.ts'
 import { FIXED_PANEL_ID } from './panel-pins.ts'
+import { ChatReturn } from './ChatReturn.tsx'
 import { createScrollHandoff } from './scroll-handoff.ts'
 import css from './SidebarRoot.module.css'
 
@@ -41,26 +42,6 @@ type PanelRowProps =
   & Pick<InjectFace<SidebarRootInjected>, 'selectPanel' | 'trackEntryClick' | 'setPinned'>
   & { readonly unpinLabel: string; readonly unpinTooltip: string; readonly canUnpin: boolean }
   & PropsRenderFactories
-
-/** Only a conversation seen before panel navigation can be a return destination. */
-function ChatReturn({ inPanel, wide, label, useSessions, selectPanel }:
-  Pick<SidebarRootComponentProps, 'useSessions' | 'selectPanel'> & { inPanel: boolean; wide: boolean; label: string }) {
-  const current = useSessions(list => list.ids.find(id => (list.byId[id]?.retainedBy.mainView ?? 0) > 0))
-  const [origin, setOrigin] = useState(inPanel ? undefined : current)
-  useEffect(() => {
-    if (!inPanel) setOrigin(current)
-    else if (current !== origin) setOrigin(undefined)
-  }, [current, inPanel, origin])
-  if (!inPanel || origin === undefined || current !== origin) return null
-  return (
-    <Tooltip label={label} delayMs={500} disabled={wide}>
-      <button type="button" className={css.panelRow} aria-label={label} onClick={() => { selectPanel(null) }}>
-        <span className={css.panelGlyph} aria-hidden="true"><IconChevronLeftOutlineRegular size={wide ? 16 : 18} /></span>
-        {wide && <span className={clsx(css.panelTitle, css.wide)}>{label}</span>}
-      </button>
-    </Tooltip>
-  )
-}
 
 /** Analytics category of an official panel; other panels are never reported. */
 function officialEntry(id: string): 'plugin' | 'cron' | undefined {

@@ -3,14 +3,14 @@
 import { afterEach, expect, it } from 'vitest'
 import type { PaneId } from '@deepseek-ai/dsh-client-ui-dockkit/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import { closeWithPaneFocus, updateWithPaneFocus } from '../src/client/shell/close-focus.ts'
+import { closeWithPaneFocus, openWithPaneFocus } from '../src/client/shell/close-focus.ts'
 
 const session = 'closing-session' as SessionId
 afterEach(() => { document.body.replaceChildren() })
 it('keeps focus when opening selects no pane', () => {
   const first = pane('first')
   first.focus()
-  updateWithPaneFocus(document, session, () => undefined)
+  openWithPaneFocus(document, session, () => undefined)
   expect(document.activeElement).toBe(first)
 })
 

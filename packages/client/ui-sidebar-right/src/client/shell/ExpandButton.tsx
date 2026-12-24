@@ -5,8 +5,7 @@
  */
 import type { ShortcutCatalogEntry } from '@deepseek-ai/dsh-client-shortcuts/client'
 import type { InjectFace, HostObservable } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { useCallback, type MouseEvent, type ReactNode } from 'react'
-import { activeDockPaneId } from '@deepseek-ai/dsh-client-ui-dockkit/client'
+import type { ReactNode } from 'react'
 import clsx from 'clsx'
 import { Button, IconPanelLeftOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PropsLocale, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots/client'
@@ -14,7 +13,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 // Type-only: the `useMobile` standard prop merge.
 import type {} from '@deepseek-ai/dsh-client-ui-responsive/client'
 import type { createSidebarRightStore } from '../stores.ts'
-import { updateWithPaneFocus } from './close-focus.ts'
+import { useHeaderExpansion } from './header-focus.ts'
 import css from './ExpandButton.module.css'
 
 /** The button's props: the header corner seat, the shared store, and copy. */
@@ -30,23 +29,8 @@ export function ExpandButton({ sessionId, useStore, actions, t, useShortcuts, us
   // surface on its own mount, and until then there is nothing expanded.
   const shortcut = useShortcuts(entries => entries.find(entry => entry.id === 'sidebar.right.toggle'))
   const expanded = useStore(state => state.bySession[sessionId]?.layout.expanded ?? false)
-  const dock = useStore((state) => {
-    const layout = state.bySession[sessionId]?.layout
-    return layout && !layout.expanded ? activeDockPaneId(layout) : undefined
-  })
   const mobile = useMobile()
-  const expand = useCallback((event: MouseEvent<HTMLButtonElement>) => {
-    const button = event.currentTarget
-    const open = () => { actions.setExpanded(sessionId, true) }
-    if (event.detail !== 0 || button.ownerDocument.activeElement !== button) {
-      open()
-      return
-    }
-    updateWithPaneFocus(button.ownerDocument, sessionId, () => {
-      open()
-      return dock
-    })
-  }, [actions, sessionId, dock])
+  const expand = useHeaderExpansion({ sessionId, useStore, actions })
   if (expanded && !mobile) return null
   return (
     <Tooltip label={t('chrome.expand')} shortcutKeys={shortcut?.keys} side="bottom" delayMs={500} disabled={expanded}>

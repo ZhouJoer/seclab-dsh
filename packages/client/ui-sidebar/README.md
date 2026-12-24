@@ -41,7 +41,7 @@ The expanded brand row renders `sidebar.brand.mark` and `sidebar.brand.name` as 
 
 ### Global panel entries
 
-**Back to chat** appears below the panel entries when you leave a conversation for a global panel. It reveals the same conversation without opening another Session. If that Session disappears or the selection changes in the background, the shortcut disappears.
+**Back to chat** appears below the panel entries when you leave a conversation for a global panel. It reveals the same conversation without opening another Session. If that Session disappears or the selection changes in the background, the shortcut disappears. The [return button](src/client/ChatReturn.tsx) tracks its origin only while mounted.
 
 Plugins add an icon component to the root-scoped `sidebar.panellist` list with an `id`, optional `order`, and a string or locale-aware `label`. The same id addresses the component registered in the layout's root-scoped `main` keyed slot; selecting a missing main entry throws without changing the current selection. The label supplies plain visible text, the accessible name, and the collapsed tooltip. Expanded navigation rows are 32px high with a 2px gap; collapsed rail controls remain 36px high with a 12px gap. Expanded navigation keeps an 8px bottom margin before the Workspace header. Each row reads its own selected state through `usePanelInfo`; moving DOM focus to search or a directory picker does not change the displayed panel or its selected row. With no panel registrations, neither the list nor spacing for it is rendered. The shipped composition registers no example panel.
 
