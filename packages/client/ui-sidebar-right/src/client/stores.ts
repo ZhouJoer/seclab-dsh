@@ -14,7 +14,8 @@ import {
   planDropTab, planDuplicateTab, planFloatTab, planOpenContent, planPlaceTab, planResizeSplit, planSetExpanded,
   planSetMode, planSettle, planSplitPane, planUnfloatPane, record, replay, stepBack, stepForward,
 } from '@deepseek-ai/dsh-client-ui-dockkit/client'
-import { CONVERSATION_KIND, GUIDE_KIND, pageAddress, type SidebarRightSeed } from './contract/seed.ts'
+import { GUIDE_KIND, pageAddress, type SidebarRightSeed } from './contract/seed.ts'
+import { CONVERSATION_KIND } from './tabs/conversation-layout.ts'
 import type { SidebarRightDestination } from './contract/slots.ts'
 
 /** One session's docking surface: the layout, its sequence, and the id counter. */
@@ -159,16 +160,6 @@ export function createSurface(): SurfaceState {
 
 // Closing the last tab and undoing its creation both preserve the id counter.
 const initialMinted = createSurface().minted
-
-/**
- * @param layout - current or restored sidebar layout.
- * @returns whether collapsing the conversation information would leave all other pages untouched.
- */
-export function isConversationOnly(layout: LayoutState): boolean {
-  if (layout.floats.length) return false
-  const [only, ...others] = Object.values(layout.tabs)
-  return only?.kind === CONVERSATION_KIND && !others.length
-}
 
 /** The tab showing `kind`'s page in a pane, if any. */
 function panePage(state: LayoutState, paneId: PaneId, kind: string): TabId | undefined {

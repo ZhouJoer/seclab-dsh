@@ -21,7 +21,8 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type {} from './contract/slots.ts'
 import { GuideBody, type GuideInjected } from './tabs/guide/GuideBody.tsx'
 import { GuideTitle } from './tabs/guide/GuideTitle.tsx'
-import { ConversationInfo, CONVERSATION_INFO_ID } from './tabs/ConversationInfo.tsx'
+import { registerConversationInfo } from './tabs/ConversationInfo.tsx'
+import { isConversationOnly } from './tabs/conversation-layout.ts'
 import { ExpandButton } from './shell/ExpandButton.tsx'
 import { RightbarSeat, type SidebarRightInjected } from './shell/SidebarRight.tsx'
 import { closeWithPaneFocus, updateWithPaneFocus } from './shell/close-focus.ts'
@@ -29,13 +30,13 @@ import { RightbarRoot, type RightbarRootInjected } from './shell/RightbarRoot.ts
 import { SidebarSessionViews } from './session-views.ts'
 import { createSidebarRightController, type SidebarRightController } from './service.ts'
 import { SidebarRightTabRegistry } from './tab-registry.ts'
-import { createSidebarRightStore, isConversationOnly } from './stores.ts'
+import { createSidebarRightStore } from './stores.ts'
 import { en, ja, es, fr, de, ru, pt, zh } from './locales.ts'
 import { GUIDE_ID, guideDefinition } from './tabs/guide/definition.ts'
 import { createGuidePins } from './tabs/guide/guide-pins.ts'
 import { guideTabInfoFactory, tabInfoFactory } from './tab-info.ts'
 import type { TabId } from '@deepseek-ai/dsh-client-ui-dockkit/client'
-import { CONVERSATION_KIND, defaultSeed } from './contract/seed.ts'
+import { defaultSeed } from './contract/seed.ts'
 
 export type { SidebarRightTarget } from './focus.ts'
 export type { RightbarSeatProps, SidebarRightInjected, SidebarRightPresentation } from './shell/SidebarRight.tsx'
@@ -227,10 +228,7 @@ export function apply(ctx: ClientContext): void {
     }
     const tabTypes = { subscribe: (listener: () => void) => tabs.subscribe(listener), getSnapshot: () => tabs.entries() }
 
-    const disposeTypes = [tabs.register(guideDefinition(t)), tabs.register({
-      id: CONVERSATION_INFO_ID, kind: CONVERSATION_KIND, priority: 'builtin',
-      title: () => t('conversation.title'), collapseOnNarrowEntry: true,
-    })]
+    const disposeTypes = [tabs.register(guideDefinition(t))]
     const disposeSeat = ctx.slots.inject('rightbar', function* () {
       yield ctx.slots.register({
         name: 'rightbar',
@@ -308,11 +306,7 @@ export function apply(ctx: ClientContext): void {
       { name: 'sidebar.right.pane.tab.title', key: GUIDE_ID },
       GuideTitle,
     ))
-    const disposeConversation = ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register(
-      { name: 'sidebar.right.pane.tab', key: CONVERSATION_INFO_ID, locale: NS }, ConversationInfo,
-    ))
     return () => {
-      disposeConversation()
       disposeGuideTitle()
       disposeGuide()
       disposeExpand()
@@ -322,4 +316,5 @@ export function apply(ctx: ClientContext): void {
       adoptions.clear()
     }
   }, 'ui-sidebar-right: seats and shipped tab type')
+  registerConversationInfo(ctx)
 }

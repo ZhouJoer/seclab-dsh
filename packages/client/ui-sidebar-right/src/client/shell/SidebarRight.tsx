@@ -14,7 +14,7 @@ import type {
 } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '../contract/slots.ts'
 import type { DockIntents, DockMode, DockSurfaceProps, FloatRect, TabId, TabRecord, TabRenderer } from '@deepseek-ai/dsh-client-ui-dockkit/client'
-import { canSplit, dockPaneIds, DockLayout, findPaneContentTab, getPane } from '@deepseek-ai/dsh-client-ui-dockkit/client'
+import { canSplit, dockPaneIds, DockLayout, findPaneContentTab } from '@deepseek-ai/dsh-client-ui-dockkit/client'
 import type { HalvesFit, LayoutState, PaneId } from '@deepseek-ai/dsh-client-ui-dockkit/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { GUIDE_KIND, isContentTab, pageAddress } from '../contract/seed.ts'
@@ -22,7 +22,8 @@ import { dockLabels } from '../labels.ts'
 import type { SidebarRightFlash, SidebarRightOpenTabOptions } from '../service.ts'
 import type { SidebarRightTabDefinition } from '../tab-registry.ts'
 import type { createSidebarRightStore, SurfaceState } from '../stores.ts'
-import { canCloseTab, isConversationOnly } from '../stores.ts'
+import { canCloseTab } from '../stores.ts'
+import { useConversationEntry } from '../tabs/conversation-entry.ts'
 import { updateWithPaneFocus } from './close-focus.ts'
 import type { TabOccurrence } from '../tab-domain.ts'
 import type { SidebarRightTabNavigation } from '../contract/slots.ts'
@@ -392,20 +393,10 @@ export function RightbarSeat({
   const tabMenuOpen = useContextMenuTarget(target => target?.kind === 'tab' && target.value.sessionId === sessionId)
   const shortcuts = useShortcuts(entries => entries)
   const surface = useStore(state => state.bySession[sessionId])
-  const linked = useSessions(list => list.byId[sessionId]?.reserved === true)
   const autoFullscreen = isAutoFullscreen(viewportWidth)
-  const ready = active && linked && viewportWidth > 0 && (autoFullscreen || canShow)
-  const [entered, setEntered] = useState(false)
-  const collapseOnEntry = useTabTypes((types) => {
-    if (!active || entered || !surface?.layout.expanded) return false
-    const { layout } = surface
-    if (!linked && isConversationOnly(layout)) return true
-    if (!autoFullscreen) return false
-    return dockPaneIds(layout).some((id) => {
-      const tabId = getPane(layout, id).activeTabId
-      return tabId !== undefined && types.some(type => type.kind === layout.tabs[tabId]?.kind && type.collapseOnNarrowEntry)
-    })
-  })
+  const collapseOnEntry = useConversationEntry({
+    active, sessionId, viewportWidth, canShow, actions, useSessions, useTabTypes, t,
+  }, surface?.layout, autoFullscreen)
   const shown = active && !collapseOnEntry && surface?.layout.expanded === true
   const fullscreen = autoFullscreen || surface?.layout.mode === 'fullscreen'
   const panelRef = useRef<HTMLDivElement | null>(null)
@@ -415,25 +406,13 @@ export function RightbarSeat({
   }, [measureRoom])
   const track = shown && !autoFullscreen
 
-  useLayoutEffect(() => {
-    if (ready) actions.initializeConversation(sessionId, t('conversation.title'), !autoFullscreen)
-  }, [actions, sessionId, ready, autoFullscreen, t])
-
-  const wasLinked = useRef(linked)
-  useLayoutEffect(() => {
-    const lost = wasLinked.current && !linked
-    wasLinked.current = linked
-    if (lost && surface?.layout.expanded && isConversationOnly(surface.layout)) actions.setExpanded(sessionId, false)
-  }, [actions, sessionId, linked, surface])
-
   useEffect(() => {
     if (active && surface === undefined) actions.open(sessionId)
   }, [actions, sessionId, surface, active])
 
   useLayoutEffect(() => {
-    if (active !== entered) setEntered(active)
-    if (collapseOnEntry || (shown && !fullscreen && !canShow)) actions.setExpanded(sessionId, false)
-  }, [actions, sessionId, active, entered, collapseOnEntry, shown, fullscreen, canShow])
+    if (shown && !fullscreen && !canShow) actions.setExpanded(sessionId, false)
+  }, [actions, sessionId, shown, fullscreen, canShow])
 
   // The open/close slide needs no pulse of its own: the shell's window drag
   // watcher (ui-web) measures the marked rows every frame the surface moves and
