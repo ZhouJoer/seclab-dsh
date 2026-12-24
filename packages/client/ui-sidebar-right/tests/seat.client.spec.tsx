@@ -479,6 +479,11 @@ describe('RightbarSeat presentation', () => {
     collapse.focus()
     expect(document.activeElement).toBe(collapse)
     fireEvent.click(collapse)
+    const expand = element(header.container, '[data-sidebar-right-expand]')
+    expect(document.activeElement).toBe(expand)
+    fireEvent.click(expand, { detail: 0 })
+    expect(document.activeElement).toBe(element(h.view.container, '[data-dockkit-pane]'))
+    act(() => { h.controller.toggleExpanded() })
     expect(document.activeElement).toBe(element(header.container, '[data-sidebar-right-expand]'))
   })
 
