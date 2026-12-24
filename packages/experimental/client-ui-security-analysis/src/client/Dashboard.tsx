@@ -153,6 +153,7 @@ export function Dashboard(props: Props) {
   const [deletedProject, setDeletedProject] = useState<Project>()
   const [purgedTitle, setPurgedTitle] = useState('')
   const listHeading = useRef<HTMLHeadingElement>(null)
+  const searchInput = useRef<HTMLInputElement>(null)
   const purgeRequests = useRef(new Map<string, string>())
   const generation = useRef(0)
   const readGeneration = useRef(0)
@@ -431,8 +432,10 @@ export function Dashboard(props: Props) {
     })
   }, [perform, sessionId, props.findSession, selected, props.observe, updateView, openEvidence])
 
-  const visible = projects.filter(item => Boolean(item.archived) === (section === 'removed'))
-    .filter(item => (item.title + ' ' + item.objective).toLocaleLowerCase().includes(query.toLocaleLowerCase()))
+  const rows = projects.filter(item => Boolean(item.archived) === (section === 'removed'))
+  const filtered = query.trim() !== '' || status !== 'all'
+  const visible = rows
+    .filter(item => (item.title + ' ' + item.objective).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
     .filter(item => status === 'all' || directory.find(entry => entry.project.id === item.id)?.state === status)
   if (removing && Boolean(removing.row.archived) === (section === 'removed') && !visible.some(row => row.id === removing.row.id))
     visible.splice(removing.index, 0, removing.row)
@@ -462,7 +465,11 @@ export function Dashboard(props: Props) {
       {!selected && <nav className={css.navigation} aria-label={t('dashboardNavigation')}>{(['tasks', 'removed', 'toolbox', 'improvements'] as const).map(key => <button key={key} aria-current={section === key ? 'page' : undefined} onClick={() => { navigate(); setSection(key) }}>{t(key === 'tasks' ? 'dashboardTasks' : key === 'removed' ? 'removedProjects' : key === 'improvements' ? 'evoTitle' : 'toolbox')}</button>)}</nav>}
       {selected && project?.unsealed && <div className={css.unsealedBanner} role="status">
         <span className={css.unsealedDot} aria-hidden="true" />{t('unsealBanner')}</div>}
-      {directoryError && <p role="status">{t('taskDirectoryUnavailable')}<button onClick={props.refreshDirectory}>{t('dashboardRetry')}</button></p>}
+      {directoryError && <div role="status" className={css.directoryError}>
+        <span>{t(selected || section === 'toolbox' || section === 'improvements'
+          ? 'taskDirectoryUnavailable' : received ? 'dashboardListStale' : 'dashboardListFailed')}</span>
+        <button onClick={props.refreshDirectory}>{t('dashboardRetry')}</button>
+      </div>}
       {error && <div className={css.error} role="alert">{error}<button disabled={busy} onClick={() => void perform(refresh)}>{t('dashboardRetry')}</button></div>}
       {deletedProject && <div className={css.deletionNotice} role="status"><span>{t('deleteProjectDone')} · {deletedProject.title}</span>
         <button disabled={busy} onClick={() => void restoreProject(deletedProject)}>{t('deleteProjectUndo')}</button><button onClick={() => { setDeletedProject(undefined) }}>{t('close')}</button></div>}
@@ -472,14 +479,36 @@ export function Dashboard(props: Props) {
           openProject: props.openMiningProject,
           openChat: props.openChat,
         } satisfies SecurityMiningOverviewSlotOwner, { fallback: null })}
-        <div className={css.stats}>{([['dashboardTotal', projects.length], ['dashboardStopped', projects.filter(item => !item.archived && item.stopped).length], ['dashboardRemoved', projects.filter(item => item.archived).length]] as const).map(([label, count]) => <article key={label}><span>{t(label)}</span><strong>{count}</strong></article>)}</div>
-        <section className={css.panel}><div className={css.listHeader}><h2 ref={listHeading} tabIndex={-1}>{t(section === 'removed' ? 'removedProjects' : 'dashboardTasks')} <span>{visible.length}</span></h2><div className={css.filters}><input aria-label={t('dashboardSearch')} placeholder={t('dashboardSearch')} value={query} onChange={(event) => { setQuery(event.target.value) }} /><select aria-label={t('dashboardStatus')} value={status} onChange={(event) => { setStatus(event.target.value) }}><option value="all">{t('dashboardAll')}</option>{Object.entries(states).map(([state, key]) => <option key={state} value={state}>{t(key)}</option>)}</select></div></div>
-          {!received ? (directoryError ? null : <p className={css.empty} role="status">{t('dashboardLoading')}</p>) : !visible.length ? <div className={css.empty}><span className={css.emptyIcon} aria-hidden="true">◇</span><h3>{t(query || status !== 'all' ? 'dashboardNoResults' : 'dashboardEmpty')}</h3><p>{t(query || status !== 'all' ? 'dashboardFilterHint' : 'dashboardEmptyHint')}</p></div> :
+        {received && <div className={css.stats}>{([['dashboardTotal', projects.length], ['dashboardStopped', projects.filter(item => !item.archived && item.stopped).length], ['dashboardRemoved', projects.filter(item => item.archived).length]] as const).map(([label, count]) => <article key={label}><span>{t(label)}</span><strong>{count}</strong></article>)}</div>}
+        <section className={css.panel}>
+          <div className={css.listHeader}>
+            <h2 ref={listHeading} tabIndex={-1}>{t(section === 'removed' ? 'removedProjects' : 'dashboardList')}
+              {received && <span> {visible.length}</span>}
+            </h2>
+            <div className={css.filters}>
+              <input ref={searchInput} aria-label={t('dashboardSearch')} placeholder={t('dashboardSearch')}
+                value={query} onChange={(event) => { setQuery(event.target.value) }} />
+              <select aria-label={t('dashboardStatus')} value={status} onChange={(event) => { setStatus(event.target.value) }}>
+                <option value="all">{t('dashboardAll')}</option>
+                {Object.entries(states).map(([state, key]) => <option key={state} value={state}>{t(key)}</option>)}
+              </select>
+            </div>
+          </div>
+          {!received && !directoryError && <p className={css.empty} role="status">{t('dashboardLoading')}</p>}
+          {received && !directoryError && !visible.length && <div className={css.empty}>
+            <p role="status">{t(filtered && rows.length ? 'dashboardNoResults' : 'dashboardEmpty')}</p>
+            {filtered && <button type="button" onClick={() => {
+              setQuery('')
+              setStatus('all')
+              searchInput.current?.focus()
+            }}>{t('dashboardClearFilters')}</button>}
+          </div>}
+          {received && visible.length > 0 &&
             <div className={css.taskList}>{visible.map((item, index) => <article className={css.taskExit}
               data-deleting={deleting === item.id} key={item.id}
               onAnimationEnd={(event) => { if (event.target === event.currentTarget && deleting === item.id) finishRemoval(item) }}>
               <div className={css.taskClip}><div className={css.taskCard} data-archived={!!item.archived}>
-                <button className={css.taskRow} disabled={deleting === item.id} onClick={() => { navigate(item.id); props.selectDestination(item.id) }}><span className={css.taskIcon} aria-hidden="true">◇</span><span className={css.taskText}><strong>{item.title}</strong><span>{item.objective}</span></span><span className={item.stopped ? css.stopped : css.badge}>{directoryError ? t('taskDirectoryUnavailable') : t(states[directory.find(entry => entry.project.id === item.id)?.state ?? (item.stopped ? 'stopped' : 'idle')])}{!!directory.find(entry => entry.project.id === item.id)?.pendingPlanIds.length && <> · {t('taskApproval')}</>}</span><span aria-hidden="true">→</span></button>
+                <button className={css.taskRow} disabled={deleting === item.id} onClick={() => { navigate(item.id); props.selectDestination(item.id) }}><span className={css.taskIcon} aria-hidden="true">◇</span><span className={css.taskText}><strong>{item.title}</strong><span>{item.objective}</span></span><span className={item.stopped ? css.stopped : css.badge}>{directoryError ? t('dashboardStale') : t(states[directory.find(entry => entry.project.id === item.id)?.state ?? (item.stopped ? 'stopped' : 'idle')])}{!directoryError && !!directory.find(entry => entry.project.id === item.id)?.pendingPlanIds.length && <> · {t('taskApproval')}</>}</span><span aria-hidden="true">→</span></button>
                 {item.archived && !isLegacyMiningProject(item)
                   && <button disabled={busy || !!deleting} onClick={() => void restoreProject(item)}>{t('restoreProject')}</button>}
                 {!isLegacyMiningProject(item)

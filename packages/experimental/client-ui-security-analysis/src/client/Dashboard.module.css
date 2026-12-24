@@ -46,8 +46,7 @@
 .badge,.stopped { display: inline-flex; align-items: center; border-radius: 24px; padding: 4px 10px; font-size: 12px; white-space: nowrap; color: var(--dsw-alias-link); background: var(--dsw-alias-bg-module-platform); }
 .stopped { color: var(--dsw-alias-label-secondary); }
 .empty { padding: 48px 24px; text-align: center; color: var(--dsw-alias-label-secondary); }
-.emptyIcon { display: inline-block; }
-.empty h3 { margin-top: 20px; color: var(--dsw-alias-label-primary); }
+.directoryError { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; }
 .empty p { line-height: 1.7; }
 .root .back { border: 0; padding: 8px 0; background: transparent; color: var(--dsw-alias-label-secondary); margin-bottom: 16px; }
 .intervention { position: sticky; top: 0; z-index: 10; display: flex; flex-wrap: wrap; gap: 8px; background: var(--dsw-alias-bg-module-platform); padding: 12px 0; margin-bottom: 16px; }

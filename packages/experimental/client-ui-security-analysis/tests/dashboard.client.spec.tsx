@@ -125,10 +125,11 @@ it('retries the shared directory and displays recovered task status', async () =
     directory.start()
     const retry = await screen.findByRole('button', { name: en.dashboardRetry })
     const row = (await screen.findByText('Alpha')).closest('button')!
-    expect(row.textContent).toContain(en.taskDirectoryUnavailable)
+    expect(row.textContent).toContain(en.dashboardStale)
+    expect(screen.getByText(en.dashboardListStale)).toBeTruthy()
     fireEvent.click(retry)
     await waitFor(() => { expect(row.textContent).toContain(en.taskIdle) })
-    expect(screen.queryByText(en.taskDirectoryUnavailable)).toBeNull()
+    expect(screen.queryByText(en.dashboardListStale)).toBeNull()
     expect(connections).toBe(2)
   } finally {
     mounted.unmount()
@@ -142,6 +143,12 @@ it('distinguishes a pending first frame from an empty directory and shows cached
   const mounted = render(<Dashboard {...props} />)
   expect(screen.getByText(en.dashboardLoading)).toBeTruthy()
   expect(screen.queryByText(en.dashboardEmpty)).toBeNull()
+  expect(screen.queryByText(en.dashboardTotal)).toBeNull()
+  snapshot = { ...snapshot, failed: true }
+  mounted.rerender(<Dashboard {...props} />)
+  expect(screen.getByText(en.dashboardListFailed)).toBeTruthy()
+  expect(screen.queryByText(en.dashboardLoading)).toBeNull()
+  expect(screen.queryByText(en.dashboardEmpty)).toBeNull()
   snapshot = taskDirectory([])
   mounted.rerender(<Dashboard {...props} />)
   expect(screen.getByText(en.dashboardEmpty)).toBeTruthy()
@@ -150,8 +157,29 @@ it('distinguishes a pending first frame from an empty directory and shows cached
   mounted.unmount()
   snapshot = { ...taskDirectory([alpha.value]), failed: true }
   render(<Dashboard {...props} />)
-  expect(screen.getByRole('button', { name: /Alpha/ }).textContent).toContain(en.taskDirectoryUnavailable)
+  expect(screen.getByRole('button', { name: /Alpha/ }).textContent).toContain(en.dashboardStale)
   expect(screen.queryByText(en.dashboardEmpty)).toBeNull()
+})
+
+it('clears only the local filters and keeps stale results distinct from no matches', () => {
+  const { api, props, source } = harness()
+  render(<Dashboard {...props} />)
+  const search = screen.getByRole('textbox', { name: en.dashboardSearch })
+  const status = screen.getByRole('combobox', { name: en.dashboardStatus })
+  fireEvent.change(search, { target: { value: 'Alpha' } })
+  fireEvent.change(status, { target: { value: 'stopped' } })
+  expect(screen.getByText(en.dashboardNoResults)).toBeTruthy()
+  act(() => { source.set({ ...source.getSnapshot(), failed: true }) })
+  expect(screen.getByText(en.dashboardListStale)).toBeTruthy()
+  expect(screen.queryByText(en.dashboardNoResults)).toBeNull()
+  expect(screen.queryByText(en.dashboardEmpty)).toBeNull()
+  act(() => { source.set(taskDirectory([alpha.value, beta.value])) })
+  fireEvent.click(screen.getByRole('button', { name: en.dashboardClearFilters }))
+  expect(document.activeElement).toBe(search)
+  expect(screen.getByRole('button', { name: /Alpha/ })).toBeTruthy()
+  expect(screen.getByRole('button', { name: /Beta/ })).toBeTruthy()
+  expect(api.manageProject).not.toHaveBeenCalled()
+  expect(api.refreshDirectory).not.toHaveBeenCalled()
 })
 
 it('keeps newer directory rows through a late archive confirmation and the exit animation', async () => {
