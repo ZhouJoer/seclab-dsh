@@ -35,7 +35,7 @@ export function AnalysisHome(props: DashboardActions & AnalysisCreationActions &
   const origin = 'returnSessionId' in destination ? destination.returnSessionId : undefined
   const canReturn = props.useSessions(list => origin !== undefined && (list.byId[origin]?.retainedBy.mainView ?? 0) > 0)
   const closeDetail = useCallback(() => { props.returnToConversation(destination) }, [props.returnToConversation, destination])
-  const returnToChat = canReturn ? closeDetail : undefined
+  const returnToChat = origin === undefined ? undefined : canReturn ? closeDetail : null
   const workspaces = props.useWorkspaces(value => value.items)
   const [selected, setSelected] = useState<WorkspaceId>()
   const [path, setPath] = useState('')
@@ -52,6 +52,7 @@ export function AnalysisHome(props: DashboardActions & AnalysisCreationActions &
       <button onClick={returnToChat ?? (() => { props.selectDestination('') })}>
         {props.t(returnToChat ? 'backToConversation' : 'dashboardBack')}
       </button>
+      {returnToChat === null && <p role="status">{props.t('returnChatUnavailable')}</p>}
       {props.renderSlot('security.workbench.mining.project', {
         sessionId: destination.sessionId,
       } satisfies SecurityMiningProjectSlotOwner, {

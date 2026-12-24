@@ -70,8 +70,8 @@ type Props = InjectFace<{ hooks: DirectoryHooks }> & PropsRenderFactories & Dash
   & Pick<PropsRenderSlots<'security.workbench.session' | 'security.workbench.mining.overview' | 'security.workbench.legacy-mining.actions'>,
     'SessionProvider' | 'renderSlot'>
   & { renderSettings(input: DashboardSessionInput): ReactNode
-    /** Close the detail only while the originating native conversation is still selected. */
-    returnToChat?: (() => void) | undefined
+    /** A callback closes the detail. Null marks a lost chat origin, omission a list entry. */
+    returnToChat?: (() => void) | null | undefined
     /** Standalone workbench section selected by native navigation. */
     initialSection?: Section
     /** Environment selected by the workflow that opened the Toolbox. */
@@ -548,6 +548,7 @@ export function Dashboard(props: Props) {
         {!inChat && <button ref={back} className={css.back} onClick={props.returnToChat ?? (() => { props.selectDestination(''); navigate() })}>
           {t(props.returnToChat ? 'backToConversation' : 'dashboardBack')}
         </button>}
+        {!inChat && props.returnToChat === null && <p role="status">{t('returnChatUnavailable')}</p>}
         {loading && <p role="status">{t('dashboardLoading')}</p>}
         {project && <>
           <header className={css.detailHeader}><div><span className={project.stopped ? css.stopped : css.badge}>{legacyMining ? t('legacyMiningReadOnly') : t(states[directory.find(entry => entry.project.id === project.id)?.state ?? (project.stopped ? 'stopped' : 'idle')])}</span><h2 title={project.title}>{project.title}</h2>{!!project.objective && project.objective !== project.title && <p title={project.objective}>{project.objective}</p>}</div></header>

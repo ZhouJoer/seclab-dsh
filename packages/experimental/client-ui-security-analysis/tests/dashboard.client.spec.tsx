@@ -271,11 +271,13 @@ it.each(['project', 'mining-project'] as const)('exits a %s detail only to its o
     return <AnalysisHome {...home as HomeProps} />
   }
   const view = render(page(origin, detail))
+  expect(screen.queryByText(en.returnChatUnavailable)).toBeNull()
   fireEvent.click(await screen.findByRole('button', { name: en.backToConversation }))
   expect(returnToConversation).toHaveBeenCalledWith(detail)
   expect(api.selectDestination).not.toHaveBeenCalled()
   view.rerender(page(target, detail))
   expect(screen.queryByRole('button', { name: en.backToConversation })).toBeNull()
+  expect(screen.getByText(en.returnChatUnavailable)).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: en.dashboardBack }))
   expect(api.selectDestination).toHaveBeenCalledWith('')
   expect(returnToConversation).toHaveBeenCalledTimes(1)
@@ -283,6 +285,7 @@ it.each(['project', 'mining-project'] as const)('exits a %s detail only to its o
     ? { kind, projectId: 'Alpha', sessionId: target }
     : { kind, sessionId: target }
   view.rerender(page(target, fromList))
+  expect(screen.queryByText(en.returnChatUnavailable)).toBeNull()
   expect(screen.queryByRole('button', { name: en.backToConversation })).toBeNull()
   expect(await screen.findByRole('button', { name: en.dashboardBack })).toBeTruthy()
   expect(api.openChat).not.toHaveBeenCalled()
