@@ -1,5 +1,5 @@
-/** Task browsing in the native chat sidebar, with navigation owned by each tab. @module */
-import { useCallback, useMemo, useState } from 'react'
+/** Keep unrelated records out of the native chat sidebar. @module */
+import { useCallback, useMemo } from 'react'
 import type { InjectFace, PropsRenderFactories, PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SidebarRightTabParamsFor } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import { IconShieldOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
@@ -13,25 +13,28 @@ type Props = InjectFace<{ hooks: DirectoryHooks }> & PropsRenderFactories & Dash
   & Pick<PropsRuntime<'sidebar.right.pane.tab'>, 'sessionId' | 'useTabInfo' | 'useWorkspaces' | 'useResource'>
   & PropsRenderSlots<'security.workbench.sidebar.session'>
 
-/** Render the workbench without navigating away from its conversation.
- * @param props - tab navigation, workspace reads and task actions.
- * @returns the task browser and retained settings inside the sidebar. */
+/** Withhold sidebar content until the directory confirms the conversation binding.
+ * @param props - native conversation, tab navigation and directory subscription.
+ * @returns the linked view or a status without any records. */
 export function SidebarWorkbench(props: Props) {
   const { tab } = props.useTabInfo()
-  const { renderSlot } = props
-  const { revision } = tab.navigation
+  const { renderSlot, sessionId, t } = props
   const params = tab.navigation.params as SidebarRightTabParamsFor<'security-workbench'>
-  const [selection, setSelection] = useState<{ revision: number; projectId: string }>()
-  const projectId = selection?.revision === revision ? selection.projectId : params?.projectId
-  const selectDestination = useCallback((projectId: string) => { setSelection({ revision, projectId }) }, [revision])
+  const projectId = params?.projectId
+  const directory = props.useDirectory(value => value)
   const renderSettings = useCallback((input: DashboardSessionInput) =>
     renderSlot('security.workbench.sidebar.session', input), [renderSlot])
-  const destination = useMemo(() => projectId
-    ? { projectId, ...(projectId === params?.projectId ? { sessionId: props.sessionId } : {}) } : undefined,
-  [projectId, params?.projectId, props.sessionId])
+  const destination = useMemo(() => projectId ? { projectId, sessionId } : undefined, [projectId, sessionId])
+  if (!tab.visible) return null
+  if (directory.failed) return <p role="status">{t('taskDirectoryUnavailable')}</p>
+  if (!directory.received) return <p role="status">{t('dashboardLoading')}</p>
+  if (!destination || !directory.projects.some(item => item.project.id === destination.projectId
+    && item.sessions.some(binding => binding.sessionId === sessionId))) {
+    return <p role="status">{t('unavailableReference')}</p>
+  }
   return <div className={css.sidebarWorkbench}>
-    <Dashboard {...props} destination={destination} sidebarSessionId={props.sessionId}
-      selectDestination={selectDestination} renderSettings={renderSettings} />
+    <Dashboard key={JSON.stringify([sessionId, projectId])} {...props} destination={destination}
+      sidebarSessionId={sessionId} renderSettings={renderSettings} />
   </div>
 }
 

@@ -11,7 +11,7 @@ import css from './Dashboard.module.css'
 /** Read-only Session selection and workbench navigation injected by the plugin. */
 export interface ConversationProgressActions extends ActivityActions {
   followSessionView(session: SessionId, signal: AbortSignal): AsyncIterable<WorkbenchView>
-  openDashboard(projectId?: string, sessionId?: SessionId): void
+  openDashboard(projectId: string, sessionId: SessionId): void
 }
 
 type Props = ConversationProgressActions & PropsLocale<typeof NS> & { sessionId: SessionId }
@@ -113,7 +113,7 @@ export function ConversationProgressEntry(props: EntryProps) {
       {(running.length > 0 || childRunning) && <span className={css.runningDot} role="img" aria-label={props.t('running')} />}
       {activeTools.length > 0 && <span className={css.activeTools}> {activeTools.join(' · ')}</span>}
     </button>
-    <button onClick={() => { props.openDashboard(project, props.sessionId) }}>{props.t('dashboardEntry')}</button>
+    {project && <button onClick={() => { props.openDashboard(project, props.sessionId) }}>{props.t('dashboardEntry')}</button>}
   </div>
 }
 
@@ -147,10 +147,9 @@ export function ConversationProgress(props: Props) {
   const { view, updateView, loaded, setEpoch, error } = useSelection(props)
   const project = view.records.find(item => item.kind === 'engagement')?.value
   return <section className={css.progressDock} aria-label={t('activityEntry')}>
-    <div className={css.progressControls}>
-      {project && <span className={css.progressName} title={project.title}>{project.title}</span>}
-      {!project && <button onClick={() => { props.openDashboard() }}>{t('dashboardEntry')} ↗</button>}
-    </div>
+    {project && <div className={css.progressControls}>
+      <span className={css.progressName} title={project.title}>{project.title}</span>
+    </div>}
     {error && <p role="alert">{error} <button onClick={() => { setEpoch(value => value + 1) }}>{t('dashboardRetry')}</button></p>}
     <div className={css.progressBody}>
       {project ? <ActivityPanel key={project.id} {...props} project={project.id} view={view} changed={updateView} />

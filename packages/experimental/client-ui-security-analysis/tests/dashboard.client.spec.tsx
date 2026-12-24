@@ -200,34 +200,59 @@ it('keeps one execution-mode card through refreshes and preserves its action aft
   expect(screen.getAllByRole('region', { name: en.unsealTitle })).toHaveLength(1)
 })
 
-it('browses tasks beside a mounted chat and follows explicit sidebar navigation', async () => {
-  const { api, release, props: dashboard } = harness({ findSession: vi.fn(async (id: string) => SessionId(id === 'Alpha' ? 's1' : 's2')) })
-  let navigation = { revision: 1, params: { projectId: 'Alpha' } }
+it('withholds unrelated records from a chat, including restored tabs and delayed reads', async () => {
+  const { api, release, source, props: dashboard } = harness()
+  const delayed = Promise.withResolvers<WorkbenchView>()
+  api.project.mockReturnValueOnce(delayed.promise)
+  let navigation: { revision: number; params: { projectId: string } | undefined } = { revision: 0, params: undefined }
+  let visible = true
   const props = { ...dashboard, sessionId: SessionId('s1'), renderSlot: vi.fn(() => <div />),
     useTabInfo: (): SidebarRightTabInfo => ({ sidebar: { expanded: true, fullscreen: false }, panel: { id: 'pane' as PaneId, isFloating: false },
       tab: { id: 'workbench' as TabId, kind: 'security-workbench', contentId: 'sidebar://security-workbench',
-        title: 'Security workspace', visible: true, navigation: { ...navigation, address: 'sidebar://security-workbench' },
+        title: 'Security workspace', visible, navigation: { ...navigation, address: 'sidebar://security-workbench' },
         signal: new AbortController().signal,
         actions: { bindCommands: () => () => {}, openResource: vi.fn(), openTab: vi.fn(), close: vi.fn() } },
     }),
   } as Parameters<typeof SidebarWorkbench>[0]
-  const content = <><textarea aria-label="Chat draft" defaultValue="Keep this draft" /><SidebarWorkbench {...props} /></>
-  const mounted = render(content)
+  const content = (id: string) => <><textarea aria-label="Chat draft" defaultValue="Keep this draft" />
+    <SidebarWorkbench {...props} sessionId={SessionId(id)} /></>
+  const mounted = render(content('s1'))
   const draft = screen.getByRole('textbox', { name: 'Chat draft' })
-  await screen.findByRole('heading', { name: 'Alpha' })
-  expect(screen.queryByRole('button', { name: en.openAssociatedChat })).toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: en.dashboardBack }))
-  fireEvent.click(await screen.findByRole('button', { name: /Beta/ }))
-  await screen.findByRole('heading', { name: 'Beta' })
+  expect(screen.getByText(en.unavailableReference)).toBeTruthy()
+  act(() => { source.set(taskDirectory([alpha.value, beta.value], false)) })
+  navigation = { revision: 1, params: { projectId: 'Alpha' } }
+  mounted.rerender(content('s1'))
+  expect(screen.getByText(en.dashboardLoading)).toBeTruthy()
+  expect(api.project).not.toHaveBeenCalled()
+  act(() => { source.set(taskDirectory([alpha.value, beta.value])) })
+  await waitFor(() => { expect(api.project).toHaveBeenCalledWith('Alpha') })
+  expect(screen.queryByRole('button', { name: en.dashboardBack })).toBeNull()
+  expect(screen.queryByRole('button', { name: en.newAnalysis })).toBeNull()
+  expect(screen.queryByRole('button', { name: en.newMiningTask })).toBeNull()
+  expect(screen.queryByText('Beta')).toBeNull()
+  navigation = { revision: 2, params: { projectId: 'Beta' } }
+  mounted.rerender(content('s1'))
+  expect(screen.getByText(en.unavailableReference)).toBeTruthy()
+  expect(api.project).not.toHaveBeenCalledWith('Beta')
   expect(api.selectDestination).not.toHaveBeenCalled()
   expect(api.openChat).not.toHaveBeenCalled()
-  fireEvent.click(screen.getByRole('button', { name: en.openAssociatedChat }))
-  await waitFor(() => { expect(api.openChat).toHaveBeenCalledWith('s2') })
-  expect(api.resumeProject).not.toHaveBeenCalled()
-  navigation = { revision: 2, params: { projectId: 'Alpha' } }
-  mounted.rerender(<><textarea aria-label="Chat draft" defaultValue="Keep this draft" /><SidebarWorkbench {...props} /></>)
-  await screen.findByRole('heading', { name: 'Alpha' })
-  expect(screen.queryByRole('button', { name: en.openAssociatedChat })).toBeNull()
+  mounted.rerender(content('s2'))
+  await screen.findByRole('heading', { name: 'Beta' })
+  await act(async () => { delayed.resolve({ revision: 100, records: [alpha] }); await delayed.promise })
+  expect(screen.queryByText('Alpha')).toBeNull()
+  expect(screen.getByRole('heading', { name: 'Beta' })).toBeTruthy()
+  visible = false
+  mounted.rerender(content('s2'))
+  expect(screen.queryByText('Beta')).toBeNull()
+  visible = true
+  mounted.rerender(content('s2'))
+  await screen.findByRole('heading', { name: 'Beta' })
+  act(() => { source.set({ ...taskDirectory([beta.value]), failed: true }) })
+  expect(screen.queryByText('Beta')).toBeNull()
+  act(() => { source.set(taskDirectory([alpha.value])) })
+  expect(screen.getByText(en.unavailableReference)).toBeTruthy()
+  expect(screen.queryByText('Alpha')).toBeNull()
+  expect(screen.queryByText('Beta')).toBeNull()
   expect(screen.getByRole('textbox', { name: 'Chat draft' })).toBe(draft)
   expect((draft as HTMLTextAreaElement).value).toBe('Keep this draft')
   expect(api.createSession).not.toHaveBeenCalled()

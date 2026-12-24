@@ -31,7 +31,6 @@ import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type {} from '@deepseek-ai/dsh-api-session-controller/client'
 import { NS, zh, en, type SecurityKey } from './locales.ts'
 import { SidebarWorkbench, SidebarWorkbenchTitle } from './SidebarWorkbench.tsx'
-import { IconShieldOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { FirstMessageSetup, type FirstMessageSetupInjected } from './FirstMessageSetup.tsx'
 import { FirstMessagePreparation } from './first-message.ts'
 import type { LegacyMiningActionsSlotOwner, LegacyMiningSuccessor, SecurityMiningCreationSlotOwner,
@@ -62,7 +61,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
 }
 declare module '@deepseek-ai/dsh-client-ui-sidebar-right/client' {
   interface SidebarRightTabParamsMap {
-    /** Task to display beside the current conversation; omission opens the task list. */
+    /** Without a record id and a matching conversation binding the tab shows no records. */
     'security-workbench': { projectId?: string }
   }
 }
@@ -230,8 +229,8 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
       scoped.layout.selectPanel(panel)
     }
     const navigation = () => ({ hooks: { directory }, openWorkbench })
-    const openSidebarWorkbench = (projectId?: string) => {
-      scoped.sidebarRight.openTab('security-workbench', { params: projectId ? { projectId } : {} })
+    const openSidebarWorkbench = (projectId: string) => {
+      scoped.sidebarRight.openTab('security-workbench', { params: { projectId } })
     }
     scoped.slots.inject('sidebar.session.row.badge', () => scoped.slots.register({ name: 'sidebar.session.row.badge',
       id: 'security-analysis', locale: NS, inject: navigation }, SecuritySessionBadge))
@@ -377,7 +376,6 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
     const workbenchId = '@deepseek-ai/dsh-experimental-client-ui-security-analysis/workbench'
     scoped.effect(() => scoped.sidebarRightTabs.register({ id: workbenchId, kind: 'security-workbench', priority: 'builtin',
       keepMounted: true, title: () => scoped.locale.bind(NS)('dashboardEntry'),
-      guide: [{ id: 'security-workbench', order: 31, title: () => scoped.locale.bind(NS)('dashboardEntry'), icon: IconShieldOutlineRegular }],
     }))
     scoped.slots.inject('sidebar.right.pane.tab', () => scoped.slots.register({
       name: 'sidebar.right.pane.tab', key: workbenchId, locale: NS,

@@ -444,10 +444,15 @@ export function Dashboard(props: Props) {
   const toolbox = <Toolbox {...props}
     {...props.toolboxEnvironmentId ? { initialEnvironmentId: props.toolboxEnvironmentId } : {}}
     {...props.toolboxFocus ? { initialDomain: props.toolboxFocus } : {}} />
+  const inChat = props.sidebarSessionId !== undefined
+  if (inChat && (!besideAssociatedChat || selected !== props.destination?.projectId
+    || (project !== undefined && project.id !== selected))) return null
   return <section ref={root} className={`${css.root} ${project?.unsealed ? css.unsealed : ''}`} aria-label={t('title')}>
     <div className={css.main}>
       <header className={css.topbar}><h1>{t('dashboardTitle')}</h1>
-        <div className={css.actions}><button disabled={busy} onClick={() => { props.refreshDirectory(); void perform(refresh) }}>{t('refresh')}</button><button className={css.primary} onClick={() => { props.beginAnalysis() }}>{t('newAnalysis')}</button><button onClick={() => { props.beginMining() }}>{t('newMiningTask')}</button>
+        <div className={css.actions}><button disabled={busy} onClick={() => { props.refreshDirectory(); void perform(refresh) }}>{t('refresh')}</button>
+          {!inChat && <><button className={css.primary} onClick={() => { props.beginAnalysis() }}>{t('newAnalysis')}</button>
+            <button onClick={() => { props.beginMining() }}>{t('newMiningTask')}</button></>}
           {project && !legacyMining && <ProjectUnseal key={`unseal:${project.id}`} t={t} value={project.unsealed}
             disabled={busy || !!project.archived} save={saveUnsealed} />}
         </div>
@@ -481,7 +486,7 @@ export function Dashboard(props: Props) {
             </article>)}</div>}
         </section>
       </> : <>
-        <button className={css.back} onClick={() =>{ props.selectDestination(''); navigate() }}>{t('dashboardBack')}</button>
+        {!inChat && <button className={css.back} onClick={() => { props.selectDestination(''); navigate() }}>{t('dashboardBack')}</button>}
         {loading && <p role="status">{t('dashboardLoading')}</p>}
         {project && <>
           <header className={css.detailHeader}><div><span className={project.stopped ? css.stopped : css.badge}>{legacyMining ? t('legacyMiningReadOnly') : t(states[directory.find(entry => entry.project.id === project.id)?.state ?? (project.stopped ? 'stopped' : 'idle')])}</span><h2 title={project.title}>{project.title}</h2>{!!project.objective && project.objective !== project.title && <p title={project.objective}>{project.objective}</p>}</div></header>
