@@ -432,7 +432,8 @@ function mount(
   const props: ConversationSlotProps = { ...runtimeProps, renderSlot, renderFactorySlot }
   const view = render(<ConversationMainPanel {...props} />)
   return {
-    view, store, wiring, sink, retargetWorkspace, moveDraft, session, conversation, slotCalls, headerFactory, lineageOwners, seatOwners,
+    view, store, wiring, sink, retargetWorkspace, moveDraft, session, sessions, conversation, slotCalls,
+    headerFactory, lineageOwners, seatOwners,
     open,
     pickerOwner: () => pickerOwner,
     frameOwner: () => frameOwners.at(-1),
@@ -752,6 +753,43 @@ describe('ConversationRoot resident composer', () => {
     expect(headline.textContent).toBe('探索未至之境')
     expect(b.view.getByText('预览版').parentElement).toBe(headline.parentElement)
   })
+
+  it('keeps an empty reserved conversation quiet and labels only real unsent drafts', () => {
+    const b = mount(sessionSnapshotOf({ blank: true }), undefined, undefined, { summaryBlank: true })
+    const editor = b.view.getByRole('textbox')
+    expect(b.view.queryByText('草稿')).toBeNull()
+    act(() => { b.sessions.update((state) => { state.byId[SID]!.reserved = true }) })
+    expect(b.view.queryByTestId('hero-headline')).toBeNull()
+    expect(b.view.queryByText('预览版')).toBeNull()
+    expect(editor.getAttribute('data-placeholder')).toBe('输入消息')
+    expect(b.wiring.snapshot.draft).toBe('ordinary draft')
+    expect(b.view.getByText('草稿')).toBeTruthy()
+    act(() => { b.wiring.setDraft('  ') })
+    expect(b.view.queryByText('草稿')).toBeNull()
+    act(() => { b.wiring.setDraft('Notes for tomorrow') })
+    expect(b.view.getByText('草稿')).toBeTruthy()
+    expect(b.view.getByRole('textbox')).toBe(editor)
+    expect(b.sink).not.toHaveBeenCalled()
+    act(() => { b.wiring.setDraft('') })
+    expect(b.view.queryByText('草稿')).toBeNull()
+    act(() => { b.sessions.update((state) => { state.byId[SID]!.reserved = false }) })
+    expect(b.view.getByTestId('hero-headline')).toBeTruthy()
+    expect(b.view.getByRole('textbox')).toBe(editor)
+  })
+
+  it.each([undefined, 'Choose a model'])(
+    'preserves the reserved conversation hint with blocking reason %s', (reason) => {
+      const b = mount(sessionSnapshotOf({ blank: true }), undefined, undefined, {
+        summaryBlank: true, ...(reason && { composerBlock: { reason } }),
+      })
+      act(() => { b.sessions.update((state) => {
+        state.byId[SID]!.reserved = true
+        state.byId[SID]!.composerPlaceholder = 'Custom prompt'
+      }) })
+      expect(b.view.getByRole('textbox').getAttribute('data-placeholder')).toBe(reason ?? 'Custom prompt')
+      expect(b.sink).not.toHaveBeenCalled()
+    },
+  )
 
   it('keeps an embedded home headline out of the headline slot', () => {
     const b = mount(sessionSnapshotOf({ blank: true }), undefined, undefined, { embedded: true })

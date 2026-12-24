@@ -171,6 +171,45 @@ async function mountPanels(runtime: SlotTestRuntime, locale: LocaleRuntime, beta
 }
 
 describe('sidebar global panels', () => {
+  it.each([false, true])('returns from a panel to the same chat without reopening it (collapsed %s)', async (collapsed) => {
+    const { runtime, layout, view, locale } = await bench(collapsed)
+    await mountPanels(runtime, locale)
+    const id = await runtime.sessions.add({ id: 'first-chat' })
+    const chat = runtime.sessions.retainFor(runtime.ctx, id, { source: 'mainView', facets: { conversation: true } })
+    await act(async () => { await chat.ready })
+    const back = () => view.queryByRole('button', { name: 'Back to chat' })
+    expect(back()).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: 'Alpha panel' }))
+    fireEvent.click(view.getByRole('button', { name: 'Beta panel' }))
+    const button = view.getByRole('button', { name: 'Back to chat' })
+    expect(button.textContent).toBe(collapsed ? '' : 'Back to chat')
+    fireEvent.click(button)
+    expect(layout.selectPanel).toHaveBeenLastCalledWith(null)
+    expect(view.getByText('Conversation content')).toBeTruthy()
+    expect(back()).toBeNull()
+    act(() => { chat.release() })
+  })
+
+  it('never substitutes a background selection for the chat that opened a panel', async () => {
+    const { runtime, view, locale } = await bench()
+    await mountPanels(runtime, locale)
+    const firstId = await runtime.sessions.add({ id: 'first-chat' })
+    const secondId = await runtime.sessions.add({ id: 'second-chat' })
+    const first = runtime.sessions.retainFor(runtime.ctx, firstId, { source: 'mainView', facets: { conversation: true } })
+    await act(async () => { await first.ready })
+    fireEvent.click(view.getByRole('button', { name: 'Alpha panel' }))
+    const back = () => view.queryByRole('button', { name: 'Back to chat' })
+    expect(back()).toBeTruthy()
+    await act(async () => { await runtime.sessions.remove(firstId) })
+    expect(back()).toBeNull()
+    act(() => { first.release() })
+    const second = runtime.sessions.retainFor(runtime.ctx, secondId, { source: 'mainView', facets: { conversation: true } })
+    await act(async () => { await second.ready })
+    expect(back()).toBeNull()
+    expect(view.getByText('Alpha content')).toBeTruthy()
+    act(() => { second.release() })
+  })
+
   it('adds late registrations, removes each plugin contribution, and leaves no empty panel-list DOM', async () => {
     const { runtime, locale, view } = await bench()
     expect(runtime.slots.entries('sidebar.panellist')).toEqual([])

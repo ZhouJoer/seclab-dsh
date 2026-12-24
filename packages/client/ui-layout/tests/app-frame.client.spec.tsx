@@ -605,6 +605,20 @@ describe('AppFrame right panel presentation', () => {
     expect(frame.dataset.rightbarFullscreen).toBeUndefined()
   })
 
+  it('keeps the main panel mounted and inert only while the right panel covers it', () => {
+    const { instance, getByTestId } = mountFrame()
+    const main = getByTestId('main-content')
+    act(() => { instance.actions.openRightbar(true, false) })
+    expect(main.closest('[inert]')).toBeNull()
+    act(() => { instance.actions.openRightbar(true, true) })
+    expect(main.closest('[inert]')).not.toBeNull()
+    expect(getByTestId('rightbar-content').closest('[inert]')).toBeNull()
+    expect(getByTestId('shell.overlay-content').closest('[inert]')).toBeNull()
+    act(() => { instance.actions.openRightbar(true, false) })
+    expect(getByTestId('main-content')).toBe(main)
+    expect(main.closest('[inert]')).toBeNull()
+  })
+
   it('inserts a fullscreen track and its transition-suppression marker in the same render', () => {
     const { frame, instance } = mountFrame()
     expect(tracks(frame)).toEqual([280, 0])
@@ -620,12 +634,17 @@ describe('AppFrame right panel presentation', () => {
 
   it('retains fullscreen without a track when normal columns cannot fit', () => {
     frameWidth = 699
-    const { frame, instance, rightOwner } = mountFrame()
+    const { frame, instance, rightOwner, getByTestId } = mountFrame()
+    const main = getByTestId('main-content')
     act(() => { instance.actions.openRightbar(false, true) })
     expect(tracks(frame)).toEqual([0, 0])
     expect(rightOwner()).toEqual({ width: 0, viewportWidth: 699, canShow: false })
     expect(instance.getSnapshot().layoutInfo.rightbarShown).toBe(true)
     expect(frame.querySelector('[data-side="rightbar"]')).toBeNull()
+    expect(main.closest('[inert]')).not.toBeNull()
+    expect(getByTestId('rightbar-content').closest('[inert]')).toBeNull()
+    act(() => { instance.actions.closeRightbar(true) })
+    expect(main.closest('[inert]')).toBeNull()
   })
 
   it('keeps resolved panel width independent of the requested track', () => {

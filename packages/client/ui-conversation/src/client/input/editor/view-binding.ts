@@ -43,7 +43,7 @@ interface DraftViewGate {
 }
 
 /**
- * Reveal the DOM selection within the draft's own scrollport.
+ * Reveal a DOM selection only when it lies entirely inside this draft's scrollport.
  * @param scrollRef - the InputBar-owned scrollport reference.
  */
 export function revealDraftSelection(scrollRef: RefObject<HTMLDivElement | null>): void {
@@ -52,6 +52,7 @@ export function revealDraftSelection(scrollRef: RefObject<HTMLDivElement | null>
   const selection = window.getSelection()
   if (selection === null || selection.rangeCount === 0) return
   const range = selection.getRangeAt(0)
+  if (!scrollEl.contains(range.commonAncestorContainer)) return
   let rect = range.getBoundingClientRect()
   if (rect.height === 0 && rect.width === 0) {
     // A collapsed caret at an empty line reports a zero rect in some

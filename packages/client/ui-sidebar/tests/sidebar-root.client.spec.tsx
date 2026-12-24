@@ -32,8 +32,7 @@ afterEach(() => {
   Reflect.deleteProperty(navigator, 'clipboard')
 })
 
-// The shell never reads the global hooks itself, but they ride the standard
-// props share; stub them as never-called functions.
+// Unused standard hooks should stay idle in these shell fixtures.
 const neverHook = (() => { throw new Error('shell must not read global hooks') }) as never
 type AttentionSnapshot = Parameters<Parameters<SidebarRootComponentProps['useSessionStatus']>[0]>[0]
 const noAttention: AttentionSnapshot = new Map()
@@ -75,7 +74,8 @@ function mountShell({ collapsed = false, width = 300, drawer = false, shortcuts 
   const root = () => (
     <SidebarRoot drawer={current.drawer} animating={current.animating}
       collapsed={current.collapsed} width={current.width}
-      useSessions={neverHook} useSessionStatus={useSessionStatus} useSessionRetainInfo={neverHook}
+      useSessions={selector => selector({ ids: [], byId: {}, phase: 'ready', projectionsBySession: {} })}
+      useSessionStatus={useSessionStatus} useSessionRetainInfo={neverHook}
       usePanelInfo={usePanelInfo} selectPanel={() => {}} usePanels={selector => selector(panels)} useEntryPins={selector => selector([])}
       useEntryActions={selector => selector(false)} setPinned={vi.fn()}
       useShortcuts={selector => selector(shortcuts)}

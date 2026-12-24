@@ -31,6 +31,7 @@ const SNAPSHOT_DIR = fileURLToPath(new URL('../../../snapshots/web/lifecycle-chr
 const FIXTURE = join(SNAPSHOT_DIR, 'session.v3.jsonl')
 const REPLAY_OVERRIDE = join(SNAPSHOT_DIR, 'replay.override.json')
 const HERO_EXPECTED = join(SNAPSHOT_DIR, 'hero.expected.md')
+const RETURN_EXPECTED = join(SNAPSHOT_DIR, 'return-to-chat.expected.md')
 const COMMAND_MENU_EXPECTED = join(SNAPSHOT_DIR, 'command-menu.expected.md')
 const COMMAND_MENU_ZH_EXPECTED = join(SNAPSHOT_DIR, 'command-menu-zh.expected.md')
 const FUZZY_COMMAND_MENU_EXPECTED = join(SNAPSHOT_DIR, 'command-menu-fuzzy.expected.md')
@@ -58,7 +59,8 @@ describe('web e2e: lifecycle & chrome (workspace flow / reload / dark mode)', ()
       ? {}
       : { replayFixture: FIXTURE, replayOverride: REPLAY_OVERRIDE, paceMs: REPLAY_PACE_MS })
     scaffold.ctx.on('session/event', (_session, event: SessionEvent) => { sessionEvents.push(event) })
-    browser = await chromium.launch()
+    const executablePath = process.env.DSH_PLAYWRIGHT_EXECUTABLE_PATH
+    browser = await chromium.launch(executablePath === undefined ? {} : { executablePath })
     page = await newEnglishPage(browser)
     tripwire = watchConsole(page)
     await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
@@ -71,6 +73,65 @@ describe('web e2e: lifecycle & chrome (workspace flow / reload / dark mode)', ()
     await browser?.close()
     await scaffold?.close()
   })
+
+  it.skipIf(MODE === 'record')('returns to the original draft from a global panel by keyboard', async () => {
+    const chat = page.locator('[data-conversation-session]').first()
+    const input = chat.locator('[data-composer-input]')
+    const id = await chat.getAttribute('data-conversation-session')
+    expect(id).toBeTruthy()
+    const draft = 'Unsent notes'
+    await writeComposerDraft(page, input, draft)
+    const panels = page.getByRole('navigation', { name: 'Global panels' })
+    await panels.getByRole('button', { name: 'Plugins', exact: true }).click()
+    const back = panels.getByRole('button', { name: 'Back to chat' })
+    await back.waitFor()
+    const navigation = await panels.ariaSnapshot()
+    await back.press('Enter')
+    await expect.poll(() => input.textContent()).toBe(draft)
+    expect(await chat.getAttribute('data-conversation-session')).toBe(id)
+    expect(await back.count()).toBe(0)
+    const restored = await input.ariaSnapshot()
+    await writeComposerDraft(page, input, '')
+    await compareOrRefreshGolden(RETURN_EXPECTED, [navigation, restored].join('\n\n'), MODE)
+  })
+
+  it.skipIf(MODE === 'record')('protects the draft while the right sidebar covers the conversation', async () => {
+    const original = page.viewportSize()!
+    const input = page.locator('[data-composer-input]').first()
+    const panel = page.locator('[data-sidebar-right-open]')
+    const covered = () => input.evaluate(element => element.closest('[inert]') !== null)
+    const focusEditor = () => input.evaluate((element) => {
+      element.focus()
+      return document.activeElement === element
+    })
+    const draft = 'Keep this draft'
+    await writeComposerDraft(page, input, draft)
+    try {
+      for (const width of [1280, 768, 767, 390]) {
+        await page.setViewportSize({ width, height: original.height })
+        await page.locator('[data-sidebar-right-expand]').click()
+        await expect.poll(() => panel.getAttribute('data-sidebar-right-panel')).toBe(width < 768 ? 'fullscreen' : 'push')
+        if (width >= 768) {
+          expect(await covered()).toBe(false)
+          await panel.locator('[data-sidebar-right-mode="fullscreen"]').click()
+        }
+        await expect.poll(covered).toBe(true)
+        expect(await focusEditor()).toBe(false)
+        if (width >= 768) {
+          await panel.locator('[data-sidebar-right-mode="push"]').click()
+          await expect.poll(covered).toBe(false)
+        }
+        await panel.locator('[data-sidebar-right-toggle]').click()
+        await expect.poll(covered).toBe(false)
+        expect(await focusEditor()).toBe(true)
+        expect(await input.textContent()).toBe(draft)
+      }
+    } finally {
+      await page.setViewportSize(original)
+      if (await panel.count() > 0) await panel.locator('[data-sidebar-right-toggle]').click()
+      await writeComposerDraft(page, input, '')
+    }
+  }, 60_000)
 
   it.skipIf(MODE === 'record')('opens the shared slash menu from plus with only Command candidates', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-command-menu-launcher'))
@@ -614,7 +675,7 @@ describe('web e2e: lifecycle & chrome (workspace flow / reload / dark mode)', ()
     await assertFixtureInventory(SNAPSHOT_DIR, [
       'session.v3.jsonl', 'replay.override.json', 'command-menu.expected.md',
       'command-menu-fuzzy.expected.md', 'command-menu-zh.expected.md', 'connection-error.expected.md',
-      'hero.expected.md', 'plan-active.expected.md', 'plan-active-zh.expected.md',
+      'hero.expected.md', 'return-to-chat.expected.md', 'plan-active.expected.md', 'plan-active-zh.expected.md',
       'reloaded.expected.md', 'reloaded-expanded.expected.md',
     ])
   })

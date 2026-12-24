@@ -39,7 +39,7 @@ function inertProps(inert: boolean): object {
   return inert ? { inert: 'inert' } : {}
 }
 
-/** Center column grid item (session-body building block). */
+/** Keep the main panel mounted while the drawer or fullscreen right panel covers it. */
 function CenterColumn(props: { children?: ReactNode; inert: boolean }) {
   return <div className={css.centerCol} {...inertProps(props.inert)}>{props.children}</div>
 }
@@ -324,7 +324,7 @@ export function AppFrame({
         {sidebar}
       </div>
       <>
-        <CenterColumn inert={drawerOpen}>{main}</CenterColumn>
+        <CenterColumn inert={drawerOpen || layoutInfo.rightbarFullscreen}>{main}</CenterColumn>
         <RightbarColumn inert={drawerOpen}>
           {renderSlot('rightbar', { width: normal.rightbar, viewportWidth: viewport, canShow: normal.rightbar > 0 })}
         </RightbarColumn>

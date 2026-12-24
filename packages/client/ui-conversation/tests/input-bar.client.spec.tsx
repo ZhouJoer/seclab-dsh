@@ -62,6 +62,14 @@ function snapshotOf(overrides: Partial<SessionSnapshot> = {}): SessionSnapshot {
   return { ...sessionFixture(SID), ...overrides }
 }
 
+function longDraftScrollport(container: HTMLElement): HTMLElement {
+  const scroll = container.querySelector<HTMLElement>('[data-input-scroll]')!
+  Object.defineProperty(scroll, 'clientHeight', { value: 100 })
+  Object.defineProperty(scroll, 'scrollHeight', { value: 500 })
+  scroll.getBoundingClientRect = () => new DOMRect(0, 0, 300, 100)
+  return scroll
+}
+
 interface BenchOptions {
   planEntry?: React.ReactNode
   /** The `plan` projection value the standard-kit useProjection serves. */
@@ -1871,14 +1879,33 @@ describe('running and lock semantics', () => {
     expect(document.activeElement).toBe(textarea)
   })
 
-  it('a persisted draft adopted after mount does not steal focus from another control', () => {
-    const { shell } = bench()
-    const other = document.createElement('input')
+  it('scrolls a long draft to reveal its own restored caret', () => {
+    const { shell, view, textarea } = bench()
+    const scroll = longDraftScrollport(view.container)
+    const caret = vi.spyOn(Range.prototype, 'getBoundingClientRect')
+      .mockImplementation(() => new DOMRect(0, 380 - scroll.scrollTop, 0, 20))
+    onTestFinished(() => { caret.mockRestore() })
+    act(() => { shell.setDraft('restored\n'.repeat(40)) })
+    expect(document.activeElement).toBe(textarea)
+    expect(scroll.scrollTop).toBe(300)
+  })
+
+  it('restores a long draft without scrolling to a selection in another control', () => {
+    const { shell, view } = bench()
+    const other = document.createElement('div')
+    other.setAttribute('contenteditable', 'true')
+    other.textContent = 'Other control'
     document.body.appendChild(other)
     onTestFinished(() => { other.remove() })
     other.focus()
+    const selection = document.getSelection()!
+    selection.selectAllChildren(other)
+    selection.getRangeAt(0).getBoundingClientRect = () => new DOMRect(0, 380, 80, 20)
+    const scroll = longDraftScrollport(view.container)
     act(() => { shell.setDraft('restored\n'.repeat(40)) })
     expect(document.activeElement).toBe(other)
+    expect(selection.toString()).toBe('Other control')
+    expect(scroll.scrollTop).toBe(0)
     expect(shell.snapshot.draft).toBe('restored\n'.repeat(40))
   })
 
