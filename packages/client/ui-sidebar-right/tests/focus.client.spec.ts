@@ -541,6 +541,11 @@ describe('sidebar keyboard commands', () => {
     const pane = h.paneElement()
     pane.focus()
     const context = { target: pane, region: 'page' as const, modal: null }
+    const background = document.createElement('div')
+    background.dataset.sidebarRightSession = 'previous-session'
+    const input = background.appendChild(document.createElement('input'))
+    expect(toggle.resolve({ ...context, target: input })).toMatchObject({ status: 'blocked', reason: en['command.stale'] })
+    expect(toggle.resolve({ ...context, target: document.body }).status).toBe('handled')
     h.room.allowed = false
     expect(split.resolve(context)).toMatchObject({ status: 'blocked', reason: en['command.width'] })
     h.room.allowed = true

@@ -34,9 +34,13 @@ export function registerSidebarShortcuts(shortcuts: Pick<Shortcuts, 'register' |
       'web:windows': { code: 'KeyB', modifiers: ['primary', 'shift'] },
     },
     regions: ['page', 'editable', 'terminal'], modals: [],
-    resolve: () => {
+    resolve: ({ target: element }) => {
       const target = sidebar.commandTarget(null)
       if (target === undefined) return { status: 'blocked', reason: t('command.noSession') }
+      const owner = element?.closest('[data-sidebar-right-session]')
+      if (owner && owner.getAttribute('data-sidebar-right-session') !== target.sessionId) {
+        return { status: 'blocked', reason: t('command.stale') }
+      }
       return { status: 'handled', run: () => { if (sidebar.isTargetCurrent(target)) sidebar.toggleExpanded() } }
     },
   })]
