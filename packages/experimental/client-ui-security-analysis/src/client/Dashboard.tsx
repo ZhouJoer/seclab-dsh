@@ -1,5 +1,5 @@
 /** Task-centered security analysis workspace with read-only historical browsing. @module */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -154,6 +154,10 @@ export function Dashboard(props: Props) {
   const [purgedTitle, setPurgedTitle] = useState('')
   const listHeading = useRef<HTMLHeadingElement>(null)
   const searchInput = useRef<HTMLInputElement>(null)
+  const main = useRef<HTMLDivElement>(null)
+  const back = useRef<HTMLButtonElement>(null)
+  const sourceRow = useRef<HTMLButtonElement>(null)
+  const [listPosition, setListPosition] = useState<{ id: string; top: number }>()
   const purgeRequests = useRef(new Map<string, string>())
   const generation = useRef(0)
   const readGeneration = useRef(0)
@@ -266,6 +270,25 @@ export function Dashboard(props: Props) {
     if (target !== selected) navigate(target)
     if (props.destination?.sessionId) setSessionId(props.destination.sessionId)
   }, [props.destination])
+  useLayoutEffect(() => {
+    const column = main.current
+    if (!column || !listPosition) return
+    if (selected === listPosition.id) {
+      column.scrollTop = 0
+      back.current?.focus({ preventScroll: true })
+      return
+    }
+    if (!selected && listHeading.current) {
+      const row = sourceRow.current
+      const target = row && !row.disabled ? row : listHeading.current
+      column.scrollTop = listPosition.top
+      target.focus({ preventScroll: true })
+      const bounds = column.getBoundingClientRect()
+      const rect = target.getBoundingClientRect()
+      if (rect.top < bounds.top || rect.bottom > bounds.bottom) target.scrollIntoView({ block: 'nearest' })
+    }
+    setListPosition(undefined)
+  }, [selected, listPosition])
   const manageDeletion = useCallback(async (item: Project, revision?: number) => {
     let request = item.archived ? purgeRequests.current.get(item.id) : undefined
     if (!request) {
@@ -453,7 +476,7 @@ export function Dashboard(props: Props) {
   if (inChat && (!besideAssociatedChat || selected !== props.destination?.projectId
     || (project !== undefined && project.id !== selected))) return null
   return <section ref={root} className={`${css.root} ${project?.unsealed ? css.unsealed : ''}`} aria-label={t('title')}>
-    <div className={css.main}>
+    <div ref={main} className={css.main}>
       <header className={css.topbar}><h1>{t('dashboardTitle')}</h1>
         <div className={css.actions}><button disabled={busy} onClick={() => { props.refreshDirectory(); void perform(refresh) }}>{t('refresh')}</button>
           {!inChat && <><button className={css.primary} onClick={() => { props.beginAnalysis() }}>{t('newAnalysis')}</button>
@@ -483,7 +506,7 @@ export function Dashboard(props: Props) {
         <section className={css.panel}>
           <div className={css.listHeader}>
             <h2 ref={listHeading} tabIndex={-1}>{t(section === 'removed' ? 'removedProjects' : 'dashboardList')}
-              {received && <span> {visible.length}</span>}
+              {received && <> <span>{visible.length}</span></>}
             </h2>
             <div className={css.filters}>
               <input ref={searchInput} aria-label={t('dashboardSearch')} placeholder={t('dashboardSearch')}
@@ -508,7 +531,12 @@ export function Dashboard(props: Props) {
               data-deleting={deleting === item.id} key={item.id}
               onAnimationEnd={(event) => { if (event.target === event.currentTarget && deleting === item.id) finishRemoval(item) }}>
               <div className={css.taskClip}><div className={css.taskCard} data-archived={!!item.archived}>
-                <button className={css.taskRow} disabled={deleting === item.id} onClick={() => { navigate(item.id); props.selectDestination(item.id) }}><span className={css.taskIcon} aria-hidden="true">◇</span><span className={css.taskText}><strong>{item.title}</strong><span>{item.objective}</span></span><span className={item.stopped ? css.stopped : css.badge}>{directoryError ? t('dashboardStale') : t(states[directory.find(entry => entry.project.id === item.id)?.state ?? (item.stopped ? 'stopped' : 'idle')])}{!directoryError && !!directory.find(entry => entry.project.id === item.id)?.pendingPlanIds.length && <> · {t('taskApproval')}</>}</span><span aria-hidden="true">→</span></button>
+                <button ref={listPosition?.id === item.id ? sourceRow : undefined} className={css.taskRow}
+                  disabled={deleting === item.id} onClick={() => {
+                    setListPosition({ id: item.id, top: main.current?.scrollTop ?? 0 })
+                    navigate(item.id)
+                    props.selectDestination(item.id)
+                  }}><span className={css.taskIcon} aria-hidden="true">◇</span><span className={css.taskText}><strong>{item.title}</strong><span>{item.objective}</span></span><span className={item.stopped ? css.stopped : css.badge}>{directoryError ? t('dashboardStale') : t(states[directory.find(entry => entry.project.id === item.id)?.state ?? (item.stopped ? 'stopped' : 'idle')])}{!directoryError && !!directory.find(entry => entry.project.id === item.id)?.pendingPlanIds.length && <> · {t('taskApproval')}</>}</span><span aria-hidden="true">→</span></button>
                 {item.archived && !isLegacyMiningProject(item)
                   && <button disabled={busy || !!deleting} onClick={() => void restoreProject(item)}>{t('restoreProject')}</button>}
                 {!isLegacyMiningProject(item)
@@ -517,7 +545,7 @@ export function Dashboard(props: Props) {
             </article>)}</div>}
         </section>
       </> : <>
-        {!inChat && <button className={css.back} onClick={props.returnToChat ?? (() => { props.selectDestination(''); navigate() })}>
+        {!inChat && <button ref={back} className={css.back} onClick={props.returnToChat ?? (() => { props.selectDestination(''); navigate() })}>
           {t(props.returnToChat ? 'backToConversation' : 'dashboardBack')}
         </button>}
         {loading && <p role="status">{t('dashboardLoading')}</p>}

@@ -182,6 +182,28 @@ it('clears only the local filters and keeps stale results distinct from no match
   expect(api.refreshDirectory).not.toHaveBeenCalled()
 })
 
+it.each([true, false])('restores list focus and scroll when the original row is present: %s', async (present) => {
+  const { props, source, api } = harness()
+  render(<Dashboard {...props} />)
+  const column = screen.getByRole('region', { name: en.title }).firstElementChild!
+  fireEvent.change(screen.getByRole('textbox', { name: en.dashboardSearch }), { target: { value: 'Alpha' } })
+  fireEvent.change(screen.getByRole('combobox', { name: en.dashboardStatus }), { target: { value: 'idle' } })
+  column.scrollTop = 420
+  fireEvent.click(screen.getByRole('button', { name: /Alpha/ }))
+  const back = await screen.findByRole('button', { name: en.dashboardBack })
+  expect(document.activeElement).toBe(back)
+  expect(column.scrollTop).toBe(0)
+  if (!present) act(() => { source.set(taskDirectory([beta.value])) })
+  fireEvent.click(back)
+  expect(column.scrollTop).toBe(420)
+  expect(document.activeElement).toBe(present ? screen.getByRole('button', { name: /Alpha/ })
+    : screen.getByRole('heading', { name: en.dashboardList + ' 0' }))
+  expect(screen.getByDisplayValue('Alpha')).toBeTruthy()
+  expect(screen.getByDisplayValue(en.taskIdle)).toBeTruthy()
+  expect(api.openChat).not.toHaveBeenCalled()
+  expect(api.createSession).not.toHaveBeenCalled()
+})
+
 it('keeps newer directory rows through a late archive confirmation and the exit animation', async () => {
   const response = Promise.withResolvers<undefined>()
   let snapshot = taskDirectory([alpha.value])
