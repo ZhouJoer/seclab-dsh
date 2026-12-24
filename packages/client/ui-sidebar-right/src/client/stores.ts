@@ -14,7 +14,7 @@ import {
   planDropTab, planDuplicateTab, planFloatTab, planOpenContent, planPlaceTab, planResizeSplit, planSetExpanded,
   planSetMode, planSettle, planSplitPane, planUnfloatPane, record, replay, stepBack, stepForward,
 } from '@deepseek-ai/dsh-client-ui-dockkit/client'
-import { GUIDE_KIND, pageAddress, type SidebarRightSeed } from './contract/seed.ts'
+import { CONVERSATION_KIND, GUIDE_KIND, pageAddress, type SidebarRightSeed } from './contract/seed.ts'
 import type { SidebarRightDestination } from './contract/slots.ts'
 
 /** One session's docking surface: the layout, its sequence, and the id counter. */
@@ -144,10 +144,8 @@ function counting(from: number): { mint: Mint; used: () => number } {
 }
 
 /**
- * The surface a session starts with: collapsed, one pane, no tabs. The default
- * page is not seeded here — the settle rule seeds it when the column first
- * expands still empty, so a collapsed column never holds a page nobody asked
- * for, and an open into a fresh surface shows only what it opened.
+ * An ordinary session starts collapsed with one empty pane. A linked conversation
+ * can receive a read-only first tab until the user has used this surface.
  * @returns the initial surface.
  */
 export function createSurface(): SurfaceState {
@@ -158,6 +156,9 @@ export function createSurface(): SurfaceState {
     minted: counter.used(),
   }
 }
+
+// Closing the last tab and undoing its creation both preserve the id counter.
+const initialMinted = createSurface().minted
 
 /** The tab showing `kind`'s page in a pane, if any. */
 function panePage(state: LayoutState, paneId: PaneId, kind: string): TabId | undefined {
@@ -256,6 +257,7 @@ function seat(
 /** Declared write set; each entry is one settled intent. */
 type SidebarRightActions = {
   open: (draft: SidebarRightState, sessionId: string) => void
+  initializeConversation: (draft: SidebarRightState, sessionId: string, title: string, expanded: boolean) => void
   setExpanded: (draft: SidebarRightState, sessionId: string, expanded: boolean) => void
   toggleExpanded: (draft: SidebarRightState, sessionId: string) => void
   setMode: (draft: SidebarRightState, sessionId: string, mode: DockMode) => void
@@ -310,6 +312,15 @@ export function createSidebarRightStore(
       // Materialize a session's surface without changing it, so the first read
       // after a session switch sees the collapsed empty column rather than nothing.
       open: (d, sessionId: string) => { d.bySession = seat(d, sessionId, surface => surface) },
+      initializeConversation: (d, sessionId: string, title: string, expanded: boolean) => {
+        d.bySession = seat(d, sessionId, (surface) => {
+          if (surface.minted !== initialMinted || surface.layout.expanded || surface.layout.mode !== 'push') return surface
+          const counter = counting(0)
+          const layout = createInitialState({ next: counter.mint }, id =>
+            seedRecord(id, () => ({ kind: CONVERSATION_KIND, title })))
+          return { layout: { ...layout, expanded }, minted: counter.used(), history: EMPTY_HISTORY }
+        })
+      },
       setExpanded: (d, sessionId: string, expanded: boolean) => {
         d.bySession = seat(d, sessionId, s => advance(s, state => planSetExpanded(state, expanded), seed))
       },

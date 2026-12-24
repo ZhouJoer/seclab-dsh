@@ -29,6 +29,9 @@ export function defaultSeed(tabs: SidebarRightTabRegistry): SidebarRightSeed {
 /** The guide tab's kind. */
 export const GUIDE_KIND = 'guide'
 
+/** Read-only native conversation metadata. The tab never carries a project or a draft. */
+export const CONVERSATION_KIND = 'conversation-info'
+
 /**
  * The address a page tab is recorded under: `sidebar://<kind>`. The scheme is
  * this package's bookkeeping for `openTab`, spelled here and nowhere else; a

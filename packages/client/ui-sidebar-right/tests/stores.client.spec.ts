@@ -37,6 +37,40 @@ function harness() {
 }
 
 describe('createSidebarRightStore — the sequence', () => {
+  it.each([true, false])('initializes a linked conversation once with expanded=%s and no undo entry', (expanded) => {
+    const { actions, layout, surface, entries } = harness()
+    actions.initializeConversation(SESSION, 'Conversation', expanded)
+    expect(layout().expanded).toBe(expanded)
+    expect(Object.values(layout().tabs).map(tab => tab.kind)).toEqual(['conversation-info'])
+    expect(entries()).toBe(0)
+    const initial = surface()
+    actions.initializeConversation(SESSION, 'Conversation', !expanded)
+    expect(surface()).toBe(initial)
+    actions.setExpanded(SESSION, true)
+    actions.setExpanded(SESSION, false)
+    const collapsed = surface()
+    actions.initializeConversation(SESSION, 'Conversation', true)
+    expect(surface()).toBe(collapsed)
+    const [tab] = Object.values(layout().tabs)
+    actions.closeTab(SESSION, tab!.id)
+    const closed = surface()
+    actions.initializeConversation(SESSION, 'Conversation', true)
+    expect(surface()).toBe(closed)
+    expect(Object.values(layout().tabs)).toHaveLength(0)
+  })
+
+  it('leaves user tabs intact when an association arrives after a manual open or undo', () => {
+    const { actions, surface, expand } = harness()
+    expand()
+    const opened = surface()
+    actions.initializeConversation(SESSION, 'Conversation', true)
+    expect(surface()).toBe(opened)
+    actions.undo(SESSION)
+    const undone = surface()
+    actions.initializeConversation(SESSION, 'Conversation', true)
+    expect(surface()).toBe(undone)
+  })
+
   it.each(['left', 'right'] as const)('splits one pane at its %s edge and records the tab move as one reversible intent', (zone) => {
     const { actions, layout, entries, guide, expand } = harness()
     expand()

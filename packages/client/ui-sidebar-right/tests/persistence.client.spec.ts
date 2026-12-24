@@ -22,6 +22,21 @@ function storage() {
 const sessionId = 'first' as SessionId
 const seed = () => ({ kind: 'guide', title: 'Start' })
 
+it('preserves a manual collapse across reloads and keeps other conversations independent', () => {
+  storage()
+  const initial = createSidebarRightStore(seed).create(sessionId)
+  initial.actions.open(sessionId)
+  initial.actions.initializeConversation(sessionId, 'Conversation', true)
+  initial.actions.toggleExpanded(sessionId)
+  const handle = createSidebarRightStore(seed)
+  const restored = handle.create(sessionId)
+  restored.actions.initializeConversation(sessionId, 'Conversation', true)
+  expect(restored.getSnapshot().bySession[sessionId]?.layout.expanded).toBe(false)
+  const next = handle.create('next')
+  next.actions.initializeConversation('next', 'Conversation', true)
+  expect(next.getSnapshot().bySession.next?.layout.expanded).toBe(true)
+})
+
 it('restores current layout independently by Session with a fresh undo history', () => {
   storage()
   const handle = createSidebarRightStore(seed)
