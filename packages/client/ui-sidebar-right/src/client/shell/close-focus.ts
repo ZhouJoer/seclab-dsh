@@ -5,15 +5,26 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { visibleSidebarPane } from '../focus.ts'
 
 /**
- * Focus the page selected by an open or split after its DOM has committed.
+ * Focus the selected pane after an open or split, or the header control when its dock closes.
  * @param document - product document owning the input focus.
- * @param sessionId - Session whose page is opening.
- * @param open - synchronous operation returning its selected pane, or undefined when unchanged.
+ * @param sessionId - Session owning the dock and header.
+ * @param change - synchronous operation returning a pane to focus when one was selected.
  */
-export function openWithPaneFocus(document: Document, sessionId: SessionId, open: () => PaneId | undefined): void {
-  let paneId: PaneId | undefined
-  flushSync(() => { paneId = open() })
-  if (paneId !== undefined) visibleSidebarPane(document, sessionId, paneId)?.focus({ preventScroll: true })
+export function updateWithPaneFocus(document: Document, sessionId: SessionId, change: () => PaneId | void): void {
+  const before = document.activeElement
+  const dock = before?.closest<HTMLElement>('[data-dockkit-pane]')?.closest<HTMLElement>('[data-sidebar-right-panel]')
+  const inDock = dock?.dataset.sidebarRightSession === sessionId && dock.hasAttribute('data-sidebar-right-open')
+  const paneId = flushSync(change)
+  if (paneId !== undefined) {
+    visibleSidebarPane(document, sessionId, paneId)?.focus({ preventScroll: true })
+    return
+  }
+  if (!inDock || dock.hasAttribute('data-sidebar-right-open')
+    || (document.activeElement !== document.body && document.activeElement !== before)) return
+  const buttons = document.querySelectorAll<HTMLButtonElement>('[data-sidebar-right-expand]:enabled')
+  const header = [...buttons].find(button => button.dataset.sidebarRightExpand === sessionId
+    && !button.closest('[hidden], [inert], [aria-hidden="true"]'))
+  header?.focus({ preventScroll: true })
 }
 
 /**

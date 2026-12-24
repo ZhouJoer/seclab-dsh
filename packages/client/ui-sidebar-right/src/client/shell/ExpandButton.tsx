@@ -39,7 +39,7 @@ export function ExpandButton({ sessionId, useStore, actions, t, useShortcuts, us
         disabled={expanded}
         aria-label={t('chrome.expandAria')}
         aria-keyshortcuts={shortcut?.aria}
-        data-sidebar-right-expand
+        data-sidebar-right-expand={sessionId}
         onClick={expand}
       >
         <IconPanelLeftOutlineRegular className={css.icon} />

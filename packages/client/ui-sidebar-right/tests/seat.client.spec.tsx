@@ -173,6 +173,7 @@ async function mountSeat(viewportWidth = 1440, canShow = true, entryCount = 0, o
   }
   return {
     runtime, feature, controller, instance, actions: instance.actions, layout,
+    renderCorner: () => runtime.renderSlot('conversation.session.header.corner', {}, { session: reference }),
     open, selectSession, frame, pin, bodies, titles, hooks, view, arm, opened, registerPage, catalog,
     openerView: () => openerView!,
   }
@@ -469,8 +470,41 @@ describe('RightbarSeat presentation', () => {
     expect(document.activeElement?.getAttribute('data-dockkit-pane')).toBe(created)
   })
 
+  it.each([390, 1280])('returns focus to the conversation header after collapsing the dock at %i px', async (width) => {
+    const h = await mountSeat(width, width >= 768)
+    const header = h.renderCorner()
+    await h.runtime.sessions.updateSummary(SESSION, { reserved: true })
+    if (!h.layout().expanded) fireEvent.click(element(header.container, '[data-sidebar-right-expand]'))
+    const collapse = element(h.view.container, '[data-sidebar-right-toggle]')
+    collapse.focus()
+    expect(document.activeElement).toBe(collapse)
+    fireEvent.click(collapse)
+    expect(document.activeElement).toBe(element(header.container, '[data-sidebar-right-expand]'))
+  })
+
+  it('returns from narrow fullscreen to the header without redirecting subsequent composer focus', async () => {
+    const h = await mountSeat(390, false)
+    const header = h.renderCorner()
+    await h.runtime.sessions.updateSummary(SESSION, { reserved: true })
+    act(() => { h.controller.toggleExpanded() })
+    const exit = element(h.view.container, '[data-sidebar-right-mode]')
+    exit.focus()
+    fireEvent.click(exit)
+    expect(document.activeElement).toBe(element(header.container, '[data-sidebar-right-expand]'))
+    act(() => { h.controller.toggleExpanded() })
+    const draft = document.body.appendChild(document.createElement('textarea'))
+    try {
+      draft.focus()
+      act(() => { h.controller.toggleExpanded() })
+      expect(document.activeElement).toBe(draft)
+    } finally {
+      draft.remove()
+    }
+  })
+
   it('focuses the dock on expansion while leaving floating focus alone on collapse', async () => {
     const h = await mountSeat()
+    h.renderCorner()
     const tab = h.open()
     act(() => { h.controller.float(tab.id) })
     const floating = element(h.view.container, '[data-dockkit-float]')

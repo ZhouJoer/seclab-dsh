@@ -23,6 +23,7 @@ import type { SidebarRightFlash, SidebarRightOpenTabOptions } from '../service.t
 import type { SidebarRightTabDefinition } from '../tab-registry.ts'
 import type { createSidebarRightStore, SurfaceState } from '../stores.ts'
 import { canCloseTab, isConversationOnly } from '../stores.ts'
+import { updateWithPaneFocus } from './close-focus.ts'
 import type { TabOccurrence } from '../tab-domain.ts'
 import type { SidebarRightTabNavigation } from '../contract/slots.ts'
 import type { TabHookContext } from '../tab-info.ts'
@@ -262,6 +263,7 @@ function PanelChrome({ sessionId, fullscreen, actions, t, shortcuts, toggleFulls
   const modeLabel = fullscreen ? t('chrome.exitFullscreen') : t('chrome.toFullscreen')
   const mode = shortcuts.find(entry => entry.id === 'pane.fullscreen.toggle')
   const toggle = shortcuts.find(entry => entry.id === 'sidebar.right.toggle')
+  const collapse = () => { actions.toggleExpanded(sessionId) }
   return (
     <>
       <Tooltip label={modeLabel} shortcutKeys={mode?.keys} side="bottom" delayMs={500}>
@@ -271,7 +273,7 @@ function PanelChrome({ sessionId, fullscreen, actions, t, shortcuts, toggleFulls
           aria-label={modeLabel}
           aria-keyshortcuts={mode?.aria}
           data-sidebar-right-mode={next}
-          onClick={toggleFullscreen}
+          onClick={(event) => { updateWithPaneFocus(event.currentTarget.ownerDocument, sessionId, toggleFullscreen) }}
         >
           {fullscreen ? <ExitFullscreenGlyph /> : <FullscreenGlyph />}
         </button>
@@ -283,7 +285,7 @@ function PanelChrome({ sessionId, fullscreen, actions, t, shortcuts, toggleFulls
           aria-label={t('chrome.collapseAria')}
           aria-keyshortcuts={toggle?.aria}
           data-sidebar-right-toggle
-          onClick={() => { actions.toggleExpanded(sessionId) }}
+          onClick={(event) => { updateWithPaneFocus(event.currentTarget.ownerDocument, sessionId, collapse) }}
         >
           <IconPanelLeftOutlineRegular className={css.collapseGlyph} />
         </button>

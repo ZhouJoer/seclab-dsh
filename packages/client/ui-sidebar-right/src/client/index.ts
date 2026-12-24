@@ -24,7 +24,7 @@ import { GuideTitle } from './tabs/guide/GuideTitle.tsx'
 import { ConversationInfo, CONVERSATION_INFO_ID } from './tabs/ConversationInfo.tsx'
 import { ExpandButton } from './shell/ExpandButton.tsx'
 import { RightbarSeat, type SidebarRightInjected } from './shell/SidebarRight.tsx'
-import { closeWithPaneFocus, openWithPaneFocus } from './shell/close-focus.ts'
+import { closeWithPaneFocus, updateWithPaneFocus } from './shell/close-focus.ts'
 import { RightbarRoot, type RightbarRootInjected } from './shell/RightbarRoot.tsx'
 import { SidebarSessionViews } from './session-views.ts'
 import { createSidebarRightController, type SidebarRightController } from './service.ts'
@@ -119,7 +119,7 @@ export function apply(ctx: ClientContext): void {
     (address, signal) => { ctx.resources.pin(address, signal) },
     {
       autoFullscreen: () => autoFullscreen,
-      openWithFocus: (sessionId, open) => { openWithPaneFocus(document, sessionId, open) },
+      openWithFocus: (sessionId, open) => { updateWithPaneFocus(document, sessionId, open) },
       closeWithFocus: (sessionId, paneId, close) => { closeWithPaneFocus(document, sessionId, paneId, close) },
     },
   )
