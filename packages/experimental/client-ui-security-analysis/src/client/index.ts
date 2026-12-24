@@ -375,7 +375,7 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
     }, DashboardSession))
     const workbenchId = '@deepseek-ai/dsh-experimental-client-ui-security-analysis/workbench'
     scoped.effect(() => scoped.sidebarRightTabs.register({ id: workbenchId, kind: 'security-workbench', priority: 'builtin',
-      keepMounted: true, title: () => scoped.locale.bind(NS)('dashboardEntry'),
+      keepMounted: true, collapseOnNarrowEntry: true, title: () => scoped.locale.bind(NS)('dashboardEntry'),
     }))
     scoped.slots.inject('sidebar.right.pane.tab', () => scoped.slots.register({
       name: 'sidebar.right.pane.tab', key: workbenchId, locale: NS,

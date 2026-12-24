@@ -762,6 +762,35 @@ describe('RightbarSeat presentation', () => {
     expect(h.frame.closeRightbar).toHaveBeenCalled()
   })
 
+  it.each([390, 767, 768, 1280])('protects the chat on entry with a contextual tab at %i px', async (width) => {
+    const h = await mountSeat(width, width >= 768)
+    await act(async () => {
+      h.runtime.ctx.sidebarRightTabs.register({ id: 'test/context', kind: 'context', title: () => 'Context',
+        keepMounted: true, collapseOnNarrowEntry: true })
+      h.runtime.slots.register({ name: 'sidebar.right.pane.tab', key: 'test/context' }, () => <div />)
+      await h.runtime.sessions.add({ id: OTHER })
+    })
+    act(() => { h.controller.openTab('context') })
+    const tab = h.controller.active()!
+    expect(h.layout().expanded).toBe(true)
+    act(() => { h.selectSession(OTHER) })
+    act(() => { h.selectSession(SESSION) })
+    expect(h.layout().expanded).toBe(width >= 768)
+    expect(h.layout().tabs[tab.id]).toBeDefined()
+    if (width < 768) {
+      expect(h.frame.closeRightbar).toHaveBeenCalled()
+      act(() => { h.controller.toggleExpanded() })
+      expect(h.layout().expanded).toBe(true)
+      expect(h.frame.openRightbar).toHaveBeenLastCalledWith(false, true)
+    }
+    h.view.update({ width: 420, viewportWidth: 390, canShow: false })
+    expect(h.layout().expanded).toBe(true)
+    h.open()
+    act(() => { h.selectSession(OTHER) })
+    act(() => { h.selectSession(SESSION) })
+    expect(h.layout().expanded).toBe(true)
+  })
+
   it('derives narrow fullscreen without recording mode and returns to normal when widened', async () => {
     const h = await mountSeat(767, false)
     h.open()

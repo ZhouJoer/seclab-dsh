@@ -14,7 +14,7 @@ import type {
 } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '../contract/slots.ts'
 import type { DockIntents, DockMode, DockSurfaceProps, FloatRect, TabId, TabRecord, TabRenderer } from '@deepseek-ai/dsh-client-ui-dockkit/client'
-import { canSplit, dockPaneIds, DockLayout, findPaneContentTab } from '@deepseek-ai/dsh-client-ui-dockkit/client'
+import { canSplit, dockPaneIds, DockLayout, findPaneContentTab, getPane } from '@deepseek-ai/dsh-client-ui-dockkit/client'
 import type { HalvesFit, LayoutState, PaneId } from '@deepseek-ai/dsh-client-ui-dockkit/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { GUIDE_KIND, isContentTab, pageAddress } from '../contract/seed.ts'
@@ -390,8 +390,17 @@ export function RightbarSeat({
   const tabMenuOpen = useContextMenuTarget(target => target?.kind === 'tab' && target.value.sessionId === sessionId)
   const shortcuts = useShortcuts(entries => entries)
   const surface = useStore(state => state.bySession[sessionId])
-  const shown = active && surface !== undefined && surface.layout.expanded
   const autoFullscreen = isAutoFullscreen(viewportWidth)
+  const [entered, setEntered] = useState(false)
+  const collapseOnEntry = useTabTypes((types) => {
+    if (!active || entered || !autoFullscreen || !surface?.layout.expanded) return false
+    const { layout } = surface
+    return dockPaneIds(layout).some((id) => {
+      const tabId = getPane(layout, id).activeTabId
+      return tabId !== undefined && types.some(type => type.kind === layout.tabs[tabId]?.kind && type.collapseOnNarrowEntry)
+    })
+  })
+  const shown = active && !collapseOnEntry && surface?.layout.expanded === true
   const fullscreen = autoFullscreen || surface?.layout.mode === 'fullscreen'
   const panelRef = useRef<HTMLDivElement | null>(null)
   // A reading never re-renders anything: the service applies it when it splits.
@@ -405,8 +414,9 @@ export function RightbarSeat({
   }, [actions, sessionId, surface, active])
 
   useLayoutEffect(() => {
-    if (shown && !fullscreen && !canShow) actions.setExpanded(sessionId, false)
-  }, [actions, sessionId, shown, fullscreen, canShow])
+    if (active !== entered) setEntered(active)
+    if (collapseOnEntry || (shown && !fullscreen && !canShow)) actions.setExpanded(sessionId, false)
+  }, [actions, sessionId, active, entered, collapseOnEntry, shown, fullscreen, canShow])
 
   // The open/close slide needs no pulse of its own: the shell's window drag
   // watcher (ui-web) measures the marked rows every frame the surface moves and
@@ -451,7 +461,7 @@ export function RightbarSeat({
   const panel: PanelProps = {
     sessionId, actions, t, renderSlot, surface, openTab, closeTab, getTabTriggerProps, tabMenuOpen, useTabTypes, useTabNavigation,
     useStore, useFlash, occurrence,
-    fullscreen, autoFullscreen, reportRoom, active, retainTab, shortcuts, splitPane, toggleFullscreen,
+    fullscreen, autoFullscreen, reportRoom, active: active && !collapseOnEntry, retainTab, shortcuts, splitPane, toggleFullscreen,
   }
   return <SidebarPanel {...panel} width={width} panelRef={panelRef} />
 }
