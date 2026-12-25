@@ -6,10 +6,14 @@ import { openWithPaneFocus } from './close-focus.ts'
 import type { ExpandButtonProps } from './ExpandButton.tsx'
 
 /**
+ * Restore the selected pane on keyboard activation from the focused header button.
  * @param props - header button's Session and sidebar store.
  * @returns an expansion handler that transfers keyboard focus only on explicit activation.
  */
-export function useHeaderExpansion({ sessionId, useStore, actions }: Pick<ExpandButtonProps, 'sessionId' | 'useStore' | 'actions'>) {
+export function useHeaderExpansion(
+  props: Pick<ExpandButtonProps, 'sessionId' | 'useStore' | 'actions'>,
+): (event: MouseEvent<HTMLButtonElement>) => void {
+  const { sessionId, useStore, actions } = props
   const dock = useStore((state) => {
     const layout = state.bySession[sessionId]?.layout
     return layout && !layout.expanded ? activeDockPaneId(layout) : undefined
@@ -29,6 +33,7 @@ export function useHeaderExpansion({ sessionId, useStore, actions }: Pick<Expand
 }
 
 /**
+ * Return focus to the same Session's header if closing the dock would leave focus in a hidden pane.
  * @param document - document containing the dock and conversation header.
  * @param sessionId - Session owning the command.
  * @param change - synchronous layout update, optionally selecting a pane to focus.

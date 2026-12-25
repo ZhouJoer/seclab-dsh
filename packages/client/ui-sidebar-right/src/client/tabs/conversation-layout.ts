@@ -18,6 +18,7 @@ export function collapseOnNarrowEntry(
 }
 
 /**
+ * Floating windows and additional tabs prevent automatic collapse of the whole column.
  * @param layout - dock and floating windows for one Session.
  * @returns the only tab kind when collapsing the column would hide just that tab.
  */

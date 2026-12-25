@@ -9,16 +9,18 @@ type EntryProps = Pick<RightbarSeatProps,
   'active' | 'sessionId' | 'viewportWidth' | 'canShow' | 'actions' | 'useSessions' | 'useTabTypes'>
 
 /**
+ * Initialize the linked page on entry and keep the chat visible while a restored column collapses.
  * @param props - Session-scoped readers and sidebar actions.
  * @param layout - current layout, if the seat has mounted before.
  * @param narrow - whether the frame would cover the conversation on open.
  * @returns whether the first render must withhold the dock while it collapses.
  */
 export function useConversationEntry(
-  { active, sessionId, viewportWidth, canShow, actions, useSessions, useTabTypes }: EntryProps,
+  props: EntryProps,
   layout: LayoutState | undefined,
   narrow: boolean,
 ): boolean {
+  const { active, sessionId, viewportWidth, canShow, actions, useSessions, useTabTypes } = props
   const page = useTabTypes(types => types.find(type => type.initialForReservedSession))
   const only = layout && soleDockedKind(layout)
   const reserved = useSessions(list => list.byId[sessionId]?.reserved === true)
