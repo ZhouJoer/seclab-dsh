@@ -5566,7 +5566,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'shadows-shipped-ui',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'security.workbench.legacy-mining.actions\', () => ctx.slots.register(\n      { name: \'security.workbench.legacy-mining.actions\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/experimental/client-ui-security-analysis/src/client/index.ts:55',
+    source: 'packages/experimental/client-ui-security-analysis/src/client/index.ts:56',
   },
   {
     key: 'security.workbench.mining.creation',
@@ -5607,7 +5607,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'shadows-shipped-ui',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'security.workbench.mining.creation\', () => ctx.slots.register(\n      { name: \'security.workbench.mining.creation\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/experimental/client-ui-security-analysis/src/client/index.ts:49',
+    source: 'packages/experimental/client-ui-security-analysis/src/client/index.ts:50',
   },
   {
     key: 'security.workbench.mining.overview',
@@ -5648,7 +5648,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'shadows-shipped-ui',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'security.workbench.mining.overview\', () => ctx.slots.register(\n      { name: \'security.workbench.mining.overview\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/experimental/client-ui-security-analysis/src/client/index.ts:51',
+    source: 'packages/experimental/client-ui-security-analysis/src/client/index.ts:52',
   },
   {
     key: 'security.workbench.mining.project',
@@ -5689,7 +5689,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'shadows-shipped-ui',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'security.workbench.mining.project\', () => ctx.slots.register(\n      { name: \'security.workbench.mining.project\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/experimental/client-ui-security-analysis/src/client/index.ts:53',
+    source: 'packages/experimental/client-ui-security-analysis/src/client/index.ts:54',
   },
   {
     key: 'security.workbench.session',
@@ -5740,7 +5740,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'shadows-shipped-ui',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'security.workbench.session\', () => ctx.slots.register(\n      { name: \'security.workbench.session\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/experimental/client-ui-security-analysis/src/client/index.ts:45',
+    source: 'packages/experimental/client-ui-security-analysis/src/client/index.ts:46',
   },
   {
     key: 'security.workbench.sidebar.session',
@@ -5791,7 +5791,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'shadows-shipped-ui',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'security.workbench.sidebar.session\', () => ctx.slots.register(\n      { name: \'security.workbench.sidebar.session\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/experimental/client-ui-security-analysis/src/client/index.ts:47',
+    source: 'packages/experimental/client-ui-security-analysis/src/client/index.ts:48',
   },
   {
     key: 'settings.action',
@@ -7713,6 +7713,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
       'client-ui-subagent SidebarChatTab',
       'experimental-client-ui-forge ChangesTab',
       'experimental-client-ui-forge ReviewTabBody',
+      'experimental-client-ui-security-analysis RecordSummary',
       'experimental-client-ui-security-analysis SidebarWorkbench',
       'experimental-client-ui-security-analysis ConversationProgressTab',
       'client-ui-sidechat SidechatTab',
@@ -7770,6 +7771,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     slotInject: 'SidebarRightTabInjected',
     declaredBy: 'an entry in \'rightbar.session\' (client-ui-sidebar-right), so it exists while that entry is mounted',
     occupants: [
+      'client-ui-conversation-context ({ t }) => t(\'conversation.title\')',
       'client-ui-plan PlanTitle',
       'client-ui-schedule ScheduleTaskTabTitle',
       'client-ui-sidebar-browser BrowserTitle',
@@ -7780,6 +7782,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
       'client-ui-sidebar-terminal TerminalTitle',
       'experimental-client-ui-forge ChangesTabTitle',
       'experimental-client-ui-forge ReviewTabTitle',
+      'experimental-client-ui-security-analysis RecordTitle',
       'experimental-client-ui-security-analysis SidebarWorkbenchTitle',
       'experimental-client-ui-security-analysis ConversationProgressTitle',
       'client-ui-sidechat SidechatTitle',

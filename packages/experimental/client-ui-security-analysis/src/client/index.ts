@@ -20,6 +20,7 @@ import { selectCoordinator } from './session-selection.ts'
 import type { DashboardActions } from './Dashboard.tsx'
 import { AnalysisHome, type AnalysisDestination } from './AnalysisHome.tsx'
 import { SecurityDirectory } from './directory.ts'
+import { registerRecordSummary } from './RecordSummary.tsx'
 import { MiningSessionBadge, MiningSessionMenu, MiningSessionNavigation, NewAnalysisMenu, SecuritySessionBadge, SecurityConversationNavigation, SecuritySessionMenu } from './SecurityNavigation.tsx'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { ImprovementToast, improvementNotifications } from './Improvements.tsx'
@@ -166,6 +167,7 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
     scoped.effect(() => { directory.start(); return () => directory.close() })
     scoped.on('connection/reset', () => { directory.start() })
     scoped.effect(() => scoped.sessions.registerPresentation(directory.presentations))
+    registerRecordSummary(scoped, directory)
     const preparation = new FirstMessagePreparation(id => remote.prepareAnalysis(id), code => scoped.locale.bind(NS)(
       code === 'security/setup-required' ? 'startupSetupRequired' : code === 'unsaved' ? 'startupUnsaved'
         : code === 'tools-busy' ? 'startupToolsBusy' : 'startupCreateFailed'))

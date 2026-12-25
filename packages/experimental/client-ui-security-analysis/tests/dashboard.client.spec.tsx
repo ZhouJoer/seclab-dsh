@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /** Dashboard navigation does not create analysis state until an explicit action. @module */
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { useSyncExternalStore, type ReactNode } from 'react'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -8,7 +8,10 @@ import type { SidebarRightTabInfo, PaneId, TabId } from '@deepseek-ai/dsh-client
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { SessionBinding, SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
-import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
+import { makeTranslate, SlotTestRuntime } from '@deepseek-ai/dsh-client-test-runtime'
+import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
+import { SidebarRightTabRegistry } from '@deepseek-ai/dsh-client-ui-sidebar-right/src/client/tab-registry.ts'
+import { registerRecordSummary } from '../src/client/RecordSummary.tsx'
 import { en as common } from '@deepseek-ai/dsh-client-locale/src/locales/en.ts'
 import { engagementSchema, recordSchema } from '@deepseek-ai/dsh-experimental-security-analysis/src/workbench/model.ts'
 import type { TaskContext, WorkbenchView } from '@deepseek-ai/dsh-experimental-security-analysis/client'
@@ -19,7 +22,7 @@ import type { SecurityMiningOverviewSlotOwner } from '../src/client/mining-slots
 import { SidebarWorkbench } from '../src/client/SidebarWorkbench.tsx'
 import { deviceActions } from './device-fixture.client.ts'
 import { workbenchConfiguration } from './configuration-fixture.client.ts'
-import { en } from '../src/client/locales.ts'
+import { NS, en, zh } from '../src/client/locales.ts'
 import type {} from '../src/client/index.ts'
 
 // jsdom has no CSS transform matrix; actual graph geometry is covered in the browser scenario.
@@ -332,6 +335,96 @@ it.each([true, false])('restores list reading position after a separate detail w
   expect(screen.getByDisplayValue(en.taskIdle)).toBeTruthy()
   expect(column.scrollTop).toBe(240)
   expect(document.activeElement).toBe(present ? button : screen.getByRole('heading', { name: en.dashboardList + ' 1' }))
+})
+
+it('shows the linked record in the existing information tab and follows the visible conversation', async () => {
+  const runtime = await SlotTestRuntime.create()
+  onTestFinished(() => runtime.dispose())
+  const { ctx } = runtime
+  const tabs = new SidebarRightTabRegistry(ctx)
+  ctx.provide('sidebarRightTabs', tabs)
+  ctx.provide('locale', new LocaleRuntime(ctx))
+  runtime.slots.installLocale(ctx.locale)
+  ctx.locale.setLocale('en')
+  let visible = true
+  const tabInfo = () => (): SidebarRightTabInfo => ({
+    sidebar: { expanded: true, fullscreen: false }, panel: { id: 'pane' as PaneId, isFloating: false },
+    tab: { id: 'saved' as TabId, kind: 'conversation-info', contentId: 'sidebar://conversation-info',
+      title: 'Current conversation', visible, signal: new AbortController().signal,
+      navigation: { revision: 0, address: 'sidebar://conversation-info', params: { projectId: 'Beta' } },
+      actions: { bindCommands: () => () => {}, openResource: vi.fn(), openTab: vi.fn(), close: vi.fn() } },
+  })
+  const seat = { kind: 'keyed', scope: 'session', inject: { hooks: { tabInfo } } } as const
+  await runtime.declare({ 'sidebar.right.pane.tab': seat, 'sidebar.right.pane.tab.title': seat })
+  tabs.register({ id: 'original', kind: 'conversation-info', priority: 'builtin', title: () => 'Current conversation',
+    initialForReservedSession: true, collapseOnNarrowEntry: true })
+  const source = createSnapshotStore(taskDirectory([], false))
+  const start = vi.fn()
+  const plugin = await runtime.mount({
+    inject: ['slots', 'locale', 'sidebarRightTabs'],
+    apply(scope) {
+      scope.effect(() => scope.locale.register(NS, { zh, en }))
+      registerRecordSummary(scope, { getSnapshot: () => source.getSnapshot(), subscribe: fn => source.subscribe(fn), start })
+    },
+  })
+  const page = tabs.entries().find(item => item.initialForReservedSession)
+  expect(page).toMatchObject({ kind: 'conversation-info', priority: 'extension', collapseOnNarrowEntry: true })
+  const firstId = await runtime.sessions.add({ id: 's1' })
+  const secondId = await runtime.sessions.add({ id: 's2' })
+  await runtime.sessions.updateSummary(firstId, { reserved: true, displayTitle: 'Alpha' })
+  await runtime.sessions.updateSummary(secondId, { reserved: true, displayTitle: 'Second chat', blank: true })
+  const first = runtime.sessions.retainFor(ctx, firstId)
+  const second = runtime.sessions.retainFor(ctx, secondId)
+  await Promise.all([first.ready, second.ready])
+  const options = { entryKey: page!.id, hookContext: {} }
+  const title = runtime.renderSlot('sidebar.right.pane.tab.title', {}, { session: first, ...options })
+  const body = runtime.renderSlot('sidebar.right.pane.tab', {}, { session: first, ...options })
+  expect(title.view.getByText(en.recordTitle)).toBeTruthy()
+  expect(body.view.getByRole('status').textContent).toBe(en.dashboardLoading)
+  const directory = taskDirectory([{ ...alpha.value, mainSessionId: firstId }, { ...beta.value, archived: true }])
+  const [one, two] = directory.projects
+  if (!one || !two) throw new Error('Expected two linked records')
+  two.sessions.push({ sessionId: 's3', role: 'member', active: false })
+  act(() => { source.set(directory) })
+  expect(body.view.getByRole('heading').textContent).toBe('Alpha')
+  expect(body.view.getByText(en.recordPrimary)).toBeTruthy()
+  expect(body.view.queryByText('Beta')).toBeNull()
+  body.update({}, { session: second, ...options })
+  expect(body.view.queryByText('Alpha')).toBeNull()
+  expect(body.view.getByRole('heading').textContent).toBe('Beta')
+  const record = body.view.getByRole('region', { name: en.recordTitle })
+  expect(Array.from(record.querySelectorAll('header > *, dt, dd, bdi'), node => node.firstChild?.textContent)).toMatchInlineSnapshot(`
+    [
+      "Archived",
+      "Beta",
+      "Linked chats",
+      "2",
+      "Current chat",
+      "Linked chat",
+      "Second chat",
+      "No messages yet",
+    ]
+  `)
+  await runtime.sessions.updateSummary(secondId, { reserved: false })
+  expect(body.view.queryByRole('heading')).toBeNull()
+  await runtime.sessions.updateSummary(secondId, { reserved: true })
+  expect(body.view.getByRole('heading').textContent).toBe('Beta')
+  expect(start).not.toHaveBeenCalled()
+  act(() => { source.set({ ...directory, failed: true }) })
+  expect(body.view.queryByText('Beta')).toBeNull()
+  fireEvent.click(body.view.getByRole('button', { name: en.dashboardRetry }))
+  expect(start).toHaveBeenCalledTimes(1)
+  act(() => { source.set({ ...directory, projects: [{ ...one, sessions: two.sessions }, two] }) })
+  expect(body.view.getByRole('status').textContent).toBe(en.unavailableReference)
+  visible = false
+  act(() => { source.set(directory) })
+  expect(body.container.textContent).toBe('')
+  visible = true
+  act(() => { source.set(taskDirectory([alpha.value])) })
+  expect(body.view.getByRole('status').textContent).toBe(en.unavailableReference)
+  await plugin.dispose()
+  expect(tabs.get('conversation-info')?.id).toBe('original')
+  expect(body.container.textContent).toBe('')
 })
 
 it('withholds unrelated records from a chat, including restored tabs and delayed reads', async () => {

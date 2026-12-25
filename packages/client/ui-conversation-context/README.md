@@ -28,7 +28,7 @@ The Web bundle loads this browser plugin to display a reserved conversation’s 
 
 Open a blank reserved conversation to see **Draft** beside the workspace when text or attachments are waiting. A workspace or model requirement takes precedence over the input hint. Open a global panel from a chat and choose **Back to chat** to reveal the same Session.
 
-An unused right sidebar shows **Current conversation** on wide screens with room for both columns. Below 768 CSS pixels it starts closed. Manual closure, other tabs and saved layouts take precedence.
+An unused right sidebar shows **Current conversation** on wide screens with room for both columns. An extension can replace the title and body of the same tab. Unloading it restores the conversation view. Below 768 CSS pixels it starts closed. Manual closure, other tabs and saved layouts take precedence.
 
 <a id="understand-the-implementation"></a>
 ## Understand the implementation

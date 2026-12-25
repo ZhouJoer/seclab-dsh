@@ -1,0 +1,75 @@
+.summary,
+.notice {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 20px;
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--dsw-alias-label-primary);
+}
+
+.summary h2 {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.4;
+  font-weight: 600;
+}
+
+.archive {
+  display: inline-block;
+  margin-bottom: 8px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--dsw-alias-bg-layer-1);
+  font-size: 12px;
+}
+
+.summary dl {
+  margin: 18px 0 0;
+}
+
+.summary dl > div {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 12px;
+  padding: 12px 0;
+  border-top: 1px solid var(--dsw-alias-border-l2);
+}
+
+.summary dd {
+  margin: 0;
+  text-align: end;
+}
+
+.summary bdi {
+  display: block;
+  margin-top: 4px;
+}
+
+.summary dt,
+.summary bdi,
+.archive,
+.notice {
+  color: var(--dsw-alias-label-secondary);
+}
+
+.notice button {
+  display: block;
+  margin-top: 12px;
+  padding: 7px 14px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.notice button:focus-visible {
+  outline: 2px solid var(--dsw-alias-link);
+  outline-offset: 3px;
+}

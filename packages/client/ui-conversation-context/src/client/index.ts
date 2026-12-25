@@ -48,5 +48,8 @@ export function apply(ctx: Context): void {
     scope.slots.inject('sidebar.right.pane.tab', () => scope.slots.register({
       name: 'sidebar.right.pane.tab', key: TAB_ID, locale: NS,
     }, ConversationInfo))
+    scope.slots.inject('sidebar.right.pane.tab.title', () => scope.slots.register({
+      name: 'sidebar.right.pane.tab.title', key: TAB_ID, locale: NS,
+    }, ({ t }) => t('conversation.title')))
   })
 }
