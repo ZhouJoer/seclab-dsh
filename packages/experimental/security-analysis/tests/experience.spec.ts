@@ -5,6 +5,7 @@ import { join, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { expect, it, onTestFinished } from 'vitest'
 import { ExperienceLibrary } from '../src/experience.ts'
+import { experienceIndex } from '../src/experience-discovery.ts'
 import { analysisModuleIdSchema } from '../src/analysis-modules.ts'
 
 const generic = [] as const
@@ -38,10 +39,21 @@ it('adds a method with one data file and refuses unknown triggers or oversized r
   expect(pluginRequest.take(false, [pluginModule])).toContain('Distinguish editions')
   for (const when of [{}, { modules: ['mining'] }, { modules: ['mining', 'mining'], operations: ['imprint'] },
     { modules: ['Invalid module'], operations: ['imprint'] }, { signals: ['other'] }, { linePrefixes: [' '] },
-    { lineContains: [' '] }, { lineIdentifiers: ['not an identifier'] }, { miningActions: [' '] }, { run: 'anything' }]) {
+    { lineContains: [' '] }, { textContainsAll: ['one'] }, { lineIdentifiers: ['not an identifier'] }, { miningActions: [' '] }, { run: 'anything' }]) {
     writeFileSync(file, JSON.stringify({ ...detail, when }))
     expect(() => new ExperienceLibrary(1024, directory)).toThrow('book-edition.json')
   }
+})
+
+it('requires corroborating fragments from the same output before offering a method', () => {
+  const request = new ExperienceLibrary(1024).forRequest()
+  request.observe({ text: 'using System;\n.NETCoreApp,Version=v9.0' }, generic)
+  request.observe({ text: 'System.Private.CoreLib.dll' }, generic)
+  expect(request.take(false, generic)).toBeUndefined()
+  request.observe({ text: 'system.private.corelib.dll\nframework: .NETCoreApp,Version=v8.0' }, generic)
+  expect(request.take(false, generic)).toContain('managed-runtime')
+  request.observe({ text: 'TargetFrameworkAttribute' }, generic)
+  expect(request.take(false, generic)).toBeUndefined()
 })
 
 it('routes mining experience only for mining tasks and groups equivalent guard triggers', () => {
@@ -83,17 +95,65 @@ it('prefers scope limitations, repeats no tip in a request and offers no extra a
   expect(request.take(false, generic)).toBeUndefined()
   request.observe({ text: '4:  .assembly extern Library' }, generic)
   request.observe({ signal: 'incomplete' }, generic)
-  expect(request.take(false, generic)).toContain('partial-result')
+  const first = request.take(false, generic)
+  expect(first).toContain('partial-result')
+  expect(first).toContain('managed-runtime')
   expect(request.take(false, generic)).toBeUndefined()
   request.observe({ operation: 'decompile' }, generic)
   expect(request.take(false, generic)).toContain('static-evidence')
   request.observe({ text: 'TargetFrameworkAttribute' }, generic)
   request.observe({ operation: 'callgraph' }, generic)
-  expect(request.take(false, generic)).toContain('managed-runtime')
   expect(request.take(false, generic)).toBeUndefined()
   const another = catalog.forRequest()
   another.observe({ text: '12: [assembly: Sample]' }, generic)
   expect(another.take(true, generic)).toBe(catalog.read('managed-runtime', generic)?.summary)
+})
+
+it('delivers a coverage limit and a method from one batch, then drains overflow without another match', () => {
+  const request = new ExperienceLibrary(4096).forRequest()
+  const delivery = { slots: 2, result: () => undefined, delivered: [] }
+  request.observe({ signal: 'incomplete' }, generic)
+  request.observe({ signal: 'sampled' }, generic)
+  request.observe({ operation: 'symbols' }, generic)
+  request.observe({ operation: 'exports' }, generic)
+  request.observe({ text: 'TargetFrameworkAttribute' }, generic)
+  const first = request.take(false, generic, delivery)
+  expect(first?.match(/experience="[^"]+"/gu)).toEqual(['experience="partial-result"', 'experience="static-evidence"'])
+  const next = request.take(false, generic, delivery)
+  expect(next?.match(/experience="[^"]+"/gu)).toEqual(['experience="sample-coverage"', 'experience="managed-runtime"'])
+  expect(request.take(false, generic, delivery)).toBeUndefined()
+})
+
+it('checks module scope again at delivery and suppresses restored notices', () => {
+  const request = new ExperienceLibrary(4096).forRequest()
+  request.observe({ miningAction: 'register-queue' }, mining)
+  request.observe({ signal: 'incomplete' }, generic)
+  expect(request.take(false, generic, { slots: 2, result: () => 1, delivered: ['partial-result'] })).toBeUndefined()
+  expect(request.take(false, mining)).toBeUndefined()
+})
+
+it('discovers published methods by topic without exposing excluded or superseded notes', () => {
+  const library = new ExperienceLibrary(4096)
+  const entry = { category: 'experience' as const, title: 'Compare editions', summary: 'Read the date.',
+    conditions: 'Publication dates differ', tags: ['图书版本'], actions: ['Check the imprint.'], pitfalls: [] }
+  const base = { id: 'book', engagementId: 'owner', title: entry.title, content: entry.summary, conditions: entry.conditions,
+    tags: entry.tags, evidenceIds: [], published: true, entry }
+  const index = experienceIndex(library, generic, [base, { ...base, id: 'private', published: false },
+    { ...base, id: 'excluded', excluded: true }, { ...base, id: 'old', supersededBy: 'book' }]
+    .map(value => ({ kind: 'knowledge' as const, value })), [])
+  const hits = index.search('核对图书版本')
+  expect(hits).toHaveLength(1)
+  expect(index.read(hits[0]!.key)).toEqual({ origin: 'published', referenceOnly: true, data: entry })
+  expect(index.search('').map(item => item.key)).not.toContain('guard-coverage')
+  expect(experienceIndex(library, generic, [], []).read(hits[0]!.key)).toBeUndefined()
+})
+
+it('separates complete topic labels from incidental words and identifier fragments', () => {
+  const index = experienceIndex(new ExperienceLibrary(4096), generic, [], [])
+  expect(index.search('Submit the result with its citation.').filter(item => item.exact || item.score >= 2)).toEqual([])
+  expect(index.search('Check demo.network and resampling.').filter(item => item.exact)).toEqual([])
+  expect(index.search('Check sampling.')[0]).toMatchObject({ key: 'sample-coverage', exact: true })
+  expect(index.search('核对分页')[0]).toMatchObject({ key: 'partial-result', exact: true })
 })
 
 it('routes managed metadata and reconstruction diagnostics to separate reviewed methods', () => {

@@ -1,4 +1,5 @@
 {
+  "topics": ["部分结果", "分页", "结果截断", "数据不完整", "pagination", "incomplete results"],
   "when": { "signals": ["incomplete"] },
   "summary": "The result is incomplete. Limit claims to what was observed. Missing items cannot rule out alternatives or establish exhaustive coverage.",
   "conditions": "A result was cut short or the producer reported incomplete coverage.",

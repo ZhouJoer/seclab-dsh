@@ -44,7 +44,7 @@ async function running(store: EvolutionStore, data = input(), id = 'run-alpha') 
 it('accepts no suggestions without manufacturing work', async () => {
   const { store } = await harness()
   const id = await running(store)
-  await store.complete(id, input(), '{"suggestions":[]}', 5)
+  await store.complete(id, '{"suggestions":[]}', 5)
   expect(store.view().runs[0]?.status).toBe('completed')
   expect(store.view().proposals).toEqual([])
 })
@@ -52,7 +52,7 @@ it('accepts no suggestions without manufacturing work', async () => {
 it.each(['json', ''])('publishes suggestions wrapped in one %s fence', async (language) => {
   const { store } = await harness()
   const data = input()
-  await store.complete(await running(store, data), data,
+  await store.complete(await running(store, data),
     ' \r\n```' + language + '\r\n' + JSON.stringify({ suggestions: [suggestion()] }) + '\r\n```\r\n', 5)
   expect(store.view().runs[0]?.status).toBe('completed')
   expect(store.view().proposals).toHaveLength(1)
@@ -67,41 +67,74 @@ it.each([
 ])('retains existing suggestions after invalid wrapped output: %s', async (output) => {
   const { store } = await harness()
   const data = input()
-  await store.complete(await running(store, data), data, JSON.stringify({ suggestions: [suggestion()] }), 5)
+  await store.complete(await running(store, data), JSON.stringify({ suggestions: [suggestion()] }), 5)
   const before = store.view().proposals
   const id = await running(store, data, 'invalid-run')
-  await expect(store.complete(id, data, output, 5)).rejects.toThrow()
+  await expect(store.complete(id, output, 5)).rejects.toThrow()
   expect(store.view().proposals).toEqual(before)
   expect(store.view().runs.at(-1)?.status).toBe('running')
 })
 
-it('rejects invented source and merge identities without publishing partial results', async () => {
+it('rejects an entirely ungrounded response without publishing any suggestion', async () => {
   const { store } = await harness()
   const id = await running(store)
-  await expect(store.complete(id, input(), JSON.stringify({ suggestions: [suggestion(), { ...suggestion(), sourceIds: ['foreign'] }] }), 5)).rejects.toThrow('outside this analysis')
-  await expect(store.complete(id, input(), JSON.stringify({ suggestions: [{ ...suggestion(), existingId: 'invented' }] }), 5)).rejects.toThrow('unavailable merge candidate')
+  await expect(store.complete(id, JSON.stringify({ suggestions: [
+    { ...suggestion(), sourceIds: ['S1', 'foreign'] }, { ...suggestion(), existingId: 'invented' },
+  ] }), 5)).rejects.toMatchObject({ code: 'INVALID_EVOLUTION_REFERENCES' })
   expect(store.view().proposals).toEqual([])
   expect(store.view().runs[0]?.status).toBe('running')
 })
 
+it('resolves labels in the saved selection and isolates entire suggestions with invalid references', async () => {
+  const { store, reopen } = await harness()
+  const data = input()
+  const original = { ...data.sources[0]!, id: 'activity:' + 'a'.repeat(160) }
+  data.sources.push(original)
+  const id = await running(store, data)
+  const prompt = evolutionRequest(data, 5)
+  const shown = evolutionInputSchema.parse(JSON.parse(prompt.split('\nObservations: ')[1]!))
+  expect(shown.sources.map(source => source.id)).toEqual(['S1', 'S2'])
+  expect(prompt).not.toContain(original.id)
+  await store.complete(id, JSON.stringify({ suggestions: [
+    { ...suggestion(), sourceIds: ['S2', 'S2'] },
+    { ...suggestion(), sourceIds: ['S1', original.id.slice(0, -1), 'S3'] },
+    { ...suggestion(), existingId: 'C1', sourceIds: ['S1'] },
+    { ...suggestion(), sourceIds: ['C1'] },
+  ] }), 5)
+  const view = (await reopen()).view()
+  expect(view.runs[0]?.status).toBe('completed')
+  expect(view.runs[0]?.detail).toContain('#2 (sourceIds[2], sourceIds[3])')
+  expect(view.runs[0]?.detail).toContain('#3 (existingId)')
+  expect(view.runs[0]?.detail).toContain('#4 (sourceIds[1])')
+  expect(view.proposals).toHaveLength(1)
+  expect(view.proposals[0]?.occurrences.map(entry => entry.source)).toEqual([original])
+})
+
 it('merges cross-task evidence once and preserves operator verification', async () => {
   const { store } = await harness()
-  await store.complete(await running(store), input(), JSON.stringify({ suggestions: [suggestion()] }), 5)
+  await store.complete(await running(store), JSON.stringify({ suggestions: [suggestion()] }), 5)
   const proposal = store.view().proposals[0]!
+  expect(store.reviewedFor('alpha')).toEqual([])
   await store.command({ operationId: 'verify', expectedRevision: store.view().revision, action: { kind: 'status', proposalId: proposal.id, status: 'verified' } })
+  expect(store.reviewedFor('alpha')).toMatchObject([{ id: proposal.id }])
+  expect(store.reviewedFor('beta')).toEqual([])
   const beta = input('beta')
   beta.candidates = [{ id: proposal.id, title: proposal.title, component: proposal.component,
     conditions: proposal.conditions, problem: proposal.problem, change: proposal.change }]
-  await store.complete(await running(store, beta, 'run-beta'), beta, JSON.stringify({ suggestions: [{ ...suggestion('beta'), existingId: proposal.id }] }), 5)
-  await store.complete(await running(store, beta, 'run-beta-again'), beta, JSON.stringify({ suggestions: [{ ...suggestion('beta'), existingId: proposal.id }] }), 5)
+  const shown = evolutionInputSchema.parse(JSON.parse(evolutionRequest(beta, 5).split('\nObservations: ')[1]!))
+  expect(shown.candidates[0]?.id).toBe('C1')
+  await store.complete(await running(store, beta, 'run-beta'), JSON.stringify({ suggestions: [{ ...suggestion('beta'), existingId: 'C1', sourceIds: ['S1'] }] }), 5)
+  await store.complete(await running(store, beta, 'run-beta-again'), JSON.stringify({ suggestions: [{ ...suggestion('beta'), existingId: proposal.id }] }), 5)
   expect(store.view().proposals).toHaveLength(1)
   expect(store.view().proposals[0]).toMatchObject({ status: 'verified', needsReview: true })
+  expect(store.reviewedFor('alpha')).toEqual([])
+  expect(store.reviewedFor('beta')).toEqual([])
   expect(store.view().proposals[0]?.occurrences).toHaveLength(2)
 })
 
 it('imports receipts as claims, rejects stale writes and replays identical operations', async () => {
   const { store } = await harness()
-  await store.complete(await running(store), input(), JSON.stringify({ suggestions: [suggestion()] }), 5)
+  await store.complete(await running(store), JSON.stringify({ suggestions: [suggestion()] }), 5)
   const proposal = store.view().proposals[0]!
   const request = { operationId: 'receipt', expectedRevision: store.view().revision, action: { kind: 'receipt', receipt: {
     version: 1, proposalId: proposal.id, proposalRevision: proposal.revision, summary: 'Added parser', references: ['commit-ref'],
@@ -127,13 +160,13 @@ it('recovers interrupted requests and retains synthesis purpose markers after de
   await recovered.removeProject('alpha')
   expect(recovered.snapshot()).toMatchObject({ tasks: [], runs: [], proposals: [], sessionPurposes: ['synthesis-run-alpha'] })
   await expect(recovered.complete(evolutionRunSchema.parse({ id: 'late', projectId: 'alpha', status: 'running', manual: true,
-    createdAt: 1, updatedAt: 1, detail: '', proposalIds: [] }).id, input(), '{"suggestions":[]}', 5)).rejects.toThrow('no longer active')
+    createdAt: 1, updatedAt: 1, detail: '', proposalIds: [] }).id, '{"suggestions":[]}', 5)).rejects.toThrow('no longer active')
 })
 
 it('deletes only one task contribution to a shared suggestion', async () => {
   const { store } = await harness()
-  await store.complete(await running(store), input(), JSON.stringify({ suggestions: [suggestion()] }), 5)
-  await store.complete(await running(store, input('beta'), 'run-beta'), input('beta'), JSON.stringify({ suggestions: [suggestion('beta')] }), 5)
+  await store.complete(await running(store), JSON.stringify({ suggestions: [suggestion()] }), 5)
+  await store.complete(await running(store, input('beta'), 'run-beta'), JSON.stringify({ suggestions: [suggestion('beta')] }), 5)
   await store.removeProject('alpha')
   expect(store.view().proposals[0]?.occurrences.map(item => item.projectId)).toEqual(['beta'])
   expect(store.view().runs.every(run => run.projectId === 'beta')).toBe(true)
@@ -144,7 +177,7 @@ it('deletes only one task contribution to a shared suggestion', async () => {
 it('checks cancellation at publication and bounds multibyte excerpts', async () => {
   const { store } = await harness()
   const id = await running(store)
-  await expect(store.complete(id, input(), JSON.stringify({ suggestions: [suggestion()] }), 5, AbortSignal.abort())).rejects.toThrow()
+  await expect(store.complete(id, JSON.stringify({ suggestions: [suggestion()] }), 5, AbortSignal.abort())).rejects.toThrow()
   expect(store.view().proposals).toEqual([])
   expect(evolutionExcerpt('中文🙂tail', 9)).toEqual({ excerpt: '中文', truncated: true })
   expect(evolutionExcerpt('中文', 6)).toEqual({ excerpt: '中文', truncated: false })
@@ -207,12 +240,12 @@ it('reports insufficient instructions or observation budgets instead of an empty
 it('deletes a shared suggestion and its receipts atomically while preserving analysis inputs', async () => {
   const { store, reopen } = await harness()
   const data = input()
-  await store.complete(await running(store), data, JSON.stringify({ suggestions: [suggestion()] }), 5)
+  await store.complete(await running(store), JSON.stringify({ suggestions: [suggestion()] }), 5)
   const proposal = store.view().proposals[0]!
   const beta = input('beta')
   beta.candidates = [{ id: proposal.id, title: proposal.title, component: proposal.component,
     conditions: proposal.conditions, problem: proposal.problem, change: proposal.change }]
-  await store.complete(await running(store, beta, 'run-beta'), beta,
+  await store.complete(await running(store, beta, 'run-beta'),
     JSON.stringify({ suggestions: [{ ...suggestion('beta'), existingId: proposal.id }] }), 5)
   const beforeEdit = Date.now()
   await store.command({ operationId: 'receipt', expectedRevision: store.view().revision, action: { kind: 'receipt', receipt: {
@@ -232,7 +265,7 @@ it('deletes a shared suggestion and its receipts atomically while preserving ana
   expect(store.snapshot().runs[0]?.input).toEqual(data)
   expect(await store.command(request)).toEqual(deleted)
   await expect(store.command({ ...request, operationId: 'unknown', expectedRevision: deleted.revision })).rejects.toThrow('Unknown')
-  await expect(store.complete(pending, beta, JSON.stringify({ suggestions: [suggestion('beta'),
+  await expect(store.complete(pending, JSON.stringify({ suggestions: [suggestion('beta'),
     { ...suggestion('beta'), existingId: proposal.id }] }), 5)).rejects.toThrow('removed')
   expect(store.view().proposals).toEqual([])
   expect(() => store.export(proposal.id, 4096)).toThrow('Unknown')

@@ -1,4 +1,5 @@
 {
+  "topics": ["抽样", "样本覆盖", "抽样范围", "sampling", "sample size"],
   "when": { "signals": ["sampled"] },
   "summary": "The command selected a limited output window. A successful exit confirms only that the command ran. Check the scope before treating an unseen item as absent.",
   "conditions": "A claim about the whole population rests on selected rows.",

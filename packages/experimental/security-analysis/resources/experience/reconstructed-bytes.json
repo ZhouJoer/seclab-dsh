@@ -1,4 +1,5 @@
 {
+  "topics": ["数据重建", "字节重建"],
   "when": {
     "lineContains": ["printable ratio", "printable?", "printable:", "invalid instruction", "cannot disassemble", "failed to disassemble"]
   },

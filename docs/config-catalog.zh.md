@@ -2233,6 +2233,14 @@ export interface WorkbenchConfig {
   analysisTurnTokens: number
   /** Maximum completed tool steps between logged investigation reviews in one turn. */
   analysisReviewSteps: number
+  /** Maximum summaries per delivery, reserving space for coverage alongside a method. */
+  experienceBatchSize: number
+  /** Maximum ranked suggestions per user prompt or catalog page. */
+  experienceDiscoveryLimit: number
+  /** Distinct matching search terms needed for unsolicited suggestions without an exact label. */
+  experienceMinMatches: number
+  /** Recent calls and method records retained for checking adoption within a request. */
+  experienceHistory: number
   /** Maximum measurements retained per bound Session. Zero disables numeric reminders but preserves the research notebook. */
   analysisRecallEntries: number
   /** Smallest unitless integer worth retaining when both decimal and hexadecimal spellings occur. */

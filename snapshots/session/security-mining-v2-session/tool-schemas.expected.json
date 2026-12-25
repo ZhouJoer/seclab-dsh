@@ -858,7 +858,15 @@
           },
           "experience": {
             "type": "string",
-            "description": "Read one optional method by the key from a reminder or a method note. Omit action."
+            "description": "Use ? to browse, ?topic to search, ?status for adoption, or a key for details. Omit action."
+          },
+          "offset": {
+            "type": "integer",
+            "description": "Next page of a method search or status listing."
+          },
+          "assessment": {
+            "type": "string",
+            "description": "With a method key, record application using its linked premise_check result r<number>."
           }
         }
       }

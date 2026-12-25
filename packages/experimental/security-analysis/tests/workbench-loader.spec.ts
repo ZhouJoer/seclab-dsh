@@ -3875,6 +3875,123 @@ it('warns once about incomplete observations without treating missing items as e
   expect(budgetNotices(agent).filter(text => text.includes('Missing items cannot rule out alternatives'))).toHaveLength(1)
 })
 
+it.each([1, 3])('delivers coverage and method together at the first batch receipt (%i total)', async (count) => {
+  const { ctx, agent, controller, model } = await load(false, 0, { analysisReviewSteps: 12 })
+  await operator(controller, agent)({ kind: 'create', title: 'Index', objective: 'Compare index pages', environmentIds: ['local'], maxAttempts: 1 })
+  agent.ctx.tools.register(defineTool({
+    name: 'read', description: 'Read a collection.', parameters: {},
+    output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
+    execute: async () => ({ evidenceId: 'collection', operation: 'catalog.batch', incomplete: true, items: [{ operation: 'exports' }] }),
+  }))
+  model.nativeCalls = Array.from({ length: count }, () => ({ name: 'read', args: {} }))
+  if (count > 1) model.beforeResponse = (request) => {
+    if (request === 2) agent.steer(webPrompt('Include the last page too.'))
+  }
+  agent.followup(webPrompt('Compare index pages.'))
+  await agent.whenIdle()
+  const source = agent.session.snapshotEvents().find(event => event.type === 'tool/result')!
+  const first = JSON.stringify(model.requests[1]?.messages)
+  expect(first).toContain('Method partial-result for r' + String(source.seq))
+  expect(first).toContain('Method static-evidence for r' + String(source.seq))
+  expect(budgetNotices(agent).flatMap(message => [...message.matchAll(/experience="([^"]+)"/gu)].map(match => match[1])))
+    .toEqual(['partial-result', 'static-evidence'])
+  if (count > 1) expect(JSON.stringify(model.requests[2]?.messages)).toContain('Include the last page too.')
+  expect(await execute(ctx, agent, 'security_help', { experience: '?status' })).toMatchObject({ value: { items: [
+    { key: 'partial-result', state: 'delivered', source: source.seq }, { key: 'static-evidence', state: 'delivered', source: source.seq },
+  ] } })
+})
+
+it('discovers a method before any results and keeps lookups distinct from applied checks', async () => {
+  const { ctx, agent, controller, model } = await load()
+  await operator(controller, agent)({ kind: 'create', title: 'Catalog', objective: 'Compare page totals', environmentIds: ['local'], maxAttempts: 1 })
+  model.nativeCalls = [{ name: 'security_help', args: { experience: '?分页' } }, { name: 'security_help', args: { experience: 'partial-result' } },
+    { name: 'security_help', args: { experience: 'partial-result', assessment: 'r1' } }]
+  agent.followup(webPrompt('核对分页结果。'))
+  await agent.whenIdle()
+  expect(JSON.stringify(model.requests[0]?.messages)).toContain('partial-result')
+  const results = agent.session.snapshotEvents().filter(event => event.type === 'tool/result')
+  expect(JSON.stringify(results[0])).toContain('partial-result')
+  expect(JSON.stringify(results[0])).not.toContain('guard-coverage')
+  expect(results[2]?.data.message.isError).toBe(true)
+  expect(await execute(ctx, agent, 'security_help', { experience: '?status' })).toMatchObject({
+    value: { items: [{ key: 'partial-result', state: 'opened' }] },
+  })
+  model.scopeCalls = 0
+  agent.followup(webPrompt('New request.'))
+  await agent.whenIdle()
+  expect(await execute(ctx, agent, 'security_help', { experience: '?status' })).toMatchObject({ value: { items: [] } })
+})
+
+it('discovers the task objective without counting an unopened suggestion as a delivery', async () => {
+  const { ctx, agent, controller, model } = await load()
+  await operator(controller, agent)({ kind: 'create', title: 'Library', objective: '核对分页',
+    environmentIds: ['local'], maxAttempts: 1 })
+  agent.followup(webPrompt('Continue.'))
+  await agent.whenIdle()
+  expect(JSON.stringify(model.requests[0]?.messages)).toContain('partial-result')
+  expect(await execute(ctx, agent, 'security_help', { experience: '?status' })).toMatchObject({
+    value: { items: [{ key: 'partial-result', state: 'suggested' }] },
+  })
+})
+
+it.each(['linked', 'different source', 'failed check', 'unconfirmed', 'lookup confirmed', 'lookup only'] as const)(
+  'requires a matching observation and a later successful check to record method adoption (%s)', async (mode) => {
+    const { ctx, agent, controller, model } = await load()
+    await operator(controller, agent)({ kind: 'create', title: 'Catalog', objective: 'Compare catalog rows',
+      environmentIds: ['local'], maxAttempts: 1 })
+    const lookup = mode === 'lookup confirmed' || mode === 'lookup only'
+    const applied = mode === 'linked' || mode === 'lookup confirmed'
+    const page = readingTool(agent, lookup ? 'Catalog rows' : 'Constant pool: example')
+    agent.ctx.tools.register(defineTool({
+      name: 'bash', description: 'Fixture returning a row count.', parameters: { command: { type: 'string', required: true } },
+      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+      execute: async () => {
+        if (mode === 'failed check') throw new Error('Counter unavailable')
+        return 'three rows'
+      },
+    }))
+    agent.ctx.tools.register(defineTool({
+      name: 'premise_check', description: 'Return a recorded assessment.', parameters: {},
+      output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
+      execute: async () => ({ status: 'contradicted', scientificallyVerified: false, assessment: {
+        outcome: 'contradicted', scope: 'Visible rows', evidenceRefs: [mode === 'different source' ? 'other' : lookup ? 'native-2' : 'native-1'],
+        checkRefs: ['native-3'],
+      } }),
+    }))
+    const method = 'static-evidence'
+    const status = () => checkpointRowsOf(ctx, agent.session).securityExperienceUsage?.val
+    const open = { name: 'security_help', args: { experience: method } }
+    model.nativeCalls = [...lookup ? [open, page] : [page, open], { name: 'bash', args: { command: 'row count' } },
+      { name: 'premise_check', args: {} }, { name: 'security_help', args: () => {
+        const seq = agent.session.snapshotEvents().findLast(event => event.type === 'tool/result')!.seq
+        return { experience: method, assessment: 'r' + String(mode === 'unconfirmed' || mode === 'lookup only' ? 1 : seq) }
+      } }]
+    agent.followup(webPrompt('Compare catalog rows.'))
+    await agent.whenIdle()
+    const events = agent.session.snapshotEvents()
+    const results = events.filter(event => event.type === 'tool/result')
+    expect(results.slice(0, 4).filter(event => event.data.message.isError).map(event => event.data.message.toolCallId),
+      JSON.stringify(results[2]?.data.message.content))
+      .toEqual(mode === 'failed check' ? ['native-3'] : [])
+    expect(results.at(-1)?.data.message.isError === true).toBe(!applied)
+    const afterCheck = JSON.stringify(model.requests[4]?.messages)
+    if (lookup || mode === 'linked' || mode === 'unconfirmed') {
+      expect(afterCheck).toContain('Related checks')
+      expect(afterCheck).toContain('r' + String(results[3]!.seq))
+    } else expect(afterCheck).not.toContain('Related checks')
+    const receipt = await execute(ctx, agent, 'security_help', { experience: '?status' })
+    expect(receipt).toMatchObject({ value: { items: [{ key: method, opened: results[lookup ? 0 : 1]!.seq,
+      ...mode === 'lookup only' ? { candidate: { source: results[1]!.seq } } : { source: results[lookup ? 1 : 0]!.seq },
+      state: applied ? 'applied' : mode === 'unconfirmed' ? 'linked' : 'opened' }] } })
+    if (applied) expect(status()).toMatchObject({ methods: [{ applied: results[4]!.seq,
+      linked: { outcome: 'contradicted', assessment: results[3]!.seq, check: results[2]!.seq } }] })
+    const log = { header: agent.session.header, events, eventState: 'detached' as const, inheritedEventCount: SessionLogOffset(0) }
+    const key = 'securityExperienceUsage'
+    const rows = checkpointRowsOf(ctx, agent.session)
+    for (const cache of [{}, rows, { [key]: { ...rows[key]!, ver: 0 } }, { [key]: { ...rows[key]!, val: {} } }])
+      expect(restoreCheckpoint(ctx, cache, log).checkpoint[key]).toEqual(rows[key])
+  })
+
 it('uses native read line truncation without treating an intact page window as incomplete', async () => {
   const { agent, controller, model } = await load(false, 0, { analysisReviewSteps: 12 })
   await operator(controller, agent)({ kind: 'create', title: 'Source', objective: 'Inspect returned source lines',
@@ -5554,6 +5671,7 @@ it.each([0, 20])('finds improvements and respects maxCandidates %i in an isolate
   model.evolutionOutput = (prompt) => {
     const data = evolutionInputSchema.parse(JSON.parse(prompt.split('\nObservations: ')[1]!))
     expect(data.projectId).toBe(projectId)
+    expect(data.sources[0]?.id).toBe('S1')
     return JSON.stringify({ suggestions: [{ title: 'Reusable packet analysis', component: 'security analysis scripts',
       conditions: 'Tasks inspecting packet captures', problem: 'Each task writes the same parser', change: 'Ship a reusable parser tool',
       acceptance: ['Use the tool in two capture-analysis tasks'], uncertainty: 'Inspect existing script coverage', sourceIds: [data.sources[0]!.id] }] })
@@ -5563,6 +5681,7 @@ it.each([0, 20])('finds improvements and respects maxCandidates %i in an isolate
   await vi.waitFor(async () => { expect((await ctx.securityWorkbench.improvements()).runs.at(-1)).toMatchObject({ status: 'completed', detail: '' }) })
   const result = await ctx.securityWorkbench.improvements(projectId)
   expect(result.proposals).toHaveLength(1)
+  expect(result.proposals[0]!.occurrences[0]!.source.id).not.toBe('S1')
   expect(controller.view(agent.id).revision).toBe(originalRevision)
   expect(model.requests.at(-1)?.tools ?? []).toHaveLength(0)
   expect((await ctx.securityWorkbench.exportImprovement(result.proposals[0]!.id)).markdown).toContain('AGENTS.md')
@@ -5578,12 +5697,95 @@ it.each([0, 20])('finds improvements and respects maxCandidates %i in an isolate
   model.evolutionOutput = (prompt) => {
     const data = evolutionInputSchema.parse(JSON.parse(prompt.split('\nObservations: ')[1]!))
     expect(data.candidates).toHaveLength(maxCandidates ? 1 : 0)
+    if (maxCandidates) expect(data.candidates[0]?.id).toBe('C1')
     return '{"suggestions":[]}'
   }
   const changed = await ctx.securityWorkbench.improvements()
   await ctx.securityWorkbench.analyzeImprovements(JSON.stringify({ operationId: 'changed-analysis', projectId, expectedRevision: changed.revision }))
   await vi.waitFor(async () => { expect((await ctx.securityWorkbench.improvements()).runs.at(-1)?.status).toBe('completed') })
   expect(model.requests).toHaveLength(2)
+})
+
+it.each([true, false])('returns method usage to the retrospective and requires operator verification (auto %s)', async (auto) => {
+  const idleMs = 300000
+  const { ctx, agent, controller, model } = await load(false, 0, { evolution: { auto, idleMs, provider: 'fixture', model: 'fixture' } })
+  await operator(controller, agent)({ kind: 'create', title: 'Catalog', objective: 'Compare editions',
+    environmentIds: ['local'], maxAttempts: 1 })
+  const projectId = controller.binding(agent.id)!.engagementId
+  const service = ctx.securityWorkbench
+  model.nativeCalls = [readingTool(agent, 'Constant pool: fixture')]
+  agent.followup(webPrompt('Compare editions.'))
+  await agent.whenIdle()
+  model.evolutionOutput = (prompt) => {
+    const input = evolutionInputSchema.parse(JSON.parse(prompt.split('\nObservations: ')[1]!))
+    const usage = input.sources.find(item => item.kind === 'experience-use')!
+    expect(JSON.parse(usage.excerpt)).toMatchObject({ methods: [{ key: 'static-evidence', state: 'delivered' }] })
+    return JSON.stringify({ suggestions: [{ title: 'Edition checklist', component: 'Catalog reports',
+      conditions: 'Edition dates differ', problem: 'A reminder has no linked check', change: 'Display the coverage field.',
+      acceptance: ['Report visible rows'], uncertainty: 'Check the source independently', sourceIds: [usage.id] }] })
+  }
+  await controller.activity?.flush()
+  const before = await service.improvements(projectId)
+  if (auto) vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  try {
+    if (auto) {
+      ctx.emit('agent/status', { agent, status: 'idle' })
+      await vi.advanceTimersByTimeAsync(idleMs)
+    } else await service.analyzeImprovements(JSON.stringify({ operationId: 'usage-run', projectId, expectedRevision: before.revision }))
+    await vi.waitFor(async () => {
+      expect((await service.improvements(projectId)).runs.at(-1)).toMatchObject({ status: 'completed', manual: !auto })
+    })
+  } finally { if (auto) vi.useRealTimers() }
+  const completed = await service.improvements(projectId)
+  const proposal = completed.proposals[0]!
+  expect(proposal.occurrences[0]?.source.kind).toBe('experience-use')
+  const lookup = () => execute(ctx, agent, 'security_help', { experience: '?Edition checklist' })
+  expect(JSON.stringify(await lookup())).not.toContain('Edition checklist')
+  const update = async (status: 'verified' | 'ignored') => service.updateImprovement(JSON.stringify({
+    operationId: status, expectedRevision: (await service.improvements()).revision, action: { kind: 'status', proposalId: proposal.id, status },
+  }))
+  await update('verified')
+  expect(JSON.stringify(await lookup())).toContain('Edition checklist')
+  agent.followup(webPrompt('Use the edition checklist.'))
+  await agent.whenIdle()
+  await controller.activity?.flush()
+  expect(JSON.stringify(model.requests.at(-1)?.messages)).toContain('verified-change')
+  expect(JSON.stringify(model.requests.at(-1)?.messages)).not.toContain('Display the coverage field.')
+  await update('ignored')
+  expect(JSON.stringify(await lookup())).not.toContain('Edition checklist')
+})
+
+it('allows a manual retry after a partial improvement run without duplicating published sources', async () => {
+  const { ctx, agent, controller, model } = await load(false, 0, { evolution: { provider: 'fixture', model: 'fixture' } })
+  const send = operator(controller, agent)
+  await send({ kind: 'create', title: 'Compare reports', objective: 'Align report columns', environmentIds: ['local'], maxAttempts: 1 })
+  await send({ kind: 'checkpoint', phase: 'assessment', title: 'Report columns', reason: 'Reconcile different headings',
+    summary: 'Multiple imports require renaming the same fields', next: 'Check the mapping', evidenceIds: [], findingIds: [] })
+  const projectId = controller.binding(agent.id)!.engagementId
+  const workbench = ctx.securityWorkbench
+  const suggestion = { title: 'Reuse headings', component: 'import', conditions: 'Repeated imports',
+    problem: 'Field names differ', change: 'Save a mapping', acceptance: ['Reuse the mapping on a second report'],
+    uncertainty: 'Check supported formats', sourceIds: ['S1'] }
+  const analyze = async (operationId: string) => {
+    const before = await workbench.improvements(projectId)
+    await workbench.analyzeImprovements(JSON.stringify({ operationId, projectId, expectedRevision: before.revision }))
+    await vi.waitFor(async () => {
+      const { runs } = await workbench.improvements(projectId)
+      expect(runs).toHaveLength(before.runs.length + 1)
+      expect(runs.at(-1)?.status).toBe('completed')
+    })
+    return workbench.improvements(projectId)
+  }
+  model.evolutionOutput = () => JSON.stringify({ suggestions: [suggestion, { ...suggestion, sourceIds: ['S1', 'S0'] }] })
+  const partial = await analyze('partial-analysis')
+  expect(partial.runs.at(-1)?.detail).toContain('#2 (sourceIds[2])')
+  expect(partial.proposals).toHaveLength(1)
+  model.evolutionOutput = () => JSON.stringify({ suggestions: [{ ...suggestion, existingId: 'C1' }] })
+  const retried = await analyze('retry-analysis')
+  expect(model.requests).toHaveLength(2)
+  expect(retried.runs.at(-1)?.detail).toBe('')
+  expect(retried.proposals).toHaveLength(1)
+  expect(retried.proposals[0]!.occurrences).toEqual(partial.proposals[0]!.occurrences)
 })
 
 it('cancels improvement synthesis and waits for teardown before task stop returns', async () => {

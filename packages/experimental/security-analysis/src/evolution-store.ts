@@ -3,16 +3,49 @@ import { createHash, randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
 import { brandString } from '@deepseek-ai/dsh-brand'
+import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { z } from 'zod'
 import { parseModelJson } from './model-json.ts'
-import { evolutionStateSchema, evolutionStatusSchema, evolutionReceiptSchema, evolutionOutputSchema,
+import { evolutionStateSchema, evolutionStatusSchema, evolutionReceiptSchema, evolutionOutputSchema, evolutionRef,
   type EvolutionState, type EvolutionView, type EvolutionInput, type EvolutionRunId,
-  type EvolutionProposalId, type EvolutionBundle } from './evolution-model.ts'
+  type EvolutionProposal, type EvolutionProposalId, type EvolutionBundle } from './evolution-model.ts'
 
 /** Stable identity for exactly the serialized input supplied to the model.
  * @param value - JSON-serializable observation.
  * @returns SHA-256 identity. */
 export function evolutionHash(value: unknown): string { return createHash('sha256').update(JSON.stringify(value)).digest('hex') }
+
+/** Exact durable IDs keep earlier responses replayable. Resolve short labels only against this run. */
+function referenceIndex<T extends { id: string }>(kind: 'source' | 'candidate', records: T[]): Map<string, T> {
+  const index = new Map(records.map(record => [record.id, record]))
+  records.forEach((record, position) => index.set(evolutionRef(kind, position), record))
+  return index
+}
+
+function resolveSuggestions(input: EvolutionInput, result: z.infer<typeof evolutionOutputSchema>) {
+  const sources = referenceIndex('source', input.sources)
+  const candidates = referenceIndex('candidate', input.candidates)
+  const rejected: string[] = []
+  const accepted = result.suggestions.flatMap(({ existingId, sourceIds, ...content }, index) => {
+    const candidate = existingId ? candidates.get(existingId) : undefined
+    const invalid: string[] = []
+    if (existingId && !candidate) invalid.push('existingId')
+    const citations = new Set<EvolutionInput['sources'][number]>()
+    sourceIds.forEach((id, position) => {
+      const source = sources.get(id)
+      if (source && source.projectId === input.projectId) citations.add(source)
+      else invalid.push('sourceIds[' + String(position + 1) + ']')
+    })
+    if (invalid.length) {
+      rejected.push('#' + String(index + 1) + ' (' + invalid.join(', ') + ')')
+      return []
+    }
+    return [{ content, citations, existingId: candidate?.id }]
+  })
+  const detail = rejected.length ? 'Skipped suggestions with invalid references (one-based): ' + rejected.join(', ') + '.' : ''
+  if (rejected.length && !accepted.length) throw new HarnessError(detail, 'INVALID_EVOLUTION_REFERENCES')
+  return { accepted, detail }
+}
 
 /** Serialized writes publish only after the domain record is durable. */
 export class EvolutionStore {
@@ -52,6 +85,16 @@ export class EvolutionStore {
    * @param id - Session identity.
    * @returns whether this store records an improvement Session purpose. */
   ownsSession(id: string): boolean { return this.state.sessionPurposes.includes(id) }
+
+  /** List operator-verified product changes still supported by evidence from this project.
+   * @param projectId Current project, never an implicit cross-project search.
+   * @returns Detached descriptions with no original task excerpts or operator receipts.
+   */
+  reviewedFor(projectId: string): Pick<EvolutionProposal, 'id' | 'title' | 'conditions' | 'change'>[] {
+    return this.state.proposals.flatMap(item => item.status === 'verified' && !item.needsReview
+      && item.occurrences.some(row => row.projectId === projectId)
+      ? [{ id: item.id, title: item.title, conditions: item.conditions, change: item.change }] : [])
+  }
 
   /** Read proposals and runs, optionally filtered to a single task.
    * @param projectId - exact task filter, absent for the global pool.
@@ -130,26 +173,23 @@ export class EvolutionStore {
     return this.view()
   }
 
-  /** Validate all references before atomically settling a run and merging its suggestions.
+  /** Publish only fully cited suggestions and their rejection diagnostics in one transaction.
    * @param id - running analysis identity.
-   * @param input - immutable evidence supplied to this run.
    * @param output - untrusted model response.
    * @param maxSuggestions - configured completion limit.
    * @param signal - optional cancellation rechecked at serialized publication.
    * @returns completion after publication. */
-  async complete(id: EvolutionRunId, input: EvolutionInput, output: string, maxSuggestions: number, signal?: AbortSignal): Promise<void> {
+  async complete(id: EvolutionRunId, output: string, maxSuggestions: number, signal?: AbortSignal): Promise<void> {
     const result = evolutionOutputSchema.parse(parseModelJson(output))
     if (result.suggestions.length > maxSuggestions) throw new Error('Too many improvement suggestions')
-    for (const suggestion of result.suggestions) {
-      if (suggestion.sourceIds.some(source => !input.sources.some(item => item.id === source))) throw new Error('Suggestion cites an observation outside this analysis')
-      if (suggestion.existingId && !input.candidates.some(item => item.id === suggestion.existingId)) throw new Error('Suggestion refers to an unavailable merge candidate')
-    }
     await this.update((draft) => {
       signal?.throwIfAborted()
       const run = draft.runs.find(item => item.id === id)
-      if (!run || run.status !== 'running' || draft.deletedProjects.includes(input.projectId)) throw new Error('Improvement analysis is no longer active')
+      if (!run?.input || run.status !== 'running' || draft.deletedProjects.includes(run.projectId)) throw new Error('Improvement analysis is no longer active')
+      const input = run.input
+      const { accepted, detail } = resolveSuggestions(input, result)
       const now = Date.now()
-      for (const { existingId, sourceIds, ...content } of result.suggestions) {
+      for (const { existingId, citations, content } of accepted) {
         let proposal = existingId ? draft.proposals.find(item => item.id === existingId) : undefined
         if (existingId && !proposal) throw new Error('Merge candidate was removed; retry analysis')
         proposal ??= draft.proposals.find(item => evolutionHash([item.component, item.conditions, item.problem, item.change])
@@ -159,7 +199,7 @@ export class EvolutionStore {
             occurrences: [], receipts: [], needsReview: false, createdAt: now, updatedAt: now }
           draft.proposals.push(proposal)
         }
-        for (const source of input.sources.filter(item => sourceIds.includes(item.id))) {
+        for (const source of citations) {
           if (proposal.occurrences.some(item => item.projectId === input.projectId && item.source.id === source.id)) continue
           proposal.occurrences.push({ projectId: input.projectId, runId: id, source, version: input.version })
           if (proposal.status === 'verified') proposal.needsReview = true
@@ -167,9 +207,15 @@ export class EvolutionStore {
         }
         if (!run.proposalIds.includes(proposal.id)) run.proposalIds.push(proposal.id)
       }
-      run.status = 'completed'; run.updatedAt = now
+      run.status = 'completed'
+      run.detail = detail
+      run.updatedAt = now
       const task = draft.tasks.find(item => item.projectId === input.projectId)
-      if (task) { task.lastInputHash = run.inputHash ?? ''; task.requested = false; task.manual = false }
+      if (task) {
+        task.lastInputHash = detail ? '' : (run.inputHash ?? '')
+        task.requested = false
+        task.manual = false
+      }
     })
   }
 

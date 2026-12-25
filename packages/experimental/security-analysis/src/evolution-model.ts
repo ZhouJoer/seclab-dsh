@@ -30,9 +30,9 @@ export const evolutionReceiptSchema = z.object({
 }).strict()
 /** Portable implementation receipt accepted through operator import. */
 export type EvolutionReceipt = z.infer<typeof evolutionReceiptSchema>
-/** Model-authored behavior change; source IDs must resolve in the saved input. */
+/** Model references become durable IDs only after resolution against the saved input. */
 export const evolutionSuggestionSchema = z.object({
-  existingId: proposalId.optional(), title: text.max(160), component: text.max(160),
+  existingId: text.optional(), title: text.max(160), component: text.max(160),
   conditions: text.max(1000), problem: text.max(2000), change: text.max(3000),
   acceptance: z.array(text.max(1000)).min(1).max(8),
   uncertainty: z.string().max(1000), sourceIds: z.array(text).min(1).max(20),
@@ -57,6 +57,15 @@ export const evolutionInputSchema = z.object({
 }).strict()
 /** Exact evidence snapshot for a model request. */
 export type EvolutionInput = z.infer<typeof evolutionInputSchema>
+
+/** Request-local labels depend only on the order of the saved, byte-limited input.
+ * @param kind - The list containing the referenced record.
+ * @param index - Zero-based position in that list.
+ * @returns The exact label shown to the model. */
+export function evolutionRef(kind: 'source' | 'candidate', index: number): string {
+  return (kind === 'source' ? 'S' : 'C') + String(index + 1)
+}
+
 /** Durable run settlement, independent of security approval revisions. */
 export const evolutionRunSchema = z.object({
   id: runId, projectId: text, status: z.enum(['queued', 'running', 'completed', 'failed', 'cancelled', 'interrupted']),

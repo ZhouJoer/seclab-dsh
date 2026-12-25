@@ -42,7 +42,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { archiveRequestSchema, installWorkspaceArchive } from './workspace-archive.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { SessionLogOffset, type SessionId } from '@deepseek-ai/dsh-session'
-import type { ContentBlock, UserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, type ContentBlock, type UserMessage, type ToolCallId } from '@deepseek-ai/dsh-llm'
 import { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
 import { z } from 'zod'
@@ -62,6 +62,8 @@ import { analysisCallPage, analysisLog } from './analysis-log.ts'
 import { isSecurityBrowserTool } from './browser-tools.ts'
 import { installAnalysisBudget, type AnalysisPhase } from './analysis-budget.ts'
 import { ExperienceLibrary } from './experience.ts'
+import { discoveryHeader, experienceIndex } from './experience-discovery.ts'
+import { registerExperienceUsage, type ExperienceUsage } from './experience-usage.ts'
 export type { AnalysisPhase } from './analysis-budget.ts'
 import { closingBrief } from './turn-brief.ts'
 import { installNativeAnalysis } from './native-analysis.ts'
@@ -258,6 +260,14 @@ export interface WorkbenchConfig {
   analysisTurnTokens: number
   /** Maximum completed tool steps between logged investigation reviews in one turn. */
   analysisReviewSteps: number
+  /** Maximum summaries per delivery, reserving space for coverage alongside a method. */
+  experienceBatchSize: number
+  /** Maximum ranked suggestions per user prompt or catalog page. */
+  experienceDiscoveryLimit: number
+  /** Distinct matching search terms needed for unsolicited suggestions without an exact label. */
+  experienceMinMatches: number
+  /** Recent calls and method records retained for checking adoption within a request. */
+  experienceHistory: number
   /** Maximum measurements retained per bound Session. Zero disables numeric reminders but preserves the research notebook. */
   analysisRecallEntries: number
   /** Smallest unitless integer worth retaining when both decimal and hexadecimal spellings occur. */
@@ -361,6 +371,10 @@ export default class SecurityWorkbench extends TypertRemoteService {
     activityPageSize: Schema.number().step(1).min(1).max(100).default(20),
     analysisTurnTokens: Schema.number().step(1).min(0).default(120000),
     analysisReviewSteps: Schema.number().step(1).min(1).default(12),
+    experienceBatchSize: Schema.number().step(1).min(2).default(2),
+    experienceDiscoveryLimit: Schema.number().step(1).min(1).default(5),
+    experienceMinMatches: Schema.number().step(1).min(1).default(2),
+    experienceHistory: Schema.number().step(1).min(4).default(128),
     analysisRecallEntries: Schema.number().step(1).min(0).max(1024).default(64),
     analysisRecallMinUnitless: Schema.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(1000),
     analysisRecallTolerance: Schema.number().min(0).max(1).default(0.0001),
@@ -426,6 +440,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
   private journal: SecurityJournal | undefined
   private activity: SecurityActivityStore | undefined
   private evolutionStore: EvolutionStore | undefined
+  private experienceUsage: ExperienceUsage | undefined
   private evolution: SecurityEvolution | undefined
   private workspaceIntake: WorkspaceIntakeStore | undefined
   private taskSettings: TaskSettings | undefined
@@ -463,6 +478,12 @@ export default class SecurityWorkbench extends TypertRemoteService {
     })
     config = this.config = resolveEnvironmentConfiguration(config)
     const experience = new ExperienceLibrary(config.modelResultBytes)
+    const methods = (controller: SecurityController, id: SessionId) => {
+      const binding = controller.binding(id)
+      const project = binding?.role === 'coordinator' && binding.active !== false ? binding.engagementId : undefined
+      return experienceIndex(experience, controller.moduleSelection(id)?.modules ?? [],
+        project ? controller.sharedKnowledge() : [], project ? this.evolutionStore?.reviewedFor(project) ?? [] : [])
+    }
     ctx.jobs.attachController('security-analysis')
     if (config.toolCatalogPath && !isAbsolute(config.toolCatalogPath)) throw new Error('toolCatalogPath must be absolute')
     this.catalog = new ToolCatalog(config.toolCatalogPath)
@@ -1171,16 +1192,47 @@ export default class SecurityWorkbench extends TypertRemoteService {
         description: 'Read one security_command action schema or one optional experience note. Set action to the needed action kind, such as import-source, check or finding, to receive only its fields. Pass the returned action to security_command. The Host supplies revision and operation identity. Use security_complete for task outcomes. For finding, evidenceIds reference saved security observations. Citations can reference an existing native call with {kind:"tool",callId} or source lines with {kind:"source",path,startLine,endLine}. Add sessionId only for an accessible different session. Paths and call IDs are not evidenceIds.',
         parameters: {
           action: { type: 'string', description: 'Command action kind to inspect. Omit both selectors for the full command schema.' },
-          experience: { type: 'string', description: 'Read one optional method by the key from a reminder or a method note. Omit action.' },
+          experience: { type: 'string', description: 'Use ? to browse, ?topic to search, ?status for adoption, or a key for details. Omit action.' },
+          offset: { type: 'integer', description: 'Next page of a method search or status listing.' },
+          assessment: { type: 'string', description: 'With a method key, record application using its linked premise_check result r<number>.' },
         },
         output,
         execute: async (args, exec) => {
+          if (args.experience === undefined && (args.offset !== undefined || args.assessment !== undefined))
+            throw new ToolArgsError(['Specify experience for method paging or adoption.'])
           if (args.experience !== undefined) {
             if (args.action !== undefined) throw new ToolArgsError(['Choose either action or experience.'])
             if (!exec.agent) throw new Error('Security tools require a session')
             const controller = await this.ready
-            const detail = experience.read(args.experience, controller.moduleSelection(exec.agent.id)?.modules ?? [])
+            const index = methods(controller, exec.agent.id)
+            const project = controller.binding(exec.agent.id)?.engagementId
+            assert(this.experienceUsage, 'Experience usage is initialized')
+            if (args.experience.startsWith('?')) {
+              if (args.assessment !== undefined) throw new ToolArgsError(['Choose a specific method to record its application.'])
+              const offset = args.offset ?? 0
+              if (offset < 0) throw new ToolArgsError(['Use a non-negative method offset.'])
+              const rows = args.experience === '?status'
+                ? project ? this.experienceUsage.status(exec.agent.session, project).filter(item => index.read(item.key)) : []
+                : index.search(args.experience.slice(1)).map(({ key, title, origin }) => ({ key, title, origin }))
+              const items: typeof rows[number][] = []
+              for (const row of rows.slice(offset, offset + config.experienceDiscoveryLimit)) {
+                const nextOffset = offset + items.length + 1
+                const candidate = { referenceOnly: true, items: [...items, row], nextOffset }
+                if (Buffer.byteLength(JSON.stringify(candidate)) > config.modelResultBytes) break
+                items.push(row)
+              }
+              if (!items.length && offset < rows.length) throw new ToolArgsError(['One method exceeds the configured result size.'])
+              const nextOffset = offset + items.length
+              return json({ referenceOnly: true, items, ...nextOffset < rows.length ? { nextOffset } : {} })
+            }
+            if (args.offset !== undefined) throw new ToolArgsError(['Use offset only with a method search or status listing.'])
+            const detail = index.read(args.experience)
             if (!detail) throw new ToolArgsError(['Use the exact experience key from the reminder or a method note.'])
+            if (args.assessment !== undefined) {
+              const checked = project && this.experienceUsage.verify(exec.agent.session, project, args.experience, args.assessment)
+              if (!checked) throw new ToolArgsError(['Use ?status to find a linked assessment. Cite the source and a later completed check in premise_check submit.'])
+              return json({ method: args.experience, ...checked, recorded: true, scientificallyVerified: false })
+            }
             return json(detail)
           }
           if (args.action === 'review') return Promise.resolve(json({ note: 'Finding reviews use the dedicated security_review tool, not a security_command action. When your task data names the finding with its hash, use that identity directly; otherwise read the finding ID and its current hash with security_scope kind finding. Verify the cited source lines with the native read tool, then persist security_review with findingId, basis (static or runtime), verdict (confirmed, refuted or inconclusive), supporting and opposing evidence IDs, explanation and uncertainty; omit findingHash only when the task data carries the bound hash.' }))
@@ -1388,7 +1440,23 @@ export default class SecurityWorkbench extends TypertRemoteService {
           action: { ...action, taskContext: this.defaultTaskContext(agent) ?? null } })
       }
       const context = (await projectTaskContext)(agent)
-      return context ? { ...decision, messages: [...decision.messages, context] } : decision
+      const additions = context ? [context] : []
+      const request = decision.messages.findLast(item => item.source.kind === 'user')
+      const binding = this.controller?.binding(agent.id)
+      if ((request || context) && this.controller && binding?.role === 'coordinator' && binding.active !== false
+        && this.analysisBudget.phase(agent) === 'exploring') {
+        const project = this.controller.view(agent.id).records.find(item => item.kind === 'engagement')?.value
+        const previous = step === 1 && request ? [] : this.experienceUsage?.status(agent.session, binding.engagementId) ?? []
+        const query = [request?.content.filter(block => block.type === 'text').map(block => block.text).join(' '),
+          project?.objective].join('\n').trim()
+        const matches = query ? methods(this.controller, agent.id).search(query)
+          .filter(item => (item.exact || item.score >= config.experienceMinMatches) && !previous.some(row => row.key === item.key))
+          .slice(0, config.experienceDiscoveryLimit)
+          .map(({ key, title, origin }) => ({ key, title, origin })) : []
+        if (matches.length) additions.push(createUserMessage({ source: { kind: 'plugin:security-analysis-budget' },
+          content: [{ type: 'text', text: discoveryHeader + JSON.stringify(matches) }] }))
+      }
+      return additions.length ? { ...decision, messages: [...decision.messages, ...additions] } : decision
     })
     ctx.systemPrompt.section({
       name: 'security:workbench',
@@ -1902,9 +1970,10 @@ export default class SecurityWorkbench extends TypertRemoteService {
         this.taskDefinitions,
       )
       await controller.recover()
+      this.experienceUsage = await registerExperienceUsage(this.ctx, this.config.experienceHistory)
       this.controller = controller
       this.evolution = new SecurityEvolution(this.ctx, this.evolutionStore, controller, journal,
-        this.config.evolution, this.config.maxOutputBytes)
+        this.config.evolution, this.config.maxOutputBytes, this.experienceUsage)
       this.evolution.start()
       this.ctx.effect(() => controller.providers.register(new BinaryProvider()))
       this.ctx.effect(() => controller.providers.register(new SourceProvider()))
@@ -1938,7 +2007,7 @@ export default class SecurityWorkbench extends TypertRemoteService {
         return () =>{  clearInterval(timer) }
       })
       await installModuleRuntime(this.ctx, controller, this.journal)
-      await this.analysisBudget.installRecall()
+      await this.analysisBudget.installRecall(this.experienceUsage)
       return controller
     } catch (error) {
       try { await this.evolution?.close() } finally { await this.closeStorage() }

@@ -1,5 +1,7 @@
 {
+  "topics": [".NET", "托管运行时", "托管代码"],
   "when": {
+    "textContainsAll": [".NETCoreApp", "System.Private.CoreLib"],
     "linePrefixes": [".assembly extern ", "[assembly: ", "TargetFrameworkAttribute"]
   },
   "summary": "Managed metadata is not the whole execution path. When observed bytes or calls cannot come from a managed body, inspect the native host, runtime loading and code-version path before collecting more managed data.",

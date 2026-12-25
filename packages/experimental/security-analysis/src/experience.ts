@@ -1,6 +1,6 @@
 /** Reviewed guidance for interpreting evidence. Project notes and tool text never supply instructions. @module */
 import { readFileSync, readdirSync } from 'node:fs'
-import { HarnessError } from '@deepseek-ai/dsh-llm'
+import { HarnessError, type ToolCallId } from '@deepseek-ai/dsh-llm'
 import { z } from 'zod'
 import { analysisModuleIdSchema, type AnalysisModuleId } from './analysis-modules.ts'
 import { knowledgeEntrySchema } from './workbench/model.ts'
@@ -12,6 +12,7 @@ const modules = z.array(analysisModuleIdSchema).min(1)
   .refine(ids => new Set(ids).size === ids.length, 'Repeated analysis module')
 const lesson = knowledgeEntrySchema.pick({ summary: true, conditions: true, actions: true, pitfalls: true }).extend({
   deliveryGroup: z.string().regex(/^[a-z][a-z0-9-]*$/u).optional(),
+  topics: literals.optional(),
   when: z.object({
     /** Every listed analysis module must be active before any trigger can match. */
     modules: modules.optional(),
@@ -21,26 +22,33 @@ const lesson = knowledgeEntrySchema.pick({ summary: true, conditions: true, acti
     miningActions: literals.optional(),
     linePrefixes: literals.optional(),
     lineContains: literals.optional(),
+    /** All fragments must occur in a single observed output, possibly on separate lines. */
+    textContainsAll: literals.min(2).optional(),
     lineIdentifiers: identifiers.optional(),
     lineIdentifierSuffixes: identifiers.optional(),
   }).strict().refine(value => value.signals || value.operations || value.miningActions || value.linePrefixes
-    || value.lineContains || value.lineIdentifiers || value.lineIdentifierSuffixes, 'Specify at least one trigger.'),
+    || value.lineContains || value.textContainsAll || value.lineIdentifiers || value.lineIdentifierSuffixes, 'Specify at least one trigger.'),
 })
 type Lesson = z.infer<typeof lesson>
-type LessonDetail = Omit<Lesson, 'deliveryGroup' | 'when'>
+type LessonDetail = Omit<Lesson, 'deliveryGroup' | 'topics' | 'when'>
 type Observation = { signal: z.infer<typeof signal> } | { operation: string }
   | { miningAction: string } | { text: string }
 
 interface ExperienceSelection {
-  observe(observation: Observation, activeModules: readonly AnalysisModuleId[]): void
-  take(closing: boolean, activeModules: readonly AnalysisModuleId[]): string | undefined
+  observe(observation: Observation, activeModules: readonly AnalysisModuleId[], callId?: ToolCallId): void
+  take(closing: boolean, activeModules: readonly AnalysisModuleId[], delivery?: {
+    slots: number
+    result: (call: ToolCallId) => number | undefined
+    delivered: readonly string[]
+  }): string | undefined
 }
 
 const identifierPattern = /[$_\p{ID_Start}][$\u200C\u200D_\p{ID_Continue}]*/gu
 
 function containsAny(text: string, fragments: readonly string[] | undefined): boolean {
+  if (!fragments) return false
   const folded = text.toLowerCase()
-  return fragments?.some(fragment => folded.includes(fragment.toLowerCase())) ?? false
+  return fragments.some(fragment => folded.includes(fragment.toLowerCase()))
 }
 
 function modulesMatch(when: Lesson['when'], activeModules: readonly AnalysisModuleId[]): boolean {
@@ -87,6 +95,11 @@ function matches(when: Lesson['when'], observation: Observation,
   if ('signal' in observation) return when.signals?.includes(observation.signal) ?? false
   if ('operation' in observation) return when.operations?.includes(observation.operation) ?? false
   if ('miningAction' in observation) return when.miningActions?.includes(observation.miningAction) ?? false
+  if (when.textContainsAll) {
+    const folded = observation.text.toLowerCase()
+    if (when.textContainsAll.every(fragment => folded.includes(fragment.toLowerCase()))) return true
+  }
+  if (!when.linePrefixes && !when.lineContains && !when.lineIdentifiers && !when.lineIdentifierSuffixes) return false
   return observation.text.split(/\r?\n/u).some((line) => {
     const content = line.replace(/^(?:\d+: )?\s*/u, '')
     return when.linePrefixes?.some(prefix => content.startsWith(prefix))
@@ -123,42 +136,55 @@ export class ExperienceLibrary {
   read(id: string, activeModules: readonly AnalysisModuleId[]): LessonDetail | undefined {
     const entry = this.lessons.get(id)
     if (!entry || !modulesMatch(entry.when, activeModules)) return
-    const { deliveryGroup: _deliveryGroup, when: _when, ...detail } = entry
+    const { deliveryGroup: _deliveryGroup, topics: _topics, when: _when, ...detail } = entry
     return detail
   }
 
-  /** Track delivery within a user request. Match synchronously without retaining raw tool output.
-   * @returns A fresh selector that prefers coverage limits over optional context in the same batch.
+  /** List applicable methods without exposing matching rules or requesting a tool call.
+   * @param activeModules Modules selected for this request.
+   * @returns Keys and reviewed conditions for discovery.
+   */
+  catalog(activeModules: readonly AnalysisModuleId[]): { key: string; conditions: string; tags: string[] }[] {
+    return [...this.lessons].flatMap(([key, item]) => modulesMatch(item.when, activeModules)
+      ? [{ key, conditions: item.conditions, tags: [...item.topics ?? []] }] : [])
+  }
+
+  /** Keep one candidate per delivery group without retaining tool output.
+   * @returns A request-local queue with coverage and method slots, then FIFO within priority.
    */
   forRequest(): ExperienceSelection {
-    const shown = new Set<string>()
     const shownGroups = new Set<string>()
-    let pending: { id: string; group: string; summary: string; priority: number } | undefined
+    const pending = new Map<string, { id: string; item: Lesson; priority: number; callId?: ToolCallId }>()
     const entries = this.lessons
     return {
-      observe(observation: Observation, activeModules: readonly AnalysisModuleId[]) {
-        if (pending) {
-          const item = entries.get(pending.id)
-          if (!item || !modulesMatch(item.when, activeModules)) pending = undefined
-        }
+      observe(observation, activeModules, callId) {
         const priority = 'signal' in observation ? 2 : Number('operation' in observation || 'miningAction' in observation)
-        if (pending && pending.priority >= priority) return
         for (const [id, item] of entries) {
           const group = item.deliveryGroup ?? id
-          if (shown.has(id) || shownGroups.has(group) || !matches(item.when, observation, activeModules)) continue
-          pending = { id, group, summary: item.summary, priority }
-          return
+          if (shownGroups.has(group) || !matches(item.when, observation, activeModules)) continue
+          const previous = pending.get(group)
+          if (previous && previous.priority >= priority && modulesMatch(previous.item.when, activeModules)) continue
+          pending.set(group, { id, item, priority, ...callId ? { callId } : {} })
         }
       },
-      take(closing: boolean, activeModules: readonly AnalysisModuleId[]) {
-        if (!pending) return
-        const { id, group, summary } = pending
-        pending = undefined
-        const item = entries.get(id)
-        if (!item || !modulesMatch(item.when, activeModules)) return
-        shown.add(id)
-        shownGroups.add(group)
-        return closing ? summary : summary + ' Optional details via security_help(experience="' + id + '").'
+      take(closing, activeModules, delivery) {
+        for (const id of delivery?.delivered ?? []) shownGroups.add(entries.get(id)?.deliveryGroup ?? id)
+        for (const [group, row] of pending) {
+          if (shownGroups.has(group) || !modulesMatch(row.item.when, activeModules)) pending.delete(group)
+        }
+        const queue = [...pending].sort((a, b) => b[1].priority - a[1].priority)
+        if (!queue.length) return
+        const method = queue.findIndex(([, row]) => row.priority < 2)
+        if (method > 1) queue.splice(1, 0, ...queue.splice(method, 1))
+        const lines = queue.slice(0, delivery?.slots).map(([group, { id, item, callId }]) => {
+          pending.delete(group)
+          shownGroups.add(group)
+          const seq = callId && delivery?.result(callId)
+          const origin = seq === undefined ? '' : '\nMethod ' + id + ' for r' + String(seq) + '. '
+          return origin + item.summary + (closing ? '' : ' Optional details via security_help(experience="' + id + '").')
+        })
+        if (pending.size && !closing) lines.push('Pending methods: ' + [...pending.values()].map(row => row.id).join(', ') + '.')
+        return lines.join(' ')
       },
     }
   }

@@ -6,7 +6,7 @@ import { Context } from '@deepseek-ai/cordis'
 import Llm, { BlockAssembler, createSystemMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import * as DeepSeek from '@deepseek-ai/dsh-llm-deepseek-api-key'
 import { expect, it, vi } from 'vitest'
-import { evolutionInputSchema, evolutionOutputSchema } from '../src/evolution-model.ts'
+import { evolutionInputSchema, evolutionOutputSchema, evolutionRef } from '../src/evolution-model.ts'
 import { evolutionPrompt, evolutionRequest } from '../src/evolution.ts'
 
 it.skipIf(!process.env.DEEPSEEK_API_KEY)('finds a source-code capability gap in a complex IoT workflow', async () => {
@@ -33,7 +33,7 @@ it.skipIf(!process.env.DEEPSEEK_API_KEY)('finds a source-code capability gap in 
     expect(result.suggestions.length).toBeGreaterThan(0)
     expect(result.suggestions.length).toBeLessThanOrEqual(5)
     for (const suggestion of result.suggestions) {
-      expect(suggestion.sourceIds.every(id => input.sources.some(source => source.id === id))).toBe(true)
+      expect(suggestion.sourceIds.every(id => input.sources.some((_, index) => evolutionRef('source', index) === id))).toBe(true)
       expect(suggestion.acceptance.length).toBeGreaterThan(0)
     }
   } finally { await ctx.fiber.dispose(); vi.unstubAllEnvs(); await rm(root, { recursive: true, force: true }) }

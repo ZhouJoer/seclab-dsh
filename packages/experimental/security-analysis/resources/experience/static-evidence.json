@@ -1,6 +1,7 @@
 {
+  "topics": ["静态证据", "静态分析", "运行时验证", "static analysis"],
   "when": {
-    "operations": ["decompile", "disassemble", "callgraph", "instructions"],
+    "operations": ["decompile", "disassemble", "callgraph", "instructions", "imports", "exports", "symbols"],
     "linePrefixes": ["Disassembly of section ", "Constant pool:", "Compiled from \"", "; ModuleID = "]
   },
   "summary": "Static code describes a build. It cannot establish which implementation ran. Loading, dispatch and instrumentation can change what executes.",
