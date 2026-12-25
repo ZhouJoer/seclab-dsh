@@ -1,6 +1,7 @@
 - button "New session"
 - button "Collapse sidebar"
 - button "New session": New Session
+- button "Choose conversation type"
 - navigation "Global panels":
   - button "Plugins"
   - button "Automation tasks"

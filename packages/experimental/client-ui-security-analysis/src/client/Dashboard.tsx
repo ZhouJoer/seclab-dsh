@@ -49,7 +49,7 @@ export interface DashboardActions extends ProjectActions, ActivityActions, Impro
   selectDestination(this: void, projectId: string): void
   generateReport(this: void, sessionId: SessionId, revision: number): Promise<WorkbenchView>
   /** Omission displays the task overview; supplying a destination opens that exact task. */
-  destination?: { projectId: string; sessionId?: SessionId } | undefined
+  destination?: { projectId: string; sessionId?: SessionId; fromList?: true } | undefined
   refreshDirectory(this: void): void
   observe(this: void, id: SessionId, input: string): Promise<WorkbenchView>
   projectArtifact(projectId: string, hash: string): Promise<string>
@@ -70,7 +70,7 @@ type Props = InjectFace<{ hooks: DirectoryHooks }> & PropsRenderFactories & Dash
   & Pick<PropsRenderSlots<'security.workbench.session' | 'security.workbench.mining.overview' | 'security.workbench.legacy-mining.actions'>,
     'SessionProvider' | 'renderSlot'>
   & { renderSettings(input: DashboardSessionInput): ReactNode
-    /** A callback closes the detail. Null marks a lost chat origin, omission a list entry. */
+    /** A callback closes the detail. Null marks a lost chat origin, omission means no chat origin. */
     returnToChat?: (() => void) | null | undefined
     /** Standalone workbench section selected by native navigation. */
     initialSection?: Section
@@ -100,6 +100,14 @@ function AssetCapture({ assetId, analyzeAsset, ...props }: Omit<CaptureProps, 'a
 }) {
   const analyze = useCallback<CaptureProps['analyze']>((...args) => analyzeAsset(assetId, ...args), [assetId, analyzeAsset])
   return <CaptureControls {...props} analyze={analyze} />
+}
+
+function restoreListPosition(column: HTMLElement, top: number, target: HTMLElement) {
+  column.scrollTop = top
+  target.focus({ preventScroll: true })
+  const bounds = column.getBoundingClientRect()
+  const rect = target.getBoundingClientRect()
+  if (rect.top < bounds.top || rect.bottom > bounds.bottom) target.scrollIntoView({ block: 'nearest' })
 }
 
 /** Render project facts and explicit analysis actions.
@@ -157,6 +165,7 @@ export function Dashboard(props: Props) {
   const main = useRef<HTMLDivElement>(null)
   const back = useRef<HTMLButtonElement>(null)
   const sourceRow = useRef<HTMLButtonElement>(null)
+  const overviewOrigin = useRef<{ button: HTMLElement | null; top: number } | undefined>(undefined)
   const [listPosition, setListPosition] = useState<{ id: string; top: number }>()
   const purgeRequests = useRef(new Map<string, string>())
   const generation = useRef(0)
@@ -265,27 +274,44 @@ export function Dashboard(props: Props) {
     setEvidenceId(''); setEvidenceQuery(''); setReportId(''); setError(''); setBusy(false); setStopping(false)
     setRemoving(undefined)
   }, [])
-  useEffect(() => {
+  useLayoutEffect(() => {
     const target = props.destination?.projectId ?? ''
     if (target !== selected) navigate(target)
     if (props.destination?.sessionId) setSessionId(props.destination.sessionId)
   }, [props.destination])
+  const openOverviewDetail = useCallback((id: SessionId) => {
+    const column = main.current
+    const focused = column?.ownerDocument.activeElement
+    overviewOrigin.current = {
+      button: focused instanceof HTMLElement && column?.contains(focused) ? focused : null,
+      top: column?.scrollTop ?? 0,
+    }
+    props.openMiningProject(id)
+  }, [props.openMiningProject])
+  // React restores layout effects when the separate detail yields the screen to the list.
+  useLayoutEffect(() => {
+    const origin = overviewOrigin.current
+    const column = main.current
+    if (!origin || !column) return
+    overviewOrigin.current = undefined
+    const target = origin.button && column.contains(origin.button) && !origin.button.matches(':disabled')
+      ? origin.button : listHeading.current
+    if (target) restoreListPosition(column, origin.top, target)
+  }, [])
   useLayoutEffect(() => {
     const column = main.current
-    if (!column || !listPosition) return
-    if (selected === listPosition.id) {
+    if (!column) return
+    if (selected && back.current) {
       column.scrollTop = 0
-      back.current?.focus({ preventScroll: true })
+      back.current.focus({ preventScroll: true })
+      if (listPosition && selected !== listPosition.id) setListPosition(undefined)
       return
     }
+    if (!listPosition) return
     if (!selected && listHeading.current) {
       const row = sourceRow.current
       const target = row && !row.disabled ? row : listHeading.current
-      column.scrollTop = listPosition.top
-      target.focus({ preventScroll: true })
-      const bounds = column.getBoundingClientRect()
-      const rect = target.getBoundingClientRect()
-      if (rect.top < bounds.top || rect.bottom > bounds.bottom) target.scrollIntoView({ block: 'nearest' })
+      restoreListPosition(column, listPosition.top, target)
     }
     setListPosition(undefined)
   }, [selected, listPosition])
@@ -499,7 +525,7 @@ export function Dashboard(props: Props) {
       {purgedTitle && <div className={css.deletionNotice} role="status"><span>{t('purgeProjectDone')} · {purgedTitle}</span><button onClick={() => { setPurgedTitle('') }}>{t('close')}</button></div>}
       {section === 'improvements' ? <Improvements {...props} tasks={projects} /> : section === 'toolbox' ? toolbox : !selected ? <>
         {section === 'tasks' && props.renderSlot('security.workbench.mining.overview', {
-          openProject: props.openMiningProject,
+          openProject: openOverviewDetail,
           openChat: props.openChat,
         } satisfies SecurityMiningOverviewSlotOwner, { fallback: null })}
         {received && <div className={css.stats}>{([['dashboardTotal', projects.length], ['dashboardStopped', projects.filter(item => !item.archived && item.stopped).length], ['dashboardRemoved', projects.filter(item => item.archived).length]] as const).map(([label, count]) => <article key={label}><span>{t(label)}</span><strong>{count}</strong></article>)}</div>}
@@ -546,7 +572,7 @@ export function Dashboard(props: Props) {
         </section>
       </> : <>
         {!inChat && <button ref={back} className={css.back} onClick={props.returnToChat ?? (() => { props.selectDestination(''); navigate() })}>
-          {t(props.returnToChat === null ? 'viewTaskList' : props.returnToChat ? 'backToConversation' : 'dashboardBack')}
+          {t(props.returnToChat ? 'backToConversation' : listPosition || props.destination?.fromList ? 'dashboardBack' : 'viewTaskList')}
         </button>}
         {!inChat && props.returnToChat === null && <p role="status">{t('returnChatUnavailable')}</p>}
         {loading && <p role="status">{t('dashboardLoading')}</p>}

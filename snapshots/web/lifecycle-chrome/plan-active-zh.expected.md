@@ -1,6 +1,7 @@
 - button "新建会话"
 - button "收起侧边栏"
 - button "新建会话": 新会话
+- button "选择新建类型"
 - navigation "全局面板":
   - button "插件"
   - button "自动化任务"

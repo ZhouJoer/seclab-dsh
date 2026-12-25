@@ -138,7 +138,9 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
     const panel = 'security-projects' as MainPanelId
     const destination = createSnapshotStore<AnalysisDestination>({ kind: 'overview' })
     const detailOrigin = () => {
-      if (scoped.layout.panelInfo.getSnapshot().activePanelId !== null) return {}
+      const active = scoped.layout.panelInfo.getSnapshot().activePanelId
+      if (active === panel && destination.getSnapshot().kind === 'overview') return { fromList: true } as const
+      if (active !== null) return {}
       const sessions = scoped.sessions.list.getSnapshot()
       const returnSessionId = sessions.ids.find(id => sessions.byId[id]?.retainedBy.mainView)
       return returnSessionId ? { returnSessionId } : {}

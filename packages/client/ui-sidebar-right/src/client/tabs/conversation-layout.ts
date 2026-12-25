@@ -1,5 +1,21 @@
 /** Inspect a restored column without disturbing unrelated tabs or floating windows. */
-import type { LayoutState } from '@deepseek-ai/dsh-client-ui-dockkit/client'
+import { dockPaneIds, getPane, type LayoutState } from '@deepseek-ai/dsh-client-ui-dockkit/client'
+import type { SidebarRightTabDefinition } from '../tab-registry.ts'
+
+/**
+ * The frame and the mounted seat must agree before the conversation restores focus.
+ * @param layout - arriving Session's saved surface.
+ * @param types - active tab registrations.
+ * @returns whether a selected docked tab should yield to the chat on narrow entry.
+ */
+export function collapseOnNarrowEntry(
+  layout: LayoutState, types: readonly SidebarRightTabDefinition[],
+): boolean {
+  return dockPaneIds(layout).some((id) => {
+    const selected = getPane(layout, id).activeTabId
+    return selected !== undefined && types.some(type => type.kind === layout.tabs[selected]?.kind && type.collapseOnNarrowEntry)
+  })
+}
 
 /**
  * @param layout - dock and floating windows for one Session.

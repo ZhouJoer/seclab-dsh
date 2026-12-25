@@ -1,5 +1,5 @@
 /** Shared workbench destination and environment-only creation surface. @module */
-import { useCallback, useState } from 'react'
+import { Activity, useCallback, useState } from 'react'
 import type { PropsRenderFactories, InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
@@ -16,8 +16,8 @@ import css from './Dashboard.module.css'
 export type AnalysisDestination = { kind: 'overview' }
   | { kind: 'toolbox'; environmentId?: string; focus?: 'mining' }
   | { kind: 'create'; workspaceId?: WorkspaceId; mode?: 'mining'; successor?: LegacyMiningSuccessor }
-  | { kind: 'mining-project'; sessionId: SessionId; returnSessionId?: SessionId }
-  | { kind: 'project'; projectId: string; sessionId?: SessionId; returnSessionId?: SessionId }
+  | { kind: 'mining-project'; sessionId: SessionId; returnSessionId?: SessionId; fromList?: true }
+  | { kind: 'project'; projectId: string; sessionId?: SessionId; returnSessionId?: SessionId; fromList?: true }
 /** Navigation source bound by the renderer. */
 export interface AnalysisHomeInjected {
   hooks: DirectoryHooks & { destination: ObservableSnapshot<AnalysisDestination> }
@@ -47,27 +47,34 @@ export function AnalysisHome(props: DashboardActions & AnalysisCreationActions &
     props.selectDestination('')
     props.openChat(id)
   }, [props.selectDestination, props.openChat])
-  if (destination.kind === 'mining-project') return <section className={css.root}>
-    <div className={css.main}>
-      <button onClick={returnToChat ?? (() => { props.selectDestination('') })}>
-        {props.t(returnToChat === null ? 'viewTaskList' : returnToChat ? 'backToConversation' : 'dashboardBack')}
-      </button>
-      {returnToChat === null && <p role="status">{props.t('returnChatUnavailable')}</p>}
-      {props.renderSlot('security.workbench.mining.project', {
-        sessionId: destination.sessionId,
-      } satisfies SecurityMiningProjectSlotOwner, {
-        fallback: <MiningUnavailable t={props.t} />,
-      })}
-    </div>
-  </section>
-  if (destination.kind !== 'create') return <Dashboard {...props}
-    returnToChat={returnToChat}
-    initialSection={destination.kind === 'toolbox' ? 'toolbox' : 'tasks'}
-    {...destination.kind === 'toolbox' && destination.environmentId
-      ? { toolboxEnvironmentId: destination.environmentId } : {}}
-    {...destination.kind === 'toolbox' && destination.focus ? { toolboxFocus: destination.focus } : {}}
-    renderSettings={renderSettings}
-    destination={destination.kind === 'project' ? destination : undefined} />
+  if (destination.kind !== 'create') {
+    const separate = destination.kind === 'mining-project'
+    return <>
+      {(!separate || destination.fromList) && <Activity mode={separate ? 'hidden' : 'visible'}>
+        <Dashboard {...props}
+          returnToChat={returnToChat}
+          initialSection={destination.kind === 'toolbox' ? 'toolbox' : 'tasks'}
+          {...destination.kind === 'toolbox' && destination.environmentId
+            ? { toolboxEnvironmentId: destination.environmentId } : {}}
+          {...destination.kind === 'toolbox' && destination.focus ? { toolboxFocus: destination.focus } : {}}
+          renderSettings={renderSettings}
+          destination={destination.kind === 'project' ? destination : undefined} />
+      </Activity>}
+      {separate && <section className={css.root}>
+        <div className={css.main}>
+          <button autoFocus onClick={returnToChat ?? (() => { props.selectDestination('') })}>
+            {props.t(returnToChat ? 'backToConversation' : destination.fromList ? 'dashboardBack' : 'viewTaskList')}
+          </button>
+          {returnToChat === null && <p role="status">{props.t('returnChatUnavailable')}</p>}
+          {props.renderSlot('security.workbench.mining.project', {
+            sessionId: destination.sessionId,
+          } satisfies SecurityMiningProjectSlotOwner, {
+            fallback: <MiningUnavailable t={props.t} />,
+          })}
+        </div>
+      </section>}
+    </>
+  }
   const workspaceId = destination.workspaceId ?? selected ?? workspaces[0]?.workspaceId
   return <section className={css.root}>
     <div className={css.main}>

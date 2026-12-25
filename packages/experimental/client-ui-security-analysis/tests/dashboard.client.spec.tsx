@@ -15,6 +15,7 @@ import type { TaskContext, WorkbenchView } from '@deepseek-ai/dsh-experimental-s
 import { SecurityDirectory, type SecurityDirectorySnapshot } from '../src/client/directory.ts'
 import { Dashboard } from '../src/client/Dashboard.tsx'
 import { AnalysisHome, type AnalysisDestination } from '../src/client/AnalysisHome.tsx'
+import type { SecurityMiningOverviewSlotOwner } from '../src/client/mining-slots.ts'
 import { SidebarWorkbench } from '../src/client/SidebarWorkbench.tsx'
 import { deviceActions } from './device-fixture.client.ts'
 import { workbenchConfiguration } from './configuration-fixture.client.ts'
@@ -282,15 +283,55 @@ it.each(['project', 'mining-project'] as const)('exits a %s detail only to its o
   fireEvent.click(screen.getByRole('button', { name: en.viewTaskList }))
   expect(api.selectDestination).toHaveBeenCalledWith('')
   expect(returnToConversation).toHaveBeenCalledTimes(1)
-  const fromList: AnalysisDestination = kind === 'project'
+  const direct: AnalysisDestination = kind === 'project'
     ? { kind, projectId: 'Alpha', sessionId: target }
     : { kind, sessionId: target }
-  view.rerender(page(target, fromList))
+  view.rerender(page(target, direct))
   expect(screen.queryByText(en.returnChatUnavailable)).toBeNull()
   expect(screen.queryByRole('button', { name: en.backToConversation })).toBeNull()
+  expect(await screen.findByRole('button', { name: en.viewTaskList })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: en.dashboardBack })).toBeNull()
+  view.rerender(page(target, { ...direct, fromList: true }))
   expect(await screen.findByRole('button', { name: en.dashboardBack })).toBeTruthy()
   expect(api.openChat).not.toHaveBeenCalled()
   expect(api.createSession).not.toHaveBeenCalled()
+})
+
+it.each([true, false])('restores list reading position after a separate detail with its source still present: %s', (present) => {
+  const { props } = harness()
+  const id = SessionId('read-only-example')
+  const destination = createSnapshotStore<AnalysisDestination>({ kind: 'overview' })
+  type HomeProps = Parameters<typeof AnalysisHome>[0]
+  let showRow = true
+  const home: Partial<HomeProps> = {
+    ...props,
+    useDestination: select => select(useSyncExternalStore(destination.subscribe, destination.getSnapshot)),
+    useSessions: select => select({ ids: [], byId: {}, phase: 'ready', projectionsBySession: {} }),
+    openMiningProject: (sessionId) => { destination.set({ kind: 'mining-project', sessionId, fromList: true }) },
+    selectDestination: () => { destination.set({ kind: 'overview' }) },
+    renderSlot: (name, owner: object) => {
+      if (!showRow || name !== 'security.workbench.mining.overview') return null
+      const { openProject } = owner as SecurityMiningOverviewSlotOwner
+      return <button onClick={() => { openProject(id) }}>Read details</button>
+    },
+  }
+  render(<AnalysisHome {...home as HomeProps} />)
+  const column = screen.getByRole('region', { name: en.title }).firstElementChild!
+  fireEvent.change(screen.getByRole('textbox', { name: en.dashboardSearch }), { target: { value: 'Alpha' } })
+  fireEvent.change(screen.getByRole('combobox', { name: en.dashboardStatus }), { target: { value: 'idle' } })
+  column.scrollTop = 240
+  const button = screen.getByRole('button', { name: 'Read details' })
+  button.focus()
+  fireEvent.click(button)
+  const back = screen.getByRole('button', { name: en.dashboardBack })
+  expect(document.activeElement).toBe(back)
+  expect(screen.queryByRole('textbox', { name: en.dashboardSearch })).toBeNull()
+  showRow = present
+  fireEvent.click(back)
+  expect(screen.getByDisplayValue('Alpha')).toBeTruthy()
+  expect(screen.getByDisplayValue(en.taskIdle)).toBeTruthy()
+  expect(column.scrollTop).toBe(240)
+  expect(document.activeElement).toBe(present ? button : screen.getByRole('heading', { name: en.dashboardList + ' 1' }))
 })
 
 it('withholds unrelated records from a chat, including restored tabs and delayed reads', async () => {

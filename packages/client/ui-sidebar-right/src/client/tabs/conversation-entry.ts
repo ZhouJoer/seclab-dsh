@@ -1,9 +1,9 @@
 /** Apply conversation defaults only while entering the active Session. */
 import { useLayoutEffect, useRef, useState } from 'react'
-import { dockPaneIds, getPane, type LayoutState } from '@deepseek-ai/dsh-client-ui-dockkit/client'
+import type { LayoutState } from '@deepseek-ai/dsh-client-ui-dockkit/client'
 import type { RightbarSeatProps } from '../shell/SidebarRight.tsx'
 import { pageAddress } from '../contract/seed.ts'
-import { soleDockedKind } from './conversation-layout.ts'
+import { collapseOnNarrowEntry, soleDockedKind } from './conversation-layout.ts'
 
 type EntryProps = Pick<RightbarSeatProps,
   'active' | 'sessionId' | 'viewportWidth' | 'canShow' | 'actions' | 'useSessions' | 'useTabTypes'>
@@ -25,15 +25,10 @@ export function useConversationEntry(
   const linked = reserved && page !== undefined
   const ready = active && linked && viewportWidth > 0 && (narrow || canShow)
   const [entered, setEntered] = useState(false)
-  const collapse = useTabTypes((types) => {
-    if (!active || entered || !layout?.expanded) return false
-    if (!reserved && types.some(type => type.kind === only && type.initialForReservedSession)) return true
-    if (!narrow) return false
-    return dockPaneIds(layout).some((id) => {
-      const tabId = getPane(layout, id).activeTabId
-      return tabId !== undefined && types.some(type => type.kind === layout.tabs[tabId]?.kind && type.collapseOnNarrowEntry)
-    })
-  })
+  const entering = active && !entered
+  const collapse = useTabTypes(types => entering && viewportWidth > 0 && layout?.expanded === true
+    && ((!reserved && types.some(type => type.kind === only && type.initialForReservedSession))
+      || (narrow && collapseOnNarrowEntry(layout, types))))
   useLayoutEffect(() => {
     if (ready) actions.initializePage(sessionId, { kind: page.kind, title: page.title(pageAddress(page.kind)) }, !narrow)
   }, [actions, sessionId, ready, narrow, page])
@@ -43,8 +38,8 @@ export function useConversationEntry(
   useLayoutEffect(() => {
     const lost = only !== undefined && previousKind.current === only && initialKind !== only
     previousKind.current = initialKind
-    if (active !== entered) setEntered(active)
+    if (!active || viewportWidth > 0) setEntered(active)
     if (collapse || (lost && layout?.expanded)) actions.setExpanded(sessionId, false)
-  }, [actions, sessionId, active, entered, collapse, initialKind, only, layout?.expanded])
-  return collapse
+  }, [actions, sessionId, active, viewportWidth, collapse, initialKind, only, layout?.expanded])
+  return collapse || (entering && viewportWidth <= 0)
 }

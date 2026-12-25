@@ -21,7 +21,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type {} from './contract/slots.ts'
 import { GuideBody, type GuideInjected } from './tabs/guide/GuideBody.tsx'
 import { GuideTitle } from './tabs/guide/GuideTitle.tsx'
-import { soleDockedKind } from './tabs/conversation-layout.ts'
+import { collapseOnNarrowEntry, soleDockedKind } from './tabs/conversation-layout.ts'
 import { ExpandButton } from './shell/ExpandButton.tsx'
 import { RightbarSeat, type SidebarRightInjected } from './shell/SidebarRight.tsx'
 import { closeWithPaneFocus } from './shell/close-focus.ts'
@@ -158,13 +158,17 @@ export function apply(ctx: ClientContext): void {
     const present = (sessionId: SessionId | undefined): void => {
       if (!show(sessionId)) return
       const arriving = sessionId !== undefined && drawn('rightbar') && drawn('rightbar.session') ? recorded(sessionId) : undefined
-      const kind = arriving?.expanded ? soleDockedKind(arriving) : undefined
-      // A lone page can register after the frame. Let the seat present it once it knows the entry policy.
+      if (sessionId === undefined || !arriving?.expanded) {
+        layout.closeRightbar(true)
+        return
+      }
+      const kind = soleDockedKind(arriving)
       const page = kind === undefined ? undefined : tabs.get(kind)
-      const defer = kind !== undefined && (page === undefined || (page.initialForReservedSession
-        && sessionId !== undefined && ctx.sessions.list.getSnapshot().byId[sessionId]?.reserved !== true))
-      if (arriving?.expanded === true && !defer) layout.openRightbar(!autoFullscreen, autoFullscreen || arriving.mode === 'fullscreen', true)
-      else layout.closeRightbar(true)
+      // The seat can present a late registration once it knows the entry policy.
+      const waiting = kind !== undefined && page === undefined
+      const unlinked = page?.initialForReservedSession && ctx.sessions.list.getSnapshot().byId[sessionId]?.reserved !== true
+      if (waiting || unlinked || (autoFullscreen && collapseOnNarrowEntry(arriving, tabs.entries()))) layout.closeRightbar(true)
+      else layout.openRightbar(!autoFullscreen, autoFullscreen || arriving.mode === 'fullscreen', true)
     }
     const sync = (): void => {
       const selected = views.source.getSnapshot().find(view => view.selected)

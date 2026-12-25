@@ -898,6 +898,20 @@ describe('RightbarSeat presentation', () => {
     expect(h.controller.active()?.kind).toBe('conversation-info')
   })
 
+  it.each([390, 1280])('waits for the first measurement before restoring an expanded page at %i px', async (width) => {
+    const h = await mountSeat(1280)
+    await h.runtime.sessions.updateSummary(SESSION, { reserved: true })
+    await h.runtime.sessions.add({ id: OTHER })
+    act(() => { h.selectSession(OTHER) })
+    h.view.update({ width: 0, viewportWidth: 0, canShow: false })
+    h.frame.openRightbar.mockClear()
+    act(() => { h.selectSession(SESSION) })
+    expect(h.frame.openRightbar).not.toHaveBeenCalled()
+    h.view.update({ width: 420, viewportWidth: width, canShow: width >= 768 })
+    expect(h.controller.isExpanded()).toBe(width >= 768)
+    if (width < 768) expect(h.frame.openRightbar).not.toHaveBeenCalled()
+  })
+
   it('waits for a measured width and space for both columns before opening', async () => {
     const h = await mountSeat(0, false)
     await h.runtime.sessions.updateSummary(SESSION, { reserved: true })
@@ -931,10 +945,12 @@ describe('RightbarSeat presentation', () => {
     const tab = h.controller.active()!
     expect(h.layout().expanded).toBe(true)
     act(() => { h.selectSession(OTHER) })
+    h.frame.openRightbar.mockClear()
     act(() => { h.selectSession(SESSION) })
     expect(h.layout().expanded).toBe(width >= 768)
     expect(h.layout().tabs[tab.id]).toBeDefined()
     if (width < 768) {
+      expect(h.frame.openRightbar).not.toHaveBeenCalled()
       expect(h.frame.closeRightbar).toHaveBeenCalled()
       act(() => { h.controller.toggleExpanded() })
       expect(h.layout().expanded).toBe(true)
