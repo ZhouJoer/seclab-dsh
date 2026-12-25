@@ -89,6 +89,12 @@ async function setup(script: ConstructorParameters<typeof MockAdapter>[0], overr
   const ctx = new Context()
   cleanup.push(() => ctx.fiber.dispose())
   ctx.baseUrl = pathToFileURL(root).href + '/'
+  if (preset) {
+    // The profile also registers a worker for a separate preset.
+    ctx.provide('securityMining', { registerReviewWorker: () => () => {} })
+    ctx.provide('securityMiningController', { bindingForProject: () => { throw new Error('Unexpected mining request') } })
+    ctx.provide('sessionController', { resolveAgent: () => { throw new Error('Unexpected mining session') } })
+  }
   await ctx.plugin(MemorySessionDataService)
   await ctx.plugin(Loader)
   ctx.loader.builtins.include = Include
@@ -123,7 +129,8 @@ async function setup(script: ConstructorParameters<typeof MockAdapter>[0], overr
   if (ctx.helper.state(agent).reviewMethod !== undefined && reviewMethod !== 'local')
     agent.session.append('helper/policy', { enabled: true, mode: 'proactive', reviewMethod })
   const hooks = { evaluation: 'EXECUTED_CHECK: all three sampled rows pass; population coverage unknown', fail: false,
-    withMetadata: true, execution: {} as Partial<ShellRunResult>, onCheck: (_attempt?: number): void | Promise<void> => {}, completions: 0 }
+    withMetadata: true, incomplete: false, execution: {} as Partial<ShellRunResult>,
+    onCheck: (_attempt?: number): void | Promise<void> => {}, completions: 0 }
   ctx.tools.register(defineContentToolFixture({ name: 'security_complete', description: 'Declare the original objective completed.',
     parameters: { summary: { type: 'string' }, limitations: { type: 'string' }, results: { type: 'array', items: { type: 'object', properties: {
       requirement: { type: 'string' }, title: { type: 'string' }, result: { type: 'string' }, toolCallIds: { type: 'array', items: { type: 'string' } },
@@ -149,7 +156,7 @@ async function setup(script: ConstructorParameters<typeof MockAdapter>[0], overr
     } }))
   ctx.tools.register(defineTool({ name: 'native_observe', description: 'Read original binary field metadata.',
     parameters: { assetId: { type: 'string' } }, output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
-    execute: async () => ({ evidenceId: 'fixture-native-fields', operation: 'inspect.fields', incomplete: false,
+    execute: async () => ({ evidenceId: 'fixture-native-fields', operation: 'inspect.fields', incomplete: hooks.incomplete,
       items: [{ field: 'entryWidth', value: 24, unit: 'bytes' }, { field: 'observedEntryCount', value: 3 }] }) }))
   for (const name of ['read_data', 'list_directory', 'remember', 'security_help', 'security_progress', 'security_scope']) {
     ctx.tools.register(defineContentToolFixture({ name, description: name, parameters: { attempt: { type: 'number' } },
@@ -1275,6 +1282,28 @@ describe('automatic adoption and partial handoff through the real loop', () => {
 })
 
 describe('exclusion review across observations', () => {
+  it.each(['abstain', 'budget', 'complete', 'disabled', 'substring', 'newer complete'] as const)(
+    'checks broad claims against the last available observation before the claim (%s)', async (mode) => {
+      const f = await setup([
+        toolCallResponse('metadata', 'native_observe', { assetId: 'asset' }),
+        ...mode === 'newer complete' ? [toolCallResponse('full', 'read_data', {})] : [],
+        toolCallResponse('next', 'read_data', {}, mode === 'substring' ? 'Call another reader.' : '所有分组均为正常。'),
+        ...mode === 'abstain' ? [textResponse('{"decision":"abstain"}')] : [],
+        textResponse('Only the visible rows have been checked.'),
+      ], { provider: 'mock', model: 'reviewer', ...mode === 'disabled' ? { exclusionCoverageSignals: [] } : {},
+        ...mode === 'budget' ? { maxTokensPerTurn: 1000 } : {} }, 'model', 'security')
+      f.hooks.incomplete = mode !== 'complete'
+      f.start(); await f.agent.whenIdle()
+      const reviews = f.adapter.requests.filter(item => item.model === 'reviewer')
+      expect(reviews).toHaveLength(mode === 'abstain' ? 1 : 0)
+      if (mode === 'abstain') expect(JSON.stringify(reviews[0]?.messages)).toContain('r' + executedResult(f, 'metadata').seq)
+      const limited = mode === 'abstain' || mode === 'budget'
+      const notices = f.agent.session.snapshotEvents().filter(event => event.type === 'user/message'
+        && event.data.source.kind === 'helper-checkpoint' && event.data.source.summary === 'Limited evidence coverage')
+      expect(notices).toHaveLength(limited ? 1 : 0)
+      expect(JSON.stringify(f.adapter.requests.at(-1)?.messages).includes('identify the inspected subset')).toBe(limited)
+    })
+
   const checkQuote = (excerpt: string, quote: string, exclusionReviewChars = 480) => parseExclusionReview(
     JSON.stringify({ decision: 'challenge', ref: 'r1', quote, gap: 'Missing rows', alternative: 'Selection bias', test: 'Compare rows' }),
     { results: [{ ref: 'r1', excerpt }], claimSeq: 2 }, { exclusionReviewChars },
@@ -2051,6 +2080,7 @@ describe('explicit premise review through the real Cordis Loader', () => {
     expect(f.hooks.completions).toBe(0)
     const result = f.agent.session.snapshotEvents().find(event => event.type === 'tool/result' && event.data.message.toolCallId === 'complete')
     expect(JSON.stringify(result)).toContain('预留不足')
+    expect(JSON.stringify(result)).toContain('remainingCalls')
   })
 
   it.each(['policy', 'steering', 'cancel', 'dispose'])('cancels completion review on %s without declaring completion', async (mode) => {
@@ -2252,6 +2282,22 @@ describe('explicit premise review through the real Cordis Loader', () => {
     expect(JSON.stringify(denied)).toContain('premise_check')
   })
 
+  it.each([false, true])('records cache reads separately for subsequent consultations (count reads: %s)', async (count) => {
+    const answer = textResponse('Check the next group.').map(chunk => chunk.type === 'usage'
+      ? { ...chunk, usage: { inputTokens: 300, cacheReadTokens: 550000, cacheWriteTokens: 40, outputTokens: 10 } } : chunk)
+    const question = { reason: 'Sample coverage', question: 'What is missing?' }
+    const f = await setup([...baseSteps(), toolCallResponse('first', 'advisor', question), answer,
+      toolCallResponse('new-check', 'evaluate', { attempt: 2 }), toolCallResponse('second', 'advisor', question),
+      ...count ? [] : [textResponse('Compare both measurements.')], textResponse('Continue local checks.')],
+    count ? { reviewCountCacheReads: true } : {})
+    f.start(); await f.agent.whenIdle()
+    const { definition } = projectionFor(f)
+    const first = f.agent.session.snapshotEvents().find(e => e.type === 'helper/end')!
+    const state = f.agent.session.snapshotEvents().filter(e => e.seq <= first.seq).reduce(definition.apply, definition.init())
+    expect(definition.stateSchema.parse(state)).toMatchObject({ spentTokens: 350, cacheReadTokens: 550000, reservations: {} })
+    expect(calls(f)).toHaveLength(count ? 1 : 2)
+  })
+
   it('retains consultation cost across internal recovery turns and resets only on a new real user request', async () => {
     const f = await setup([textResponse('Done.')])
     const { definition } = projectionFor(f)
@@ -2395,7 +2441,8 @@ describe('explicit premise review through the real Cordis Loader', () => {
     f = await setup([...baseSteps(), () => toolCallResponse('submit', 'premise_check', submission(f)), textResponse('No paid call.')],
       { recoveryEnabled: true, maxTokensPerTurn: 40000 })
     f.start(); await f.agent.whenIdle()
-    expect(responses(f)[0].status).toBe('budget-exhausted')
+    expect(responses(f)[0]).toMatchObject({ status: 'budget-exhausted',
+      budget: { remainingTokens: 40000, counted: 0, cacheReads: 0, handoffTokens: 0 } })
     expect(calls(f)).toEqual([])
     const { config } = projectionFor(f)
     expect(Review.reservation('{}', config)).toBeGreaterThan(32768 * 2 + 16384)

@@ -26,6 +26,7 @@ const render = (packet, verdict) => {
   if (verdict.status !== 'reviewed') return header
     + '关键解释仍未核验；本次复核未交付可采用的完整结果，已保存解释不能升级为已验证事实。\n'
     + '复核状态：' + JSON.stringify(verdict.message ?? verdict.status)
+    + (verdict.budget ? '\n复核额度 ' + JSON.stringify(verdict.budget) : '')
   return header + '先前答复中以下确定断言未获复核支持，应保留所列限定。其他表述未因这份附注而获认证。\n'
     + verdict.corrections.map((correction, index) => `${index + 1}. 原表述：${JSON.stringify(correction.claim)}\n`
       + `复核建议：${JSON.stringify(correction.replacement)}\n`

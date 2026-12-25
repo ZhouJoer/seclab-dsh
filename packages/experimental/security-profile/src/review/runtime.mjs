@@ -41,6 +41,7 @@ export const reviewOptions = {
   recoveryEnabled: Schema.boolean(), recoveryReasoningEffort: Schema.string().default('high'),
   recoveryMaxTokens: Schema.number().default(16384), minConsultationIntervalMs: Schema.number().default(60000),
   maxPerTurn: Schema.number().default(4), maxPremiseReviewsPerTurn: Schema.number().default(2), maxTokensPerTurn: Schema.number().default(400000),
+  reviewCountCacheReads: Schema.boolean().default(false),
   advisorWindowSteps: Schema.number().default(8), advisorStallSteps: Schema.number().default(3), advisorStallReviews: Schema.number().default(2),
   advisorExcerptChars: Schema.number().default(512), advisorMinOutputTokens: Schema.number().default(32768),
   overheadReserveTokens: Schema.number().default(4096), maxEvidencePairs: Schema.number().default(16),
@@ -57,6 +58,10 @@ export const reviewOptions = {
   exclusionReviewSignals: Schema.array(Schema.string()).default([
     '排除', '无任何', '没有任何', '不可能', '不存在', '无匹配', '不可达', '必然', '只能是',
     'rule out', 'ruled out', 'rules out', 'impossible', 'does not exist', 'no matches', 'only explanation', 'unreachable',
+  ]),
+  exclusionCoverageSignals: Schema.array(Schema.string()).default([
+    '全部', '所有', '均未', '均为', '穷尽', '没有发现', '未发现', '未见',
+    'all', 'every', 'exhaustive', 'no evidence of', 'no sign of', 'no signs of', 'none of',
   ]),
   exclusionReviewPairs: Schema.number().default(8), exclusionReviewChars: Schema.number().default(480),
   automaticExperimentReviewEnabled: Schema.boolean().default(true),
@@ -80,6 +85,7 @@ const configSchema = z.object({
   reasoningEffort: z.string(), maxTokens: positive, recoveryEnabled: z.boolean().optional(), recoveryReasoningEffort: z.string(),
   recoveryMaxTokens: positive, minConsultationIntervalMs: z.number().int().nonnegative(),
   maxPerTurn: positive, maxPremiseReviewsPerTurn: positive, maxTokensPerTurn: positive, overheadReserveTokens: positive,
+  reviewCountCacheReads: z.boolean(),
   advisorWindowSteps: positive, advisorStallSteps: positive.min(2), advisorStallReviews: positive.min(2),
   advisorExcerptChars: positive.min(100), advisorMinOutputTokens: positive,
   maxEvidencePairs: positive, maxArgumentChars: positive.min(100), maxResultChars: positive.min(100),
@@ -93,6 +99,7 @@ const configSchema = z.object({
   handoffMaxMatchedEvidencePairs: z.number().int().nonnegative(), handoffMaxMatchLiterals: positive,
   handoffReasoningEffort: z.string(),
   exclusionReviewSignals: z.array(z.string().trim().min(1)), exclusionReviewPairs: positive.min(2), exclusionReviewChars: positive,
+  exclusionCoverageSignals: z.array(z.string().trim().min(1)),
   automaticExperimentReviewEnabled: z.boolean(), automaticExperimentMaxRequestBytes: positive.min(2000), automaticExperimentMaxSourcePairs: positive,
   automaticExperimentStage: z.enum(['interpretation', 'before-execution']), automaticInterpretationTools: z.array(z.string().min(1)).min(1),
   automaticInterpretationSignals: z.array(z.string().min(1)),
@@ -129,6 +136,25 @@ export function reservation(context, config, question = QUESTION) {
   const input = Buffer.byteLength(context) + Buffer.byteLength(question) + config.overheadReserveTokens
   return input + config.maxTokens + (config.recoveryEnabled ? input + config.maxTokens + config.recoveryMaxTokens : 0)
 }
+
+/** Remaining consultation capacity after outstanding requests and the optional final handoff.
+ * @param state Projected usage in this user turn.
+ * @param config Review limits and cache policy.
+ * @param handoffTokens Amount to protect from earlier consultations, zero for the final review.
+ * @returns Usage and remaining capacity in tokens and calls.
+ */
+export function reviewAllowance(state, config, handoffTokens) {
+  const pending = Object.values(state.reservations).reduce((sum, value) => sum + value, 0)
+  const counted = state.spentTokens + (config.reviewCountCacheReads ? state.cacheReadTokens : 0)
+  return { counted, cacheReads: state.cacheReadTokens, countCacheReads: config.reviewCountCacheReads, pending, handoffTokens,
+    remainingTokens: Math.max(0, config.maxTokensPerTurn - counted - pending - handoffTokens),
+    remainingCalls: Math.max(0, config.maxPerTurn - state.calls - Number(handoffTokens > 0)) }
+}
+
+function checkpointMessage(prepared, message) {
+  if (prepared.bindings.length || prepared.assessmentRef) return message
+  return message + ' 本次未绑定原始回执。后续引用实测结论时，在 premise_check save 的 observations 中用 ref 引用已完成的 callId 或 r<结果序号>，并注明实际覆盖范围。'
+}
 const fieldSchema = z.object({ chars: z.number(), sha256: z.string(), truncated: z.boolean(), text: z.string() })
 const foregroundSchema = z.object({ kind: z.literal('foreground'), exitCode: z.number().int().nullable(),
   signal: z.string().nullable(), timedOut: z.boolean(), aborted: z.boolean(), stopped: z.string().optional(),
@@ -153,9 +179,10 @@ const pairSchema = z.object({ callId: z.string(), callSeq: z.number(), step: z.s
   pendingReceipt: z.object({ contentSha256: z.string(), execution: executionSchema }).optional() })
 const stateSchema = z.object({ turn: z.number(), budgetTurn: z.number(), sinceSeq: z.number(), evidence: z.array(pairSchema),
   advisorStarted: z.boolean(), advisorOutputTokens: z.number(), statement: z.string(),
-  calls: z.number(), premiseReviews: z.number(), automaticReviews: z.number(), spentTokens: z.number(), unknownUsage: z.number(), reservations: z.record(z.string(), z.number()),
+  calls: z.number(), premiseReviews: z.number(), automaticReviews: z.number(), spentTokens: z.number(), cacheReadTokens: z.number(),
+  unknownUsage: z.number(), reservations: z.record(z.string(), z.number()),
   lastConsultationSeq: z.number(), lastConsultationAt: z.number(), usedChecks: z.array(z.string()) })
-const initial = () => ({ turn: 0, budgetTurn: 0, sinceSeq: -1, evidence: [], calls: 0, premiseReviews: 0, automaticReviews: 0, spentTokens: 0, unknownUsage: 0,
+const initial = () => ({ turn: 0, budgetTurn: 0, sinceSeq: -1, evidence: [], calls: 0, premiseReviews: 0, automaticReviews: 0, spentTokens: 0, cacheReadTokens: 0, unknownUsage: 0,
   advisorStarted: false, advisorOutputTokens: 0, statement: '', reservations: {}, lastConsultationSeq: -1, lastConsultationAt: 0, usedChecks: [] })
 const consultationId = event => event.data.consultationId ?? event.data.callId
 const premiseReasons = [REASON, ADOPTION_REASON, AUTOMATIC_EXPERIMENT_REASON, INTERPRETATION_REASON, EXCLUSION_REASON]
@@ -176,7 +203,7 @@ const selectedChecks = (event, config) => {
 /** Replay execution facts, all Helper consultations, and conservative admission costs. */
 export function projection(config) {
   const excluded = new Set([...defaultExcluded, ...config.excludedTools])
-  return { key: KEY, stateVersion: 8, stateSchema, init: initial, apply(state, event) {
+  return { key: KEY, stateVersion: 9, stateSchema, init: initial, apply(state, event) {
     const receipt = readReceipt(event)
     if (receipt) {
       const { contentSha256, execution } = receipt
@@ -191,7 +218,7 @@ export function projection(config) {
       case 'user/message': {
         if (event.data.source.kind === 'user') return { ...state, sinceSeq: event.seq, evidence: [], usedChecks: [], budgetTurn: state.turn,
           advisorStarted: false, advisorOutputTokens: 0, statement: '',
-          ...state.turn === state.budgetTurn ? {} : { calls: 0, premiseReviews: 0, automaticReviews: 0, spentTokens: 0, unknownUsage: 0, reservations: {} } }
+          ...state.turn === state.budgetTurn ? {} : { calls: 0, premiseReviews: 0, automaticReviews: 0, spentTokens: 0, cacheReadTokens: 0, unknownUsage: 0, reservations: {} } }
         return state
       }
       case 'assistant/message': {
@@ -244,9 +271,11 @@ export function projection(config) {
         const usage = event.data.usage
         const known = usage !== undefined && Number.isFinite(usage.inputTokens) && Number.isFinite(usage.outputTokens)
         const uncertain = !known || event.data.status !== 'completed'
-        const observed = known ? usage.inputTokens + usage.outputTokens + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0) : 0
-        const tokens = uncertain ? Math.max(observed, reserved) : observed
+        const observed = known ? usage.inputTokens + usage.outputTokens + (usage.cacheWriteTokens ?? 0) : 0
+        const reads = usage?.cacheReadTokens ?? 0
+        const tokens = uncertain ? Math.max(observed + reads, reserved) : observed
         return { ...state, reservations, spentTokens: state.spentTokens + tokens,
+          cacheReadTokens: state.cacheReadTokens + (uncertain ? 0 : reads),
           unknownUsage: state.unknownUsage + (uncertain ? 1 : 0), lastConsultationSeq: event.seq,
           lastConsultationAt: event.data.startedAt + (event.data.elapsedMs ?? 0) }
       }
@@ -349,10 +378,12 @@ export async function installReview(ctx, input, matches) {
   const reviewMethod = agent => ctx.helper.state(agent).reviewMethod ?? 'local'
   const busy = agent => active.has(agent.id) || ctx.helper.state(agent).calls.some(call => call.status === 'running')
   const reserveHandoff = agent => config.handoffReviewEnabled && reviewMethod(agent) === 'model'
-  const exceedsBudget = (state, tokens, reserve) => {
-    const spent = state.spentTokens + Object.values(state.reservations).reduce((sum, value) => sum + value, 0)
-    return state.calls >= config.maxPerTurn - Number(reserve)
-      || spent + tokens + (reserve ? handoffReservation : 0) > config.maxTokensPerTurn
+  const budgetIssue = (state, tokens, reserve, premise) => {
+    const allowance = reviewAllowance(state, config, reserve ? handoffReservation : 0)
+    if (allowance.remainingCalls && allowance.remainingTokens >= tokens
+      && (!premise || state.premiseReviews < config.maxPremiseReviewsPerTurn)) return
+    return { ...allowance, requestedTokens: tokens,
+      ...premise ? { remainingPremiseReviews: Math.max(0, config.maxPremiseReviewsPerTurn - state.premiseReviews) } : {} }
   }
   const humanQueued = agent => [...agent.inbox.nextStep, ...agent.inbox.nextTurn].some(message => message.source.kind === 'user')
   const localAvailable = agent => eligible(agent) && !lifetime.signal.aborted && !humanQueued(agent)
@@ -374,8 +405,8 @@ export async function installReview(ctx, input, matches) {
       return 'No new completed check is available since the previous consultation. Use premise_check and repair failed, background, truncated or unconfirmed executions first.'
     if (Date.now() - state.lastConsultationAt < config.minConsultationIntervalMs) return 'The shared manual/automatic consultation interval has not elapsed. Continue local verification.'
     if (busy(agent)) return 'Another consultation is still running. Wait for its recorded result.'
-    if (exceedsBudget(state, reservation(JSON.stringify(args), config), reserveHandoff(agent)))
-      return 'The consultation count or conservative token budget is exhausted for this user request. Keep the unresolved premise explicit.'
+    const issue = budgetIssue(state, reservation(JSON.stringify(args), config), reserveHandoff(agent), false)
+    if (issue) return 'The consultation count or conservative token budget is exhausted for this user request. Keep the unresolved premise explicit. ' + JSON.stringify(issue)
   }
   ctx.on('tools/execute', async (exec, next) => {
     if (!exec.agent || !eligible(exec.agent)) return next()
@@ -399,7 +430,7 @@ export async function installReview(ctx, input, matches) {
       singleObjective === undefined ? prepared.checkpoint : { ...prepared.checkpoint, singleObjective }, checkpoint.identity ?? exec.callId,
       AbortSignal.any([exec.signal, lifetime.signal]))
     const saved = { ...prepared, status: 'saved', receipt, unavailableSourceRefs: references.unavailableSourceRefs,
-      message: '已保存进度，引用仅用于追溯，判断仍待验证。' }
+      message: checkpointMessage(prepared, '已保存进度，引用仅用于追溯，判断仍待验证。') }
     return { isError: false, value: saved, content: [{ type: 'text', text: JSON.stringify(saved) }] }
   }, { prepend: true })
   const independentReview = async (packet, question, parse, agent, signal, final = false) => {
@@ -423,9 +454,8 @@ export async function installReview(ctx, input, matches) {
     if (config.reserveInterpretationCall && packet.measurementCited === false && Math.min(slots, config.maxPremiseReviewsPerTurn) > 1
       && Math.min(slots - state.calls, config.maxPremiseReviewsPerTurn - state.premiseReviews) === 1)
       return { status: 'unreviewed', issue: 'reserved-interpretation-call', message: '保留最后一次探索复核。可继续独立检查，采用该前提时请登记决定。' }
-    if (!final && state.premiseReviews >= config.maxPremiseReviewsPerTurn
-      || exceedsBudget(state, reservation(packet.context, reviewConfig, question), reserve))
-      return { status: 'unreviewed', message: '复核预算不足。本轮次数或 token 预留不足，未复核的前提不能成为已验证结论。' }
+    const issue = budgetIssue(state, reservation(packet.context, reviewConfig, question), reserve, !final)
+    if (issue) return { status: 'unreviewed', budget: issue, message: '复核预算不足。本轮次数或 token 预留不足，未复核的前提不能成为已验证结论。' }
     const controller = new AbortController()
     const combined = AbortSignal.any([signal, lifetime.signal, controller.signal])
     const completion = Promise.withResolvers()
@@ -515,8 +545,18 @@ export async function installReview(ctx, input, matches) {
     const packet = exclusionPacket(agent.session, state, config)
     if (!packet) return decision
     const verdict = await independentReview(packet, EXCLUSION_QUESTION, parseExclusionReview, agent, signal)
-    if (verdict.status !== 'challenged' || signal.aborted || !available(agent) || reviewMethod(agent) !== 'model'
+    if (signal.aborted || !available(agent) || reviewMethod(agent) !== 'model'
       || packet.sinceSeq !== progress.stateOf(agent.session).sinceSeq) return decision
+    if (verdict.status !== 'challenged') {
+      if (!packet.results.at(-1).incomplete) return decision
+      const partial = packet.results.filter(result => result.incomplete).map(result => result.ref)
+      const coverage = createUserMessage({
+        source: { kind: 'helper-checkpoint', form: 'notice', summary: 'Limited evidence coverage' },
+        content: [{ type: 'text', text: 'Results ' + partial.join(', ') + ' cover only part of the requested data. '
+          + 'Before relying on the previous claim, identify the inspected subset and leave the rest unresolved unless another source covers it.' }],
+      })
+      return { ...decision, messages: [...decision.messages, coverage] }
+    }
     const notice = createUserMessage({
       source: { kind: 'helper-checkpoint', form: 'notice', summary: 'Contrary evidence for an exclusion' },
       content: [{ type: 'text', text: 'Reconsider the exclusion before building on it. Compare the quoted observation with the earlier constraint. '
@@ -825,7 +865,7 @@ export async function installReview(ctx, input, matches) {
         AbortSignal.any([exec.signal, lifetime.signal]))
       return { ...prepared, status: 'saved', receipt,
         adoption: prepared.adoption.status === 'prepared' ? { ...prepared.adoption, status: 'registered' } : prepared.adoption,
-        message: '检查点已保存；完整参数和来源绑定保留在本次工具记录中。只有 adoption.status=registered 登记了精确操作的采用复核；handoff-only 仅保存进展，两者都不表示验证通过。' }
+        message: checkpointMessage(prepared, '检查点已保存。完整参数和来源绑定保留在本次工具记录中。只有 adoption.status=registered 登记了精确操作的采用复核。handoff-only 仅保存进展，两者都不表示验证通过。') }
     }
     if (!available(agent)) return { status: 'inactive', message: '收尾可用 inspect、prepare 和 save 整理并保存已有证据与未验证交接，不启动新的前提检查或咨询。' }
     const assessment = assessSubmission(args, state, config, agent.session, view)
@@ -851,9 +891,8 @@ export async function installReview(ctx, input, matches) {
     const context = evidencePacket(assessment, config)
     if (context === undefined) return { status: 'check-required', message: '选定证据超过请求预算。请取得更窄且完整的原始输出，不使用静默裁剪后的证据。' }
     const question = QUESTION + '\n未决问题：' + submission.question
-    if (state.premiseReviews >= config.maxPremiseReviewsPerTurn
-      || exceedsBudget(state, reservation(context, config, question), reserveHandoff(agent)))
-      return { status: 'budget-exhausted', message: '本轮咨询次数或保守 token 预留不足，未调用模型。未知用量已按预留计费；不要把未复核视为通过。' }
+    const issue = budgetIssue(state, reservation(context, config, question), reserveHandoff(agent), true)
+    if (issue) return { status: 'budget-exhausted', budget: issue, message: '本轮咨询次数或保守 token 预留不足，未调用模型。未知用量已按预留计入。未复核的判断仍待验证。' }
     const consultationId = randomUUID()
     const controller = new AbortController()
     const combined = AbortSignal.any([exec.signal, lifetime.signal, controller.signal])

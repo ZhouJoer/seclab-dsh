@@ -8,6 +8,27 @@ export const EXCLUSION_QUESTION = 'Independently test the scope of the latest ex
 
 const publicText = event => event.data.message.content.filter(block => block.type === 'text').map(block => block.text).join('\n').trim()
 
+// A shortened reviewer excerpt is independent of the coverage reported by the tool.
+function incompleteResult(event, page) {
+  if ((page && page.shown < page.total) || event?.data.meta?.truncatedLines?.length) return true
+  if (event?.type !== 'tool/result') return false
+  const output = publicText(event)
+  if (!output.startsWith('{') || !output.includes('"evidenceId"')) return false
+  let receipt
+  try { receipt = JSON.parse(output) }
+  catch (_invalidReceipt) { return false /* Only a complete structured receipt can declare coverage. */ }
+  return typeof receipt.evidenceId === 'string' && (receipt.incomplete === true || receipt.status === 'incomplete')
+}
+
+function coverageClaim(lower, signals) {
+  const words = ' ' + lower.replace(/[^a-z0-9_]+/gu, ' ') + ' '
+  return signals.some(signal => {
+    const term = signal.toLowerCase()
+    if (/^[a-z]+(?: [a-z]+)*$/u.test(term)) return words.includes(' ' + term + ' ')
+    return lower.includes(term)
+  })
+}
+
 /**
  * The review covers only the last public claim and evidence available before it.
  * @param session Session containing the original messages.
@@ -22,21 +43,26 @@ export function exclusionPacket(session, state, config) {
   if (!claim || claim.seq <= state.sinceSeq || claim.seq <= state.lastConsultationSeq) return
   const statement = publicText(claim)
   const lower = statement.toLowerCase()
-  if (!statement || !config.exclusionReviewSignals.some(signal => lower.includes(signal.toLowerCase()))) return
+  if (!statement) return
+  const exclusion = config.exclusionReviewSignals.some(signal => lower.includes(signal.toLowerCase()))
+  if (!exclusion && !coverageClaim(lower, config.exclusionCoverageSignals)) return
   const active = events.filter(event => event.seq > state.sinceSeq)
   if (active.some(event => event.type === 'helper/auto-start' && event.data.question.reason.startsWith(EXCLUSION_REASON))) return
   const observations = state.evidence.filter(pair => pair.resultSeq < claim.seq && !pair.isError && pair.result?.text.trim()
     && pair.execution?.status !== 'unavailable').slice(-config.exclusionReviewPairs)
-  if (observations.length < 2) return
+  if (!observations.length) return
   const records = new Map(active.map(event => [event.seq, event]))
   const results = observations.map(pair => {
-    const meta = records.get(pair.resultSeq)?.data.meta
+    const event = records.get(pair.resultSeq)
+    const meta = event?.data.meta
     const excerpt = pair.result.text.slice(0, config.exclusionReviewChars)
     const page = Number.isInteger(meta?.totalLines) && Array.isArray(meta.lines)
       ? { shown: meta.lines.length, total: meta.totalLines } : undefined
     return { ref: 'r' + pair.resultSeq, tool: pair.name, excerpt, page,
+      ...incompleteResult(event, page) ? { incomplete: true } : {},
       excerptOnly: pair.result.truncated || pair.result.text.length > excerpt.length || Boolean(pair.nonTextBlocks) }
   })
+  if (!results.at(-1).incomplete && (!exclusion || results.length < 2)) return
   const earlierStatements = active.filter(event => event.type === 'assistant/message'
     && event.seq > observations[0].resultSeq && event.seq < claim.seq)
     .map(event => ({ seq: event.seq, text: publicText(event).slice(0, config.exclusionReviewChars) }))

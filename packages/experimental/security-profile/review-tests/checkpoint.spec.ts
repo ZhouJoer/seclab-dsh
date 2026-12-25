@@ -213,6 +213,7 @@ describe('prepared research checkpoint adoption', () => {
       fieldHints: { claim: expect.stringContaining('interpretation'), evidenceRefs: expect.stringContaining('observations:[{ref}]') } })
     expect(response(f, 'correct-fields')).toMatchObject({ status: 'saved', scientificallyVerified: false,
       adoption: { status: 'handoff-only' }, bindings: [{ callId: 'raw' }] })
+    expect(response(f, 'correct-fields').message).not.toContain('未绑定原始回执')
     expect(f.agent.session.snapshotEvents().filter(event => event.type === 'tool/call' && event.data.name === 'read_data')).toHaveLength(1)
     expect(f.agent.session.snapshotEvents().filter(event => event.type === 'tool/call' && event.data.name === 'premise_check')).toHaveLength(2)
     expect(helperCalls(f)).toEqual([])
@@ -225,6 +226,7 @@ describe('prepared research checkpoint adoption', () => {
     const f = await setup([toolCallResponse('save', 'premise_check', input), textResponse('Legacy analyst notes are saved without certifying them.')])
     f.start(); await f.agent.whenIdle()
     expect(response(f, 'save')).toMatchObject({ status: 'saved', scientificallyVerified: false, bindings: [] })
+    expect(response(f, 'save').message).toContain('未绑定原始回执')
     expect(f.hooks.saves[0]!.summary).toBe('待验证 · ' + legacy.summary)
     expect(f.hooks.saves[0]!.reason).toBe('')
     expect(helperCalls(f)).toEqual([])
@@ -251,6 +253,7 @@ describe('prepared research checkpoint adoption', () => {
     f.start(); await f.agent.whenIdle()
     expect(result(f, 'save').data.message.isError).not.toBe(true)
     expect(response(f, 'save')).toMatchObject({ status: 'saved', scientificallyVerified: false, bindings: [] })
+    expect(response(f, 'save').message).toContain('未绑定原始回执')
     expect(f.hooks.saves).toHaveLength(1)
     expect(f.hooks.saves[0]).toMatchObject({ ...unreviewed(), summary: '待验证 · ' + unreviewed().summary })
     expect(helperCalls(f)).toEqual([])
