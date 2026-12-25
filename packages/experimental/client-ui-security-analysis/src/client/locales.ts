@@ -1026,7 +1026,7 @@ export const en: Record<SecurityKey, string> = {
   delegationNoEvidence: 'No saved evidence referenced', delegationNotRecorded: 'Not recorded', delegationOpenChild: 'Open child conversation',
   dashboardReadFailed: 'Read failed. Refresh to try again.',
   dashboardEntry: 'Security workspace',
-  recordTitle: 'Workspace record',
+  recordTitle: 'Record',
   recordArchived: 'Archived',
   recordConversations: 'Linked chats',
   recordCurrent: 'Current chat',

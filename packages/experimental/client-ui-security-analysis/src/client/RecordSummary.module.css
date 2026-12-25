@@ -16,7 +16,7 @@
   margin: 0;
   font-size: 18px;
   line-height: 1.4;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .archive {
@@ -67,6 +67,17 @@
   color: var(--dsw-alias-label-primary);
   font: inherit;
   cursor: pointer;
+}
+
+.notice button:disabled {
+  color: var(--dsw-alias-label-secondary);
+  cursor: wait;
+}
+
+.notice:focus-visible,
+.summary:focus-visible {
+  outline: 2px solid var(--dsw-alias-link);
+  outline-offset: -2px;
 }
 
 .notice button:focus-visible {

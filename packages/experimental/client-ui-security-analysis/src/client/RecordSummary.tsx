@@ -1,7 +1,8 @@
 /** Read-only workbench record associated with the visible conversation. */
+import { useState } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type { DirectoryHooks } from './directory.ts'
+import type { DirectoryHooks, SecurityDirectorySnapshot } from './directory.ts'
 import { NS } from './locales.ts'
 import css from './RecordSummary.module.css'
 
@@ -13,6 +14,21 @@ function RecordTitle({ t }: PropsLocale<typeof NS>) {
   return <>{t('recordTitle')}</>
 }
 
+function RecordRetry({ directory, retry, t }: Pick<SummaryProps, 'retry' | 't'> & { directory: SecurityDirectorySnapshot }) {
+  const [attempt, setAttempt] = useState<SecurityDirectorySnapshot>()
+  const pending = directory === attempt
+  return <>
+    <span role="status">{t(pending ? 'dashboardLoading' : 'recordUnavailable')}</span>
+    <button type="button" disabled={pending} onClick={(event) => {
+      const button = event.currentTarget
+      // Keep focus on the persistent panel when the retry button disappears.
+      if (button === button.ownerDocument.activeElement) button.parentElement?.focus({ preventScroll: true })
+      setAttempt(directory)
+      retry()
+    }}>{t('dashboardRetry')}</button>
+  </>
+}
+
 function RecordSummary({ sessionId, useTabInfo, useDirectory, useSessions, useWorkspaces, retry, t }: SummaryProps) {
   const { tab } = useTabInfo()
   const directory = useDirectory(value => value)
@@ -20,21 +36,21 @@ function RecordSummary({ sessionId, useTabInfo, useDirectory, useSessions, useWo
   const workspace = useWorkspaces(list => list.items.find(item => item.sessionIds.includes(sessionId))?.title)
   if (!tab.visible) return null
 
-  if (directory.failed) return <div className={css.notice}>
-    <span role="status">{t('recordUnavailable')}</span>
-    <button type="button" onClick={retry}>{t('dashboardRetry')}</button>
-  </div>
-  if (!directory.received) return <p className={css.notice} role="status">{t('dashboardLoading')}</p>
+  const region = { 'aria-label': t('recordTitle'), tabIndex: -1 }
+  if (directory.failed || !directory.received) return <section className={css.notice} {...region}>
+    {directory.failed ? <RecordRetry key={sessionId} directory={directory} retry={retry} t={t} />
+      : <span role="status">{t('dashboardLoading')}</span>}
+  </section>
 
   // A restored tab's navigation parameters can belong to an earlier selection.
   const [match, ...others] = directory.projects.filter(item => item.sessions.some(binding => binding.sessionId === sessionId))
   if (!chat?.reserved || !match || others.length > 0) {
-    return <p className={css.notice} role="status">{t('unavailableReference')}</p>
+    return <section className={css.notice} {...region}><span role="status">{t('unavailableReference')}</span></section>
   }
   const { project, sessions } = match
   const primary = project.mainSessionId === sessionId
   const count = new Set(sessions.map(binding => binding.sessionId)).size
-  return <section className={css.summary} aria-label={t('recordTitle')}>
+  return <section className={css.summary} {...region}>
     <header>
       {project.archived && <span className={css.archive}>{t('recordArchived')}</span>}
       <h2 dir="auto">{project.title}</h2>
